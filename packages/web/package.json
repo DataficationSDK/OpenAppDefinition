@@ -20,7 +20,7 @@
     "./worker": "./src/worker.ts"
   },
   "scripts": {
-    "test": "node --test --test-timeout=60000 \"test/*.test.ts\"",
+    "test": "node ../../scripts/test.ts --test-timeout=60000 \"test/*.test.ts\"",
     "typecheck": "tsc --noEmit -p .",
     "build": "node scripts/build.ts",
     "shoot": "node scripts/shoot.ts"

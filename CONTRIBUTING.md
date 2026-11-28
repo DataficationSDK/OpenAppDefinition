@@ -26,7 +26,7 @@ There is no build step. Both checks pass on a fresh clone; `npm test` takes seve
 
 - Node 24.3 or later. Packages are ES modules written in TypeScript and run directly from source with Node's built-in type stripping. There is no build step during development.
 - Because of that, use only erasable TypeScript syntax: no `enum`, no `namespace`, no constructor parameter properties. Import siblings with an explicit `.ts` extension and use `import type` for types.
-- Each package exposes `src/index.ts` through `exports` in its `package.json`, and has scripts `test` and `typecheck` (`tsc --noEmit -p .`). Every package's `test` script is `node --test --test-timeout=<ms> "test/*.test.ts"`: it runs only the files of `test/` named `*.test.ts`, so `test/` can also hold helpers and scripts that tests start, which are never run as tests. The time limit is 60 seconds a test, and 120 seconds in `authoring`, whose tests start real processes and browsers; a test that needs longer sets its own `timeout`.
+- Each package exposes `src/index.ts` through `exports` in its `package.json`, and has scripts `test` and `typecheck` (`tsc --noEmit -p .`). Every package's `test` script is `node --test --test-timeout=<ms> "test/*.test.ts"`: it runs only the files of `test/` named `*.test.ts`, so `test/` can also hold helpers and scripts that tests start, which are never run as tests. The time limit is 60 seconds a test, and 300 seconds in `authoring`, whose tests start real processes and browsers; a test that needs longer sets its own `timeout`. In `web`, `host` and `authoring`, and for `examples/`, whose test files each start browsers, servers or other processes, `node --test` is started through `scripts/test.ts` at the root, with the same arguments, which runs at most 6 files at a time, or fewer where node's own default (one less than the processors) is smaller.
 - Tests use `node:test` and `node:assert/strict`, live in `test/` beside `src/`, and are named `*.test.ts`. A test that waits for something waits for that thing to happen, with a time limit only to stop a hang, never a fixed pause that a busy machine can outlast.
 - Keep runtime dependencies to a minimum. Add one only when writing it ourselves would be unreasonable.
 - Errors that cross a package boundary carry a stable `code`. Codes for failures a running app can observe come from the spec's error list; library errors use their own documented codes.
@@ -34,6 +34,7 @@ There is no build step. Both checks pass on a fresh clone; `npm test` takes seve
 ## Running the tests
 
 - `npm test` at the root runs every package's tests, one package after another, then the tests of `examples/`. `npm test` in a package's folder runs that package's tests alone, and `node --test test/<file>.test.ts` there runs one file.
+- On a machine that is busy with other work, `OAD_TEST_CONCURRENCY=<n>` sets how many test files the suites that start browsers and servers run at once.
 - Tests that drive a real browser are skipped unless `OAD_CHROME` holds the path of a Chrome or Chromium binary. Each starts its own browser with a profile of its own in the system's temporary folder, and ends it when the test ends.
 - Tests write only to the system's temporary folder (`TMPDIR` where it is set), never into the checkout.
 

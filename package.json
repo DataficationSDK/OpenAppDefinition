@@ -7,8 +7,8 @@
   "engines": { "node": ">=24.3" },
   "workspaces": ["packages/*"],
   "scripts": {
-    "test": "npm run test --workspaces --if-present && node --test --test-timeout=180000 \"examples/test/*.test.ts\"",
-    "typecheck": "npm run typecheck --workspaces --if-present && tsc --noEmit -p examples"
+    "test": "npm run test --workspaces --if-present && node scripts/test.ts --test-timeout=180000 \"examples/test/*.test.ts\"",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc --noEmit -p examples && tsc --noEmit -p scripts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
