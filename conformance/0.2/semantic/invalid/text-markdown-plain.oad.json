@@ -1,0 +1,32 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A plain text holds a value written in Markdown."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "Water them **every Monday**."
+            }
+          }
+        }
+      }
+    }
+  }
+}

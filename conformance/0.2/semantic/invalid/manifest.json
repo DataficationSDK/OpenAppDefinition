@@ -582,6 +582,12 @@
     "violates": "A panel of tabs has nothing to name its tab."
   },
   {
+    "file": "text-markdown-plain.oad.json",
+    "code": "prop.markdownInPlainText",
+    "pointer": "/surfaces/visual/views/home/body/props/value",
+    "violates": "A plain text holds a value written in Markdown."
+  },
+  {
     "file": "navigation-each-not-list.oad.json",
     "code": "expression.typeMismatch",
     "pointer": "/surfaces/visual/navigation/1/each/in",
