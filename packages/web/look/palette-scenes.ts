@@ -4,7 +4,10 @@
  * with a text field and a button, picked, disabled and invalid, and a
  * choice that names more colors than a palette holds; and a canvas whose
  * strip holds more tools than fit beside its surface, so that the strip
- * scrolls.
+ * scrolls; and canvases whose tools slot holds settings as well, drawn in a
+ * bar across the foot of the card: a whiteboard of five colors and a pen
+ * size, tools whose settings follow the chosen tool, and a slot that holds
+ * only settings.
  */
 import type { Json, ViewNode } from '@openappdefinition/view';
 import { n } from './session.ts';
@@ -102,4 +105,55 @@ export const canvasTools: Scene = (state) => {
   return { title: 'Canvas with tools', root: stack([board], {}, '/ct'), tables: [] };
 };
 
-export const PALETTE_SCENES: Record<string, Scene> = { palettes, canvasTools };
+const WHITEBOARD: Rec[] = [
+  { value: 'text', label: 'Black', swatch: 'text' },
+  { value: 'danger', label: 'Red', swatch: 'danger' },
+  { value: 'info', label: 'Blue', swatch: 'info' },
+  { value: 'success', label: 'Green', swatch: 'success' },
+  { value: 'accent', label: 'Teal', swatch: 'accent' },
+];
+
+function slider(state: SceneState, key: string, label: string, min: number, max: number, fallback: number): ViewNode {
+  return n('slider', { label, min, max, step: 1, value: state.get<Json>(key, 'value', fallback) }, { key, events: ['change'], writable: { value: 'local' } });
+}
+
+/**
+ * Canvases with settings among their tools: a whiteboard (five colors and a
+ * pen size), a sketch whose settings follow the chosen tool (the pen has a
+ * size and an opacity, text a size, the eraser and the pointer none), and a
+ * picture whose slot holds only a setting.
+ */
+export const canvasSettings: Scene = (state) => {
+  const undoClear = (key: string): ViewNode => stack(
+    [button('Undo', { icon: 'undo', iconOnly: true, emphasis: 'low' }, `${key}/undo`), button('Clear', { icon: 'delete', iconOnly: true, emphasis: 'low' }, `${key}/clear`)],
+    { direction: 'horizontal' },
+    `${key}/actions`,
+  );
+  const scene: Json = [
+    { kind: 'line', x: 0.12, y: 0.3, x2: 0.3, y2: 0.22, stroke: 'text', strokeWidth: 0.008 },
+    { kind: 'line', x: 0.3, y: 0.22, x2: 0.46, y2: 0.36, stroke: 'text', strokeWidth: 0.008 },
+    { kind: 'line', x: 0.46, y: 0.36, x2: 0.62, y2: 0.24, stroke: 'accent', strokeWidth: 0.012 },
+    { kind: 'line', x: 0.2, y: 0.7, x2: 0.78, y2: 0.66, stroke: 'danger', strokeWidth: 0.006 },
+  ];
+  const board = (key: string, label: string, tools: ViewNode[], aspect: number): ViewNode =>
+    n('canvas', { label, aspect, scene }, { key, events: ['pointer'], handled: ['pointer'], slots: { tools: [{ id: '', nodes: [stack(tools, {}, `${key}/tools`)] }], actions: [{ id: '', nodes: [undoClear(key)] }] } });
+  const tool = state.get<Json>('/cs/sketch/tool', 'value', 'pen');
+  const sketchTools = [
+    choice(state, '/cs/sketch/tool', { label: 'Tool', options: [DRAWING[0]!, DRAWING[2]!, DRAWING[6]!, DRAWING[8]!] }, 'pen'),
+    choice(state, '/cs/sketch/ink', { label: 'Ink', options: INKS.slice(0, 3) }, 'accent'),
+    ...(tool === 'pen' ? [slider(state, '/cs/sketch/size', 'Pen size', 1, 12, 4), slider(state, '/cs/sketch/opacity', 'Opacity', 10, 100, 100)] : []),
+    ...(tool === 'text' ? [slider(state, '/cs/sketch/font', 'Text size', 8, 72, 18)] : []),
+  ];
+  const root = stack(
+    [
+      board('/cs/whiteboard', 'Whiteboard', [choice(state, '/cs/whiteboard/ink', { label: 'Color', options: WHITEBOARD }, 'text'), slider(state, '/cs/whiteboard/size', 'Pen size', 1, 12, 4)], 1.6),
+      board('/cs/sketch', 'Sketch', sketchTools, 1.6),
+      n('canvas', { label: 'Picture', aspect: 3, scene }, { key: '/cs/picture', slots: { tools: [{ id: '', nodes: [slider(state, '/cs/picture/zoom', 'Zoom', 1, 8, 2)] }] } }),
+    ],
+    { gap: 'large' },
+    '/cs',
+  );
+  return { title: 'Canvas with settings', root, tables: [] };
+};
+
+export const PALETTE_SCENES: Record<string, Scene> = { palettes, canvasTools, canvasSettings };

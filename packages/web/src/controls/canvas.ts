@@ -17,11 +17,17 @@
  * With actions the label and the actions are drawn as a bar on top of the
  * surface, and bar and surface are one card, as wide as the surface: the
  * pointer positions stay fractions of the surface alone. The `tools` slot
- * is drawn in the same card as a strip at the start edge of the surface,
- * its controls one under another (a stack in the slot gives its children),
- * in a group named for the canvas; where the canvas has less than
- * `NARROW_WIDTH` of width the strip is a bar between the title bar and the surface,
- * whose controls wrap onto more lines.
+ * (a stack in it gives its children) is drawn in the same card, as a
+ * drawing program draws its tools and their settings (`toolLayout`): its
+ * palettes and icon-only buttons in a strip of a width of its own at the
+ * start edge of the surface, one under another, in a group named for the
+ * canvas; every other control of the slot, each in a compact form, in a
+ * settings bar across the foot of the card, under strip and surface. Once
+ * that bar has been drawn it keeps its place and its height while the canvas
+ * is shown, empty when the slot has no setting at the moment, so a setting
+ * that comes and goes with the chosen tool moves nothing. Where the canvas
+ * has less than `NARROW_WIDTH` of width the strip is a bar between the title
+ * bar and the surface, whose controls wrap onto more lines.
  *
  * Image shapes load only an `http` or `https` address the presenter let
  * through, or an address the host gives for its own reference, and never a
@@ -31,9 +37,11 @@
 import { clean, safeUrl, setAttr, setStyle } from '../dom.ts';
 import type { Json, ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer } from '../paint/types.ts';
-import { fieldNum, fieldStr, isPlain, list, num, slot, str } from '../paint/tree.ts';
+import { bool, fieldNum, fieldStr, isPlain, list, num, slot, str } from '../paint/tree.ts';
+import { choiceForm, choiceOptions } from '@openappdefinition/view';
 import { CORE, labelOf, setText } from './common.ts';
 import { labelHeadline } from './header.ts';
+import { hasIcon } from './icons.ts';
 
 /** Tells the page a picture from the internet was held; what the page does with it never changes the drawing. */
 function held(fn: () => void): void {
@@ -195,6 +203,39 @@ export function toolNodes(node: ViewNode): ViewNode[] {
   return toolSlot(node).flatMap((n) => (n.control === `${CORE}stack` && !n.hidden ? n.children : [n]));
 }
 
+/**
+ * Whether a control of the `tools` slot is a tool, drawn in the strip: a
+ * choice drawn as a palette (of colors or of symbols), or a button that
+ * shows its icon alone. Anything else (a slider, an input, a toggle, a
+ * choice drawn as radio buttons or a drop-down, a button that shows its
+ * label, a text) is a setting of the tools.
+ */
+export function isTool(n: ViewNode): boolean {
+  if (n.control === `${CORE}choice`) {
+    const form = choiceForm(choiceOptions(list(n.props, 'options'), hasIcon));
+    return form === 'icon' || form === 'swatch';
+  }
+  return n.control === `${CORE}button` && bool(n.props, 'iconOnly') && hasIcon(n.props['icon']);
+}
+
+/**
+ * Where the controls of a canvas's `tools` slot are drawn, in the slot's
+ * order: the tools in the strip, the settings in the bar at the foot of the
+ * card. A stack in the slot whose controls are all tools is drawn in the
+ * strip as it is; otherwise its controls are placed one by one.
+ */
+export function toolLayout(node: ViewNode): { strip: ViewNode[]; settings: ViewNode[] } {
+  const strip: ViewNode[] = [];
+  const settings: ViewNode[] = [];
+  for (const top of toolSlot(node)) {
+    if (top.control === `${CORE}stack` && !top.hidden) {
+      if (top.children.length > 0 && top.children.every(isTool)) strip.push(top);
+      else for (const c of top.children) (isTool(c) ? strip : settings).push(c);
+    } else (isTool(top) ? strip : settings).push(top);
+  }
+  return { strip, settings };
+}
+
 export const canvas: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const summaryId = ctx.id('canvas-summary');
@@ -204,6 +245,9 @@ export const canvas: ControlRenderer = (ctx) => {
   // The card holds the title bar, when there is one, and the surface; without a bar it adds nothing to the drawing.
   const body = h('div', { class: 'oad-c-canvas-body' }, frame);
   const tools = h('div', { class: 'oad-c-canvas-tools', attrs: { role: 'group' } });
+  const settings = h('div', { class: 'oad-c-canvas-settings', attrs: { role: 'group' } });
+  // The height the settings bar keeps, at the width it was measured at, once it has been drawn.
+  let kept: { width: number; height: number } | undefined;
   const card = h('div', { class: 'oad-c-canvas-card' }, body);
   const element = h('div', { class: 'oad-c-canvas' }, card, summary);
   const headline = labelHeadline(ctx);
@@ -477,6 +521,7 @@ export const canvas: ControlRenderer = (ctx) => {
 
   // The strip is a column beside a wide surface and a bar above a narrow one; in the bar, a control that begins a line has no rule before it.
   const lines = (): void => {
+    foot();
     if (tools.parentNode === null || !element.isConnected) return;
     const narrow = element.getBoundingClientRect().width < NARROW_WIDTH;
     setAttr(card, 'data-narrow', narrow);
@@ -495,6 +540,22 @@ export const canvas: ControlRenderer = (ctx) => {
       top = t;
     }
   };
+  // The settings bar keeps the largest height it has had at the card's width, so a setting that comes and goes moves
+  // nothing below it; at another width it takes the height its settings need there. A label cut short shows its whole text as its tip.
+  const foot = (): void => {
+    if (settings.parentNode === null || !element.isConnected) return;
+    const width = Math.round(card.getBoundingClientRect().width);
+    const has = Array.from(settings.children).some((c) => c.getClientRects().length > 0);
+    settings.style.removeProperty('min-height');
+    const height = Math.ceil(settings.getBoundingClientRect().height);
+    if (kept === undefined || (has && kept.width !== width)) kept = { width, height };
+    else if (has) kept = { width, height: Math.max(kept.height, height) };
+    if (kept.height > height) setStyle(settings, 'min-height', `${kept.height}px`);
+    for (const label of Array.from(settings.querySelectorAll<HTMLElement>(':is(.oad-label, .oad-c-switch-label, .oad-c-text)'))) {
+      const cut = label.scrollWidth > label.clientWidth + 1;
+      setAttr(label, 'title', cut ? clean(label.textContent ?? '', 300) : null);
+    }
+  };
   const Observer = (ctx.document.defaultView as unknown as { ResizeObserver?: typeof ResizeObserver } | null)?.ResizeObserver;
   const observer = Observer === undefined ? undefined : new Observer(() => {
     lines();
@@ -502,6 +563,7 @@ export const canvas: ControlRenderer = (ctx) => {
   });
   observer?.observe(frame);
   observer?.observe(element);
+  observer?.observe(settings);
 
   return {
     element,
@@ -518,11 +580,19 @@ export const canvas: ControlRenderer = (ctx) => {
       setAttr(board, 'tabindex', interactive ? 0 : -1);
       setText(board, label);
       headline.update(node, labelOf(node), card);
-      const strip = toolSlot(node);
+      const { strip, settings: inBar } = toolLayout(node);
+      const title = clean(labelOf(node), 200);
+      // The settings bar is drawn from the first time the slot has a setting, and stays while the canvas is shown.
+      if (inBar.length > 0 && settings.parentNode !== card) card.append(settings);
+      if (settings.parentNode === card) {
+        ctx.children(settings, inBar);
+        setAttr(settings, 'aria-label', title === '' ? 'Tool settings' : `Tool settings for ${title}`);
+        setAttr(settings, 'data-empty', !inBar.some((n) => !n.hidden));
+        ctx.afterPaint(() => foot());
+      }
       if (strip.length > 0) {
         if (tools.parentNode !== body) body.insertBefore(tools, frame);
         ctx.children(tools, strip);
-        const title = clean(labelOf(node), 200);
         setAttr(tools, 'aria-label', title === '' ? 'Tools' : `Tools for ${title}`);
         ctx.afterPaint(() => lines());
       } else if (tools.parentNode !== null) {
@@ -530,7 +600,7 @@ export const canvas: ControlRenderer = (ctx) => {
         tools.remove();
       }
       setAttr(card, 'data-tools', strip.length > 0);
-      setAttr(card, 'data-card', card.firstElementChild !== body || strip.length > 0);
+      setAttr(card, 'data-card', card.firstElementChild !== body || strip.length > 0 || settings.parentNode === card);
       const sum = clean(str(node.props, 'summary') ?? '', 1000);
       setText(summary, sum);
       setAttr(board, 'aria-describedby', sum === '' ? null : summaryId);

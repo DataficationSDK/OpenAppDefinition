@@ -663,6 +663,9 @@ const RULES = `
 .oad-root .oad-c-palette-row[data-kind="swatch"] { margin-inline-start: -10px; max-width: calc(100% + 10px); }
 .oad-root .oad-c-palette-row[data-kind="swatch"] > .oad-c-palette-item { border-radius: 50%; }
 .oad-root .oad-c-dot { display: block; flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--oad-c-dot-color, var(--oad-ui-accent)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--oad-ui-text) 24%, transparent); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+/* A dot whose color has too little contrast with what is behind it (data-edge, set where it is drawn) gets an edge of the outline color, or of the text color where the outline has too little contrast too; its color stays. */
+.oad-root .oad-c-dot[data-edge] { box-shadow: inset 0 0 0 1px var(--oad-ui-outline); }
+.oad-root .oad-c-dot[data-edge="strong"] { box-shadow: inset 0 0 0 1px var(--oad-ui-text); }
 .oad-root .oad-c-palette-item[data-checked] .oad-c-dot { outline: 2px solid var(--oad-ui-text); outline-offset: 2px; }
 /* Tools: square buttons sitting together, the picked one raised as a pressed segment is. The row is as tall as an input, its buttons each a whole press target, the raised segment drawn 2px inside its button. */
 .oad-root .oad-c-palette-row[data-kind="icon"] { border-radius: 10px; background: color-mix(in srgb, var(--oad-ui-text) 5%, var(--oad-ui-surface)); }
@@ -923,12 +926,13 @@ const RULES = `
 .oad-root .oad-c-canvas-card[data-card] > .oad-c-head > .oad-c-actions[data-wrapped] { margin: 4px 0 6px -12px; }
 .oad-root .oad-c-canvas-card[data-card] > .oad-c-head > .oad-c-actions:not([data-wrapped]) :is(.oad-c-button--icon.oad-btn--quiet:last-child, .oad-c-stack > .oad-c-button--icon.oad-btn--quiet:last-child) { margin-inline-end: 0; }
 .oad-root .oad-c-canvas-card[data-card] .oad-c-canvas-frame { max-width: none; border: 0; border-radius: 0; }
-/* Tools: a strip at the start edge of the surface, its controls one under another with a rule between them; the card is as wide as strip and surface. Where the canvas is narrow the strip is a bar above the surface whose controls wrap. In the strip a control's own label and hint are its accessible name and description only. */
+/* Tools: a strip at the start edge of the surface, its controls one under another with a rule between them; the card is as wide as strip and surface. The strip has a width of its own, one column of 44 pixel cells with its padding and its rule, or two where a palette in it has more than eight options, so nothing in it changes its width. Where the canvas is narrow the strip is a bar above the surface whose controls wrap. In the strip a control's own label and hint are its accessible name and description only. */
 .oad-root .oad-c-canvas-card[data-tools] { width: fit-content; max-width: 100%; }
 .oad-root .oad-c-canvas-card[data-tools] > .oad-c-canvas-body { display: flex; align-items: flex-start; }
 .oad-root .oad-c-canvas-card[data-tools]:not([data-narrow]) .oad-c-canvas-tools { align-self: stretch; }
 .oad-root .oad-c-canvas-card[data-tools] .oad-c-canvas-frame { flex: 0 1 auto; align-self: flex-start; width: 48rem; min-width: 0; }
-.oad-root .oad-c-canvas-tools { flex: none; display: flex; flex-direction: column; align-items: center; gap: 13px; padding: 6px; border-inline-end: 1px solid var(--oad-ui-hairline); }
+.oad-root .oad-c-canvas-tools { flex: none; display: flex; flex-direction: column; align-items: center; gap: 13px; width: calc(44px + 12px + 1px); padding: 6px; border-inline-end: 1px solid var(--oad-ui-hairline); }
+.oad-root .oad-c-canvas-tools:has(.oad-c-palette-row > :nth-child(9)) { width: calc(90px + 12px + 1px); }
 .oad-root .oad-c-canvas-tools[data-scrolls] { overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 /* A strip that scrolls shows a soft shadow at the side that has more, as a grid that scrolls sideways does: drawn behind the tools at the strip's edge, which stays in place as the tools scroll. A tool brought into view keeps the strip's padding around it. */
 .oad-root .oad-c-canvas-tools[data-scrolls] { scroll-padding-block: 6px; }
@@ -957,11 +961,31 @@ const RULES = `
 .oad-root .oad-c-canvas-card[data-narrow][data-tools] { width: auto; max-width: calc(48rem + 2px); }
 .oad-root .oad-c-canvas-card[data-narrow] .oad-c-canvas-frame { width: auto; }
 .oad-root .oad-c-canvas-card[data-narrow] :is(.oad-c-canvas-tools, .oad-c-canvas-tools > .oad-c-stack) { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 4px 13px; }
-.oad-root .oad-c-canvas-card[data-narrow] .oad-c-canvas-tools { padding: 4px 6px; border-inline-end: 0; border-bottom: 1px solid var(--oad-ui-hairline); }
+.oad-root .oad-c-canvas-card[data-narrow] .oad-c-canvas-tools { width: auto; padding: 4px 6px; border-inline-end: 0; border-bottom: 1px solid var(--oad-ui-hairline); }
 .oad-root .oad-c-canvas-card[data-narrow] :is(.oad-c-canvas-tools > :not(.oad-c-stack) + :not(.oad-c-stack), .oad-c-canvas-tools > .oad-c-stack > * + *)::before { top: 0; bottom: 0; inset-inline: -7px auto; border-top: 0; border-inline-start: 1px solid var(--oad-ui-hairline); }
 .oad-root .oad-c-canvas-card[data-narrow] .oad-c-canvas-tools [data-line-start]::before { content: none; }
 .oad-root .oad-c-canvas-card[data-narrow] .oad-c-palette-row { display: flex; flex-wrap: wrap; }
 .oad-root :is(.oad-c-group[data-emphasis="high"], .oad-c-dialog) .oad-c-canvas-card[data-card] { border-color: transparent; }
+/* Settings: the controls of the tools slot that are not tools, in a bar across the foot of the card under strip and surface, with the title bar's height and inset; its own width never widens the card. Each is compact and still itself: a field's label is a short caption before it (cut with an ellipsis), a slider's track is 120 pixels with its value after it, and every box is as tall as an icon button. */
+.oad-root .oad-c-canvas-settings { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 2px 24px; box-sizing: border-box; min-height: 48px; padding: 2px 16px; border-top: 1px solid var(--oad-ui-hairline); contain: inline-size; font-family: var(--oad-ui-family); font-size: var(--oad-ui-small); font-weight: var(--oad-type-body-weight, 400); line-height: 1.35; }
+.oad-root .oad-c-canvas-settings > * { flex: none; min-width: 0; max-width: 100%; margin: 0; }
+.oad-root .oad-c-canvas-settings :is(.oad-field, .oad-c-choice-set) { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.oad-root .oad-c-canvas-settings :is(.oad-field, .oad-c-choice-set) > :is(.oad-label, legend) { float: left; flex: 0 1 auto; max-width: 9rem; margin: 0; padding: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--oad-ui-small); font-weight: var(--oad-type-body-weight, 400); color: var(--oad-ui-secondary); }
+.oad-root .oad-c-canvas-settings .oad-help { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+.oad-root .oad-c-canvas-settings .oad-error { flex: 0 1 auto; align-items: center; max-width: 12rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oad-root .oad-c-canvas-settings .oad-c-range-row { flex: none; gap: 8px; }
+.oad-root .oad-c-canvas-settings .oad-c-range { flex: none; width: 120px; }
+.oad-root .oad-c-canvas-settings .oad-c-range-value { min-width: 2ch; text-align: start; }
+.oad-root .oad-c-canvas-settings :is(.oad-input, .oad-select, .oad-c-input-box) { width: auto; min-height: 36px; font-size: var(--oad-ui-small); }
+.oad-root .oad-c-canvas-settings .oad-c-input-box > .oad-input { min-height: 34px; }
+.oad-root .oad-c-canvas-settings .oad-c-number { width: 5rem; }
+.oad-root .oad-c-canvas-settings .oad-input:not(.oad-c-number) { width: 9rem; }
+.oad-root .oad-c-canvas-settings .oad-c-options { flex-direction: row; flex-wrap: nowrap; gap: 0 14px; }
+.oad-root .oad-c-canvas-settings .oad-c-option { min-height: 44px; padding: 0; align-items: center; font-size: var(--oad-ui-small); }
+.oad-root .oad-c-canvas-settings .oad-c-switch { flex-direction: row-reverse; gap: 8px; color: var(--oad-ui-secondary); }
+.oad-root .oad-c-canvas-settings .oad-c-button:not(.oad-c-button--icon) { min-height: 36px; padding-inline: 14px; font-size: var(--oad-ui-small); }
+.oad-root .oad-c-canvas-settings .oad-c-text { max-width: 12rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--oad-ui-secondary); }
+
 
 /* Diagram: the chart's card and title; tinted bands; boxes on the surface with a thin edge and a top edge in their group's colour; quiet lines with labels on plates of the surface. Sizes match the layout's (diagram-layout.ts). */
 .oad-root .oad-c-diagram {

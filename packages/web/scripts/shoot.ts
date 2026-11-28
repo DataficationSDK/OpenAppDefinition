@@ -702,6 +702,11 @@ function lookRuns(): LookRun[] {
     }
   }
   runs.push({ name: 'look-canvasTools-medium-light', query: 'scene=canvasTools&mode=light', width: 720, height: 900, mode: 'light' });
+  // Settings in the bar at the foot of a canvas, at 420 pixels where the strip is a bar above the surface, and after the
+  // chosen tool changes to one without settings, which leaves the bar in its place and empty.
+  for (const mode of ['light', 'dark'] as const) runs.push({ name: `look-canvasSettings-420-${mode}`, query: `scene=canvasSettings&mode=${mode}`, width: 420, height: 900, mode });
+  const pickTool = `(() => { const s = document.querySelector('.oad-host').shadowRoot; const i = s.querySelector('[data-oad-key="/cs/sketch/tool"] input[value="pointer"]'); if (!i) return false; i.click(); return true; })()`;
+  for (const mode of ['light', 'dark'] as const) runs.push({ name: `look-canvasSettings-no-settings-${mode}`, query: `scene=canvasSettings&mode=${mode}`, width: 1280, height: 900, mode, after: pickTool });
 
   // The frame's states nobody reaches on purpose: before the app is drawn, the connection lost, each way a session ends,
   // an app that did not open, something it needs turned off, many sections, a long name.

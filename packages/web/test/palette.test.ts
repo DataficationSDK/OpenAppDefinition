@@ -5,7 +5,7 @@ import { renderText } from '@openappdefinition/view';
 import type { Json, ViewNode } from '@openappdefinition/view';
 import { fire, node, paint, settle, view } from './paint-helpers.ts';
 import { PALETTE_LIMIT, choiceForm } from '../src/controls/inputs.ts';
-import { toolNodes } from '../src/controls/canvas.ts';
+import { isTool, toolLayout, toolNodes } from '../src/controls/canvas.ts';
 import { hasIcon } from '../src/controls/icons.ts';
 
 const writable = { value: 'bound' as const };
@@ -202,5 +202,29 @@ test('the tools of a canvas: a stack in the slot gives its controls in order, dr
   await settle();
   assert.equal(p.el('/c').querySelector('.oad-c-canvas-tools, .oad-c-head'), null);
   assert.equal((p.el('/c').querySelector('.oad-c-canvas-card') as HTMLElement).hasAttribute('data-card'), false);
+  await p.close();
+});
+
+test('the tools slot of a canvas: palettes and icon-only buttons are tools, drawn in the strip; anything else is a setting, drawn in the bar at the foot of the card', async () => {
+  const tool = choice({ label: 'Tool', options: TOOLS, value: 'pen' }, '/c/tool');
+  const ink = choice({ label: 'Ink', options: COLORS, value: 'accent' }, '/c/ink');
+  const clear = node('button', { label: 'Clear', icon: 'delete', iconOnly: true }, { key: '/c/clear', events: ['press'] });
+  const save = node('button', { label: 'Save' }, { key: '/c/save', events: ['press'] });
+  const unknownIcon = node('button', { label: 'Spray', icon: 'no-such-symbol', iconOnly: true }, { key: '/c/spray', events: ['press'] });
+  const size = node('slider', { label: 'Pen size', min: 1, max: 12, value: 4 }, { key: '/c/size', events: ['change'], writable });
+  const radio = choice({ label: 'Mode', options: [{ value: 'a', label: 'Draw' }, { value: 'b', label: 'Erase' }], value: 'a' }, '/c/mode');
+  assert.deepEqual([tool, ink, clear, save, unknownIcon, size, radio].map(isTool), [true, true, true, false, false, false, false]);
+  const canvasNode = (slotNodes: ViewNode[]): ViewNode => ({ ...node('canvas', { label: 'Board', aspect: 2, scene: [] }, { key: '/c' }), slots: { tools: [{ id: '', nodes: slotNodes }] } });
+  const keys = (l: { strip: ViewNode[]; settings: ViewNode[] }): { strip: string[]; settings: string[] } => ({ strip: l.strip.map((n) => n.key), settings: l.settings.map((n) => n.key) });
+  // A stack of tools alone is drawn in the strip as it is; a stack with a setting gives its controls one by one, in order.
+  assert.deepEqual(keys(toolLayout(canvasNode([node('stack', {}, { key: '/c/s', children: [tool, ink, clear] })]))), { strip: ['/c/s'], settings: [] });
+  assert.deepEqual(keys(toolLayout(canvasNode([node('stack', {}, { key: '/c/s', children: [tool, size, ink, radio] })]))), { strip: ['/c/tool', '/c/ink'], settings: ['/c/size', '/c/mode'] });
+  assert.deepEqual(keys(toolLayout(canvasNode([size]))), { strip: [], settings: ['/c/size'] });
+  const p = paint(view(canvasNode([node('stack', {}, { key: '/c/s', children: [ink, size] })])));
+  const card = p.el('/c').querySelector('.oad-c-canvas-card') as HTMLElement;
+  assert.deepEqual(Array.from(card.children).map((c) => c.className), ['oad-c-canvas-body', 'oad-c-canvas-settings']);
+  assert.equal(card.querySelector('.oad-c-canvas-settings')!.getAttribute('aria-label'), 'Tool settings for Board');
+  assert.equal(card.querySelector('.oad-c-canvas-settings [data-oad-key="/c/size"]') !== null, true);
+  assert.equal(card.querySelector('.oad-c-canvas-tools [data-oad-key="/c/ink"]') !== null, true);
   await p.close();
 });

@@ -339,3 +339,174 @@ test('a strip of tools taller than its surface shows a cue only at the side that
     assert.equal((await sent()).filter((s) => s.kind === 'input').length, 1, 'the tool under the cue takes the press');
   }
 });
+
+/** A slider, as a model writes a pen size. */
+const slider = (key: string, label: string, value: number): ViewNode => node('slider', { label, min: 1, max: 12, step: 1, value }, { key, events: ['change'], writable: { value: 'bound' } });
+
+/** A canvas whose tools slot holds `tools` in a stack, with undo and clear as its actions. */
+function board(key: string, tools: ViewNode[], label = 'Whiteboard'): ViewNode {
+  const n = node('canvas', { label, aspect: 1.6, scene: [{ kind: 'circle', x: 0.5, y: 0.5, r: 0.1, fill: 'rose' }] }, { key, events: ['pointer'], handled: ['pointer'] });
+  const actions = [{ id: '', nodes: [node('stack', { direction: 'horizontal' }, { key: `${key}/a`, children: [iconButton(`${key}/undo`, 'Undo', 'undo'), iconButton(`${key}/clear`, 'Clear', 'delete')] })] }];
+  return { ...n, slots: { actions, ...(tools.length > 0 ? { tools: [{ id: '', nodes: [node('stack', {}, { key: `${key}/t`, children: tools })] }] } : {}) } };
+}
+
+/** The keys of the controls drawn in the strip and in the settings bar of the canvas `/c`. */
+const placed = (): Promise<{ strip: string[]; settings: string[] }> =>
+  evaluate(`(() => { const c = window.__q('/c'); const keys = (sel) => { const el = c.querySelector(sel); return el ? [...el.querySelectorAll('[data-oad-key]')].map((e) => e.getAttribute('data-oad-key')).filter((k) => !k.endsWith('/t')) : []; }; return { strip: keys('.oad-c-canvas-tools'), settings: keys('.oad-c-canvas-settings') }; })()`);
+
+test('a slider in the tools slot is a setting: it is drawn in the bar at the foot of the card, named by its label, and the strip and the surface stay as they are without it', { skip: SKIP, timeout: 60_000 }, async () => {
+  const tools = (): ViewNode[] => [choice('/c/tool', 'Tool', TOOL_OPTIONS.slice(0, 4) as Json[], 'edit'), choice('/c/ink', 'Color', COLOR_OPTIONS as Json[], 'text')];
+  await show(760, [board('/c', tools())]);
+  const stripBefore = await box('/c', '.oad-c-canvas-tools');
+  const boardBefore = await box('/c', 'canvas');
+  await show(760, [board('/c', [...tools(), slider('/c/size', 'Pen size', 4)])]);
+  const strip = await box('/c', '.oad-c-canvas-tools');
+  assert.equal(strip.width, stripBefore.width, 'the strip is exactly as wide as without the slider');
+  assert.equal(strip.width, 44 + 12 + 1, 'one column of 44 pixel cells, with the padding and the rule');
+  const surface = await box('/c', 'canvas');
+  assert.deepEqual(surface, boardBefore, 'the surface is where it was, at its size');
+  assert.deepEqual(await placed(), { strip: ['/c/tool', '/c/ink'], settings: ['/c/size'] });
+  const foot = await box('/c', '.oad-c-canvas-settings');
+  const card = await box('/c', '.oad-c-canvas-card');
+  assert.ok(foot.top >= surface.bottom - 0.5 && Math.abs(foot.bottom - card.bottom + 1) < 0.5, 'the settings bar is at the foot of the card, under the surface');
+  assert.ok(Math.abs(foot.left - card.left - 1) < 0.5 && Math.abs(card.right - foot.right - 1) < 0.5, 'the settings bar is as wide as the card');
+  const head = await box('/c', '.oad-c-head');
+  assert.equal(Math.round(foot.height), Math.round(head.height), 'the foot is as tall as the head');
+  assert.equal(await evaluate(`window.__q('/c').querySelector('.oad-c-canvas-settings').getAttribute('aria-label')`), 'Tool settings for Whiteboard');
+  // The slider is named by its label, shown as a caption before it, with its track about 120 pixels wide.
+  const named = await evaluate<{ name: string; track: number; caption: Box; range: Box; value: Box }>(`(() => { const f = window.__q('/c/size'); const i = f.querySelector('input'); return { name: f.querySelector('#' + i.getAttribute('aria-labelledby')?.split(' ')[0])?.textContent ?? f.querySelector('label[for="' + i.id + '"]').textContent, track: i.getBoundingClientRect().width, caption: window.__box(f.querySelector('.oad-label')), range: window.__box(i), value: window.__box(f.querySelector('output')) }; })()`);
+  assert.equal(named.name.trim(), 'Pen size');
+  assert.equal(named.track, 120);
+  assert.ok(named.caption.right <= named.range.left && named.range.right <= named.value.left, 'caption, track, value in that order');
+  // The arrow keys change its bound value.
+  await clear();
+  await evaluate(`window.__q('/c/size').querySelector('input').focus()`);
+  await key('ArrowRight');
+  await new Promise((r) => setTimeout(r, 400));
+  assert.deepEqual((await sent()).filter((e) => e.kind === 'input').at(-1), { kind: 'input', key: '/c/size', prop: 'value', value: 5 });
+  // The pointer positions are fractions of the surface alone, as before.
+  await clear();
+  await click(surface.left + surface.width * 0.25, surface.top + surface.height * 0.75);
+  const pointer = (await sent()).filter((e) => e.kind === 'event' && e.name === 'pointer');
+  assert.deepEqual(pointer.map((e) => [e.payload!['phase'], e.payload!['x'], e.payload!['y']]), [['down', 0.25, 0.75], ['up', 0.25, 0.75]]);
+  // Focus order is reading order: the actions on top, the strip, the surface, then the settings.
+  const order = await evaluate<string[]>(`(() => { const c = window.__q('/c'); const all = [...c.querySelectorAll('button, input, canvas[tabindex="0"]')].filter((e) => e.tabIndex >= 0 && !(e.type === 'radio' && !e.checked)); return all.map((e) => e.closest('[data-oad-key]').getAttribute('data-oad-key')); })()`);
+  assert.deepEqual(order, ['/c/undo', '/c/clear', '/c/tool', '/c/ink', '/c', '/c/size']);
+});
+
+test('five colors and a pen size: the dots are drawn in a narrow strip and the slider in the settings bar, at 760 and at 420 pixels', { skip: SKIP, timeout: 60_000 }, async () => {
+  for (const width of [760, 420]) {
+    await show(width, [board('/c', [choice('/c/ink', 'Color', COLOR_OPTIONS as Json[], 'text'), slider('/c/size', 'Pen size', 4)])]);
+    assert.deepEqual(await placed(), { strip: ['/c/ink'], settings: ['/c/size'] }, `${width}`);
+    const strip = await box('/c', '.oad-c-canvas-tools');
+    const surface = await box('/c', 'canvas');
+    const foot = await box('/c', '.oad-c-canvas-settings');
+    const head = await box('/c', '.oad-c-head');
+    if (width === 760) {
+      assert.equal(strip.width, 57, 'one column');
+      assert.ok(strip.right <= surface.left + 0.5, 'the strip is beside the surface');
+    } else {
+      // Narrow: the title bar, the tools as a row, the surface, the settings bar, one under another.
+      assert.ok(head.bottom <= strip.top + 0.5 && strip.bottom <= surface.top + 0.5 && surface.bottom <= foot.top + 0.5, '420: top bar, tools, surface, settings');
+    }
+    assert.ok((await evaluate<number>('document.documentElement.scrollWidth')) <= width, `${width}: nothing overflows`);
+  }
+});
+
+test('the strip holds palettes and icon-only buttons; a slider and a choice of thirteen colors are settings; a slot of settings alone draws no strip', { skip: SKIP, timeout: 60_000 }, async () => {
+  const thirteen = Array.from({ length: 13 }, (_, i) => ({ value: `c${i}`, label: `Color ${i + 1}`, swatch: i % 2 === 0 ? 'accent' : 'rose' }));
+  await show(1100, [board('/c', [choice('/c/tool', 'Tool', TOOL_OPTIONS.slice(0, 4) as Json[], 'edit'), choice('/c/ink', 'Color', COLOR_OPTIONS as Json[], 'text'), iconButton('/c/fill', 'Fill', 'fill'), slider('/c/size', 'Pen size', 4), choice('/c/paper', 'Paper', thirteen as Json[], 'c0')])]);
+  assert.deepEqual(await placed(), { strip: ['/c/tool', '/c/ink', '/c/fill'], settings: ['/c/size', '/c/paper'] });
+  assert.equal(await evaluate(`!!window.__q('/c/paper').querySelector('select')`), true, 'thirteen colors are a drop-down');
+  await show(1100, [board('/c', [slider('/c/size', 'Pen size', 4)])]);
+  assert.equal(await evaluate(`!!window.__q('/c').querySelector('.oad-c-canvas-tools')`), false, 'no strip');
+  assert.deepEqual((await placed()).settings, ['/c/size']);
+  const surface = await box('/c', 'canvas');
+  const card = await box('/c', '.oad-c-canvas-card');
+  assert.ok(Math.abs(card.width - 2 - surface.width) < 1, 'the card is as wide as the surface');
+});
+
+test('settings that follow the chosen tool come and go without moving the surface or anything under the card; the empty bar keeps its place', { skip: SKIP, timeout: 60_000 }, async () => {
+  const below = node('text', { value: 'Under the drawing' }, { key: '/below' });
+  const at = async (settings: ViewNode[]): Promise<{ surface: Box; foot: Box; below: Box }> => {
+    await show(760, [board('/c', [choice('/c/tool', 'Tool', TOOL_OPTIONS.slice(0, 4) as Json[], 'edit'), ...settings]), below]);
+    return { surface: await box('/c', 'canvas'), foot: await box('/c', '.oad-c-canvas-settings'), below: await box('/below') };
+  };
+  const pen = await at([slider('/c/size', 'Pen size', 4), slider('/c/opacity', 'Opacity', 8)]);
+  const pointer = await at([]);
+  assert.deepEqual(pointer, pen, 'with no setting the bar stays, empty, and nothing moves');
+  assert.equal(await evaluate(`window.__q('/c').querySelector('.oad-c-canvas-settings').hasAttribute('data-empty')`), true);
+  const text = await at([slider('/c/font', 'Text size', 18)]);
+  assert.deepEqual(text, pen, 'another setting takes the same place');
+  // A canvas that never had a setting has no settings bar.
+  await show(760, [board('/d', [choice('/d/tool', 'Tool', TOOL_OPTIONS.slice(0, 4) as Json[], 'edit')]), below]);
+  assert.equal(await evaluate(`!!window.__q('/d').querySelector('.oad-c-canvas-settings')`), false);
+});
+
+test('settings that come and go leave a page that is scrolled to its end where it is', { skip: SKIP, timeout: 60_000 }, async () => {
+  const settings = [slider('/c/size', 'Pen size', 4), slider('/c/opacity', 'Opacity of the stroke as it is drawn on the paper', 8), node('toggle', { label: 'Snap to grid', value: true }, { key: '/c/snap', events: ['change'], writable: { value: 'bound' } })];
+  const at = async (inBar: ViewNode[]): Promise<number> => {
+    await show(420, [board('/top', [], 'Above'), board('/c', [choice('/c/tool', 'Tool', TOOL_OPTIONS.slice(0, 4) as Json[], 'edit'), ...inBar])], COLORS, 500);
+    return evaluate<number>('document.scrollingElement.scrollTop');
+  };
+  await at(settings);
+  await evaluate('window.scrollTo(0, document.documentElement.scrollHeight)');
+  const end = await evaluate<number>('document.scrollingElement.scrollTop');
+  assert.ok(end > 0, 'the page is longer than the window');
+  // The bar takes two lines here; with fewer settings it needs less height, and keeps the height it had.
+  assert.equal(await at([]), end, 'no setting: the bar is empty and the page has not moved');
+  assert.equal(await at([settings[0]!]), end, 'one setting on one line');
+  assert.equal(await at(settings), end, 'all of them again');
+  await evaluate('window.scrollTo(0, 0)');
+});
+
+test('a settings bar that cannot hold its settings on one line wraps inside the card: nothing is cut off and nothing scrolls sideways', { skip: SKIP, timeout: 60_000 }, async () => {
+  const settings = [slider('/c/size', 'Pen size', 4), slider('/c/opacity', 'Opacity of the stroke as it is drawn on the paper', 8), node('toggle', { label: 'Snap to grid', value: true }, { key: '/c/snap', events: ['change'], writable: { value: 'bound' } }), node('numberInput', { label: 'Grid', value: 12 }, { key: '/c/grid', events: ['change'], writable: { value: 'bound' } })];
+  for (const width of [760, 420]) {
+    await show(width, [board('/c', [choice('/c/tool', 'Tool', TOOL_OPTIONS.slice(0, 4) as Json[], 'edit'), ...settings])]);
+    const card = await box('/c', '.oad-c-canvas-card');
+    const surface = await box('/c', 'canvas');
+    const items = await evaluate<Box[]>(`[...window.__q('/c').querySelector('.oad-c-canvas-settings').children].map(window.__box)`);
+    assert.ok(new Set(items.map((b) => Math.round(b.top))).size >= 2, `${width}: the settings take two lines or more`);
+    for (const b of items) assert.ok(b.left >= card.left && b.right <= card.right, `${width}: a setting stays inside the card`);
+    assert.ok(card.width - 2 - surface.width < 60, `${width}: the settings never widen the card`);
+    const cut = await evaluate<{ text: string; tip: string | null }>(`(() => { const l = window.__q('/c/opacity').querySelector('.oad-label'); return { text: l.textContent, tip: l.getAttribute('title') }; })()`);
+    assert.equal(cut.tip, cut.text, `${width}: a label cut short has its whole text as its tip`);
+    assert.ok((await evaluate<number>('document.documentElement.scrollWidth')) <= width, `${width}: nothing scrolls sideways`);
+  }
+});
+
+test('a color dot stands out from what is behind it: black, white and the surface color have an edge of at least 3 to 1 in light and in dark, the picked ring stays apart from it', { skip: SKIP, timeout: 60_000 }, async () => {
+  const lum = (rgb: number[]): number => {
+    const f = (v: number): number => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * f(rgb[0]!) + 0.7152 * f(rgb[1]!) + 0.0722 * f(rgb[2]!);
+  };
+  const ratio = (a: number[], b: number[]): number => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+  const parse = (c: string): number[] => (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+  const dots = [['black', 'Black'], ['white', 'White'], ['surface', 'Paper'], ['accent', 'Teal']].map(([v, l]) => ({ value: v!, label: l!, swatch: v! }));
+  const light = { ...COLORS, black: '#000000', white: '#ffffff' };
+  const dark = { ...COLORS, surface: '#1b1e24', text: '#e9ebef', accent: '#4db6ae', black: '#000000', white: '#ffffff' };
+  for (const [mode, colors] of [['light', light], ['dark', dark]] as const) {
+    for (const picked of ['black', 'white', 'surface']) {
+      await show(760, [board('/c', [choice('/c/tool', 'Tool', TOOL_OPTIONS.slice(0, 2) as Json[], 'edit'), choice('/c/ink', 'Color', dots as Json[], picked)])], colors);
+      const seen = await evaluate<{ fill: string; edge: string | null; ring: string; behind: string }[]>(`(() => { const cs = getComputedStyle(window.__q('/c').querySelector('.oad-c-canvas-card')); return [...window.__q('/c/ink').querySelectorAll('.oad-c-dot')].map((d) => { const s = getComputedStyle(d); return { fill: s.backgroundColor, edge: d.getAttribute('data-edge'), ring: s.outlineStyle + ' ' + s.outlineWidth + ' ' + s.outlineOffset, behind: cs.backgroundColor }; }); })()`);
+      for (const [i, d] of seen.entries()) {
+        const fill = parse(d.fill);
+        const behind = parse(d.behind);
+        const what = `${mode}, ${dots[i]!.label}`;
+        if (ratio(fill, behind) >= 3) {
+          assert.equal(d.edge, null, `${what}: a dot that stands out by its color keeps its look`);
+          continue;
+        }
+        assert.notEqual(d.edge, null, `${what}: a dot of too little contrast has an edge`);
+        const edgeColor = await evaluate<string>(`(() => { const d = window.__q('/c/ink').querySelectorAll('.oad-c-dot')[${i}]; return getComputedStyle(d).boxShadow; })()`);
+        assert.ok(ratio(parse(edgeColor), behind) >= 3, `${what}: the edge ${edgeColor} has at least 3 to 1 against ${d.behind}`);
+        const hex = (colors as Record<string, string>)[dots[i]!.value]!;
+        assert.deepEqual(fill, [1, 3, 5].map((k) => Number.parseInt(hex.slice(k, k + 2), 16)), `${what}: the dot keeps its color`);
+      }
+      // The picked dot's ring is two pixels away from its edge, two pixels wide: never the same line as the edge.
+      const ring = seen[dots.findIndex((o) => o.value === picked)]!.ring;
+      assert.equal(ring, 'solid 2px 2px', `${mode}, ${picked} picked`);
+    }
+  }
+});

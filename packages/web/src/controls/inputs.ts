@@ -7,6 +7,7 @@
  * value again.
  */
 import { clean, setAttr, setStyle } from '../dom.ts';
+import { contrastRatio } from '../theme.ts';
 import { PALETTE_LIMIT, choiceForm, choiceKey, choiceOptions, optionMark as markOf } from '@openappdefinition/view';
 import type { ChoiceForm, ChoiceValue, Json, SessionResult, ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer, RenderContext } from '../paint/types.ts';
@@ -497,6 +498,108 @@ function optionMark(ctx: RenderContext, o: Option, form: ChoiceForm): Element | 
   return el;
 }
 
+/** Below this contrast with what is behind it a color dot is given a visible edge (the contrast WCAG asks of parts of a control). */
+const DOT_CONTRAST = 3;
+
+/** A one pixel canvas to read colors back through, made when first needed. */
+interface Probe {
+  make(): HTMLCanvasElement;
+  g?: CanvasRenderingContext2D | null;
+}
+
+/** A CSS color as the page computes it, as `#rrggbb`, or undefined when it is transparent or cannot be read. */
+function hexOf(color: string, probe: Probe): string | undefined {
+  const hex = /^#[0-9a-f]{6}$/i.exec(color.trim());
+  if (hex !== null) return color.trim();
+  const rgb = /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(color.trim());
+  const byte = (v: string): string => Math.max(0, Math.min(255, Math.round(Number(v)))).toString(16).padStart(2, '0');
+  if (rgb !== null) {
+    const alpha = rgb[4] === undefined ? 1 : rgb[4].endsWith('%') ? Number(rgb[4].slice(0, -1)) / 100 : Number(rgb[4]);
+    return alpha < 0.5 ? undefined : `#${byte(rgb[1]!)}${byte(rgb[2]!)}${byte(rgb[3]!)}`;
+  }
+  // Any other form (a mixed color, a named one) is read back through a one pixel canvas.
+  if (probe.g === undefined) {
+    try {
+      const c = probe.make();
+      c.width = 1;
+      c.height = 1;
+      probe.g = c.getContext('2d', { willReadFrequently: true });
+    } catch {
+      probe.g = null;
+    }
+  }
+  const g = probe.g;
+  if (g === null || g === undefined) return undefined;
+  try {
+    g.clearRect(0, 0, 1, 1);
+    g.fillStyle = '#00000000';
+    g.fillStyle = color;
+    g.fillRect(0, 0, 1, 1);
+    const [r, gg, b, a] = g.getImageData(0, 0, 1, 1).data;
+    return (a ?? 0) < 128 ? undefined : `#${byte(String(r))}${byte(String(gg))}${byte(String(b))}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Gives each color dot in `box` whose color has less than 3 to 1 contrast
+ * with what is behind it a visible edge (`data-edge`), without changing its
+ * color: the design's outline color where that has the contrast, its text
+ * color where it does not (`data-edge="strong"`). What is behind a dot is
+ * the nearest element around it with a background color of its own.
+ */
+function edgeDots(ctx: RenderContext, box: Element): void {
+  const view = ctx.document.defaultView;
+  if (view === null || typeof view.getComputedStyle !== 'function') return;
+  const probe: Probe = { make: () => ctx.e.h('canvas') };
+  for (const dot of Array.from(box.querySelectorAll<HTMLElement>('.oad-c-dot'))) {
+    const fill = hexOf(dot.style.getPropertyValue('--oad-c-dot-color'), probe);
+    let behind: string | undefined;
+    for (let el = dot.parentElement; el !== null && behind === undefined; el = el.parentElement ?? ((el.getRootNode() as ShadowRoot).host as HTMLElement | undefined) ?? null) {
+      behind = hexOf(view.getComputedStyle(el).backgroundColor, probe);
+    }
+    if (fill === undefined || behind === undefined || contrastRatio(fill, behind) >= DOT_CONTRAST) {
+      setAttr(dot, 'data-edge', null);
+      continue;
+    }
+    const outline = hexOf(view.getComputedStyle(dot).getPropertyValue('--oad-ui-outline'), probe);
+    setAttr(dot, 'data-edge', outline !== undefined && contrastRatio(outline, behind) >= DOT_CONTRAST ? '' : 'strong');
+  }
+}
+
+/**
+ * Keeps the edges of the color dots in `box` right: after each drawing, and
+ * when the mode or the design of the page around it changes (its nearest
+ * element with `data-mode`), which changes what is behind the dots.
+ */
+function dotEdges(ctx: RenderContext, box: Element): { check(): void; dispose(): void } {
+  let watched: Element | null = null;
+  let observer: MutationObserver | undefined;
+  const Observer = (ctx.document.defaultView as unknown as { MutationObserver?: typeof MutationObserver } | null)?.MutationObserver;
+  const run = (): void => {
+    if (!box.isConnected || box.querySelector('.oad-c-dot') === null) return;
+    edgeDots(ctx, box);
+    const around = box.closest('[data-mode]');
+    if (around !== watched && Observer !== undefined) {
+      observer?.disconnect();
+      watched = around;
+      if (around !== null) {
+        observer = new Observer(() => edgeDots(ctx, box));
+        observer.observe(around, { attributes: true, attributeFilter: ['data-mode', 'style', 'class'] });
+      }
+    }
+  };
+  return {
+    check: () => ctx.afterPaint(run),
+    dispose() {
+      observer?.disconnect();
+      observer = undefined;
+      watched = null;
+    },
+  };
+}
+
 export const choice: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const id = ctx.id('choice');
@@ -508,6 +611,7 @@ export const choice: ControlRenderer = (ctx) => {
   const element = h('div', { class: 'oad-c-choice' });
   const touch = new Touched();
   const name = ctx.id('choice-group');
+  const edges = dotEdges(ctx, element);
 
   const sync = (node: ViewNode): void => {
     // The picked option by its name in the page; the value itself is sent as the option gives it.
@@ -665,8 +769,9 @@ export const choice: ControlRenderer = (ctx) => {
       setAttr(fieldset, 'aria-labelledby', shell.label.id);
       fieldset.disabled = node.disabled;
     }
+    if (mode !== 'select') edges.check();
   };
-  return { element, update: sync };
+  return { element, update: sync, dispose: () => edges.dispose() };
 };
 
 export const multiChoice: ControlRenderer = (ctx) => {
