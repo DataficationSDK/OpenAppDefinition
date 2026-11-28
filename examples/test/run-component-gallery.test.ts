@@ -1,8 +1,9 @@
 /**
  * Component gallery, driven end to end through the reference host: it opens
  * without asking for anything, its nine sections each show their page, every
- * control of the core catalog is drawn on one page or another, and the form
- * adds a note only when it has a title.
+ * control of the core catalog is drawn on one page or another, the charts
+ * say what their numbers are, and the form adds a note only when it has a
+ * title.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -40,6 +41,19 @@ test('every control of the core catalog is drawn on one page or another, the ima
   // The image shows the pictures a person chooses in the file input, one for each.
   assert.deepEqual(CORE_CONTROLS.filter((c) => !seen.has(c)), ['org.openappdefinition.core:image']);
   assert.match(readFileSync(join(repo, 'examples', EXAMPLE, `${EXAMPLE}.oad.json`), 'utf8'), /"control": "core:image",\s*"each": \{\s*"in": "state\.pictures/);
+});
+
+test('the charts page ranks teams on bars laid on their side, with a unit and named axes, and the line chart shows its goal', async (t) => {
+  const app = await start(t, { example: EXAMPLE, approve: 'none' });
+  await app.page.chooseSection('Charts');
+  const ranking = app.page.get({ control: 'chart', where: (n) => n.props['orientation'] === 'horizontal' });
+  assert.equal(ranking.props['unit'], 'hours');
+  assert.equal(ranking.props['categoryLabel'], 'Team');
+  assert.equal(ranking.props['valueLabel'], 'Hours volunteered');
+  const line = app.page.get({ control: 'chart', where: (n) => n.props['kind'] === 'line' });
+  assert.deepEqual(line.props['goal'], { value: 6000, label: 'Monthly target' });
+  await app.page.event({ control: 'chart', where: (n) => n.props['orientation'] === 'horizontal' }, 'select', { index: 0, series: 'hours' });
+  await app.page.waitFor((p) => p.shows('You picked Customer onboarding and training: 164 hours.'), 'what was picked');
 });
 
 test('the form adds a note only once it has a title', async (t) => {

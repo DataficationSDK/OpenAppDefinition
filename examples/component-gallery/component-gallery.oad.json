@@ -2051,7 +2051,7 @@
               {
                 "control": "core:text",
                 "props": {
-                  "value": "=default(view.picked, 'core:chart draws all six of these from lists of records. Press a bar, a point or a slice. The first chart has an action of its own at the end of its header.')",
+                  "value": "=default(view.picked, 'core:chart draws all seven of these from lists of records. Press a bar, a point or a slice. The first chart has an action of its own at the end of its header.')",
                   "style": "caption"
                 }
               },
@@ -2174,6 +2174,10 @@
                           "label": "Visits by month",
                           "items": "=state.traffic",
                           "category": "month",
+                          "goal": {
+                            "value": 6000,
+                            "label": "Monthly target"
+                          },
                           "series": [
                             {
                               "field": "web",
@@ -2286,6 +2290,61 @@
                           "select": {
                             "set": "view.picked",
                             "to": "=`You picked ${event.item.hours} hours of practice: a score of ${event.item.score}.`"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Horizontal bar",
+                      "description": "A ranking, with long names in full."
+                    },
+                    "children": [
+                      {
+                        "control": "core:chart",
+                        "props": {
+                          "kind": "bar",
+                          "orientation": "horizontal",
+                          "label": "Hours volunteered by team",
+                          "items": [
+                            {
+                              "team": "Customer onboarding and training",
+                              "hours": 164
+                            },
+                            {
+                              "team": "Warehouse and deliveries",
+                              "hours": 142
+                            },
+                            {
+                              "team": "Accounts",
+                              "hours": 118
+                            },
+                            {
+                              "team": "Research and product design",
+                              "hours": 97
+                            },
+                            {
+                              "team": "Front desk",
+                              "hours": 64
+                            }
+                          ],
+                          "category": "team",
+                          "categoryLabel": "Team",
+                          "valueLabel": "Hours volunteered",
+                          "unit": "hours",
+                          "series": [
+                            {
+                              "field": "hours",
+                              "label": "Hours"
+                            }
+                          ]
+                        },
+                        "on": {
+                          "select": {
+                            "set": "view.picked",
+                            "to": "=`You picked ${event.item.team}: ${event.item.hours} hours.`"
                           }
                         }
                       }

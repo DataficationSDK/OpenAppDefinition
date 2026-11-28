@@ -11,7 +11,7 @@ An overview and eight pages, listed as the app's main sections, each showing a g
 - **Inputs**: every field kind (text, number, date, a choice, several choices, a switch, a slider) and a file input whose chosen pictures are shown as images.
 - **Forms and actions**: a form that adds a note to a list, buttons by emphasis, links to a view and to a web address, and a dialog.
 - **Lists and tables**: a team as a list and as a sortable table with dates, money, percentages and a status drawn as a badge in its cell. The table has an action of its own at the end of its header.
-- **Charts**: bar, line, area, pie and scatter charts over sales, traffic and study data. The first chart has an action of its own at the end of its header.
+- **Charts**: bar, line, area, pie and scatter charts over sales, traffic and study data, and a ranking of bars on their side with a unit and named axes. The first chart has an action of its own at the end of its header, and the line chart shows a monthly target as a goal.
 - **Diagrams**: a web shop drawn by layer, with a choice in its header that shows one path strongly and boxes that can be picked, and a flow without groups. The app gives boxes and connections; the host lays them out.
 - **Layout**: stacks, grids, groups at each emphasis, tabs and dividers.
 - **Canvas**: a scene of shapes drawn from state, which answers the pointer and a few keys.
