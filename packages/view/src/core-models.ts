@@ -619,6 +619,22 @@ const chart: ControlModel = {
   },
 };
 
+/**
+ * A choice whose options name colors (`swatch`) is checked as a canvas is:
+ * a color the design lacks is replaced by `accent`, the fallback of a
+ * canvas shape's fill, and the node is reported as degraded.
+ */
+const choice: ControlModel = {
+  ...inputModel(choiceProblems, choiceCheck),
+  tokens(node) {
+    const out: TokenRef[] = [];
+    list(node.props['options']).forEach((o, i) => {
+      if (isObject(o) && typeof o['swatch'] === 'string') out.push({ group: 'color', name: o['swatch'], prop: 'options', path: `/${i}/swatch`, fallback: 'accent' });
+    });
+    return out;
+  },
+};
+
 function sceneIds(node: ModelNode): Set<string> {
   const ids = new Set<string>();
   for (const s of list(node.props['scene'])) if (isObject(s) && typeof s['id'] === 'string') ids.add(s['id']);
@@ -832,7 +848,7 @@ export function coreModels(): Record<string, ControlModel> {
     [core('numberInput')]: inputModel(numberProblems, numberCheck),
     [core('dateInput')]: inputModel(dateProblems, dateCheck),
     [core('toggle')]: inputModel(() => []),
-    [core('choice')]: inputModel(choiceProblems, choiceCheck),
+    [core('choice')]: choice,
     [core('multiChoice')]: inputModel(multiChoiceProblems, multiChoiceCheck),
     [core('slider')]: inputModel(sliderProblems, sliderCheck),
     [core('fileInput')]: inputModel(fileProblems, fileCheck),

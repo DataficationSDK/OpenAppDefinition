@@ -477,6 +477,22 @@ test('chart: select derives the record from its position and checks the series; 
   assert.equal(code(await session.event(c.key, 'select', { index: 5, series: 'v' })), 'action.invalidInput');
 });
 
+test('choice: an option\'s swatch names a color as a canvas fill does; a color the design lacks falls back to accent and the node is degraded; icons pass through', async () => {
+  const d = viewDef({
+    control: 'core:choice',
+    id: 'c',
+    props: { label: 'Pen', options: [{ value: 'a', label: 'Teal', swatch: 'accent', icon: 'edit' }, { value: 'b', label: 'Plum', swatch: 'brandPlum' }, { value: 'c', label: 'Plain' }] },
+    bind: { value: 'state.pen' },
+  }, { state: { pen: { type: 'string?', initial: 'a' } } });
+  const { session } = await open(d);
+  const c = find(session.current(), 'c');
+  assert.deepEqual(c.props['options'], [{ value: 'a', label: 'Teal', swatch: 'accent', icon: 'edit' }, { value: 'b', label: 'Plum', swatch: 'accent' }, { value: 'c', label: 'Plain' }]);
+  assert.ok(c.degraded.some((x) => x.includes('does not exist')));
+  assert.ok(session.hostDiagnostics().some((x) => x.detail === 'token: brandPlum'));
+  assert.equal(code(await session.input(c.key, 'value', 'b')), 'ok');
+  assert.equal(code(await session.input(c.key, 'value', 'brandPlum')), 'action.invalidInput');
+});
+
 test('canvas: pointer targets must be named shapes and keys must be listed', async () => {
   const d = viewDef(
     {
