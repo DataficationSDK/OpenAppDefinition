@@ -1816,8 +1816,7 @@ class DefinitionChecker {
       if (isObject(decl)) {
         this.places.set(p, { kind: 'whole', type: () => this.types.fromRef(decl['type'], catCtx), what: `the value of prop ${name}` });
         checkLiteral(catCtx, decl['type'], value, p, this.diags, `prop ${name}`, this.patterns);
-        const literal = staticValue(value);
-        if (literal !== undefined) this.notKnown(resolveTypeRef(catCtx, decl['type'] as TypeRef).type, literal.value, p, `prop ${name}`);
+        this.notKnownWithin(resolveTypeRef(catCtx, decl['type'] as TypeRef).type, value, p, `prop ${name}`, 0);
         if (decl['remote'] === true) this.remoteUses.push({ pointer: p, value, prop: name });
       } else if (Object.hasOwn(COMMON_PROPS, name)) {
         this.places.set(p, { kind: 'whole', type: () => this.types.fromRef(COMMON_PROPS[name]), what: `the value of prop ${name}` });
@@ -2741,6 +2740,26 @@ class DefinitionChecker {
     this.add('value.notKnown', pointer, icon
       ? `${what}: ${JSON.stringify(value)} is not an icon name every host knows, and a host that does not know it shows no symbol; the nearest known names by spelling are ${nearest}`
       : `${what}: ${JSON.stringify(value)} is not a value of ${known.type.name ?? 'its type'} that every host knows; the nearest known values by spelling are ${nearest}`);
+  }
+
+  /**
+   * `notKnown` for a prop's literal value and for the literal values inside
+   * it, through list elements and object members whose types the prop's type
+   * names, such as the `icon` of each choice option.
+   */
+  private notKnownWithin(type: ResolvedType | undefined, value: unknown, pointer: string, what: string, depth: number): void {
+    if (type === undefined || depth > MAX_DOCUMENT_DEPTH) return;
+    if (Array.isArray(value)) {
+      const element = elementTypeOf(type);
+      if (element !== undefined) value.forEach((v, i) => this.notKnownWithin(element, v, `${pointer}/${i}`, what, depth + 1));
+      return;
+    }
+    if (isObject(value)) {
+      for (const [k, v] of Object.entries(value)) this.notKnownWithin(typeAtPath(type, [k]), v, joinPointer(pointer, k), what, depth + 1);
+      return;
+    }
+    const literal = staticValue(value);
+    if (literal !== undefined) this.notKnown(type, literal.value, pointer, what);
   }
 
   /** The core catalog's IconName, through the alias the definition uses the core catalog by; undefined when it uses none. */

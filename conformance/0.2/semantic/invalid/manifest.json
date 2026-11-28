@@ -594,6 +594,12 @@
     "violates": "An icon names a symbol outside the icon vocabulary, beside one that names a symbol in it; the definition is valid and the check warns."
   },
   {
+    "file": "choice-option-icon-not-known.oad.json",
+    "code": "value.notKnown",
+    "pointer": "/surfaces/visual/views/home/body/props/options/1/icon",
+    "violates": "A choice option names a symbol outside the icon vocabulary, beside one that names a symbol in it; the definition is valid and the check warns."
+  },
+  {
     "file": "navigation-each-not-list.oad.json",
     "code": "expression.typeMismatch",
     "pointer": "/surfaces/visual/navigation/1/each/in",

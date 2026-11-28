@@ -1567,6 +1567,13 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
       { control: 'core:icon', props: { name: 'bell', label: 'Alerts' } },
     ] }),
   }));
+  bad('choice-option-icon-not-known.oad.json', 'value.notKnown', '/surfaces/visual/views/home/body/props/options/1/icon', fixture('A choice option names a symbol outside the icon vocabulary, beside one that names a symbol in it; the definition is valid and the check warns.', {
+    ...core,
+    surfaces: view({ control: 'core:choice', props: { label: 'Tool', options: [
+      { value: 'pen', label: 'Pen', icon: 'edit' },
+      { value: 'lasso', label: 'Lasso', icon: 'lasso' },
+    ] } }),
+  }));
   bad('navigation-each-not-list.oad.json', 'expression.typeMismatch', '/surfaces/visual/navigation/1/each/in', fixture('A repeated main section repeats over a value that is not a list.', {
     state: { name: { type: 'string', initial: '' } },
     surfaces: sections([{ view: 'home', label: 'Home' }, { each: { in: 'state.name' }, view: 'record', label: 'Record', with: { id: '=item' } }], { record }),

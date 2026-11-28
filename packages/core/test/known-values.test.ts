@@ -73,14 +73,14 @@ test('a literal icon name outside the vocabulary is told at the prop, with the n
     ['/surfaces/visual/views/home/body/children/1/props/name', 'warning'],
     ['/surfaces/visual/views/home/body/children/2/props/icon', 'warning'],
   ]);
-  assert.equal(found[0]!.message, 'prop name: "bell" is not an icon name every host knows, and a host that does not know it shows no symbol; the nearest known names by spelling are help, menu, back');
+  assert.equal(found[0]!.message, 'prop name: "bell" is not an icon name every host knows, and a host that does not know it shows no symbol; the nearest known names by spelling are help, fill, menu');
   assert.match(found[1]!.message, /^prop icon: "dashbord" is not an icon name every host knows, .* the nearest known names by spelling are dashboard, /);
 });
 
 test('every name of the vocabulary passes, and a name given by an expression is not checked', () => {
   const names = knownValues(resolveTypeRef(catalogTypeContext(core as never), 'IconName').type)!.values;
   assert.ok(names.length >= 55);
-  for (const n of ['chart', 'dashboard', 'list', 'table', 'folder', 'tag', 'inbox', 'money']) assert.ok(names.includes(n), n);
+  for (const n of ['chart', 'dashboard', 'list', 'table', 'folder', 'tag', 'inbox', 'money', 'undo', 'redo', 'eraser', 'line', 'rectangle', 'ellipse', 'text', 'pointer', 'hand', 'fill']) assert.ok(names.includes(n), n);
   const children = names.map((name) => ({ control: 'core:icon', props: { name } }));
   assert.deepEqual(notKnown(app({ control: 'core:stack', children })), []);
   assert.deepEqual(notKnown(app({ control: 'core:icon', props: { name: '=state.name' } })), []);
@@ -88,6 +88,23 @@ test('every name of the vocabulary passes, and a name given by an expression is 
   // A type without a pattern: an expression would be a value of it, and is still not checked; a literal written with == is.
   assert.deepEqual(notKnown(app({ control: 'marks:stamp', props: { mark: 'dot', word: '=state.name' } })), []);
   assert.deepEqual(notKnown(app({ control: 'marks:stamp', props: { mark: 'dot', word: '==yes' } })).map(([p]) => p), ['/surfaces/visual/views/home/body/props/word']);
+});
+
+test('the icon of a choice option is told as an icon elsewhere is; one given by an expression, and an option\'s swatch, are not checked', () => {
+  const options = [
+    { value: 'pen', label: 'Pen', icon: 'edit' },
+    { value: 'lasso', label: 'Lasso', icon: 'lasso' },
+    { value: 'any', label: 'Any', icon: '=state.name' },
+    { value: 'rose', label: 'Rose', swatch: 'rose' },
+  ];
+  const found = notKnown(app({ control: 'core:choice', props: { label: 'Tool', options } }));
+  assert.deepEqual(found.map(([p]) => p), ['/surfaces/visual/views/home/body/props/options/1/icon']);
+  assert.match(found[0]![1], /^prop options: "lasso" is not an icon name every host knows, and a host that does not know it shows no symbol; the nearest known names by spelling are /);
+  // The ten symbols for drawing apps are names every host knows.
+  const drawing = ['undo', 'redo', 'eraser', 'line', 'rectangle', 'ellipse', 'text', 'pointer', 'hand', 'fill'];
+  assert.deepEqual(notKnown(app({ control: 'core:choice', props: { label: 'Tool', options: drawing.map((icon) => ({ value: icon, label: icon, icon })) } })), []);
+  // multiChoice takes the same options and is checked the same way.
+  assert.deepEqual(notKnown(app({ control: 'core:multiChoice', props: { label: 'Tools', options: options.slice(0, 2) } })).map(([p]) => p), ['/surfaces/visual/views/home/body/props/options/1/icon']);
 });
 
 test('meta.icon and the icon of each main section, in a group too, are told when outside the vocabulary', () => {
@@ -100,7 +117,7 @@ test('meta.icon and the icon of each main section, in a group too, are told when
   ];
   assert.deepEqual(notKnown(doc), [
     ['/meta/icon', 'the icon of the app: "graph" is not an icon name every host knows, and a host that does not know it shows no symbol; the nearest known names by spelling are add, search, back'],
-    ['/surfaces/visual/navigation/1/sections/0/icon', 'the icon of a main section: "bell" is not an icon name every host knows, and a host that does not know it shows no symbol; the nearest known names by spelling are help, menu, back'],
+    ['/surfaces/visual/navigation/1/sections/0/icon', 'the icon of a main section: "bell" is not an icon name every host knows, and a host that does not know it shows no symbol; the nearest known names by spelling are help, fill, menu'],
   ]);
   (doc['meta'] as Doc)['icon'] = 'chart';
   (doc['surfaces'] as { visual: { navigation: Doc[] } }).visual.navigation[1]!['sections'] = [{ view: 'other', label: 'Other', icon: 'inbox' }];

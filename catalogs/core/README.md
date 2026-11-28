@@ -72,11 +72,11 @@ Named types defined under `types` in the catalog and referenced by the contracts
 | `Spacing` | A named amount of space. The design system decides how much each name means. Values: `small`, `medium`, `large`. |
 | `Emphasis` | How much attention a part should draw relative to its neighbors. Use high for the one main thing on a view. Values: `high`, `medium`, `low`. |
 | `Tone` | The meaning a status carries. Hosts present each tone consistently so people learn to recognize it. Values: `neutral`, `info`, `success`, `warning`, `danger`. |
-| `IconName` | A symbol named by its meaning, in camelCase, such as add, delete, warning or search. The names listed as known are the icon vocabulary: every host knows them and draws each with a symbol of its own set, and a host may know more. A name the host does not know is still a valid value and shows no symbol. A string matching `^[a-z][a-zA-Z0-9]*$`. Known values: `add`, `remove`, `edit`, `delete`, `close`, `check`, `search`, `filter`, `sort`, `menu`, `more`, `back`, `forward`, `up`, `down`, `home`, `settings`, `user`, `users`, `calendar`, `clock`, `location`, `camera`, `image`, `file`, `attach`, `download`, `upload`, `share`, `copy`, `link`, `mail`, `phone`, `chat`, `notification`, `star`, `heart`, `info`, `help`, `warning`, `error`, `success`, `lock`, `play`, `pause`, `stop`, `refresh`, `chart`, `dashboard`, `list`, `table`, `folder`, `tag`, `inbox`, `money`; any other string matching the pattern is allowed. |
+| `IconName` | A symbol named by its meaning, in camelCase, such as add, delete, warning or search. The names listed as known are the icon vocabulary: every host knows them and draws each with a symbol of its own set, and a host may know more. A name the host does not know is still a valid value and shows no symbol. A string matching `^[a-z][a-zA-Z0-9]*$`. Known values: `add`, `remove`, `edit`, `delete`, `close`, `check`, `search`, `filter`, `sort`, `menu`, `more`, `back`, `forward`, `up`, `down`, `home`, `settings`, `user`, `users`, `calendar`, `clock`, `location`, `camera`, `image`, `file`, `attach`, `download`, `upload`, `share`, `copy`, `link`, `mail`, `phone`, `chat`, `notification`, `star`, `heart`, `info`, `help`, `warning`, `error`, `success`, `lock`, `play`, `pause`, `stop`, `refresh`, `chart`, `dashboard`, `list`, `table`, `folder`, `tag`, `inbox`, `money`, `undo`, `redo`, `eraser`, `line`, `rectangle`, `ellipse`, `text`, `pointer`, `hand`, `fill`; any other string matching the pattern is allowed. |
 | `NumberFormat` | How a number is meant to be read: a plain quantity, an amount of money, or a percentage. Percent values are fractions, so 0.25 reads as 25%. Values: `plain`, `currency`, `percent`. |
 | `SortKey` | One field to order by and the direction to order it in. Fields: `field`, `direction`. |
 | `ChoiceValue` | The value of a choice option: a string, a number or a boolean. Options are compared with ==, so 1 and "1" are different options. One of: `string`, `number`, `boolean`. |
-| `ChoiceOption` | One option a person can pick. Fields: `value`, `label`, `description`?. |
+| `ChoiceOption` | One option a person can pick. Fields: `value`, `label`, `description`?, `icon`?, `swatch`?. |
 | `Trend` | Which way a figure is moving and whether that is good news. Fields: `direction`, `label`?, `sentiment`?. |
 | `TableColumn` | One column of a table: which field of each item it shows and how to read it. Fields: `field`, `label`, `format`?, `currency`?, `sortable`?. |
 | `ChartSeries` | One set of values plotted in a chart, taken from a numeric field of each item. Fields: `field`, `label`, `color`?, `format`?, `unit`?. |
@@ -529,7 +529,7 @@ Let a person pick exactly one option from a list. The host decides whether to sh
 
 **Children:** none.
 
-**Surfaces:** visual full: Shown as radio buttons, a drop-down or a segmented control, depending on the number of options and space. voice full: The options are read and the person says one.
+**Surfaces:** visual full: Shown as radio buttons, a drop-down or a segmented control, depending on the number of options and space, and as a palette of symbols or colors when every option has an icon or a swatch. voice full: The options are read and the person says one.
 
 **Accessibility:** role `listbox` (the host may use `radiogroup` or `combobox` for another presentation), name from `label`. Keyboard: ArrowDown: Moves to the next option; ArrowUp: Moves to the previous option; Enter: Picks the focused option.
 
@@ -837,10 +837,11 @@ A drawing surface for casual games and custom visuals. The app describes what is
 | Slot | Required | Scope | Description |
 | --- | --- | --- | --- |
 | `actions` | no | none | What a person can do with this canvas, such as start again or pause: one node, usually a button or a horizontal stack of a few, drawn at the end of a line with its label as a title. It reads the same names as a child at the same place would. |
+| `tools` | no | none | The tools of a drawing: one node, a choice whose options carry an icon or a swatch, an icon-only button, or a vertical stack of a few of them, drawn in that order in a strip beside the surface, or above it where the canvas is narrow. A choice's own label is not shown there and stays its accessible name. It reads the same names as a child at the same place would. |
 
 **Children:** none.
 
-**Surfaces:** visual full: Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms. With actions, the label is shown as the canvas's title. voice none: A canvas has no spoken form. Expose the same moves as actions so voice and agent users can still play or act. Its actions are still offered, by their labels.
+**Surfaces:** visual full: Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms. With actions, the label is shown as the canvas's title, in a bar on top of the surface; the tools are drawn in a strip beside the surface. Neither changes the positions a pointer event carries. voice none: A canvas has no spoken form. Expose the same moves as actions so voice and agent users can still play or act. Its actions are still offered, by their labels.
 
 **Accessibility:** role `application` (the host may use `img` for another presentation), name from `label`. Keyboard: Tab: Moves focus out of the canvas; never delivered as a key event. Keys named in the keys prop are delivered to the app as key events while the canvas has focus.
 
