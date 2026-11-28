@@ -13,7 +13,7 @@ test('a catalog is summarized: id, version, what it uses, then its contracts and
   assert.match(r.stdout, /Uses no other catalog\./);
   assert.match(r.stdout, /\nCapability contracts \(10\):\n  clipboard: .*\n  directory: /);
   assert.match(r.stdout, /\nControl contracts \(30\):\n  alert: /);
-  assert.match(r.stdout, /\nTypes \(\d+\):\n  ChartSeries: /);
+  assert.match(r.stdout, /\nTypes \(\d+\):\n  ChartGoal: .*\n  ChartSeries: /);
   for (const line of r.stdout.split('\n').filter((l) => l.startsWith('  '))) assert.doesNotMatch(line, /\. \S/, `one sentence per line: ${line}`);
   const j = JSON.parse((await run(['catalog', core, '--json'])).stdout);
   assert.equal(j.ok, true);
