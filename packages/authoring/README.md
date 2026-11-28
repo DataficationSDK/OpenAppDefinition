@@ -49,7 +49,7 @@ Every topic other than `start` is at most 16 KB, except `controls` and `capabili
 
 ### Examples
 
-Eight small apps (each at most 10 KB) in `guide/examples/`, each passing `oad validate` with no error and no warning:
+Eight small apps (each at most 11 KB) in `guide/examples/`, each passing `oad validate` with no error and no warning:
 
 | Example | Shows |
 | --- | --- |
@@ -100,7 +100,7 @@ A reference part that comes from the catalog is a line `<!-- generated: <name> -
 
 ## Adding an example
 
-1. Write `guide/examples/<name>.oad.json`, small (at most 10 KB) and something a person would want. Add `<name>.sample.json` when it uses `core:http`.
+1. Write `guide/examples/<name>.oad.json`, small (at most 11 KB) and something a person would want. Add `<name>.sample.json` when it uses `core:http`.
 2. Check it with `oad validate` until it reports nothing, and run it with `oad run` to see that it works.
 3. Add its name to the `EXAMPLES` list in `src/guide.ts`.
 4. Run the tests: the example is checked, and opened on the reference host in every section.

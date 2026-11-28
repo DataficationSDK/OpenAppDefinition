@@ -112,8 +112,8 @@
     "visual": {
       "start": "mine",
       "navigation": [
-        { "view": "mine", "label": "My time off" },
-        { "view": "decide", "label": "To decide", "when": "'approver' in user.roles" }
+        { "view": "mine", "label": "My time off", "icon": "calendar" },
+        { "view": "decide", "label": "To decide", "icon": "check", "when": "'approver' in user.roles" }
       ],
       "views": {
         "mine": {

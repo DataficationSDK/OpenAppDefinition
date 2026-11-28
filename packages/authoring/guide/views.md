@@ -40,8 +40,8 @@ The visual surface is the app's screens. A view shows state through controls and
 
 ```json example=timeoff#/surfaces/visual/navigation
 [
-  { "view": "mine", "label": "My time off" },
-  { "view": "decide", "label": "To decide", "when": "'approver' in user.roles" }
+  { "view": "mine", "label": "My time off", "icon": "calendar" },
+  { "view": "decide", "label": "To decide", "icon": "check", "when": "'approver' in user.roles" }
 ]
 ```
 

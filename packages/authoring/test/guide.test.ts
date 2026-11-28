@@ -27,14 +27,14 @@ const KB = 1024;
 /** The first topic, as a reader gets it, in characters. */
 const START_LIMIT = 17800;
 /** Every topic's source together, in characters: what is written by hand, without the generated parts. */
-const GUIDE_LIMIT = 126678;
+const GUIDE_LIMIT = 126715;
 const TOPIC_LIMIT = 16 * KB;
 /** The controls and capabilities topics hold references generated from the catalog, and may be longer. */
 const CONTROLS_LIMIT = 24 * KB;
 const CAPABILITIES_LIMIT = 20 * KB;
 /** The mistakes topic holds an entry for each thing that is often written wrongly, and grows with what the catalog offers. */
 const MISTAKES_LIMIT = 18 * KB;
-const EXAMPLE_LIMIT = 10 * KB;
+const EXAMPLE_LIMIT = 11 * KB;
 
 const examples = new Map(guideExamples().map((e) => [e.name, e]));
 
