@@ -1,0 +1,65 @@
+name: Tests
+
+# Runs the type-checks and the tests of every package and of the examples, as
+# "Running the tests" in CONTRIBUTING.md describes, for each pull request and when
+# started by hand. It uses no secret and can only read the repository.
+
+on:
+  pull_request:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Type-checks and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No action is used to install Node. The runner's own Node is used, or the newest
+      # Node 24.3 or later in the runner's tool cache, and the job stops with a clear
+      # message when neither is new enough.
+      - name: Use Node 24.3 or later from the runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          new_enough() {
+            local v=${1#v} major minor
+            major=${v%%.*}; v=${v#*.}; minor=${v%%.*}
+            [ "$major" -gt 24 ] || { [ "$major" -eq 24 ] && [ "$minor" -ge 3 ]; }
+          }
+          current=$(node --version 2>/dev/null || echo v0.0.0)
+          if new_enough "$current"; then
+            echo "Using the runner's Node ${current}."
+            exit 0
+          fi
+          best=""
+          if [ -d "${RUNNER_TOOL_CACHE:-/opt/hostedtoolcache}/node" ]; then
+            for dir in $(ls -d "${RUNNER_TOOL_CACHE:-/opt/hostedtoolcache}"/node/*/x64 2>/dev/null | sort -V); do
+              version=$(basename "$(dirname "$dir")")
+              if new_enough "$version" && [ -x "$dir/bin/node" ]; then best=$dir; fi
+            done
+          fi
+          if [ -z "$best" ]; then
+            echo "::error::This project needs Node 24.3 or later. The runner has Node ${current} and no newer Node in its tool cache."
+            exit 1
+          fi
+          echo "$best/bin" >> "$GITHUB_PATH"
+          echo "Using Node $("$best/bin/node" --version) from the runner's tool cache (the runner's own Node is ${current})."
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check every package
+        run: npm run typecheck
+
+      # Tests that drive a real browser are skipped: OAD_CHROME is not set here.
+      - name: Run every package's tests, then the examples' tests
+        run: npm test
