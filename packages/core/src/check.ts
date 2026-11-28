@@ -388,6 +388,29 @@ function saysTheSame(a: unknown, b: unknown): boolean {
   return typeof sa.value === 'string' && typeof sb.value === 'string' && sa.value.trim().toLowerCase() === sb.value.trim().toLowerCase();
 }
 
+const MARKDOWN_STRONG = /(?<![A-Za-z0-9*\\])\*\*[^\s*][^*\n]{0,200}?(?<=[^\s*])\*\*(?![A-Za-z0-9*])|(?<![A-Za-z0-9*\\])\*\*[^\s*]\*\*(?![A-Za-z0-9*])/;
+const MARKDOWN_LINK = /\[[^\]\n]{1,200}\]\((?:https?:\/\/|mailto:)[^\s()]{1,2048}\)/i;
+const MARKDOWN_HEADING = /^#{1,3} \S/m;
+const MARKDOWN_ITEM = /^- \S/gm;
+
+/**
+ * What in a text is plainly Markdown, in words, or `undefined`: a pair of
+ * `**` around words, a link written `[words](address)`, a line that starts
+ * with `#` to `###` and a space, or two lines or more that start with `- `.
+ * A lone asterisk, a minus sign or brackets alone are none of these. The
+ * patterns hold no nested repetition, and each repetition is bounded.
+ */
+export function markdownIn(text: string): string | undefined {
+  const s = text.length > 20_000 ? text.slice(0, 20_000) : text;
+  if (MARKDOWN_STRONG.test(s)) return 'words between **';
+  if (MARKDOWN_LINK.test(s)) return 'a link written [words](address)';
+  if (MARKDOWN_HEADING.test(s)) return 'a line that starts with #';
+  let items = 0;
+  MARKDOWN_ITEM.lastIndex = 0;
+  while (MARKDOWN_ITEM.exec(s) !== null) if (++items >= 2) return 'lines that start with - ';
+  return undefined;
+}
+
 /** The names of the innermost local names in scope, up to `max`, without walking the whole scope. */
 function innermostNames(scope: LocalScope | null, max: number): string[] {
   const out: string[] = [];
@@ -1801,6 +1824,12 @@ class DefinitionChecker {
     // A control that can show its icon alone (core:button) shows its label when it is given no icon to show.
     if (isObject(own(declaredProps, 'iconOnly')) && isObject(own(declaredProps, 'icon')) && props['iconOnly'] === true && !Object.hasOwn(props, 'icon') && !Object.hasOwn(bind, 'icon')) {
       this.add('prop.iconOnlyWithoutIcon', `${pointer}/props/iconOnly`, `${ref} is to show only its icon but has no icon; its label is shown instead`);
+    }
+    // A plain core:text shows Markdown with its markup; a literal value that is plainly written in it is told.
+    if (own(match.catalog, 'id') === CORE_CATALOG_ID && split.name === 'text' && (!Object.hasOwn(props, 'format') || props['format'] === 'plain')) {
+      const literal = staticValue(props['value']);
+      const what = typeof literal?.value === 'string' ? markdownIn(literal.value) : undefined;
+      if (what !== undefined) this.add('prop.markdownInPlainText', `${pointer}/props/value`, `${ref} is plain, but its value is written in Markdown (${what}) and would be shown with its markup; set "format": "markdown", or write the words without the markup`);
     }
 
     const outputs = asObject(iface['outputs']);

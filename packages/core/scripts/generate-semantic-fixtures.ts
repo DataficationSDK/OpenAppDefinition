@@ -1546,7 +1546,7 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   bad('navigation-plain-twice-in-group.oad.json', 'view.invalidNavigation', '/surfaces/visual/navigation/1/sections/0/view', fixture('Two main sections that have neither each nor with name the same view, one of them in a group.', {
     surfaces: sections([{ view: 'home', label: 'Home' }, { group: 'More', sections: [{ view: 'home', label: 'Start' }] }]),
   }));
-  // These two concern controls of the core catalog, which every validator has beside the registry.
+  // These concern controls of the core catalog, which every validator has beside the registry.
   const core = { uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } } };
   bad('heading-repeats-title.oad.json', 'view.headingRepeatsTitle', '/surfaces/visual/views/home/body/children/0', fixture('A view begins with a heading that says what its title says.', {
     ...core,
@@ -1555,6 +1555,10 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   bad('tab-unnamed.oad.json', 'view.tabUnnamed', '/surfaces/visual/views/home/body/children/1', fixture('A panel of tabs has nothing to name its tab.', {
     ...core,
     surfaces: view({ control: 'core:tabs', children: [{ control: 'core:group', props: { title: 'Details' }, children: [{ control: 'core:text', props: { value: 'A plant.' } }] }, { control: 'core:stack', children: [{ control: 'core:text', props: { value: 'Watered today.' } }] }] }),
+  }));
+  bad('text-markdown-plain.oad.json', 'prop.markdownInPlainText', '/surfaces/visual/views/home/body/props/value', fixture('A plain text holds a value written in Markdown.', {
+    ...core,
+    surfaces: view({ control: 'core:text', props: { value: 'Water them **every Monday**.' } }),
   }));
   bad('navigation-each-not-list.oad.json', 'expression.typeMismatch', '/surfaces/visual/navigation/1/each/in', fixture('A repeated main section repeats over a value that is not a list.', {
     state: { name: { type: 'string', initial: '' } },
