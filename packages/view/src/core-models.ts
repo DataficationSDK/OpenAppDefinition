@@ -1,10 +1,10 @@
 /**
  * Models for the core catalog's controls that need more than props and a
- * handler: inputs, tabs, dialogs, alerts, forms, links, lists, tables,
- * charts, canvases and diagrams. Layout and content controls (stack, grid, group,
- * divider, text, heading, image, icon, badge, stat, progress, button) need
- * no model: their props, remote addresses and handlers are handled for every
- * control alike.
+ * handler: inputs, tabs, dialogs, alerts, forms, links, formatted texts,
+ * lists, tables, charts, canvases and diagrams. Layout and content controls
+ * (stack, grid, group, divider, heading, image, icon, badge, stat, progress,
+ * button, and a plain text) need no model: their props, remote addresses and
+ * handlers are handled for every control alike.
  */
 import {
   acceptsFile,
@@ -20,6 +20,8 @@ import {
   stepWords,
   textProblems,
 } from './constraints.ts';
+import { FORMATTED_TEXT_LIMITS, readFormattedText } from './formatted.ts';
+import type { FormattedText } from './formatted.ts';
 import { isObject, jsonEqual, stableText } from './json.ts';
 import type { ControlModel, EventContext, EventNode, EventOutcome, ModelNode, ModelServices, Prepared, PrepareContext, SlotRequest, TokenRef } from './model.ts';
 import type { Json, ViewProblem } from './types.ts';
@@ -261,10 +263,11 @@ const form: ControlModel = {
 
 const CONTROL = /[\u0000-\u0020\u007f-\u009f\u2028\u2029]/;
 
-/** Whether a link address is one a painter may follow: http, https, mailto or tel, with no spaces or control characters. */
+/** Whether a link address is one a painter may follow: http, https, mailto or tel, with no user name or password before the host and no spaces or control characters. */
 export function safeLinkAddress(url: string): boolean {
   if (url.length === 0 || url.length > 2048 || CONTROL.test(url)) return false;
-  if (/^https?:\/\/[^/?#\\@]+(@[^/?#\\]+)?([/?#]\S*)?$/i.test(url)) return true;
+  // An address that names a user before its host can show one site and lead to another, so it is never a link.
+  if (/^https?:\/\/[^/?#\\@]+([/?#]\S*)?$/i.test(url)) return true;
   if (/^mailto:[^/\\]\S*$/i.test(url)) return true;
   return /^tel:\+?[0-9().-]+$/i.test(url);
 }
@@ -307,6 +310,35 @@ const link: ControlModel = {
         return refuse('the link leads nowhere');
       },
     },
+  },
+};
+
+/** What the bounds of a formatted text left out, in words that name no value. */
+function formattedLeftOut(t: FormattedText): string[] {
+  const L = FORMATTED_TEXT_LIMITS;
+  const o = t.leftOut;
+  const out: string[] = [];
+  if (o.characters > 0) out.push(`the text is longer than ${L.characters} characters; the rest is not shown`);
+  if (o.blocks > 0) out.push(`the text has more than ${L.blocks} blocks and list items; the rest are not shown`);
+  if (o.rows > 0) out.push(`a table in the text has more than ${L.tableRows} rows; the rest are not shown`);
+  if (o.columns > 0) out.push(`a table in the text has more than ${L.tableColumns} columns; the rest are not shown`);
+  if (o.nesting > 0) out.push(`the text nests quotations and lists more than ${L.nesting} deep; the deeper markers are shown as characters`);
+  return out;
+}
+
+/**
+ * A text whose format is markdown is read here, once, for every painter:
+ * the node's display carries its blocks and runs, and no painter reads the
+ * markup. A plain text, or a value that is not text, has no display.
+ */
+const text: ControlModel = {
+  prepare(ctx) {
+    const p = ctx.node.props;
+    if (p['format'] !== 'markdown' || typeof p['value'] !== 'string') return {};
+    const read = readFormattedText(p['value'], safeLinkAddress);
+    const degraded = formattedLeftOut(read);
+    for (const d of degraded) ctx.diagnose('view.limit', d);
+    return { display: { format: 'markdown', blocks: read.blocks, links: read.links, leftOut: read.leftOut } as unknown as Json, degraded };
   },
 };
 
@@ -809,6 +841,7 @@ export function coreModels(): Record<string, ControlModel> {
     [core('alert')]: alert,
     [core('form')]: form,
     [core('link')]: link,
+    [core('text')]: text,
     [core('list')]: listModel,
     [core('table')]: table,
     [core('chart')]: chart,

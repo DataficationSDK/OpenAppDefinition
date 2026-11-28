@@ -144,7 +144,7 @@ function facts(node: ViewNode): string[] {
       if (typeof p['description'] === 'string') out.push(q(p['description']));
       break;
     case 'text':
-      out.push(q(p['value']));
+      out.push(d['format'] === 'markdown' ? 'markdown' : q(p['value']));
       if (p['style'] !== undefined && p['style'] !== 'body') out.push(word(p['style']));
       break;
     case 'heading':
@@ -423,6 +423,108 @@ function diagramLines(node: ViewNode, depth: number, out: string[]): void {
   if (connections.length > MAX_DIAGRAM_LINES) out.push(`${pad}and ${connections.length - MAX_DIAGRAM_LINES} more connection(s)`);
 }
 
+/** Lines of a formatted text printed at most, and rows of each of its tables. */
+const MAX_FORMATTED_LINES = 40;
+const MAX_FORMATTED_ROWS = 8;
+
+type Rec = { [key: string]: Json };
+
+function recs(v: Json | undefined): Rec[] {
+  return Array.isArray(v) ? v.filter((x): x is Rec => isObject(x)) : [];
+}
+
+/** The words of runs without their markup. */
+function words(runs: Json | undefined): string {
+  return recs(runs).map((r) => (typeof r['text'] === 'string' ? r['text'] : '')).join('');
+}
+
+/** The links of runs, as `[link "words": address]`, one per link. */
+function linkFlags(runs: Json | undefined, links: Json[]): string {
+  const out: string[] = [];
+  let at: number | undefined;
+  let said = '';
+  const close = (): void => {
+    if (at !== undefined) out.push(`[link ${q(said)}: ${q(links[at])}]`);
+    at = undefined;
+    said = '';
+  };
+  for (const r of recs(runs)) {
+    const l = typeof r['link'] === 'number' ? r['link'] : undefined;
+    if (l !== at) close();
+    if (l !== undefined) {
+      at = l;
+      said += typeof r['text'] === 'string' ? r['text'] : '';
+    }
+  }
+  close();
+  return out.length === 0 ? '' : ` ${out.join(' ')}`;
+}
+
+/**
+ * A formatted text's blocks, one line each, without the markup: headings
+ * with their level, paragraphs and list items as their words with their
+ * links after them, code as one quoted text, quotations with their blocks
+ * below, and tables by their columns and rows. At most
+ * `MAX_FORMATTED_LINES` lines are printed, and the rest are counted.
+ */
+function formattedLines(node: ViewNode, depth: number, out: string[]): void {
+  const d = isObject(node.display) ? node.display : {};
+  const links = Array.isArray(d['links']) ? d['links'] : [];
+  let printed = 0;
+  let over = 0;
+  const say = (pad: number, line: string): void => {
+    if (printed < MAX_FORMATTED_LINES) out.push(`${'  '.repeat(pad)}${line}`);
+    else over++;
+    printed++;
+  };
+  const blocks = (list: Json | undefined, pad: number): void => {
+    for (const b of recs(list)) block(b, pad, '');
+  };
+  const block = (b: Rec, pad: number, lead: string): void => {
+    switch (b['kind']) {
+      case 'heading':
+        say(pad, `${lead}heading ${q(b['level'])}: ${q(words(b['runs']))}${linkFlags(b['runs'], links)}`);
+        break;
+      case 'paragraph':
+        say(pad, `${lead}${q(words(b['runs']))}${linkFlags(b['runs'], links)}`);
+        break;
+      case 'code':
+        say(pad, `${lead}code ${q(b['text'])}`);
+        break;
+      case 'rule':
+        say(pad, `${lead}rule`);
+        break;
+      case 'quote':
+        say(pad, `${lead}quote:`);
+        blocks(b['blocks'], pad + 1);
+        break;
+      case 'list': {
+        const start = typeof b['start'] === 'number' ? b['start'] : 1;
+        const items = Array.isArray(b['items']) ? b['items'] : [];
+        items.forEach((item, i) => {
+          const parts = recs(item);
+          const mark = b['ordered'] === true ? `${start + i}.` : '-';
+          const first = parts[0];
+          if (first === undefined) say(pad, `${mark} (empty)`);
+          else block(first, pad, `${mark} `);
+          for (const rest of parts.slice(1)) block(rest, pad + 1, '');
+        });
+        break;
+      }
+      case 'table': {
+        const rows = Array.isArray(b['rows']) ? b['rows'] : [];
+        const cells = (row: Json | undefined): string => (Array.isArray(row) ? row.map((c) => q(words(c))).join(' | ') : '');
+        say(pad, `${lead}table of ${rows.length} row${rows.length === 1 ? '' : 's'}, columns: ${cells(b['header'])}`);
+        for (const row of rows.slice(0, MAX_FORMATTED_ROWS)) say(pad + 1, `row: ${cells(row)}`);
+        if (rows.length > MAX_FORMATTED_ROWS) say(pad + 1, `and ${rows.length - MAX_FORMATTED_ROWS} more rows`);
+        break;
+      }
+    }
+  };
+  blocks(d['blocks'], depth + 1);
+  if (over > 0) out.push(`${'  '.repeat(depth + 1)}and ${over} more line${over === 1 ? '' : 's'}`);
+}
+
 /** Whether a slot holds the one instance of a slot filled once, such as a control's `actions`. */
 function once(instances: readonly { id: string }[]): boolean {
   return instances.length === 1 && instances[0]!.id === SLOT_ONCE;
@@ -454,6 +556,7 @@ function walk(node: ViewNode, depth: number, out: string[], panel = false): void
   onceSlots(node, depth, out);
   if (node.control === `${CORE}chart`) records(node, depth, out);
   if (node.control === `${CORE}diagram`) diagramLines(node, depth, out);
+  if (node.control === `${CORE}text` && isObject(node.display) && node.display['format'] === 'markdown') formattedLines(node, depth, out);
   if (node.control === `${CORE}table`) {
     rows(node, depth, out);
   } else {

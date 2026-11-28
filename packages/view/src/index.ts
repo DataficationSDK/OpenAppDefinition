@@ -10,6 +10,8 @@ export type { ViewTransport, ClientMessage, ServerMessage, ServeOptions, Session
 export { doneLine, doneOf, renderText } from './text.ts';
 export { SLOT_ONCE, filledOnce } from './slots.ts';
 export { coreModels, CHART_HORIZONTAL_BARS, CORE_CATALOG_ID, DIAGRAM_LIMITS, compareCells, itemIds, safeLinkAddress, TABLE_AUTO_PAGE_ABOVE, TABLE_AUTO_PAGE_SIZE } from './core-models.ts';
+export { FORMATTED_TEXT_LIMITS, readFormattedText } from './formatted.ts';
+export type { FormattedBlock, FormattedLimits, FormattedRun, FormattedText } from './formatted.ts';
 export { DEFAULT_DESIGN, DEFAULT_DESIGN_ID, DEFAULT_DESIGN_RANGE } from './default-design.ts';
 export type {
   ControlModel,
