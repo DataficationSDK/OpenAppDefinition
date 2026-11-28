@@ -322,7 +322,7 @@ The capability contracts of the core catalog settle these points, and their desc
 **records.**
 
 - Field names in `filter`, `sort` and `groupBy` name top-level fields of a record. A missing field reads as `null`.
-- `eq`, `ne` and `in` compare exactly, with no conversion between kinds; `in` takes a list of values. `lt`, `lte`, `gt` and `gte` hold only between two numbers or two strings. `contains` holds when the field and the value are both strings and the field contains the value, matching case exactly.
+- `eq`, `ne` and `in` compare exactly, with no conversion between kinds; `in` takes a list of values. `lt`, `lte`, `gt` and `gte` hold only between two numbers or two strings. `contains` holds when the field and the value are both strings and the field contains the value once both are mapped to lower case by the Unicode default case conversion with no locale (what ECMAScript's `String.prototype.toLowerCase` gives), with no normalization and no folding of accents: `"Refund for a cancelled booking"` contains `"refund"` and `"REFUND"` but not `"réfund"`. `eq`, `ne`, `in` and the ordering comparisons mind case.
 - Sorting uses one order across kinds: missing and `null` first, then `false` before `true`, then numbers by size, then strings by code point, then lists and objects. Ties keep the order in which the records were created.
 - `list` declares `paging` (`cursor`, `next`, `items`). A cursor is good only for the listing that produced it. A record that exists throughout the paging and keeps its sort values is listed exactly once. `total`, when given, counts every record that passes the filter, not only the page.
 - `count` takes an optional `filter` and returns `{ "count" }`, the number of records that pass it.
