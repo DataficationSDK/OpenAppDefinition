@@ -8,6 +8,9 @@ export { createSession, LocalSession, DEFAULT_LIMITS, MAX_QUESTIONS, MAX_SHOWN }
 export { serveSession, connectSession, emptySurface, RemoteSession, PROTOCOL_VERSION, MAX_PROMPT_PENDING } from './protocol.ts';
 export type { ViewTransport, ClientMessage, ServerMessage, ServeOptions, SessionServer, ConnectOptions } from './protocol.ts';
 export { doneLine, doneOf, renderText } from './text.ts';
+export type { TextHost } from './text.ts';
+export { choiceForm, choiceKey, choiceOptions, choiceRole, optionMark, paletteMiss, PALETTE_LIMIT, RADIO_LIMIT } from './choice.ts';
+export type { ChoiceForm, ChoiceOption, ChoiceValue, PaletteMiss } from './choice.ts';
 export { SLOT_ONCE, filledOnce } from './slots.ts';
 export { coreModels, CHART_HORIZONTAL_BARS, CORE_CATALOG_ID, DIAGRAM_LIMITS, compareCells, itemIds, safeLinkAddress, TABLE_AUTO_PAGE_ABOVE, TABLE_AUTO_PAGE_SIZE } from './core-models.ts';
 export { FORMATTED_TEXT_LIMITS, readFormattedText } from './formatted.ts';

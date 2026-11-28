@@ -3,6 +3,8 @@
  * one node per line. Used in tests, in terminals and to read a view without
  * a browser. The output depends only on the tree, so it is deterministic.
  */
+import { choiceForm, choiceOptions, choiceRole, optionMark, paletteMiss, PALETTE_LIMIT } from './choice.ts';
+import type { ChoiceForm, ChoiceOption } from './choice.ts';
 import { isObject } from './json.ts';
 import { SLOT_ONCE } from './slots.ts';
 import type { DoneMessage, Json, NavigationSectionItem, Question, ResolvedSurface, Section, ViewNode } from './types.ts';
@@ -44,6 +46,19 @@ function instanceId(id: string): string {
   }
   return word(id);
 }
+
+/** What the host that draws the view tells the outline about how it draws. */
+export interface TextHost {
+  /** Whether the host draws the symbol of this name. */
+  drawsIcon(name: string): boolean;
+}
+
+/**
+ * The host of the outline being written: set by `renderText` for the time
+ * it writes, which is synchronous. Without one a choice is named by the
+ * catalog's role and its options without the form a host gives them.
+ */
+let host: TextHost | undefined;
 
 function shortName(control: string | null): string {
   if (control === null) return 'placeholder';
@@ -128,6 +143,51 @@ function optionLabel(props: Record<string, Json>, value: Json | undefined): stri
   return isObject(found) && typeof found['label'] === 'string' ? q(found['label']) : q(value);
 }
 
+/** A color's name or a symbol's name as the outline prints it: a plain word as it is, anything else quoted, a long one cut. */
+function markName(name: string): string {
+  return name.length > 40 ? q(`${name.slice(0, 40)}...`) : word(name);
+}
+
+/** An option's label as the outline prints it: its own label, or else its value. */
+function optionWords(o: ChoiceOption): string {
+  return o.label === undefined ? q(o.value) : q(o.label);
+}
+
+/**
+ * A choice as the host draws it: the form when it is a palette, the picked
+ * option, the options the host offers each with the color or the symbol it
+ * shows (`(name)` in a palette, `(color name)` or `(symbol name)` before a
+ * radio button's label), and, when options name colors or symbols and no
+ * palette is drawn, why not.
+ */
+function drawnChoice(p: Record<string, Json>, h: TextHost): string[] {
+  const options = choiceOptions(p['options'], (name) => h.drawsIcon(name));
+  const form: ChoiceForm = choiceForm(options);
+  const out: string[] = [];
+  if (form === 'swatch') out.push('color palette');
+  if (form === 'icon') out.push('symbol palette');
+  out.push(`value ${p['value'] === null || p['value'] === undefined ? 'none' : optionLabel(p, p['value'])}`);
+  const palette = form === 'swatch' || form === 'icon';
+  out.push(`options ${options.map((o) => {
+    const mark = optionMark(o, form);
+    if (mark === undefined) return optionWords(o);
+    return `${optionWords(o)} (${palette ? '' : mark.kind === 'swatch' ? 'color ' : 'symbol '}${markName(mark.name)})`;
+  }).join(', ')}`);
+  if (p['required'] === true) out.push('required');
+  const miss = paletteMiss(options);
+  if (miss !== undefined) {
+    const why = miss.reason === 'many' ? `${miss.count} options, at most ${PALETTE_LIMIT}` : miss.reason === 'mixed' ? 'colors and symbols mixed' : `${optionWords(miss.option)} has no ${miss.kind === 'swatch' ? 'color' : 'symbol the host draws'}`;
+    out.push(`[not a palette: ${why}]`);
+  }
+  return out;
+}
+
+/** The role a node is drawn with: a choice's comes from the form the host gives it, when the outline knows the host. */
+function roleOf(node: ViewNode): string {
+  if (host === undefined || node.control !== `${CORE}choice`) return node.accessibility.role;
+  return choiceRole(choiceForm(choiceOptions(node.props['options'], (name) => host!.drawsIcon(name))));
+}
+
 /** Facts about a node beyond its role and label, by control. */
 function facts(node: ViewNode): string[] {
   const p = node.props;
@@ -202,6 +262,10 @@ function facts(node: ViewNode): string[] {
       out.push(p['value'] === true ? 'on' : 'off');
       break;
     case 'choice':
+      if (host !== undefined) {
+        out.push(...drawnChoice(p, host));
+        break;
+      }
       out.push(`value ${p['value'] === null || p['value'] === undefined ? 'none' : optionLabel(p, p['value'])}`);
       out.push(`options ${(Array.isArray(p['options']) ? p['options'] : []).map((o) => optionLabel(p, isObject(o) ? o['value'] : null)).join(', ')}`);
       if (p['required'] === true) out.push('required');
@@ -297,14 +361,14 @@ function flags(node: ViewNode): string[] {
 
 /** A node's line; `labelled` is false for a group that is a tab's panel, whose title its tab already shows, as the page does. */
 function line(node: ViewNode, depth: number, labelled = true): string {
-  const head = `${'  '.repeat(depth)}- ${node.accessibility.role} (${shortName(node.control)})${node.accessibility.label === null || !labelled ? '' : ` ${q(node.accessibility.label)}`}`;
+  const head = `${'  '.repeat(depth)}- ${roleOf(node)} (${shortName(node.control)})${node.accessibility.label === null || !labelled ? '' : ` ${q(node.accessibility.label)}`}`;
   const rest = [...facts(node), ...flags(node).map((f) => `[${f}]`)];
   return rest.length === 0 ? head : `${head} ${rest.join(' ')}`;
 }
 
 function inline(node: ViewNode): string {
   const rest = [...facts(node), ...flags(node).map((f) => `[${f}]`)];
-  return `${node.accessibility.role} (${shortName(node.control)})${node.accessibility.label === null ? '' : ` ${q(node.accessibility.label)}`}${rest.length === 0 ? '' : ` ${rest.join(' ')}`}`;
+  return `${roleOf(node)} (${shortName(node.control)})${node.accessibility.label === null ? '' : ` ${q(node.accessibility.label)}`}${rest.length === 0 ? '' : ` ${rest.join(' ')}`}`;
 }
 
 function isLeaf(node: ViewNode): boolean {
@@ -575,7 +639,7 @@ function walk(node: ViewNode, depth: number, out: string[], panel = false): void
 /** Where a question waits: the node that asked, by role and label, or the host itself. */
 function questionLine(question: Question, byKey: ReadonlyMap<string, ViewNode>): string {
   const at = question.key === null ? undefined : byKey.get(question.key);
-  const where = question.kind === 'agent' ? `asked by agent ${q(question.agent?.name ?? question.agent?.id ?? '')}` : question.kind === 'person' ? 'asked by you from another session' : `at ${at === undefined ? 'a node no longer shown' : `${at.accessibility.role} (${shortName(at.control)})${at.accessibility.label === null ? '' : ` ${q(at.accessibility.label)}`}`}`;
+  const where = question.kind === 'agent' ? `asked by agent ${q(question.agent?.name ?? question.agent?.id ?? '')}` : question.kind === 'person' ? 'asked by you from another session' : `at ${at === undefined ? 'a node no longer shown' : `${roleOf(at)} (${shortName(at.control)})${at.accessibility.label === null ? '' : ` ${q(at.accessibility.label)}`}`}`;
   const message = question.message === null ? '' : ` ${q(question.message.text)} (${question.message.by === 'app' ? "app's words" : "host's words"})`;
   const cut = Array.isArray(question.cut) && question.cut.length > 0 ? ` [cut: ${question.cut.map((c) => `${c.pointer === '' ? 'the whole input' : word(c.pointer)} of ${c.length} characters`).join(', ')}]` : '';
   // The input is printed whole: it is already bounded, and every field of it is part of what is confirmed.
@@ -616,8 +680,21 @@ function sectionsText(surface: ResolvedSurface): string {
   return `${parts.join(', ')}${more > 0 ? `, and ${more} more` : ''}`;
 }
 
-/** Renders a resolved surface as an indented plain-text outline: the sections, every shown view, waiting questions and diagnostics. */
-export function renderText(surface: ResolvedSurface): string {
+/**
+ * Renders a resolved surface as an indented plain-text outline: the
+ * sections, every shown view, waiting questions and diagnostics. Given the
+ * host that draws it, a choice is named as that host draws it.
+ */
+export function renderText(surface: ResolvedSurface, drawnBy?: TextHost): string {
+  host = drawnBy;
+  try {
+    return outline(surface);
+  } finally {
+    host = undefined;
+  }
+}
+
+function outline(surface: ResolvedSurface): string {
   const out: string[] = [];
   if (surface.ended) out.push(surface.end === null ? 'session ended' : `session ended (${word(surface.end.reason)})`);
   if (surface.sections !== null) out.push(`sections: ${sectionsText(surface)}`);
