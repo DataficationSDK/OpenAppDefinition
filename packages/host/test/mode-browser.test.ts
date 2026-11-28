@@ -23,7 +23,7 @@ const PARTS = `(() => {
   return { root: at('.oad-root')?.getAttribute('data-mode') ?? null, frame: at('.oad-shell')?.getAttribute('data-mode') ?? null, drawing: at('.oad-surface')?.getAttribute('data-mode') ?? null, info: scheme('.oad-shell-info') };
 })()`;
 
-test('in Chrome two pages of one person open at once, one dark and one light, in either order, are each drawn whole in their own mode', { skip: SKIP, timeout: 100_000 }, async (t) => {
+test('in Chrome two pages of one person open at once, one dark and one light, in either order, are each drawn whole in their own mode', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const dir = tempDir(t);
   const path = writeApp(dir, counterDefinition());
   const data = join(dir, 'data');

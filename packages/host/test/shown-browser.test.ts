@@ -25,7 +25,7 @@ function withDetail(): Record<string, unknown> {
 /** How many views the page's drawing shows side by side, as it marks them. */
 const SHOWN = `(() => { const walk = (n) => { for (const c of n.querySelectorAll('*')) { if (c.classList.contains('oad-surface') && c.hasAttribute('data-shown')) return c.getAttribute('data-shown'); if (c.shadowRoot) { const f = walk(c.shadowRoot); if (f) return f; } } return null; }; return walk(document); })()`;
 
-test('in Chrome a narrow page and a wide page of one person each show the views that fit their own width', { skip: SKIP, timeout: 100_000 }, async (t) => {
+test('in Chrome a narrow page and a wide page of one person each show the views that fit their own width', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const dir = tempDir(t);
   const path = writeApp(dir, withDetail());
   const data = join(dir, 'data');

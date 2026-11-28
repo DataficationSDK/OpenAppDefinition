@@ -139,7 +139,9 @@ export class Browser {
       await ended;
       clearTimeout(timer);
     }
-    rmSync(this.profile, { recursive: true, force: true });
+    // The processes Chrome started may still be writing into its profile for a moment after it ended, the longer the
+    // busier the computer: the removal is tried again meanwhile.
+    rmSync(this.profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 

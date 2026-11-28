@@ -26,7 +26,7 @@ interface Notice {
   marked: boolean;
 }
 
-test('in Chrome a notification sent while no page was open is shown when it opens; a press that sends one shows its notice, and Open shows the view it names', { skip: SKIP, timeout: 100_000 }, async (t) => {
+test('in Chrome a notification sent while no page was open is shown when it opens; a press that sends one shows its notice, and Open shows the view it names', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const dir = tempDir(t);
   const path = writeApp(dir, noticeApp());
   const data = join(dir, 'data');

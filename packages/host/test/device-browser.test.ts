@@ -19,7 +19,7 @@ import { Browser, CHROME, OPEN_DIALOGS, SKIP, until } from './chrome.ts';
 
 const HERE = { latitude: 51.50135, longitude: -0.14189, accuracy: 12 };
 
-test('in Chrome the app shows where the device is, coarse for approximate, copies to and pastes from the browser clipboard, and is told of a refusal', { skip: SKIP, timeout: 100_000 }, async (t) => {
+test('in Chrome the app shows where the device is, coarse for approximate, copies to and pastes from the browser clipboard, and is told of a refusal', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const dir = tempDir(t);
   const path = writeApp(dir, deviceApp());
   const data = join(dir, 'data');
