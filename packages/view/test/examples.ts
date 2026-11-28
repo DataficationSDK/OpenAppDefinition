@@ -1,7 +1,8 @@
 /**
  * Loads the example apps that declare a visual surface on a host with a
  * manual clock, scripted providers answering from each example's
- * sample-data.json, an approver that approves everything, and the sandbox's
+ * sample-data.json (and listing the records it gives under `$records`), an
+ * approver that approves everything, and the sandbox's
  * code runner when it can be created here.
  */
 import { existsSync, readdirSync } from 'node:fs';
@@ -61,6 +62,38 @@ export interface LoadedExample {
   providers: FakeProvider[];
 }
 
+/**
+ * One page of the records a sample gives under `$records`, as a records
+ * provider lists them: those that pass every eq, ne, in and contains
+ * condition, ordered by the sort keys (null first, then by value), ties in
+ * the order given, paged by an offset carried in the cursor.
+ */
+function listRecords(records: Record<string, unknown>[], input: Record<string, unknown>): unknown {
+  const filter = (Array.isArray(input['filter']) ? input['filter'] : []) as { field: string; op: string; value: unknown }[];
+  const sort = (Array.isArray(input['sort']) ? input['sort'] : []) as { field: string; direction: string }[];
+  const passes = (r: Record<string, unknown>): boolean =>
+    filter.every((c) => {
+      const v = r[c.field] ?? null;
+      if (c.op === 'eq') return v === c.value;
+      if (c.op === 'ne') return v !== c.value;
+      if (c.op === 'in') return Array.isArray(c.value) && c.value.includes(v);
+      if (c.op === 'contains') return typeof v === 'string' && typeof c.value === 'string' && v.includes(c.value);
+      return false;
+    });
+  const order = (a: unknown, b: unknown): number => (a === b ? 0 : a === null || a === undefined ? -1 : b === null || b === undefined ? 1 : (a as string) < (b as string) ? -1 : 1);
+  const found = records.filter(passes).sort((a, b) => {
+    for (const k of sort) {
+      const c = order(a[k.field], b[k.field]);
+      if (c !== 0) return k.direction === 'desc' ? -c : c;
+    }
+    return 0;
+  });
+  const limit = typeof input['limit'] === 'number' ? input['limit'] : 50;
+  const from = typeof input['cursor'] === 'string' ? Number(input['cursor'].slice('offset-'.length)) : 0;
+  const items = found.slice(from, from + limit);
+  return { items: structuredClone(items), next: from + limit < found.length ? `offset-${from + limit}` : null, total: found.length };
+}
+
 /** Host references in the examples' sample data look like `host-file://...`. */
 export const isHostReference = (value: string): boolean => value.startsWith('host-file://');
 
@@ -80,8 +113,13 @@ export async function loadExample(name: string, config: Partial<HostConfig> = {}
       const id = `${m.catalog.id}:${m.name}`;
       if (seen.has(id)) continue;
       seen.add(id);
-      const handlers: Record<string, () => unknown> = {};
+      const handlers: Record<string, (input: Record<string, unknown>) => unknown> = {};
+      const records = sample[alias]?.['$records'];
       for (const op of Object.keys(m.contract.interface.operations ?? {})) {
+        if (Array.isArray(records) && op === 'list') {
+          handlers[op] = (input) => listRecords(records as Record<string, unknown>[], input);
+          continue;
+        }
         const data = sample[alias]?.[op];
         handlers[op] = () => {
           if (data === undefined) throw new Error(`no sample output for ${alias}.${op}`);
