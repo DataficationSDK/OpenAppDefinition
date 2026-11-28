@@ -115,8 +115,9 @@ for (const file of readdirSync(registryDir).filter((f) => f.endsWith('.json')).s
 // The schema-level fixtures are valid at both levels. Each is checked against
 // the published core catalog and design system plus the fixture registry that
 // holds the catalogs, design system and definitions they use. None may report
-// an error; the warnings listed here are deliberate, since those timers are
-// meant to run only while a surface is active.
+// an error. The timer warnings listed here are deliberate, since those timers
+// are meant to run only while a surface is active; two fixtures name an icon
+// outside the icon vocabulary, which is valid and warned.
 const core = readJson(new URL('catalogs/core/core.oadcatalog.json', repo));
 const defaultDesign = readJson(new URL('catalogs/core/default.oaddesign.json', repo));
 const coreRegistry = new MemoryRegistry().add(core as never).add(defaultDesign as never);

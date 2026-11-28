@@ -1560,6 +1560,13 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
     ...core,
     surfaces: view({ control: 'core:text', props: { value: 'Water them **every Monday**.' } }),
   }));
+  bad('icon-name-not-known.oad.json', 'value.notKnown', '/surfaces/visual/views/home/body/children/1/props/name', fixture('An icon names a symbol outside the icon vocabulary, beside one that names a symbol in it; the definition is valid and the check warns.', {
+    ...core,
+    surfaces: view({ control: 'core:stack', props: { direction: 'horizontal' }, children: [
+      { control: 'core:icon', props: { name: 'chart', label: 'Figures' } },
+      { control: 'core:icon', props: { name: 'bell', label: 'Alerts' } },
+    ] }),
+  }));
   bad('navigation-each-not-list.oad.json', 'expression.typeMismatch', '/surfaces/visual/navigation/1/each/in', fixture('A repeated main section repeats over a value that is not a list.', {
     state: { name: { type: 'string', initial: '' } },
     surfaces: sections([{ view: 'home', label: 'Home' }, { each: { in: 'state.name' }, view: 'record', label: 'Record', with: { id: '=item' } }], { record }),

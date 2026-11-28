@@ -265,10 +265,26 @@ function checkSchema(ctx: TypeContext, schema: Record<string, unknown>, pointer:
   if (Array.isArray(oneOf)) oneOf.forEach((sub, i) => { if (isObject(sub)) checkSchema(ctx, sub, joinPointer(pointer, 'oneOf', i), diags, depth + 1); });
 }
 
+/** Reports each known value of a catalog's string type that the type itself does not accept, as `type.invalid`. */
+function checkKnown(ctx: TypeContext, schema: Record<string, unknown>, pointer: string, diags: Diagnostics): void {
+  const known = schema['known'];
+  if (!Array.isArray(known)) return;
+  const rest: Record<string, unknown> = {};
+  for (const key of Object.keys(schema)) if (key !== 'known' && key !== 'default') setOwn(rest, key, schema[key]);
+  const type: ResolvedType = { kind: 'schema', schema: rest as TypeSchema, context: ctx };
+  const patterns = new PatternBudget();
+  known.forEach((value, i) => {
+    const issue = checkValue(type, value, patterns)[0];
+    if (issue !== undefined) diags.add('type.invalid', joinPointer(pointer, 'known', i), `the known value ${JSON.stringify(value)} is not a value of the type: ${issue.message}`);
+  });
+}
+
 /** Reports every problem in a `types` object, including chains of `$ref` that never reach a schema. */
 export function checkTypes(ctx: TypeContext, types: unknown, pointer: string, diags: Diagnostics): void {
   for (const [name, schema] of entriesOf(types)) {
-    if (isObject(schema)) checkSchema(ctx, schema, joinPointer(pointer, name), diags, 0);
+    if (!isObject(schema)) continue;
+    checkSchema(ctx, schema, joinPointer(pointer, name), diags, 0);
+    checkKnown(ctx, schema, joinPointer(pointer, name), diags);
   }
   // A type that is only a $ref to another such type, around a loop, has no meaning.
   // Each such type leads to at most one other, so every chain is followed once.
@@ -844,6 +860,15 @@ function unwrapNullable(type: ResolvedType | undefined): ResolvedType | undefine
   return t;
 }
 
+/** The values a type lists as known, with the type, reached through names and nullability; undefined for a type that lists none. */
+export function knownValues(type: ResolvedType | undefined): { values: readonly string[]; type: ResolvedType & { kind: 'schema' } } | undefined {
+  const t = unwrapNullable(type);
+  if (t === undefined || t.kind !== 'schema') return undefined;
+  const known = own(t.schema, 'known');
+  if (!Array.isArray(known)) return undefined;
+  return { values: known.filter((v): v is string => typeof v === 'string'), type: t };
+}
+
 /** The type of member `name` of an object type: its schema, `closed` when a closed object has no such member, or undefined when unknown. */
 function memberType(t: ResolvedType & { kind: 'schema' }, name: string): ResolvedType | 'closed' | undefined {
   const prop = own(own(t.schema, 'properties'), name);
@@ -1145,6 +1170,10 @@ class SchemaExporter {
           break;
         case 'oneOf':
           out[key] = Array.isArray(value) ? value.map((sub) => this.schema(ctx, sub as TypeSchema, depth + 1)) : value;
+          break;
+        case 'known':
+          // Known values do not limit a value; JSON Schema says the same with examples.
+          out['examples'] = value;
           break;
         default:
           setOwn(out, key, value);

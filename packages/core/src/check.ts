@@ -46,6 +46,7 @@ import {
   definitionTypeContext,
   elementTypeOf,
   isRequiredField,
+  knownValues,
   resolveTypeRef,
   staticTypes,
   typeAtPath,
@@ -361,12 +362,16 @@ const PROPS_NAMED_IN_FULL = 16;
 function propsOfControl(declared: readonly string[], name: string): string {
   if (declared.length === 0) return 'it has no props of its own';
   if (declared.length <= PROPS_NAMED_IN_FULL) return `its props are ${declared.join(', ')}`;
-  const nearest = declared
-    .map((prop, i) => ({ prop, i, d: editDistance(name.slice(0, 200), prop.slice(0, 200)) }))
+  return `the nearest by spelling of its ${declared.length} props are ${nearestBySpelling(declared, name).join(', ')}`;
+}
+
+/** The three names of a list nearest to `name` by spelling, in the list's order where they are as near. */
+function nearestBySpelling(names: readonly string[], name: string): string[] {
+  return names
+    .map((n, i) => ({ n, i, d: editDistance(name.slice(0, 200), n.slice(0, 200)) }))
     .sort((p, q) => p.d - q.d || p.i - q.i)
     .slice(0, 3)
-    .map((p) => p.prop);
-  return `the nearest by spelling of its ${declared.length} props are ${nearest.join(', ')}`;
+    .map((p) => p.n);
 }
 
 /** Whether a label names something: an expression, or a literal text that is not blank. */
@@ -1811,6 +1816,8 @@ class DefinitionChecker {
       if (isObject(decl)) {
         this.places.set(p, { kind: 'whole', type: () => this.types.fromRef(decl['type'], catCtx), what: `the value of prop ${name}` });
         checkLiteral(catCtx, decl['type'], value, p, this.diags, `prop ${name}`, this.patterns);
+        const literal = staticValue(value);
+        if (literal !== undefined) this.notKnown(resolveTypeRef(catCtx, decl['type'] as TypeRef).type, literal.value, p, `prop ${name}`);
         if (decl['remote'] === true) this.remoteUses.push({ pointer: p, value, prop: name });
       } else if (Object.hasOwn(COMMON_PROPS, name)) {
         this.places.set(p, { kind: 'whole', type: () => this.types.fromRef(COMMON_PROPS[name]), what: `the value of prop ${name}` });
@@ -2720,12 +2727,47 @@ class DefinitionChecker {
     }
   }
 
+  /**
+   * A literal value of a type that lists known values, and that is otherwise
+   * a value of the type, is told when it is not among them (`value.notKnown`):
+   * it is valid, but a host need not know it.
+   */
+  private notKnown(type: ResolvedType | undefined, value: unknown, pointer: string, what: string): void {
+    const known = knownValues(type);
+    if (known === undefined || typeof value !== 'string' || known.values.includes(value)) return;
+    if (checkValue(known.type, value, this.patterns).length > 0) return;
+    const nearest = nearestBySpelling(known.values, value).join(', ');
+    const icon = known.type.name === 'IconName' && known.type.context.catalogId === CORE_CATALOG_ID;
+    this.add('value.notKnown', pointer, icon
+      ? `${what}: ${JSON.stringify(value)} is not an icon name every host knows, and a host that does not know it shows no symbol; the nearest known names by spelling are ${nearest}`
+      : `${what}: ${JSON.stringify(value)} is not a value of ${known.type.name ?? 'its type'} that every host knows; the nearest known values by spelling are ${nearest}`);
+  }
+
+  /** The core catalog's IconName, through the alias the definition uses the core catalog by; undefined when it uses none. */
+  private iconName(): ResolvedType | undefined {
+    for (const [alias, catalog] of Object.entries(this.linked.catalogs)) {
+      if (own(catalog, 'id') === CORE_CATALOG_ID) return resolveTypeRef(this.tctx, `${alias}:IconName`).type;
+    }
+    return undefined;
+  }
+
+  /** meta.icon and the icon of each main section take a name of the core catalog's icon vocabulary. */
+  private iconChecks(navigation: unknown): void {
+    const type = this.iconName();
+    if (type === undefined) return;
+    this.notKnown(type, own(own(this.def, 'meta'), 'icon'), '/meta/icon', 'meta.icon');
+    for (const { section, pointer } of declaredSections(navigation)) {
+      if (Object.hasOwn(section, 'icon')) this.notKnown(type, section['icon'], `${pointer}/icon`, 'the icon of a main section');
+    }
+  }
+
   private surfaceChecks(): void {
     const surfaces = own(this.def, 'surfaces');
     const visual = own(surfaces, 'visual');
     const start = asString(own(visual, 'start'));
     if (start !== undefined && !Object.hasOwn(this.views, start)) this.add('view.unknown', '/surfaces/visual/start', `${start} is not a view`);
     this.navigationChecks(own(visual, 'navigation'));
+    this.iconChecks(own(visual, 'navigation'));
 
     const agent = own(surfaces, 'agent');
     const tools = own(agent, 'tools');

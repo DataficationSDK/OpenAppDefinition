@@ -52,9 +52,10 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
 
   // Types and values
   'type.unresolved': { severity: 'error', applies: 'any', rule: 'Every type reference resolves to a primitive, a type in types, or alias:TypeName of a catalog in uses.catalogs.' },
-  'type.invalid': { severity: 'error', applies: 'any', rule: 'Type schemas use only the formats date, date-time, duration and uri, patterns of the restricted dialect, and minItems not greater than maxItems.' },
+  'type.invalid': { severity: 'error', applies: 'any', rule: 'Type schemas use only the formats date, date-time, duration and uri, patterns of the restricted dialect, and minItems not greater than maxItems, and every known value of a catalog type is a value of that type.' },
   'type.cycle': { severity: 'error', applies: 'any', rule: 'Named types do not form a chain of references that never reaches a schema.' },
   'value.typeMismatch': { severity: 'error', applies: 'any', rule: 'Literal values (initial values, defaults, config, inputs, props, once keys and written values) conform to their declared types.' },
+  'value.notKnown': { severity: 'warning', applies: 'definition', rule: 'A literal value of a control prop whose type lists known values is one of them, and so is a literal meta.icon or main section icon in a definition that uses the core catalog, which take a name of its IconName; another value is valid, but a host need not know it, and an icon name a host does not know shows no symbol.' },
 
   // Expressions and references
   'expression.syntax': { severity: 'error', applies: 'definition', rule: 'Every expression, every expression inside a dynamic value, and every path parses, and selectors appear only in paths that allow them.' },

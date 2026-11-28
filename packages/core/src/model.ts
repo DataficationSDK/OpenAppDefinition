@@ -50,6 +50,8 @@ export interface TypeSchema {
   description?: string;
   title?: string;
   $ref?: string;
+  /** On a string type in a catalog's `types` only: the values every implementation should know. Other values conform too. */
+  known?: string[];
 }
 
 /** A type reference: a shorthand string or a restricted JSON Schema object. */

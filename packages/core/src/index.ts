@@ -55,6 +55,7 @@ export {
   fieldMapToJsonSchema,
   isRequiredField,
   isListType,
+  knownValues,
   typeAtPath,
   elementTypeOf,
   staticTypes,
