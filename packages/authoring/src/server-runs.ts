@@ -17,7 +17,8 @@ import type { FileDigests, HeldBack, RunRecord } from './server-owner.ts';
 export const MAX_RUNNING = 3;
 /**
  * The longest the checks of a version, with its sample document, may have
- * taken in a thread, in milliseconds, for the server to start it: the host
+ * taken in a thread, in milliseconds of the thread's processor time, for
+ * the server to start it: the host
  * checks it again on the server's own thread as it starts it.
  */
 export const MAX_START_CHECK_MS = 2000;

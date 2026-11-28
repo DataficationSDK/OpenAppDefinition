@@ -87,6 +87,17 @@ export const EXPLAIN_WORKER = new URL('./drafts-explain-worker.ts', import.meta.
 export const threads = new ThreadPool({ heapMb: EXPLAIN_HEAP_MB });
 
 /**
+ * The processor time this thread has used, in milliseconds. A check is
+ * timed by it, not by the clock on the wall: what a check costs is the work
+ * it does, and a computer busy with other work only makes the wall clock
+ * run on while the thread waits for its turn.
+ */
+export function threadMs(): number {
+  const used = process.threadCpuUsage();
+  return (used.user + used.system) / 1000;
+}
+
+/**
  * What a timing of the checks a start runs gave: how long they took, in
  * milliseconds, with the key of the files it loaded (see `timeKey`);
  * 'not-in-time' when the thread was ended before it said, or failed;
@@ -175,7 +186,7 @@ function toldOf(change: ChangeExplanation): ToldChange[] {
 /**
  * The work itself, as the thread runs it: loads both definitions confined
  * to `within`, makes sure each is the one the caller looked at, and compares
- * them. `loaded` is told how long the version after took to load, with the
+ * them. `loaded` is told the processor time the version after took to load, with the
  * key of the files it loaded, or none when they changed meanwhile.
  * `troubled` is told when something failed in a way a check does not fail.
  * Never rejects.
@@ -193,7 +204,7 @@ export async function explainFiles(input: ExplainInput, loaded: (checkMs: number
     }
     beforeLoaded();
     const read = await filesKey(input.after, input.afterSample ?? false);
-    const at = performance.now();
+    const at = threadMs();
     let now: Awaited<ReturnType<typeof loadSource>> | undefined;
     try {
       now = await loadSource(source(input.after, input.afterSample ?? false));
@@ -201,7 +212,7 @@ export async function explainFiles(input: ExplainInput, loaded: (checkMs: number
       if (!expected(e)) troubled();
       now = undefined;
     }
-    const checkMs = Math.ceil(performance.now() - at);
+    const checkMs = Math.ceil(threadMs() - at);
     const kept = read !== undefined && (now === undefined ? (await filesKey(input.after, input.afterSample ?? false))?.key === read.key : await loadedAsRead(read, now));
     loaded(checkMs, kept ? read.key : undefined);
     if (was === undefined || now === undefined) return { told: [], toldUnknown: 'the change could not be compared with the definition before it' };
@@ -348,10 +359,10 @@ export async function explainInThread(input: ExplainInput, timeoutMs: number, op
   });
 }
 
-/** Loads a definition with its sample document, as the host does as it starts it, and gives how long that took in milliseconds, with the key of the files it loaded. */
+/** Loads a definition with its sample document, as the host does as it starts it, and gives the processor time that took in milliseconds, with the key of the files it loaded. */
 export async function checkFiles(input: CheckInput): Promise<{ checkMs: number; key: string | undefined; clean: boolean }> {
   const read = await filesKey(input.definition, input.sample);
-  const at = performance.now();
+  const at = threadMs();
   let loaded: Awaited<ReturnType<typeof loadSource>> | undefined;
   let clean = true;
   try {
@@ -360,7 +371,7 @@ export async function checkFiles(input: CheckInput): Promise<{ checkMs: number; 
     // A load that fails took its time too: the host's start fails the same way, after as long.
     clean = expected(e);
   }
-  const checkMs = Math.ceil(performance.now() - at);
+  const checkMs = Math.ceil(threadMs() - at);
   const kept = read !== undefined && (loaded === undefined ? (await filesKey(input.definition, input.sample))?.key === read.key : await loadedAsRead(read, loaded));
   return { checkMs, key: kept ? read.key : undefined, clean };
 }

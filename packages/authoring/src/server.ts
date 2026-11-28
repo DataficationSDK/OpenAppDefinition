@@ -57,6 +57,13 @@ export const MAX_CALLS = 8;
 export const MAX_READ_CHARS = 200_000;
 /** The author id recorded for a client that gives no name, or a blank one: never the tools' own id. */
 export const DEFAULT_AUTHOR_ID = 'unnamed-client';
+/**
+ * The longest a closing server waits for the last lines of the record of
+ * calls to be written, in milliseconds: long enough for a busy computer to
+ * write them all, so that only a file system that does not answer at all
+ * keeps the process from ending sooner.
+ */
+export const RECORD_CLOSE_WAIT_MS = 15_000;
 
 export interface AuthoringServerOptions {
   /** The drafts folder, an absolute path: the one folder every look and every run of this server reads from. */
@@ -591,9 +598,9 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       await road?.close();
       await runs.closeAll();
       await server.close().catch(() => {});
-      // The polls counted since the last line are written, and the last lines of the record waited for, a short while at most.
+      // The polls counted since the last line are written, and the last lines of the record waited for, `RECORD_CLOSE_WAIT_MS` at most.
       idle?.close();
-      if (journal !== undefined) await Promise.race([journal.settled(), new Promise<void>((r) => setTimeout(r, 2000).unref())]);
+      if (journal !== undefined) await Promise.race([journal.settled(), new Promise<void>((r) => setTimeout(r, RECORD_CLOSE_WAIT_MS).unref())]);
       resolveClosed();
     })();
     return closing;

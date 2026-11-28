@@ -65,8 +65,15 @@ export const PROOF_WAIT_MS = 2000;
 export const BETWEEN_VERSIONS_MS = 2000;
 /** How often an app between two versions in another process is looked at again, in milliseconds. */
 const BETWEEN_LOOK_MS = 50;
-/** How long a start that found the draft's data in use waits for the other process's record, in milliseconds. */
-export const RACE_WAIT_MS = 3000;
+/**
+ * How long a start that found the draft's data in use waits for the other
+ * process's record, in milliseconds: the wait ends as soon as the record
+ * proves itself, and is long enough for a busy computer, where the other
+ * process may take seconds to start the app and write it.
+ */
+export const RACE_WAIT_MS = 15_000;
+/** How long a call waits for another process that runs the draft to have looked at its files as they are on disk now, in milliseconds. */
+export const CATCH_UP_WAIT_MS = 3000;
 /** The largest definition or sample file whose digest is taken; a larger one counts by its size and times alone. */
 export const MAX_DIGEST_BYTES = 8 * 1024 * 1024;
 /** The device of the owner that the chat's page is, beside the browser. */
@@ -409,7 +416,7 @@ export class OwnerRecords {
    * gives its record then; the last record that proved itself when the time
    * ran out, or undefined when none is live.
    */
-  async caughtUp(name: string, ms = RACE_WAIT_MS): Promise<RunRecord | undefined> {
+  async caughtUp(name: string, ms = CATCH_UP_WAIT_MS): Promise<RunRecord | undefined> {
     const end = Date.now() + ms;
     let r = await this.live(name);
     while (r !== undefined && Date.now() < end) {
