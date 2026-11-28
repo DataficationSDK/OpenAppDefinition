@@ -103,6 +103,15 @@ function escapeToken(token: string): string {
 
 const WS = new Set([32, 9, 10, 13]);
 
+/**
+ * How deep spans are kept. A value nested deeper is read but not given a
+ * span of its own: a finding there points at the deepest value around it
+ * that has one (`spanOf`). Each span is keyed by its whole pointer, so
+ * keeping every one of a text nested a hundred thousand deep would cost the
+ * square of that.
+ */
+export const SPAN_DEPTH = 256;
+
 interface Frame {
   kind: 'object' | 'array';
   pointer: string;
@@ -121,7 +130,8 @@ interface Frame {
 /**
  * Reads a text as JSON without evaluating it: says where it stops being
  * JSON and why, and gives each value's span by its JSON Pointer (only when
- * `spans` is true). Deep nesting is read with a stack of its own.
+ * `spans` is true, and down to `SPAN_DEPTH`). Deep nesting is read with a
+ * stack of its own.
  */
 export function readJson(text: string, spans = true): JsonReading {
   const out = new Map<string, Span>();
@@ -134,7 +144,7 @@ export function readJson(text: string, spans = true): JsonReading {
   };
   const fail = (message: string, at = i): JsonReading => ({ error: { offset: Math.min(at, n), message }, spans: out });
   const record = (pointer: string, start: number, end: number, name?: number): void => {
-    if (spans) out.set(pointer, name === undefined ? { start, end } : { start, end, name });
+    if (spans && stack.length <= SPAN_DEPTH) out.set(pointer, name === undefined ? { start, end } : { start, end, name });
   };
   /** Reads a string at i; returns its decoded value, or a NotJson. */
   const string = (): string | NotJson => {

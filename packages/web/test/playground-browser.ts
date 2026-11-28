@@ -144,6 +144,8 @@ export class Browser {
   readonly requests: string[] = [];
   /** Exceptions and console errors of the page. */
   readonly problems: string[] = [];
+  /** What the browser itself reported for the page, such as a request the Content Security Policy refused. */
+  readonly reports: string[] = [];
   session = '';
 
   private readonly chrome: ChildProcess;
@@ -186,10 +188,15 @@ export class Browser {
         if (m.method === 'Network.requestWillBeSent') browser.requests.push(String((m.params['request'] as { url?: string } | undefined)?.url ?? ''));
         if (m.method === 'Runtime.exceptionThrown') browser.problems.push(`exception: ${JSON.stringify((m.params['exceptionDetails'] as { exception?: { description?: string } })?.exception?.description ?? m.params).slice(0, 400)}`);
         if (m.method === 'Runtime.consoleAPICalled' && m.params['type'] === 'error') browser.problems.push(`console error: ${JSON.stringify(m.params['args']).slice(0, 400)}`);
+        if (m.method === 'Log.entryAdded') {
+          const entry = m.params['entry'] as { source?: string; level?: string; text?: string } | undefined;
+          if (entry?.level === 'error' || entry?.source === 'security' || /Content Security Policy/i.test(entry?.text ?? '')) browser.reports.push(`${entry?.source ?? ''} ${entry?.level ?? ''}: ${(entry?.text ?? '').slice(0, 400)}`);
+        }
         if (m.method === 'Target.attachedToTarget') {
           // A worker or a frame of its own process: its requests are recorded too.
           const sessionId = String(m.params['sessionId']);
           void browser.send('Network.enable', {}, sessionId).catch(() => undefined);
+          void browser.send('Log.enable', {}, sessionId).catch(() => undefined);
           void browser.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => undefined);
         }
       });
@@ -199,6 +206,7 @@ export class Browser {
       await browser.send('Network.enable');
       await browser.send('Runtime.enable');
       await browser.send('Page.enable');
+      await browser.send('Log.enable');
       await browser.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
       // The page keeps the focus a window in front has, whatever the keys of a test do, so that it draws its frames as such a window does.
       await browser.send('Emulation.setFocusEmulationEnabled', { enabled: true });

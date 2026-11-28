@@ -24,6 +24,7 @@ import { renderText } from '@openappdefinition/view';
 import type { ResolvedSurface } from '@openappdefinition/view';
 import { createShellRouter, createWorkerCodeRunner, mountLocalApp, webControls } from '../src/index.ts';
 import type { LocalApp, WorkerCodeRunner } from '../src/index.ts';
+import { HELD_DOCUMENTS, OWN } from './common.ts';
 import type { SamplePerson } from './samples.ts';
 
 /** What the build writes for one sample: `examples/<name>.json`. */
@@ -83,6 +84,15 @@ export async function loadSample(name: string, early?: Promise<unknown>): Promis
   return { name, definition: file.definition, sample: file.sample ?? {}, registry };
 }
 
+/**
+ * What a document of the visitor's own is checked and run with: no sample
+ * data, and a registry of every catalog, design system and definition the
+ * playground holds for its samples.
+ */
+export function ownSample(): Promise<Sample> {
+  return loadSample(OWN, Promise.resolve({ definition: null, sample: {}, documents: HELD_DOCUMENTS }));
+}
+
 /** Checks a document against a sample's registry. Never throws: a check that cannot finish is a finding of its own. */
 export function checkDocument(doc: unknown, sample: Sample): Checked {
   const t0 = performance.now();
@@ -133,6 +143,13 @@ export interface RunOptions {
   developer?: boolean;
   /** Told each time code runs through the worker. */
   onCodeRun(): void;
+  /**
+   * Aborted when the visitor leaves this start for another (another sample,
+   * Start again, a change that restarts, the element leaving the page). A
+   * question still open is taken away unanswered, the windows are emptied
+   * at once, and whatever was started is disposed; `run` then rejects.
+   */
+  signal?: AbortSignal;
 }
 
 /** What one sample keeps from one restart to the next: the permissions its people answered, and what happened. */
@@ -156,6 +173,33 @@ export interface Running {
   views(): string[];
   dispose(): Promise<void>;
   setMode(mode: 'light' | 'dark'): void;
+}
+
+/** How many apps of this page are open (mounted and not yet disposed), for a check of the page. */
+let live = 0;
+export function liveApps(): number {
+  return live;
+}
+
+/** A signal aborted when either is. */
+function either(a: AbortSignal | null | undefined, b: AbortSignal): AbortSignal {
+  if (a === null || a === undefined) return b;
+  const both = new AbortController();
+  const end = (): void => both.abort();
+  if (a.aborted || b.aborted) both.abort();
+  else {
+    a.addEventListener('abort', end, { once: true });
+    b.addEventListener('abort', end, { once: true });
+  }
+  return both.signal;
+}
+
+/** What `run` rejects with when its start was left for another. */
+export class Superseded extends Error {
+  constructor() {
+    super('this start was left for another');
+    this.name = 'Superseded';
+  }
 }
 
 let runner: WorkerCodeRunner | undefined;
@@ -194,10 +238,28 @@ export function keptView(definition: unknown, views: readonly string[]): string 
 /** Starts an app with fresh sample data, one shell for each frame. */
 export async function run(o: RunOptions): Promise<Running> {
   const router = createShellRouter();
+  // Every question this start asks goes through its own signal, so that leaving it takes each away unanswered: nothing is allowed and nothing remembered.
+  const leaving = new AbortController();
+  const outer = o.signal;
+  const onLeave = (): void => {
+    leaving.abort();
+    // The windows are emptied at once, before the next start draws in them; what was mounted is disposed below.
+    for (const f of o.frames) f.document.body?.replaceChildren();
+  };
+  if (outer?.aborted === true) throw new Superseded();
+  outer?.addEventListener('abort', onLeave, { once: true });
+  const approver = {
+    decide: (requests: Parameters<typeof router.approver.decide>[0], ctx: Parameters<typeof router.approver.decide>[1]) =>
+      leaving.signal.aborted ? Promise.resolve({}) : router.approver.decide(requests, { ...ctx, signal: either((ctx as { signal?: AbortSignal } | undefined)?.signal, leaving.signal) } as typeof ctx),
+  };
+  const interactions = {
+    ask: (request: Parameters<typeof router.interactions.ask>[0]) =>
+      leaving.signal.aborted ? Promise.resolve({ done: false } as Awaited<ReturnType<typeof router.interactions.ask>>) : router.interactions.ask({ ...request, signal: either(request.signal, leaving.signal) }),
+  };
   let n = 0;
   const set = providersFor(o.linked, {
     sample: o.sample.sample as never,
-    interactions: router.interactions,
+    interactions,
     newId: () => `pg-${Date.now().toString(36)}-${++n}`,
     directory: { people: o.people.map((p) => ({ id: p.id, name: p.name })) },
     http: {
@@ -216,7 +278,7 @@ export async function run(o: RunOptions): Promise<Running> {
   const host = new Host({
     registry: o.sample.registry,
     providers: set.providers,
-    approver: router.approver,
+    approver,
     codeRunner: codeRunner(o.onCodeRun),
     controls: webControls,
     isHostReference: set.isHostReference,
@@ -231,8 +293,8 @@ export async function run(o: RunOptions): Promise<Running> {
   const nameOf = (id: string): string | undefined => o.people.find((p) => p.id === id)?.name;
   const assets = here('./').href;
   const opened: LocalApp[] = [];
-  const open = (frame: Frame, start: string | undefined): Promise<LocalApp> =>
-    mountLocalApp(frame.document.body, {
+  const open = async (frame: Frame, start: string | undefined): Promise<LocalApp> => {
+    const mounted = await mountLocalApp(frame.document.body, {
       host,
       router,
       definition: o.definition as Definition,
@@ -245,17 +307,51 @@ export async function run(o: RunOptions): Promise<Running> {
       paint: { assets, holdLinks: () => o.onHeld('link'), holdPictures: () => o.onHeld('picture') },
       ...(start === undefined ? {} : { session: { start: { view: start } } }),
     });
+    live++;
+    const dispose = mounted.dispose.bind(mounted);
+    let gone = false;
+    mounted.dispose = async () => {
+      if (gone) return;
+      gone = true;
+      live--;
+      await dispose();
+    };
+    return mounted;
+  };
+  const disposeAll = async (): Promise<void> => {
+    for (const a of [...opened].reverse()) {
+      try {
+        await a.dispose();
+      } catch {
+        // An app that fails to close is left behind; its frame is emptied.
+      }
+    }
+  };
   const [first, ...others] = o.frames;
   if (first === undefined) throw new Error('there is no frame to draw the app in');
   const start = o.start !== undefined && opensWithoutInput(o.definition, o.start) ? o.start : undefined;
-  const main = await open(first, start);
-  opened.push(main);
-  if (main.app !== undefined) {
-    for (const f of others) {
-      host.admit(main.app.ref, principal(f.person));
-      opened.push(await open(f, start));
+  try {
+    const main = await open(first, start);
+    opened.push(main);
+    if (main.app !== undefined && !leaving.signal.aborted) {
+      for (const f of others) {
+        host.admit(main.app.ref, principal(f.person));
+        opened.push(await open(f, start));
+        if (leaving.signal.aborted) break;
+      }
     }
+  } catch (err) {
+    await disposeAll();
+    outer?.removeEventListener('abort', onLeave);
+    throw leaving.signal.aborted ? new Superseded() : err;
   }
+  outer?.removeEventListener('abort', onLeave);
+  // A start left while it was opening is disposed, never dropped.
+  if (leaving.signal.aborted) {
+    await disposeAll();
+    throw new Superseded();
+  }
+  const main = opened[0] as LocalApp;
   const off = main.session?.subscribe((s) => o.onSurface(s));
   if (main.session !== undefined) o.onSurface(main.session.current());
   return {
@@ -266,13 +362,8 @@ export async function run(o: RunOptions): Promise<Running> {
     },
     dispose: async () => {
       off?.();
-      for (const a of opened.reverse()) {
-        try {
-          await a.dispose();
-        } catch {
-          // An app that fails to close is left behind; its frame is emptied.
-        }
-      }
+      leaving.abort();
+      await disposeAll();
     },
   };
 }

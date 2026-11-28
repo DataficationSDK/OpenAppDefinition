@@ -1,0 +1,9 @@
+/*
+ * One app on its own, after the rules every root starts from (base.css):
+ * the app's window fills the element, with nothing around it. A sentence
+ * stands in its place when there is no app to show.
+ */
+.oadpg--alone { display: block; background: var(--pg-panel); }
+.oadpg-alone-window { position: absolute; inset: 0; }
+.oadpg-alone-window > iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; color-scheme: normal; }
+.oadpg-alone-message { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; margin: 0; padding: 24px; color: var(--pg-muted); font-size: 14px; text-align: center; text-wrap: balance; }

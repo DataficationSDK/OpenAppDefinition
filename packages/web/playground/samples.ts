@@ -48,6 +48,9 @@ export const SAMPLE_ORDER: readonly string[] = [
   'support-dashboard-premium',
 ];
 
+/** The name the entry for a document of the visitor's own goes by in the address (`?example=own`); no example may take it. */
+export const OWN = 'own';
+
 /** The person a sample is opened for when it names nobody. */
 export const DEFAULT_PEOPLE: readonly [SamplePerson, SamplePerson] = [
   { id: 'pat', name: 'Pat Example' },

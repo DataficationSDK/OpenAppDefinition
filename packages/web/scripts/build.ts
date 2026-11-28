@@ -9,7 +9,10 @@
  *   imports host.js;
  * - playground.html, playground.css, playground-page.css, playground.js and
  *   its chunks (playground-*.js): the playground, which runs the examples in
- *   the browser and imports host.js once an app is to run; and
+ *   the browser and imports host.js once an app is to run. playground.js
+ *   defines the `oad-playground` element and imports the chunk of the form
+ *   an element asks for: the full playground, or one app on its own
+ *   (`show="app"`), which never fetches the editor; and
  *   examples/<name>.json with examples/documents/<file>.json: each
  *   example's definition and sample data, and once each the registry
  *   documents the examples need, read from the repository's examples/ and
@@ -31,7 +34,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpat
 import { builtinModules, createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { SAMPLE_ORDER, SAMPLE_WORDS } from '../playground/samples.ts';
+import { OWN, SAMPLE_ORDER, SAMPLE_WORDS } from '../playground/samples.ts';
 import type { SampleEntry } from '../playground/samples.ts';
 
 const pkg = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -198,6 +201,7 @@ function writeExamples(): Written[] {
  */
 function sampleList(written: Written[]): SampleEntry[] {
   const repoExamples = written.filter((w) => existsSync(join(repo, 'examples', w.name)));
+  if (written.some((w) => w.name === OWN)) throw new Error(`an example is named ${OWN}, the name the playground's entry for a document of the visitor's own goes by: rename the example`);
   const missing = repoExamples.filter((w) => !SAMPLE_ORDER.includes(w.name)).map((w) => w.name);
   if (missing.length > 0) throw new Error(`playground/samples.ts says nothing about the example ${missing.join(', ')}: give it a line and a place in SAMPLE_ORDER`);
   const out: SampleEntry[] = [];
@@ -301,7 +305,7 @@ async function main(): Promise<void> {
   checkInputs('gallery.js', gallery.metafile as Metafile);
 
   const examples = writeExamples();
-  // The playground: a small first module that draws the page at once, and the rest in chunks it imports when an app is to run.
+  // The playground: a small first module that defines the element, the chunk of each form (the full playground, an app on its own), and the engine they import when an app is to run.
   const playground = await build({
     ...common,
     entryPoints: { playground: join(pkg, 'playground/playground.ts') },
@@ -309,7 +313,7 @@ async function main(): Promise<void> {
     splitting: true,
     chunkNames: 'playground-[name]-[hash]',
     loader: { '.css': 'text' },
-    define: { __OAD_SAMPLES__: JSON.stringify(sampleList(examples)) },
+    define: { __OAD_SAMPLES__: JSON.stringify(sampleList(examples)), __OAD_DOCUMENTS__: JSON.stringify(readdirSync(join(dist, 'examples/documents')).filter((f) => f.endsWith('.json')).sort()) },
     plugins: [pagesUseHostBundle, replacedModules(await validatorsCompiledAhead()), noNodeBuiltins, workspaceSideEffectFree],
   });
   checkInputs('playground.js', playground.metafile as Metafile);

@@ -1,0 +1,79 @@
+/*
+ * What every root of the playground starts from, inside its shadow root:
+ * the full playground and an app shown on its own. The page's styles do
+ * not reach it and it reaches nothing of the page. Colours, type and radii
+ * come from the host's design (the default design system's tokens, set on
+ * .oadpg as --oad-* properties for the current colour mode); the rest is
+ * derived from them here.
+ */
+:host { all: initial; display: block; position: relative; box-sizing: border-box; height: 100%; min-height: 0; min-width: 0; overflow: hidden; contain: content; container-type: inline-size; }
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+.oadpg {
+  /* Nothing the page sets on the root element reaches inside by inheritance. */
+  all: initial;
+  --pg-family: "OADPG Inter", var(--oad-type-body-family, system-ui), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --pg-display: "OADPG Space Grotesk", var(--pg-family);
+  --pg-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
+  --pg-ground: var(--oad-color-surface-sunken);
+  --pg-panel: var(--oad-color-surface);
+  --pg-text: var(--oad-color-text);
+  --pg-muted: var(--oad-color-text-muted);
+  --pg-hair: var(--oad-color-border);
+  --pg-control: color-mix(in srgb, var(--oad-color-outline) 55%, var(--oad-color-border));
+  --pg-accent: var(--oad-color-accent);
+  --pg-on-accent: var(--oad-color-on-accent);
+  --pg-tint: color-mix(in srgb, var(--oad-color-accent) 11%, var(--oad-color-surface));
+  --pg-on-tint: color-mix(in srgb, var(--oad-color-accent) 72%, var(--oad-color-text));
+  --pg-hover: color-mix(in srgb, var(--oad-color-text) 6%, transparent);
+  --pg-focus: var(--oad-color-focus);
+  --pg-danger: var(--oad-color-danger);
+  --pg-warning: var(--oad-color-warning);
+  --pg-success: var(--oad-color-success);
+  --pg-danger-tint: color-mix(in srgb, var(--oad-color-danger) 10%, var(--oad-color-surface));
+  --pg-warning-tint: color-mix(in srgb, var(--oad-color-warning) 12%, var(--oad-color-surface));
+  --pg-r-s: calc(var(--oad-radius-small, 6) * 1px);
+  --pg-r-m: calc(var(--oad-radius-medium, 8) * 1px);
+  --pg-r-l: calc(var(--oad-radius-large, 20) * 1px);
+  --pg-shadow: 0 1px 2px color-mix(in srgb, #000 8%, transparent), 0 8px 28px color-mix(in srgb, #000 9%, transparent);
+  --pg-device-shadow: 0 1px 2px color-mix(in srgb, #000 10%, transparent), 0 18px 48px -12px color-mix(in srgb, #000 22%, transparent);
+  --pg-rail: 272px;
+  --pg-doc: clamp(380px, 36%, 620px);
+  --pg-bar: 56px;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+  color: var(--pg-text);
+  background: var(--pg-ground);
+  font-family: var(--pg-family);
+  font-size: 14px;
+  line-height: 1.45;
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  color-scheme: light;
+  text-align: start;
+}
+.oadpg[data-mode="dark"] { color-scheme: dark; --pg-shadow: 0 1px 2px #0006, 0 10px 30px #0007; --pg-device-shadow: 0 1px 2px #0008, 0 18px 48px -12px #000a; }
+
+/* Buttons and focus, the same everywhere in the playground. */
+.oadpg button, .oadpg a { font: inherit; color: inherit; }
+.oadpg button { margin: 0; cursor: pointer; }
+.oadpg :focus-visible { outline: 2px solid var(--pg-focus); outline-offset: 2px; }
+.oadpg svg.oadpg-icon { width: 18px; height: 18px; flex: none; }
+
+/* An app on its way, and a short line said over it. */
+.oadpg-waiting { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; padding: 28px; background: var(--pg-panel); }
+.oadpg-waiting > span { display: block; border-radius: 8px; background: color-mix(in srgb, var(--pg-text) 7%, var(--pg-panel)); }
+.oadpg-waiting > span:nth-child(1) { width: 11rem; max-width: 60%; height: 28px; }
+.oadpg-waiting > span:nth-child(2) { width: 16rem; max-width: 75%; height: 14px; }
+.oadpg-waiting > span:nth-child(3) { flex: 0 1 18rem; margin-top: 10px; border-radius: 16px; background: color-mix(in srgb, var(--pg-text) 4%, var(--pg-panel)); }
+@media (prefers-reduced-motion: no-preference) {
+  .oadpg-waiting > span { animation: oadpg-pulse 1.8s ease-in-out infinite; }
+  @keyframes oadpg-pulse { 50% { opacity: 0.55; } }
+}
+.oadpg-stage-note { position: absolute; inset-inline: 0; bottom: 14px; display: flex; justify-content: center; pointer-events: none; }
+.oadpg-stage-note > p { margin: 0 16px; max-width: 34rem; padding: 8px 14px; border-radius: 999px; background: var(--pg-text); color: var(--pg-panel); font-size: 12.5px; font-weight: 500; box-shadow: var(--pg-shadow); text-align: center; }
+.oadpg-stage-note:not(:has(> p:not(:empty))) { display: none; }
