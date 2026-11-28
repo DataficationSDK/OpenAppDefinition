@@ -1,7 +1,8 @@
 /**
  * The ten example apps with a visual surface, loaded with the runtime and
  * scripted providers, drawn by the painter in happy-dom. Every node of each
- * tree must be drawn; then every button and every form the view offers is
+ * tree must be drawn (a stack in a canvas's tools slot that holds settings
+ * as well as tools is drawn as its controls, each in its place); then every button and every form the view offers is
  * pressed, navigation is followed and undone, and no request may be
  * refused as malformed.
  */
@@ -10,6 +11,7 @@ import assert from 'node:assert/strict';
 import { Window } from 'happy-dom';
 import type { ResolvedSurface, SessionResult, ViewSession } from '@openappdefinition/view';
 import { createHostRoot, mount } from '../src/index.ts';
+import { toolLayout, toolSlot } from '../src/controls/canvas.ts';
 import { allNodes, disposeCodeRunner, loadExample, settle } from './paint-helpers.ts';
 import { exampleNames, example } from './helpers.ts';
 
@@ -127,7 +129,13 @@ for (const name of visual) {
     const checkDrawn = (where: string): void => {
       const tree = loaded.session.current();
       const keys = drawnKeys();
-      const missing = tree.views.flatMap((v) => allNodes(v.root)).filter((n) => !keys.has(n.key)).map((n) => n.key);
+      const nodes = tree.views.flatMap((v) => allNodes(v.root));
+      // A stack of the tools slot that the canvas splits into strip and settings bar has no element of its own.
+      const split = new Set(nodes.filter((n) => n.control === 'org.openappdefinition.core:canvas').flatMap((n) => {
+        const strip = toolLayout(n).strip;
+        return toolSlot(n).filter((t) => t.control === 'org.openappdefinition.core:stack' && !strip.includes(t)).map((t) => t.key);
+      }));
+      const missing = nodes.filter((n) => !keys.has(n.key) && !split.has(n.key)).map((n) => n.key);
       assert.deepEqual(missing, [], `${where}: nodes not drawn`);
       assert.equal(root.app.querySelectorAll('[data-oad-placeholder="failed"], [data-oad-placeholder="malformed"]').length, 0, `${where}: a node could not be drawn`);
     };
