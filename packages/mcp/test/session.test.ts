@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DelegationSpec } from '@openappdefinition/runtime';
-import { actionNameOf, RESOURCE_NOT_FOUND, toolNameOf } from '../src/index.ts';
+import { actionNameOf, CHANGES_TOOL, RESOURCE_NOT_FOUND, toolNameOf } from '../src/index.ts';
 import {
   SAVINGS_RESOURCES,
   SAVINGS_TOOLS,
@@ -48,7 +48,7 @@ test('identifies the app and carries its instructions', async () => {
 test('lists the tools of the agent surface with their schemas', async () => {
   const { s } = await setup();
   const { tools } = await s.client.listTools();
-  assert.deepEqual(tools.map((t) => t.name), SAVINGS_TOOLS);
+  assert.deepEqual(tools.map((t) => t.name), [...SAVINGS_TOOLS, CHANGES_TOOL]);
   const deposit = tools.find((t) => t.name === 'deposit')!;
   assert.equal(deposit.inputSchema.type, 'object');
   assert.deepEqual(Object.keys(deposit.inputSchema.properties ?? {}), ['amount']);
@@ -207,7 +207,7 @@ test('pages long lists with strict cursors', async () => {
     names.push(...r.tools.map((t) => t.name));
     cursor = r.nextCursor;
   } while (cursor !== undefined);
-  assert.deepEqual(names, SAVINGS_TOOLS);
+  assert.deepEqual(names, [...SAVINGS_TOOLS, CHANGES_TOOL]);
   for (const bad of ['-1', '1.5', '01', 'abc', '99', ' 3', '3 ', '1e1', 'x'.repeat(5000)]) {
     const e = await rpcError(s.client.listTools({ cursor: bad }));
     assert.equal(e.code, -32602, bad);
@@ -253,7 +253,7 @@ test("serves a part's exported action, entry and event under names clients accep
   const s = await connect({ host, app: session });
   const base = `oad://com.example.savings/${encodeURIComponent(app.ref.instance)}`;
   const { tools } = await s.client.listTools();
-  assert.deepEqual(tools.map((t) => t.name), ['deposit', 'piggy-addCoin']);
+  assert.deepEqual(tools.map((t) => t.name), ['deposit', 'piggy-addCoin', CHANGES_TOOL]);
   assert.equal(toolNameOf('piggy.addCoin'), 'piggy-addCoin');
   assert.equal(toolNameOf('outer.inner.addCoin'), 'outer-inner-addCoin');
   assert.equal(actionNameOf('outer-inner-addCoin'), 'outer.inner.addCoin');
@@ -282,7 +282,7 @@ test('a part action the agent access does not name is neither listed nor served'
   const session = await agentSession(host, app, agentFor(alice), { actions: ['deposit'], resources: ['saved'] });
   const s = await connect({ host, app: session });
   const base = `oad://com.example.savings/${encodeURIComponent(app.ref.instance)}`;
-  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), ['deposit']);
+  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), ['deposit', CHANGES_TOOL]);
   assert.deepEqual(errorOf(await s.call('piggy-addCoin')), { code: 'action.forbidden', message: 'this action is not available' });
   assert.equal((await rpcError(s.client.readResource({ uri: `${base}/state/piggy.coins` }))).code, RESOURCE_NOT_FOUND);
   await s.close();

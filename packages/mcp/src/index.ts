@@ -8,6 +8,8 @@
  */
 export { actionNameOf, ADD_FILE_TOOL, createAgentServer, MAX_PENDING_QUESTIONS, RESOURCE_NOT_FOUND, toolNameOf } from './server.ts';
 export type { AgentServer } from './server.ts';
+export { CHANGES_TOOL, MAX_CHANGES_LISTED, MAX_CHANGE_FAILURES, MAX_MARKER_LENGTH } from './changes.ts';
+export type { ChangesAnswer } from './changes.ts';
 export { DEFAULT_LIMITS } from './limits.ts';
 export type { AgentServerLimits } from './limits.ts';
 export type { AgentApp, AgentFileRef, AgentFiles, AgentHost, AgentServerOptions, ConfirmationPolicy, EndReason, FileRefHolder } from './types.ts';

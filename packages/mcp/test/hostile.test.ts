@@ -1,7 +1,7 @@
 /** The agent on the other side is hostile: it must not do or learn anything its access does not allow. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RESOURCE_NOT_FOUND } from '../src/index.ts';
+import { CHANGES_TOOL, RESOURCE_NOT_FOUND } from '../src/index.ts';
 import type { DelegationSpec, Principal } from '@openappdefinition/runtime';
 import { createAgentServer } from '../src/index.ts';
 import type { EndReason } from '../src/index.ts';
@@ -98,14 +98,14 @@ test('internal, excluded, part, prototype and look-alike names are refused like 
   // Nothing ran: no coin was added, nothing was archived.
   assert.deepEqual(app.read('saved'), { ok: true, value: 0 });
   assert.deepEqual(app.parts['piggy']!.read('coins'), { ok: true, value: 0 });
-  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), SAVINGS_TOOLS);
+  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), [...SAVINGS_TOOLS, CHANGES_TOOL]);
   await s.close();
 });
 
 test('a tool the agent has no access to is refused exactly like an unknown one, and is not listed', async () => {
   const { s } = await setup({ actions: ['total'], resources: ['saved'] });
   const baseline = await s.call('no-such-tool');
-  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), ['total']);
+  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), ['total', CHANGES_TOOL]);
   for (const name of ['deposit', 'setGoal', 'reset', ...HOSTILE_NAMES]) assert.deepEqual(await s.call(name, {}), baseline, name.slice(0, 40));
   assert.equal(outputOf(await s.call('total')), 0);
   await s.close();
@@ -139,7 +139,7 @@ test('an agent whose session ended before it was served sees empty lists, no ide
 test('the person the agent acts for lends it nothing', async () => {
   // alice holds full access; the agent acting for her holds only total and saved.
   const { s, base } = await setup({ actions: ['total'], resources: ['saved'] });
-  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), ['total']);
+  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), ['total', CHANGES_TOOL]);
   const uris = (await s.client.listResources()).resources.map((r) => r.uri);
   assert.deepEqual(uris.filter((u) => u.includes('/state/')), [`${base}/state/saved`]);
   const baseline = await rpcError(s.client.readResource({ uri: `${base}/state/nothing` }));
@@ -286,14 +286,14 @@ test('access taken away mid-session ends it: nothing more is served, the host is
 
   // A new session and a new adapter serve the new access.
   const again = await connect({ host, app: await loadAgent(host, app, agent) });
-  assert.deepEqual((await again.client.listTools()).tools.map((t) => t.name), ['deposit']);
+  assert.deepEqual((await again.client.listTools()).tools.map((t) => t.name), ['deposit', CHANGES_TOOL]);
   await again.close();
 });
 
 test('access that runs out and is given again before the next request ends the session all the same', async () => {
   const { s, base, app, clock, agent, asAlice, ends } = await setup({ actions: ['deposit', 'total'], resources: ['saved'], expiresAt: '2026-03-02T10:00:00Z' });
   await s.client.subscribeResource({ uri: `${base}/state/saved` });
-  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), ['deposit', 'total']);
+  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), ['deposit', 'total', CHANGES_TOOL]);
   // Past the expiry, with nothing touching the agent's session, and access given again.
   clock.advance(2 * 60 * 60 * 1000);
   await ticks();
@@ -339,7 +339,7 @@ test('expiry takes effect without any signal from the host', async () => {
   const session = await agentSession(host, app, agent, { expiresAt: '2026-03-02T10:00:00Z' });
   const ends: EndReason[] = [];
   const s = await connect({ host, app: session, onEnd: (r) => ends.push(r) });
-  assert.equal((await s.client.listTools()).tools.length, SAVINGS_TOOLS.length);
+  assert.equal((await s.client.listTools()).tools.length, SAVINGS_TOOLS.length + 1, "the surface's tools and host_changes");
   clock.advance(60 * 60 * 1000);
   assert.deepEqual((await s.client.listTools()).tools, []);
   assert.deepEqual(errorOf(await s.call('total')), REFUSAL);
@@ -406,7 +406,7 @@ test("createAgentServer takes only an agent's own session", async () => {
   assert.throws(() => createAgentServer({ host, app: session, confirmation: { mode: 'nope' } as never }), TypeError);
   assert.throws(() => createAgentServer({ host, app: session, onEnd: 'no' as never }), TypeError);
   const s = await connect({ host, app: session });
-  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), ['total']);
+  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), ['total', CHANGES_TOOL]);
   await s.close();
 });
 
@@ -497,7 +497,7 @@ test('access that lists every action the definition has today is not full access
   // A list does not cover an action a later version adds; only access to every action is full access.
   const every = Object.keys((savings() as unknown as { actions: Record<string, unknown> }).actions);
   const { s, base, session } = await setup({ actions: every, resources: '*' });
-  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), SAVINGS_TOOLS, 'every tool of the surface is usable');
+  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), [...SAVINGS_TOOLS, CHANGES_TOOL], 'every tool of the surface is usable');
   const uris = (await s.client.listResources()).resources.map((r) => r.uri);
   assert.ok(!uris.includes(`${base}/explanation`));
   const unknown = await rpcError(s.client.readResource({ uri: `${base}/nothing` }));

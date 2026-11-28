@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ADD_FILE_TOOL } from '../src/index.ts';
+import { ADD_FILE_TOOL, CHANGES_TOOL } from '../src/index.ts';
 import type { AgentFileRef, AgentFiles, FileRefHolder } from '../src/index.ts';
 import type { DelegationSpec } from '@openappdefinition/runtime';
 import { CORE, agentFor, agentSession, alice, connect, errorOf, loadOk, makeHost, outputOf, readText } from './helpers.ts';
@@ -57,7 +57,7 @@ test('an agent that may call a tool taking a file is offered host_add_file, and 
   const h = hostFiles();
   const { s, app, agent } = await setup({ actions: '*', resources: '*' }, h.files);
   const { tools } = await s.client.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), ['count', ADD_FILE_TOOL, 'keep'].sort());
+  assert.deepEqual(tools.map((t) => t.name).sort(), ['count', ADD_FILE_TOOL, 'keep', CHANGES_TOOL].sort());
   const tool = tools.find((t) => t.name === ADD_FILE_TOOL)!;
   assert.deepEqual(tool.inputSchema.required, ['name', 'mediaType', 'data']);
   assert.match(tool.description ?? '', /up to 16 bytes/);
@@ -153,14 +153,14 @@ test('host_add_file says so, in its answer and in the log, when the host keeps a
 test('no file tool for an agent that may call no tool taking a file, or when the host keeps no files', async () => {
   const h = hostFiles();
   const narrow = await setup({ actions: ['count'], resources: '*' }, h.files);
-  assert.deepEqual((await narrow.s.client.listTools()).tools.map((t) => t.name), ['count']);
+  assert.deepEqual((await narrow.s.client.listTools()).tools.map((t) => t.name), ['count', CHANGES_TOOL]);
   const asUnknown = errorOf(await narrow.s.call(ADD_FILE_TOOL, { name: 'a.txt', mediaType: 'text/plain', data: '' }));
   const unknown = errorOf(await narrow.s.call('noSuchTool', {}));
   assert.deepEqual(asUnknown, unknown, 'refused exactly like a name that does not exist');
   await narrow.s.close();
 
   const plain = await setup({ actions: '*', resources: '*' });
-  assert.deepEqual((await plain.s.client.listTools()).tools.map((t) => t.name).sort(), ['count', 'keep']);
+  assert.deepEqual((await plain.s.client.listTools()).tools.map((t) => t.name).sort(), ['count', 'keep', CHANGES_TOOL].sort());
   await plain.s.close();
 });
 

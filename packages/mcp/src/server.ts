@@ -22,7 +22,7 @@ import {
   SubscribeRequestSchema,
   UnsubscribeRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import type { CallToolResult, Resource, Tool } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolRequest, CallToolResult, Resource, Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { Linked } from '@openappdefinition/core';
 import type { AuditInput, EffectiveAccess, IssuedGrant, Principal } from '@openappdefinition/grants';
 import { agentManifest, explain, renderExplanation, withHeldGrants } from '@openappdefinition/inspect';
@@ -30,6 +30,7 @@ import type { AgentManifest, HeldGrant, ManifestResource, ManifestTool } from '@
 import { ACTION_REFUSAL } from '@openappdefinition/runtime';
 import type { ConfirmPrompt } from '@openappdefinition/runtime';
 import { narrowRecord } from './audit.ts';
+import { CHANGES_TOOL, ChangeLedger, MAX_CHANGES_LISTED, MAX_MARKER_LENGTH } from './changes.ts';
 import { clip, copyArguments, jsonText, readLimits } from './limits.ts';
 import type { AgentServerLimits } from './limits.ts';
 import type { AgentApp, AgentFiles, AgentHost, AgentServerOptions, EndReason, FileRefHolder } from './types.ts';
@@ -256,8 +257,13 @@ function doneText(done: unknown, max: number): string | undefined {
   return JSON.stringify({ done: { message, ...(done['by'] === 'host' ? { by: 'host' } : {}) } });
 }
 
+/** The code each tool error was made with, for the record of the agent's failed calls. */
+const errorCodes = new WeakMap<CallToolResult, string>();
+
 function toolError(code: string, message: string): CallToolResult {
-  return { isError: true, content: [{ type: 'text', text: JSON.stringify({ code, message }) }] };
+  const result: CallToolResult = { isError: true, content: [{ type: 'text', text: JSON.stringify({ code, message }) }] };
+  errorCodes.set(result, code);
+  return result;
 }
 
 /**
@@ -586,6 +592,16 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
   let eventSeq = 0;
   let eventsDropped = 0;
 
+  /** Names, counts, codes and times of what changed on this connection, for `host_changes`; never a value. */
+  const ledger = new ChangeLedger(limits.maxEvents);
+  const now = (): string => {
+    try {
+      return String(host.clock.now());
+    } catch {
+      return '';
+    }
+  };
+
   const fingerprint = (v: View): string => JSON.stringify([[...v.tools.keys()], [...v.resources.keys()], v.addFile]);
   let advertised = fingerprint(initial);
 
@@ -639,10 +655,15 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
       const changed = isObject(change) && Array.isArray(change.changed) ? change.changed : [];
       const v = view();
       reconcile(v);
+      let at: string | undefined;
       for (const key of changed) {
         if (typeof key !== 'string' || !key.startsWith('state.')) continue;
         const uri = v.stateUris.get(key.slice(6));
-        if (uri !== undefined && subscriptions.has(uri)) queue(uri);
+        if (uri === undefined) continue;
+        // Kept by name only, and only for an entry the agent may read at this moment; it is checked again when asked for.
+        at ??= now();
+        ledger.entryChanged(key.slice(6), at);
+        if (subscriptions.has(uri)) queue(uri);
       }
     } catch {
       // A signal the adapter cannot interpret notifies nobody.
@@ -668,6 +689,7 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
       }
       // The payload is never kept: an agent learns an event's name and time only.
       events.push({ seq: ++eventSeq, name, at });
+      ledger.event(name, at);
       while (events.length > limits.maxEvents) {
         events.shift();
         eventsDropped++;
@@ -740,6 +762,7 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
         ...(e.outputSchema !== undefined ? { outputSchema: e.outputSchema as Tool['outputSchema'] } : {}),
       }));
       if (v.addFile) tools.push(addFileTool());
+      if (v.any && surfaceServed) tools.push(changesTool());
       const p = page(tools, request.params?.cursor);
       return p.nextCursor === undefined ? { tools: p.items } : { tools: p.items, nextCursor: p.nextCursor };
     }),
@@ -954,13 +977,27 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
 
   server.setRequestHandler(CallToolRequestSchema, (request, extra) =>
     guarded(async () => {
+      const called: { tool?: string } = {};
+      const result = await callTool(request, extra, called);
+      // The agent's own failed calls are kept by the tool's name, only when it is one this connection offers, and the code it was answered with.
+      const code = errorCodes.get(result);
+      if (code !== undefined) ledger.failed(called.tool, code, now());
+      return result;
+    }),
+  );
+
+  const callTool = async (request: CallToolRequest, extra: { signal?: AbortSignal } | undefined, called: { tool?: string }): Promise<CallToolResult> => {
+    {
       if (inFlight >= limits.maxConcurrentCalls || inFlight + abandoned >= 2 * limits.maxConcurrentCalls) {
         return toolError('action.failed', `This connection already has ${limits.maxConcurrentCalls} calls in progress; wait for one to finish.`);
       }
       const name: unknown = request.params.name;
       const v = view();
       reconcile(v);
+      // Beside the app's own tools whenever the agent may use the agent surface; an app without one offers no tools at all.
+      if (name === CHANGES_TOOL && v.any && surfaceServed) return changes(request.params.arguments);
       if (name === ADD_FILE_TOOL && v.addFile) {
+        called.tool = ADD_FILE_TOOL;
         inFlight++;
         try {
           return await addFile(request.params.arguments);
@@ -975,6 +1012,7 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
         return toolError(TOOL_REFUSAL.code, TOOL_REFUSAL.message);
       }
       const action = entry.tool.name;
+      called.tool = toolNameOf(action);
       const args = copyArguments(request.params.arguments, limits);
       if (!args.ok) {
         const error = { code: 'action.invalidInput', message: `${toolNameOf(action)}: ${args.message}` };
@@ -1031,8 +1069,35 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
         else abandoned--;
         reconcile(view());
       }
-    }),
-  );
+    }
+  };
+
+  // What changed
+
+  const changesTool = (): Tool => ({
+    name: CHANGES_TOOL,
+    description:
+      'Tells what changed since you last asked, for when you are not told of changes as they happen. Give the marker its last answer gave you; leave it out the first time. ' +
+      'It answers with the names of the state entries you may read that changed since, the events you may observe since with how many of each, your own calls that failed since with the code of each (null for a code of the app\'s own), the time of each, and a new marker. ' +
+      `It gives names, counts, codes and times only, never a value: read the values through the resources and tools you have. Each list holds at most ${MAX_CHANGES_LISTED}, the newest, with a count of the rest. ` +
+      'A marker that is unknown, too old or of another connection is answered with reset: true and a new marker: then read again from the start.',
+    inputSchema: {
+      type: 'object',
+      properties: { since: { type: 'string', maxLength: MAX_MARKER_LENGTH, description: 'The marker the last answer of this tool gave. Leave it out the first time.' } },
+      additionalProperties: false,
+    },
+  });
+
+  /** The answer of `host_changes`, under the access the agent holds at this moment. */
+  const changes = (raw: unknown): CallToolResult => {
+    const v = view();
+    const args = isObject(raw) ? raw : {};
+    // Anything but a marker of this connection, the first call aside, gets the fixed answer to read again.
+    const since = raw === undefined || raw === null || (isObject(raw) && Object.keys(raw).length === 0) ? undefined : Object.keys(args).length === 1 && Object.hasOwn(args, 'since') ? args['since'] : null;
+    const answer = ledger.since(since, (entry) => v.stateUris.has(entry), v.any);
+    const text = JSON.stringify(answer);
+    return { content: [{ type: 'text', text }], structuredContent: answer as unknown as Record<string, unknown> };
+  };
 
   // Resources
 

@@ -13,7 +13,7 @@ import { agentManifest } from '@openappdefinition/inspect';
 import { providersFor } from '@openappdefinition/providers';
 import { ManualClock } from '@openappdefinition/runtime';
 import type { App, ConfirmRequest, HostConfig, Host, Principal } from '@openappdefinition/runtime';
-import { toolNameOf } from '../src/index.ts';
+import { CHANGES_TOOL, toolNameOf } from '../src/index.ts';
 import { agentFor, agentSession, alice, connect, errorOf, guardedApp, makeHost, needles, readJson, readText, registry, repo, ticks } from './helpers.ts';
 import type { Session } from './helpers.ts';
 
@@ -62,8 +62,9 @@ for (const name of EXAMPLES) {
     const s = await connect({ host, app: guardedApp(session, violations) });
     const manifest = agentManifest(app.linked);
     const { tools } = await s.client.listTools();
-    assert.deepEqual(tools.map((t) => t.name), manifest.tools.map((t) => toolNameOf(t.name)));
-    for (const t of tools) {
+    assert.deepEqual(tools.map((t) => t.name), [...manifest.tools.map((t) => toolNameOf(t.name)), CHANGES_TOOL]);
+    // Each of the app's own tools against its manifest; host_changes is the adapter's, tested on its own.
+    for (const t of tools.filter((x) => x.name !== CHANGES_TOOL)) {
       assert.equal(t.inputSchema.type, 'object');
       if (t.outputSchema !== undefined) assert.equal(t.outputSchema.type, 'object');
       const m = manifest.tools.find((x) => toolNameOf(x.name) === t.name)!;
@@ -108,7 +109,7 @@ for (const name of EXAMPLES) {
     const resource = manifest.resources[0]!.name;
     const agent: Principal = agentFor(alice, 'narrow');
     const s = await connect({ host, app: await agentSession(host, app, agent, { actions: [tool], resources: [resource] }) });
-    assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), [toolNameOf(tool)]);
+    assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), [toolNameOf(tool), CHANGES_TOOL]);
     const uris = (await s.client.listResources()).resources.map((r) => r.uri).filter((u) => u.includes('/state/'));
     assert.deepEqual(uris, [`oad://${encodeURIComponent(app.ref.id)}/${encodeURIComponent(app.ref.instance)}/state/${resource}`]);
     for (const other of manifest.tools.slice(1)) assert.deepEqual(errorOf(await s.call(toolNameOf(other.name), {})), { code: 'action.forbidden', message: 'this action is not available' });

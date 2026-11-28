@@ -67,6 +67,7 @@ The runtime ends an agent's session at the moment its access is taken away or ru
 | An event the surface lists | `notifications/resources/updated` for the events resource, to subscribers |
 | A change in what the agent may use, or the end of the session | `notifications/tools/list_changed` and `notifications/resources/list_changed` |
 | A file the agent hands over (with the `files` option, while it may call a tool that takes a file) | The tool `host_add_file` |
+| What changed since the agent last asked (while it may use the agent surface) | The tool `host_changes` (see below) |
 
 **Tool names.** Many MCP clients accept only ASCII letters, digits, underscores and hyphens in a tool name, and refuse a dot. Names in a definition are letters and digits only, so replacing each dot of a part's name with a hyphen is reversible (`toolNameOf` and `actionNameOf` are exported), never makes the name of another action, and never makes the adapter's own `host_add_file`, whose underscore no name in a definition can have. The manifest resource lists the names as the definition gives them. Resource URIs carry the name with its dot, percent-encoded like every other component.
 
@@ -87,6 +88,18 @@ The server declares `tools` and `resources` (with `subscribe` and `listChanged`)
 - **Events carry a name and a time.** The events resource keeps `{ seq, name, at }` for each event the surface lists, of work done for the agent's own person; the runtime gives an agent's session no payload, and the adapter keeps none.
 - **Error messages are the runtime's.** For a failed call the adapter returns the code and message the runtime gave (a `require` entry's message is how an agent learns why it cannot act), cut to `maxMessageLength`; the runtime replaces a message computed from a sensitive value the agent cannot read with its own words. Any other exception inside a handler becomes a fixed internal error.
 - **Bounded.** Arguments are copied into fresh plain JSON within a size, depth and node budget before use. Names, URIs, cursors, results, the events list, the audit resource, concurrent calls and the adapter's own refusal records are all capped (see `AgentServerLimits` and `DEFAULT_LIMITS`).
+
+## What changed
+
+For a chat product that calls tools and does not listen for notifications, the adapter lists the tool `host_changes` beside the app's own tools whenever the agent holds access and the app has an agent surface. It takes `{ since? }`, the marker its last answer gave (none on the first call, which answers from the start of the connection, or with the reset below when some of that is no longer kept), and answers, as JSON text and as `structuredContent`:
+
+`{ marker, changed: [{ entry, at }], changedMore, events: [{ event, count, last }], eventsMore, failed: [{ tool, code, count, last }], failedMore, failedUnnamed }`
+
+- **Names, counts, codes and times, never a value.** `changed` names the state entries that changed since the marker, `events` the events with how many of each, `failed` the agent's own calls that failed, by tool and code; `failedUnnamed` counts failed calls of a tool the connection does not offer, whose name is not given. A name is given only when it fits its pattern in the schema (`$defs/exposedName` for an entry, the agent event pattern of `surfaces.agent.events.include` for an event, names joined by hyphens for a tool), a code only when it is one of the runtime's `ERROR_CODES` (`null` for a code of the app's own, from a `fail` step), and a time only when it is a UTC date and time (`null` otherwise). Values are read through the resources and tools the agent already has.
+- **The same access as reading.** An entry is kept only when the adapter's view of what the agent may read names it at the moment it changes (the view that decides `resources/list` and every read), and given only when that view names it at the moment of the answer; events only while the agent holds access, of the events the surface lists. Sensitive and excluded entries are never in that view, so they are never named.
+- **The marker.** `c1.<tag>.<n>`: a random tag of the connection and a number in its sequence, at most 64 characters. A marker of another connection, one ahead of the sequence, one older than what is kept, or anything not of that shape is answered with `{ marker, reset: true, note }`, a fixed note that says to read again from the start, and a new marker. The adapter keeps the names of the entries that changed (at most 10000), the last `maxEvents` events and the last 100 failed calls, so no marker makes it do more work than that, and every connection keeps only its own.
+- **Bounded lists.** Each list holds at most 50 items, the newest, and `changedMore`, `eventsMore` and `failedMore` count the rest.
+- **Its name.** `host_changes` has an underscore, which no tool made from an action's name can have.
 
 ## Files
 
