@@ -78,7 +78,7 @@ test('an agent is served over standard input and output with grants approved ear
   const approved = await approveInTerminal({ definition, data, approveAll: true, output: new PassThrough() });
   assert.equal(approved.ok, true);
   const { client, transport, lines, served } = await serve(t, { definition, data });
-  assert.deepEqual((await client.listTools()).tools.map((x) => x.name).sort(), ['bump', 'reset']);
+  assert.deepEqual((await client.listTools()).tools.map((x) => x.name).sort(), ['bump', 'host_changes', 'reset']);
   const r = await client.callTool({ name: 'bump', arguments: {} });
   assert.notEqual(r.isError, true);
   const resource = await client.readResource({ uri: (await client.listResources()).resources.find((x) => x.name === 'count')!.uri });

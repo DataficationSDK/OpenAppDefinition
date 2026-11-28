@@ -122,7 +122,7 @@ test('opens for the owner: three required permissions in one sheet, sections by 
   assert.equal(sam.shows('Waiting for your decision'), false);
 
   const agent = await app.agent();
-  assert.deepEqual(await agent.tools(), ['approveRequest', 'editDraft', 'myQueue', 'rejectRequest', 'requestPurchase', 'sendBackRequest', 'setApprovalLimit', 'submitRequest', 'withdrawRequest']);
+  assert.deepEqual(await agent.tools(), ['approveRequest', 'editDraft', 'host_changes', 'myQueue', 'rejectRequest', 'requestPurchase', 'sendBackRequest', 'setApprovalLimit', 'submitRequest', 'withdrawRequest']);
   assert.deepEqual((await app.page.people()).map((p) => p.id).sort(), TEAM.map((p) => p.id).sort(), 'the owner reads everyone');
 });
 

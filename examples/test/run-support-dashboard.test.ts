@@ -670,7 +670,7 @@ test('a declined permission is recorded in the audit log', async (t) => {
 test('the agent sees exactly what the agent surface lists', async (t) => {
   const app = await open(t, { agent: true });
   const agent = await app.agent();
-  assert.deepEqual(await agent.tools(), ['findTickets'], 'the view plumbing is not offered');
+  assert.deepEqual(await agent.tools(), ['findTickets', 'host_changes'], 'the view plumbing is not offered');
   const listed = ['openCount', 'urgentCount', 'unassignedCount', 'oldestOpenDays', 'priorityChart', 'chartIsPartial'];
   assert.deepEqual(await agent.resources(), [...listed, 'audit', 'events', 'manifest', 'report'].sort());
   assert.deepEqual(Object.fromEntries(await Promise.all(listed.map(async (n) => [n, await agent.read(n)] as const))), {

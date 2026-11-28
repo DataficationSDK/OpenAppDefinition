@@ -279,7 +279,7 @@ test('saving files turned off in App info: the app works, the report says so, an
   assert.equal(grant?.status, 'missing');
   assert.equal(item(await report(app), 'capability', 'files')?.status, 'satisfied', 'the capability is there; only the permission is not');
   assert.ok((await app.audit()).some((r) => r.kind === 'grant.deny' || r.kind === 'grant.revoke'), 'turning it off is in the log');
-  assert.deepEqual(await (await app.agent()).tools(), ['findTickets']);
+  assert.deepEqual(await (await app.agent()).tools(), ['findTickets', 'host_changes']);
   const again = await app.restart();
   assert.deepEqual(again.reviewed, [], 'a permission given by use is not put on the sheet, even when it is off');
   assert.deepEqual(await again.page.setPermission('chartExport', true), { ok: true });
@@ -316,7 +316,7 @@ test('no file is ever saved: with the fallback drawn, the only outside effects a
 test('the agent sees the same surface as on the plain dashboard', async (t) => {
   const app = await open(t, { agent: true });
   const agent = await app.agent();
-  assert.deepEqual(await agent.tools(), ['findTickets']);
+  assert.deepEqual(await agent.tools(), ['findTickets', 'host_changes']);
   const listed = ['openCount', 'urgentCount', 'unassignedCount', 'oldestOpenDays', 'priorityChart', 'chartIsPartial'];
   assert.deepEqual(await agent.resources(), [...listed, 'audit', 'events', 'manifest', 'report'].sort());
   assert.deepEqual(

@@ -110,7 +110,7 @@ test('opens with three permissions asked, and the agent sees exactly what the ag
   const agent = await app.agent();
   assert.match(agent.client.getInstructions() ?? '', /Only call submitClaim when the user asks to file the claim/);
   // The host adds host_add_file, by which the agent hands over a receipt file, because fileExpenses takes one.
-  assert.deepEqual(await agent.tools(), ['fileExpenses', 'host_add_file', 'justifyExpense', 'recheckPolicy', 'refreshClaims', 'submitClaim', 'withdrawExpense']);
+  assert.deepEqual(await agent.tools(), ['fileExpenses', 'host_add_file', 'host_changes', 'justifyExpense', 'recheckPolicy', 'refreshClaims', 'submitClaim', 'withdrawExpense']);
   const listed = ['policy', 'openExpenses', 'findings', 'flagged', 'ready', 'readyTotal', 'nextDeadline', 'knownClaims', 'expenses'];
   assert.deepEqual(await agent.resources(), [...listed, 'audit', 'events', 'manifest', 'report'].sort());
   assert.equal(((await agent.read('policy')) as { version: string }).version, '2026.10');

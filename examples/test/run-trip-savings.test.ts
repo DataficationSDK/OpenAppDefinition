@@ -527,7 +527,7 @@ test('the agent sees exactly what the agent surface lists, and nothing sensitive
   const app = await start(t, { example: 'trip-savings', clock: START, agent: true });
   await loaded(app);
   const agent = await app.agent();
-  assert.deepEqual(await agent.tools(), ['addCashDeposit', 'removeCashDeposit', 'setGoal', 'startOver']);
+  assert.deepEqual(await agent.tools(), ['addCashDeposit', 'host_changes', 'removeCashDeposit', 'setGoal', 'startOver']);
   const listed = ['goal', 'targetDate', 'saved', 'remaining', 'progress', 'perWeek', 'daysLeft', 'onTrack', 'cashDeposits'];
   assert.deepEqual(await agent.resources(), [...listed, 'audit', 'events', 'manifest', 'report'].sort());
   const read = Object.fromEntries(await Promise.all(listed.map(async (n) => [n, await agent.read(n)] as const)));

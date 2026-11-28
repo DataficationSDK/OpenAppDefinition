@@ -344,7 +344,7 @@ test('the agent sees exactly what the planner’s surface lists, and the part on
   await bankApplied(app);
   const agent = await app.agent();
   assert.match(agent.client.getInstructions() ?? '', /saveCash records cash set aside/);
-  assert.deepEqual(await agent.tools(), ['addCost', 'planTrip', 'removeCost', 'saveCash', 'setTaskDone', 'updateCost']);
+  assert.deepEqual(await agent.tools(), ['addCost', 'host_changes', 'planTrip', 'removeCost', 'saveCash', 'setTaskDone', 'updateCost']);
   const listed = ['destination', 'departs', 'returns', 'travelers', 'costs', 'tripCost', 'stillToBook', 'savingsLeft', 'savingsPerWeek', 'funded', 'daysToGo', 'tasks'];
   assert.deepEqual(await agent.resources(), [...listed, 'audit', 'events', 'manifest', 'report'].sort());
   const manifest = (await agent.read('manifest')) as { events: { name: string }[] };

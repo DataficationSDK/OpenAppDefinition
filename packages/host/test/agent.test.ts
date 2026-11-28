@@ -41,7 +41,7 @@ test('an agent lists and calls tools on the instance the page is watching, and t
   assert.match(running.agent.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
   const client = await connect(t, running);
   const tools = (await client.listTools()).tools.map((x) => x.name).sort();
-  assert.deepEqual(tools, ['bump', 'reset'], 'exactly what the agent surface exposes');
+  assert.deepEqual(tools, ['bump', 'host_changes', 'reset'], 'exactly what the agent surface exposes, and the adapter\'s own host_changes');
   const resources = (await client.listResources()).resources.map((r) => r.name);
   assert.ok(resources.includes('count'));
   assert.ok(!resources.includes('pin'), 'a sensitive entry is not exposed');
@@ -138,7 +138,7 @@ test('a wrong or missing bearer token gets the same 404 as any unknown path', as
 test('the delegation never exceeds the agent surface', async (t) => {
   const { running, lines } = await started(t, { agent: { tools: ['bump', 'spin', 'setPin', 'nope'], resources: ['count', 'pin'] } }, false);
   const client = await connect(t, running);
-  assert.deepEqual((await client.listTools()).tools.map((x) => x.name), ['bump']);
+  assert.deepEqual((await client.listTools()).tools.map((x) => x.name), ['bump', 'host_changes']);
   const resources = (await client.listResources()).resources.map((r) => r.name);
   assert.ok(resources.includes('count'));
   assert.ok(!resources.includes('pin'));
