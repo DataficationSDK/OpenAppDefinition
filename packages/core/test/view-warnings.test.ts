@@ -32,7 +32,7 @@ const wide: Doc = {
   contracts: {
     panel: {
       kind: 'control', intent: 'A panel with many props.',
-      interface: { props: Object.fromEntries(['title', 'subtitle', 'caption', 'footer', 'icon', 'tone', 'size', 'width', 'height', 'border', 'shadow', 'radius', 'padding', 'margin'].map((n) => [n, { type: 'string', required: false }])) },
+      interface: { props: Object.fromEntries(['title', 'subtitle', 'caption', 'footer', 'icon', 'tone', 'size', 'width', 'height', 'border', 'shadow', 'radius', 'padding', 'margin', 'gap', 'align', 'wrap'].map((n) => [n, { type: 'string', required: false }])) },
       surfaces: { visual: { support: 'full' }, voice: { support: 'full' } },
       accessibility: { role: 'group' },
     },
@@ -147,7 +147,7 @@ test('an unknown prop is answered with every prop of the control, so a guessed n
   assert.equal(d[0]!.message, 'core:textInput has no prop placeholder; its props are value, label, hint, multiline, kind, required, maxLength, error');
 });
 
-test('every core control names its props in full, and a control with more than twelve names the nearest three by spelling', () => {
+test('every core control names its props in full, and a control with more than sixteen names the nearest three by spelling', () => {
   for (const [name, c] of Object.entries(core['contracts'] as Record<string, { kind: string; interface: { props?: Doc } }>)) {
     if (c.kind !== 'control') continue;
     const props = Object.keys(c.interface.props ?? {});
@@ -157,7 +157,7 @@ test('every core control names its props in full, and a control with more than t
     assert.equal(d.message, `core:${name} has no prop zzz; ${props.length === 0 ? 'it has no props of its own' : `its props are ${props.join(', ')}`}`);
   }
   const many = app({ home: { title: 'Plant', body: { control: 'wide:panel', props: { titel: 'x' } } } });
-  assert.equal(diagnostics(many).find((x) => x.code === 'prop.unknown')?.message, 'wide:panel has no prop titel; the nearest by spelling of its 14 props are title, tone, size');
+  assert.equal(diagnostics(many).find((x) => x.code === 'prop.unknown')?.message, 'wide:panel has no prop titel; the nearest by spelling of its 17 props are title, tone, size');
   const none = app({ home: { title: 'Plant', body: { control: 'wide:bare', props: { label: 'x' } } } });
   assert.equal(diagnostics(none).find((x) => x.code === 'prop.unknown')?.message, 'wide:bare has no prop label; it has no props of its own');
 });

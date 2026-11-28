@@ -351,12 +351,12 @@ function editDistance(a: string, b: string): number {
 }
 
 /** How many props a `prop.unknown` message names in full; a control with more gets the nearest by spelling. */
-const PROPS_NAMED_IN_FULL = 12;
+const PROPS_NAMED_IN_FULL = 16;
 
 /**
  * The end of a `prop.unknown` message, so that a guessed name is answered
  * with the right one in the same line: every prop the control declares when
- * there are at most twelve, otherwise the three nearest to `name` by spelling.
+ * there are at most sixteen, otherwise the three nearest to `name` by spelling.
  */
 function propsOfControl(declared: readonly string[], name: string): string {
   if (declared.length === 0) return 'it has no props of its own';
