@@ -10,12 +10,18 @@ import { explain } from '@openappdefinition/inspect';
 import type { App, AuditPage } from '@openappdefinition/runtime';
 
 /** The parts a page may ask for. */
-export const INFO_PARTS = ['explanation', 'permissions', 'setPermission', 'people', 'activity', 'report', 'records'] as const;
+export const INFO_PARTS = ['explanation', 'permissions', 'setPermission', 'people', 'activity', 'report', 'records', 'download'] as const;
 export type InfoPart = (typeof INFO_PARTS)[number];
 
 export interface InfoOptions {
   /** Whether the developer parts (the report and the raw records) are offered. */
   developer: boolean;
+  /**
+   * The name the app's definition is saved under, given for the owner alone:
+   * `download` answers it, and the page then offers to save the definition
+   * from the host. For anyone else `download` is no part.
+   */
+  download?: string;
 }
 
 /** Most records the developer view of the log reads, newest last. */
@@ -84,6 +90,9 @@ export async function answerInfo(app: App, body: Record<string, unknown>, option
     }
     case 'report':
       return options.developer ? app.currentReport() : undefined;
+    case 'download':
+      // A definition holds the text of its rules, which is for the owner and not for every person of a shared app.
+      return options.download === undefined ? undefined : { name: options.download };
     case 'records': {
       if (!options.developer) return undefined;
       // The log as this person's session reads it, all of it within a bound: for the owner, every record in full.

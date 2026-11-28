@@ -171,6 +171,23 @@ const info: AppInfoSource = {
   people: (after) => postJson('info', { part: 'people', ...(after === undefined ? {} : { after }) }) as never,
   activity: (after) => postJson('info', { part: 'activity', ...(after === undefined ? {} : { after }) }) as never,
   ...(data.developer ? { report: () => postJson('info', { part: 'report' }) as never, records: () => postJson('info', { part: 'records' }) as never } : {}),
+  // The host names the file for the owner alone; anyone else is refused, and offered nothing.
+  downloadName: async () => {
+    const r = (await postJson('info', { part: 'download' }).catch(() => undefined)) as { name?: unknown } | undefined;
+    return typeof r?.name === 'string' ? r.name : null;
+  },
+  // An ordinary download from the host that served the page, which answers it with the file to save; asked for only
+  // while the stream is proved, like every other request, so that nothing is saved from whatever else holds the port.
+  download: () => {
+    if (!life.proved) return;
+    const a = doc.createElement('a');
+    a.href = at('download');
+    a.download = '';
+    a.hidden = true;
+    doc.body.appendChild(a);
+    a.click();
+    a.remove();
+  },
 };
 
 let connection: string | undefined;

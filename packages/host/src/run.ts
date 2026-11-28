@@ -24,6 +24,7 @@
  *   POST /<token>/info                      `{ part, ... }`: App info, read as this person
  *   POST /<token>/reopen                    `{ allow }`: open again with declined requests allowed
  *   GET  /<token>/files/<uri>               a stored file this instance was given
+ *   GET  /<token>/download                  the app's definition, as a file to save: for the owner only
  *   POST /<token>/upload                    `{ name, mediaType, data }`, data in base64
  *   *    /mcp                               the agent endpoint, with its own bearer token
  *
@@ -1543,6 +1544,7 @@ class AppServer {
         return can === undefined ? notFound(res) : this.openStream(seat, req, res, can);
       }
       if (rest.length === 2 && rest[0] === 'files') return this.file(seat, rest[1]!, res);
+      if (route === 'download') return this.download(seat, res);
       return notFound(res);
     }
     if (method === 'POST') {
@@ -1565,6 +1567,32 @@ class AppServer {
     // The mark and the run prove the page the host's to a page that looks for its app at this address.
     res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(seat.page.byteLength), 'Content-Security-Policy': pageCsp(origins), [MARK_HEADER]: seat.mark, [RUN_HEADER]: String(this.run) });
     res.end(seat.page);
+  }
+
+  /** The name the definition is saved under: the app's id, kept to letters, digits, dots, hyphens and underscores, then `.oad.json`. */
+  private downloadName(): string {
+    const id = (this.source.definition as { id?: unknown }).id;
+    const stem = (typeof id === 'string' ? id : '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+/, '').slice(0, 64).replace(/[.-]+$/, '');
+    return `${stem === '' ? 'app' : stem}.oad.json`;
+  }
+
+  /**
+   * The app's definition as the host loaded it, as a file to save. Only the
+   * owner's addresses are answered: a definition holds the text of its
+   * rules, which is not for every person of a shared app, and everyone
+   * else is answered as for anything unknown.
+   */
+  private download(seat: Seat, res: ServerResponse): void {
+    if (!seat.person.owner || seat.state === 'ended') return notFound(res);
+    const body = Buffer.from(`${JSON.stringify(this.source.definition, null, 2)}\n`, 'utf8');
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': String(body.byteLength),
+      'Content-Security-Policy': FILE_CSP,
+      'Content-Disposition': disposition(this.downloadName(), 'application/json'),
+    });
+    res.end(body);
   }
 
   private file(seat: Seat, segment: string, res: ServerResponse): void {
@@ -1647,7 +1675,7 @@ class AppServer {
     if (kind === 'notifications') return this.noticeRequest(seat, v, res);
     const app = seat.app;
     if (app === undefined || seat.state !== 'ready') return plain(res, 503, 'The app is not open here.');
-    const answer = await answerInfo(app, v, { developer: this.developer });
+    const answer = await answerInfo(app, v, { developer: this.developer, ...(seat.person.owner ? { download: this.downloadName() } : {}) });
     if (answer === undefined) return plain(res, 400, 'That is not something App info reads.');
     // Turning a permission on or off is the person's doing; reading App info is not.
     if (v['part'] === 'setPermission') this.lastActed = Date.now();
