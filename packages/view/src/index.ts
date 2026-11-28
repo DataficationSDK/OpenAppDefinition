@@ -13,6 +13,7 @@ export { coreModels, CHART_HORIZONTAL_BARS, CORE_CATALOG_ID, DIAGRAM_LIMITS, com
 export { FORMATTED_TEXT_LIMITS, readFormattedText } from './formatted.ts';
 export type { FormattedBlock, FormattedLimits, FormattedRun, FormattedText } from './formatted.ts';
 export { DEFAULT_DESIGN, DEFAULT_DESIGN_ID, DEFAULT_DESIGN_RANGE } from './default-design.ts';
+export { designInMode } from './design.ts';
 export type {
   ControlModel,
   EventContext,

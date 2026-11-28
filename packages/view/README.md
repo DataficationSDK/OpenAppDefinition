@@ -61,7 +61,7 @@ A presenter session is built on one runtime session handle (`App`): one principa
 | `canGoBack` | Whether there is a view to go back to (`depth > 1`). |
 | `shown` | How many views the painter asked to be shown (1 to 3). |
 | `questions` | Confirmations waiting for an answer, oldest first (below). |
-| `design` | `{ id, version, mode, tokens }`: the design system that applies, the active mode, and the tokens of that mode in the specification's own shape (`color`, `space`, `type`, `radius`, `motion`). |
+| `design` | `{ id, version, mode, tokens, modes?, base? }`: the design system that applies, the session's active mode, and the tokens of that mode in the specification's own shape (`color`, `space`, `type`, `radius`, `motion`). `modes` holds every mode the design system offers (at most 8), each with only the tokens it changes, and `base` the base tokens while a mode is active, so a painter can draw any page in that page's own mode with `designInMode(design, mode)` and never has to ask the session. |
 | `diagnostics` | `{ code, message, key?, pointer?, part? }` for everything the presenter contained or replaced. The message is in the presenter's own words and never includes a value of the app's state or the runtime's message, so a painter may show it to anyone; the host reads the runtime's message with `LocalSession.hostDiagnostics()`. |
 
 ### Sections
@@ -258,7 +258,7 @@ The server half treats every message as hostile and never throws on one. It igno
 - **Diagnostics** carry the presenter's own words only. The runtime's messages can quote state (an expression's error names the value it could not use), and a painter may be less trusted than the host or show diagnostics to someone else, so those messages, and values such as a token name or a view name read from state, go only to `hostDiagnostics()`.
 - **Hello**: a client is sent each revision when it appears and may have it resent once, which covers a client that lost a message without letting one make the server repeat the surface.
 - **Variants** the chosen design system lacks fall back to the default design system's variant of the same name, with a diagnostic. Presets that set undeclared props or values of the wrong type are ignored.
-- **Modes** the design system does not offer leave the base tokens and the reported mode is `null`. Tokens from the default design system use its same mode only when the chosen design system offers that mode.
+- **Modes** the design system does not offer leave the base tokens and the reported mode is `null`; `designInMode` answers the same way for a mode that is not among `modes`, and gives a design that carries no `modes` back as it is. Tokens from the default design system use its same mode only when the chosen design system offers that mode.
 - **A view body that repeats** with `each` shows only its first instance.
 
 ## Known limits

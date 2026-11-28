@@ -138,6 +138,16 @@ export interface ResolvedDesign {
   /** The active mode, or `null` for the base tokens. */
   mode: string | null;
   tokens: DesignTokens;
+  /**
+   * Every mode the design system offers, by name, each with the tokens it
+   * changes from the base tokens, whatever mode is active: a painter draws
+   * in the mode of its own page with `designInMode`, without asking the
+   * session, so one page's mode never reaches another page of the same
+   * session. Absent from a surface made without it.
+   */
+  modes?: Record<string, DesignTokens>;
+  /** The base tokens, while a mode is active (`mode` is not null); `tokens` are the base tokens otherwise. */
+  base?: DesignTokens;
 }
 
 /**

@@ -266,7 +266,7 @@ export function emptySurface(): ResolvedSurface {
     canGoBack: false,
     shown: 1,
     questions: [],
-    design: { id: '', version: '', mode: null, tokens: { color: {}, space: {}, type: {}, radius: {}, motion: {} } },
+    design: { id: '', version: '', mode: null, tokens: { color: {}, space: {}, type: {}, radius: {}, motion: {} }, modes: {} },
     diagnostics: [],
   });
 }
