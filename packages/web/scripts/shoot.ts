@@ -20,14 +20,20 @@
  * beside its list, a request asked later, a confirmation asked in place
  * and two people on one instance.
  *
- * The look page is opened for each of its scenes, in light and dark at 1280
- * pixels and in light at 390, with the second design system as well, and in
+ * The look page is opened for each of its scenes (read from the page's own
+ * list, so the chart scenes and any new scene are among them), in light and
+ * dark at 1280 pixels and in light at 390, with the second design system as well, and in
  * a few states a person reaches by hand (a row selected, the second page,
  * keyboard focus on a button, a field and a table row). Each is checked for
  * something drawn, no control that failed to draw, no sideways scrolling at
  * 390 pixels, text contrast of at least 4.5 to 1 against what is behind it,
  * and pointer targets at least 44 pixels in one dimension. `--only look`
  * runs only these.
+ *
+ * Each picture is reported on standard error as it is written, with the
+ * number taken so far and the number planned. The plan grows when a page
+ * shows more than could be known before it opened (the parts of App info)
+ * and shrinks when a page does not open or shows no sheet to capture.
  *
  * Usage, from packages/web after `node scripts/build.ts`:
  *   node scripts/shoot.ts --out <dir> --profile <dir> [--chrome <path>] [--only <name part>]
@@ -40,6 +46,7 @@ import type { AddressInfo } from 'node:net';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { SCENES } from '../look/scenes.ts';
 
 const pkg = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(pkg, 'dist');
@@ -53,6 +60,30 @@ const outDir = resolve(arg('out', join(dist, 'shots')));
 const profile = resolve(arg('profile', join(dist, 'chrome-profile')));
 const chromePath = arg('chrome', process.env['CHROME'] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 const only = arg('only', '');
+
+/** The pictures planned and taken so far, so that a run of several minutes says how far it has got. */
+const progress = {
+  taken: 0,
+  total: 0,
+  /** Pictures now known to be coming. */
+  plan(count: number): void {
+    progress.total += count;
+  },
+  /** Planned pictures that will not be taken. */
+  drop(count: number): void {
+    progress.total = Math.max(progress.taken, progress.total - count);
+  },
+};
+
+/** Writes one picture and says so on standard error, with the count so far and the total. */
+function savePicture(name: string, data: string): string {
+  const file = join(outDir, `${name}.png`);
+  writeFileSync(file, Buffer.from(data, 'base64'));
+  progress.taken += 1;
+  if (progress.total < progress.taken) progress.total = progress.taken;
+  process.stderr.write(`${progress.taken}/${progress.total} ${name}\n`);
+  return file;
+}
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -318,9 +349,7 @@ async function capture(cdp: Protocol, t: Target, name: string, log: string[], fu
     params = { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: Math.min(6000, Math.ceil(metrics.cssContentSize.height)), scale: 1 } };
   }
   const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', params, t.sessionId);
-  const file = join(outDir, `${name}.png`);
-  writeFileSync(file, Buffer.from(shot.data, 'base64'));
-  log.push(`${name}: ${file}`);
+  log.push(`${name}: ${savePicture(name, shot.data)}`);
 }
 
 type Step = { press: string } | { pressStarting: string } | { type: string; into: string } | { choose: string; in: string } | { row: number };
@@ -373,6 +402,8 @@ async function openApp(cdp: Protocol, base: string, name: string, query: string,
   if (sheetShot && (await waitFor(t.evaluate, "!!window.__oad.dialog() || window.__oad.data('ready') === 'yes'", 15000)) && (await t.evaluate('!!window.__oad.dialog()')) === true) {
     await wait(400);
     await capture(cdp, t, `${name}-sheet`, log);
+  } else if (sheetShot) {
+    progress.drop(1);
   }
   const ready = await approveDialogs(t.evaluate, "window.__oad.data('ready') === 'yes' || window.__oad.data('ready') === 'failed'", 30000);
   const state = await t.evaluate("window.__oad.data('ready')");
@@ -386,93 +417,114 @@ async function openApp(cdp: Protocol, base: string, name: string, query: string,
   return t;
 }
 
-async function playgroundShots(cdp: Protocol, base: string, failures: string[], log: string[]): Promise<void> {
-  const variants: { suffix: string; width: number; height: number; mode: 'light' | 'dark'; interact: boolean }[] = [
-    { suffix: 'light', width: 1280, height: 900, mode: 'light', interact: true },
-    { suffix: 'dark', width: 1280, height: 900, mode: 'dark', interact: false },
-    { suffix: 'narrow-light', width: 390, height: 844, mode: 'light', interact: false },
-  ];
+const PLAYGROUND_VARIANTS: { suffix: string; width: number; height: number; mode: 'light' | 'dark'; interact: boolean }[] = [
+  { suffix: 'light', width: 1280, height: 900, mode: 'light', interact: true },
+  { suffix: 'dark', width: 1280, height: 900, mode: 'dark', interact: false },
+  { suffix: 'narrow-light', width: 390, height: 844, mode: 'light', interact: false },
+];
+
+/** The pictures of one playground run known before it opens: the sheet, the whole view, its top and the view after the interaction. */
+function playgroundPictures(example: string, v: (typeof PLAYGROUND_VARIANTS)[number]): { sheet: number; afterOpen: number } {
+  return { sheet: v.suffix !== 'dark' ? 1 : 0, afterOpen: 2 + (v.interact && INTERACTIONS[example] !== undefined ? 1 : 0) };
+}
+
+function playgroundRuns(): { example: string; v: (typeof PLAYGROUND_VARIANTS)[number]; name: string }[] {
+  const out: { example: string; v: (typeof PLAYGROUND_VARIANTS)[number]; name: string }[] = [];
   for (const example of VISUAL_EXAMPLES) {
-    for (const v of variants) {
+    for (const v of PLAYGROUND_VARIANTS) {
       const name = `playground-${example}-${v.suffix}`;
-      if (only !== '' && !name.includes(only)) continue;
-      const t = await openApp(cdp, base, name, `example=${example}${v.interact ? '&developer=1' : ''}`, v.width, v.height, v.mode, failures, log, v.suffix !== 'dark');
-      if (t === undefined) continue;
-      try {
-        // Checks in the real browser: nothing unsafe in the app region, no top-layer element, every link safe.
-        const check = (await t.evaluate(`(() => {
-          const s = window.__oad.shadow(); const app = s.querySelector('.oad-shell-main');
-          return {
-            unsafe: app.querySelectorAll('script, iframe, object, embed, foreignObject, use, image, [onerror], [onload], [onclick], [style*="url("]').length,
-            links: [...app.querySelectorAll('a[href]')].map((a) => a.getAttribute('href')),
-            images: [...app.querySelectorAll('img')].map((i) => i.getAttribute('src')),
-            dialogs: app.querySelectorAll('dialog, [popover]').length,
-            placeholders: [...app.querySelectorAll('[data-oad-placeholder]')].map((p) => p.getAttribute('data-oad-placeholder') + ':' + p.textContent),
-            nodes: app.querySelectorAll('[data-oad-key]').length,
-            title: (s.querySelector('.oad-surface-title') || {}).textContent,
-            name: (s.querySelector('.oad-shell-name') || {}).textContent,
-          };
-        })()`)) as { unsafe: number; links: string[]; images: string[]; dialogs: number; placeholders: string[]; nodes: number; title: string };
-        log.push(`${name}: ${JSON.stringify(check)}`);
-        if (check.unsafe > 0) failures.push(`${name}: ${check.unsafe} unsafe elements in the app region`);
-        if (check.links.some((l) => !/^(https?|mailto|tel):/.test(l))) failures.push(`${name}: an unsafe link: ${check.links.join(' ')}`);
-        if (check.images.some((l) => !/^(https?|blob):/.test(l))) failures.push(`${name}: an unsafe image source: ${check.images.join(' ')}`);
-        if (check.dialogs > 0) failures.push(`${name}: the app region holds a dialog or popover element`);
-        if (check.placeholders.some((p) => p.startsWith('failed') || p.startsWith('malformed'))) failures.push(`${name}: a control could not be drawn: ${check.placeholders.join(' ')}`);
-        if (check.nodes === 0) failures.push(`${name}: nothing was drawn`);
-        if (v.width < 500) {
-          const overflow = (await t.evaluate('document.documentElement.scrollWidth')) as number;
-          if (overflow > v.width + 1) {
-            const wide = await t.evaluate(`(() => { const out = []; const visit = (root) => { for (const el of root.querySelectorAll('*')) { const r = el.getBoundingClientRect(); if (r.right > ${v.width} + 1 && r.width > 0) out.push(el.localName + '.' + [...el.classList].join('.') + ' ' + Math.round(r.left) + '..' + Math.round(r.right)); if (el.shadowRoot) visit(el.shadowRoot); } }; visit(document); return out.slice(0, 8); })()`);
-            failures.push(`${name}: the page is ${overflow}px wide at ${v.width}px: ${JSON.stringify(wide)}`);
-          }
-        }
-        await t.evaluate('window.scrollTo(0, 0)');
-        await wait(200);
-        await capture(cdp, t, name, log, true, v.width);
-        await capture(cdp, t, `${name}-top`, log);
+      if (only === '' || name.includes(only)) out.push({ example, v, name });
+    }
+  }
+  return out;
+}
 
-        if (v.interact) {
-          // App info: one host button, a labelled modal panel of the host over an inert app, each of its parts.
-          await t.evaluate(`window.__oad.shadow().querySelector('[data-action=app-info]').click()`);
-          await wait(600);
-          const d = (await t.evaluate(`(() => { const d = window.__oad.dialog(); return d ? { modal: d.matches(':modal'), label: (window.__oad.shadow().getElementById(d.getAttribute('aria-labelledby')) || {}).textContent || null, inert: !!window.__oad.shadow().querySelector('.oad-app[inert]'), parts: [...d.querySelectorAll('[role=tab]')].map((x) => x.getAttribute('data-part')) } : null; })()`)) as { modal: boolean; label: string | null; inert: boolean; parts: string[] } | null;
-          log.push(`${name}: App info ${JSON.stringify(d)}`);
-          if (d === null || !d.modal || d.label === null || !d.inert) failures.push(`${name}: App info did not open as a labelled modal host panel`);
-          for (const part of d?.parts ?? []) {
-            await t.evaluate(`window.__oad.dialog().querySelector('[role=tab][data-part=${part}]').click()`);
-            await wait(300);
-            await capture(cdp, t, `${name}-info-${part}`, log);
-          }
-          await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, t.sessionId);
-          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, t.sessionId);
-          await wait(300);
-          if ((await t.evaluate('!!window.__oad.dialog()')) === true) failures.push(`${name}: Escape did not close App info`);
+function scenarios(): typeof SCENARIOS {
+  return only === '' ? SCENARIOS : SCENARIOS.filter((s) => s.name.includes(only));
+}
 
-          const plan = INTERACTIONS[example];
-          if (plan !== undefined) {
-            const before = (await t.evaluate('window.__oad.text()')) as string;
-            await runSteps(cdp, t, name, plan.steps, failures);
-            await wait(800);
-            const after = (await t.evaluate('window.__oad.text()')) as string;
-            const viewName = (await t.evaluate("window.__oad.data('view')")) as string;
-            const runs = Number((await t.evaluate("window.__oad.data('codeRuns') || 0")) as string);
-            log.push(`${name}: after the interaction the view is ${viewName}, ${runs} code run(s) through the worker`);
-            if (after === before) failures.push(`${name}: the view did not change after the interaction`);
-            if (plan.expectView !== undefined && viewName !== plan.expectView) failures.push(`${name}: expected the view ${plan.expectView} afterwards, got ${viewName}`);
-            if (plan.expectText !== undefined && !after.includes(plan.expectText)) failures.push(`${name}: expected ${JSON.stringify(plan.expectText)} in the view afterwards`);
-            if (plan.codeRuns !== undefined && !(runs >= plan.codeRuns)) failures.push(`${name}: expected at least ${plan.codeRuns} code run(s) through the worker, saw ${runs}`);
-            await t.evaluate('window.scrollTo(0, 0)');
-            await capture(cdp, t, `${name}-after`, log);
-          }
+async function playgroundShots(cdp: Protocol, base: string, failures: string[], log: string[]): Promise<void> {
+  for (const { example, v, name } of playgroundRuns()) {
+    const t = await openApp(cdp, base, name, `example=${example}${v.interact ? '&developer=1' : ''}`, v.width, v.height, v.mode, failures, log, v.suffix !== 'dark');
+    if (t === undefined) {
+      progress.drop(playgroundPictures(example, v).afterOpen);
+      continue;
+    }
+    try {
+      // Checks in the real browser: nothing unsafe in the app region, no top-layer element, every link safe.
+      const check = (await t.evaluate(`(() => {
+        const s = window.__oad.shadow(); const app = s.querySelector('.oad-shell-main');
+        return {
+          unsafe: app.querySelectorAll('script, iframe, object, embed, foreignObject, use, image, [onerror], [onload], [onclick], [style*="url("]').length,
+          links: [...app.querySelectorAll('a[href]')].map((a) => a.getAttribute('href')),
+          images: [...app.querySelectorAll('img')].map((i) => i.getAttribute('src')),
+          dialogs: app.querySelectorAll('dialog, [popover]').length,
+          placeholders: [...app.querySelectorAll('[data-oad-placeholder]')].map((p) => p.getAttribute('data-oad-placeholder') + ':' + p.textContent),
+          nodes: app.querySelectorAll('[data-oad-key]').length,
+          title: (s.querySelector('.oad-surface-title') || {}).textContent,
+          name: (s.querySelector('.oad-shell-name') || {}).textContent,
+        };
+      })()`)) as { unsafe: number; links: string[]; images: string[]; dialogs: number; placeholders: string[]; nodes: number; title: string };
+      log.push(`${name}: ${JSON.stringify(check)}`);
+      if (check.unsafe > 0) failures.push(`${name}: ${check.unsafe} unsafe elements in the app region`);
+      if (check.links.some((l) => !/^(https?|mailto|tel):/.test(l))) failures.push(`${name}: an unsafe link: ${check.links.join(' ')}`);
+      if (check.images.some((l) => !/^(https?|blob):/.test(l))) failures.push(`${name}: an unsafe image source: ${check.images.join(' ')}`);
+      if (check.dialogs > 0) failures.push(`${name}: the app region holds a dialog or popover element`);
+      if (check.placeholders.some((p) => p.startsWith('failed') || p.startsWith('malformed'))) failures.push(`${name}: a control could not be drawn: ${check.placeholders.join(' ')}`);
+      if (check.nodes === 0) failures.push(`${name}: nothing was drawn`);
+      if (v.width < 500) {
+        const overflow = (await t.evaluate('document.documentElement.scrollWidth')) as number;
+        if (overflow > v.width + 1) {
+          const wide = await t.evaluate(`(() => { const out = []; const visit = (root) => { for (const el of root.querySelectorAll('*')) { const r = el.getBoundingClientRect(); if (r.right > ${v.width} + 1 && r.width > 0) out.push(el.localName + '.' + [...el.classList].join('.') + ' ' + Math.round(r.left) + '..' + Math.round(r.right)); if (el.shadowRoot) visit(el.shadowRoot); } }; visit(document); return out.slice(0, 8); })()`);
+          failures.push(`${name}: the page is ${overflow}px wide at ${v.width}px: ${JSON.stringify(wide)}`);
         }
-      } finally {
-        for (const p of t.problems) {
-          log.push(`${name}: ${p}`);
-          failures.push(`${name}: ${p}`);
-        }
-        await t.close();
       }
+      await t.evaluate('window.scrollTo(0, 0)');
+      await wait(200);
+      await capture(cdp, t, name, log, true, v.width);
+      await capture(cdp, t, `${name}-top`, log);
+
+      if (v.interact) {
+        // App info: one host button, a labelled modal panel of the host over an inert app, each of its parts.
+        await t.evaluate(`window.__oad.shadow().querySelector('[data-action=app-info]').click()`);
+        await wait(600);
+        const d = (await t.evaluate(`(() => { const d = window.__oad.dialog(); return d ? { modal: d.matches(':modal'), label: (window.__oad.shadow().getElementById(d.getAttribute('aria-labelledby')) || {}).textContent || null, inert: !!window.__oad.shadow().querySelector('.oad-app[inert]'), parts: [...d.querySelectorAll('[role=tab]')].map((x) => x.getAttribute('data-part')) } : null; })()`)) as { modal: boolean; label: string | null; inert: boolean; parts: string[] } | null;
+        log.push(`${name}: App info ${JSON.stringify(d)}`);
+        if (d === null || !d.modal || d.label === null || !d.inert) failures.push(`${name}: App info did not open as a labelled modal host panel`);
+        progress.plan(d?.parts.length ?? 0);
+        for (const part of d?.parts ?? []) {
+          await t.evaluate(`window.__oad.dialog().querySelector('[role=tab][data-part=${part}]').click()`);
+          await wait(300);
+          await capture(cdp, t, `${name}-info-${part}`, log);
+        }
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, t.sessionId);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, t.sessionId);
+        await wait(300);
+        if ((await t.evaluate('!!window.__oad.dialog()')) === true) failures.push(`${name}: Escape did not close App info`);
+
+        const plan = INTERACTIONS[example];
+        if (plan !== undefined) {
+          const before = (await t.evaluate('window.__oad.text()')) as string;
+          await runSteps(cdp, t, name, plan.steps, failures);
+          await wait(800);
+          const after = (await t.evaluate('window.__oad.text()')) as string;
+          const viewName = (await t.evaluate("window.__oad.data('view')")) as string;
+          const runs = Number((await t.evaluate("window.__oad.data('codeRuns') || 0")) as string);
+          log.push(`${name}: after the interaction the view is ${viewName}, ${runs} code run(s) through the worker`);
+          if (after === before) failures.push(`${name}: the view did not change after the interaction`);
+          if (plan.expectView !== undefined && viewName !== plan.expectView) failures.push(`${name}: expected the view ${plan.expectView} afterwards, got ${viewName}`);
+          if (plan.expectText !== undefined && !after.includes(plan.expectText)) failures.push(`${name}: expected ${JSON.stringify(plan.expectText)} in the view afterwards`);
+          if (plan.codeRuns !== undefined && !(runs >= plan.codeRuns)) failures.push(`${name}: expected at least ${plan.codeRuns} code run(s) through the worker, saw ${runs}`);
+          await t.evaluate('window.scrollTo(0, 0)');
+          await capture(cdp, t, `${name}-after`, log);
+        }
+      }
+    } finally {
+      for (const p of t.problems) {
+        log.push(`${name}: ${p}`);
+        failures.push(`${name}: ${p}`);
+      }
+      await t.close();
     }
   }
   await scenarioShots(cdp, base, failures, log);
@@ -493,10 +545,12 @@ const SCENARIOS: { name: string; query: string; width: number; height: number; m
 ];
 
 async function scenarioShots(cdp: Protocol, base: string, failures: string[], log: string[]): Promise<void> {
-  for (const s of SCENARIOS) {
-    if (only !== '' && !s.name.includes(only)) continue;
+  for (const s of scenarios()) {
     const t = await openApp(cdp, base, s.name, s.query, s.width, s.height, s.mode, failures, log, false);
-    if (t === undefined) continue;
+    if (t === undefined) {
+      progress.drop(1);
+      continue;
+    }
     try {
       await runSteps(cdp, t, s.name, s.steps, failures, s.approve !== false);
       if (s.wait !== undefined && !(await waitFor(t.evaluate, s.wait, 5000))) failures.push(`${s.name}: the expected state did not appear`);
@@ -514,7 +568,8 @@ async function scenarioShots(cdp: Protocol, base: string, failures: string[], lo
 
 const DIAGRAM_SCENES = ['diagram', 'diagramStory', 'diagramFlow', 'diagramCycle', 'diagramKinds', 'diagramLong', 'diagramLargest', 'diagramEdges'];
 const TEXT_SCENES = ['formattedText', 'formattedEdges'];
-const LOOK_SCENES = ['workspace', 'record', 'cards', 'form', 'nested', 'controls', 'charts', 'tables', ...DIAGRAM_SCENES, ...TEXT_SCENES];
+/** Every scene of the look page, the chart scenes among them, as the page itself lists them. */
+const LOOK_SCENES = Object.keys(SCENES);
 
 /**
  * Checks of a look page in the real browser, run in the page: what was
@@ -591,8 +646,10 @@ interface LookResult {
   width: number;
 }
 
-async function lookShots(cdp: Protocol, base: string, failures: string[], log: string[]): Promise<void> {
-  const runs: { name: string; query: string; width: number; height: number; mode: 'light' | 'dark'; after?: string; focus?: string; empty?: boolean; scale?: number }[] = [];
+type LookRun = { name: string; query: string; width: number; height: number; mode: 'light' | 'dark'; after?: string; focus?: string; empty?: boolean; scale?: number };
+
+function lookRuns(): LookRun[] {
+  const runs: LookRun[] = [];
   for (const scene of LOOK_SCENES) {
     runs.push({ name: `look-${scene}-light`, query: `scene=${scene}&mode=light`, width: 1280, height: 900, mode: 'light' });
     runs.push({ name: `look-${scene}-dark`, query: `scene=${scene}&mode=dark`, width: 1280, height: 900, mode: 'dark' });
@@ -666,14 +723,17 @@ async function lookShots(cdp: Protocol, base: string, failures: string[], log: s
   // Text at 200 percent: the page zoomed to twice its size, so a 1280 pixel window is 640 pixels wide.
   runs.push({ name: 'look-record-zoom200-light', query: 'scene=record&mode=light', width: 640, height: 450, mode: 'light', scale: 2 });
   runs.push({ name: 'look-workspace-zoom200-light', query: 'scene=workspace&mode=light', width: 640, height: 450, mode: 'light', scale: 2 });
+  return only === '' ? runs : runs.filter((run) => run.name.includes(only));
+}
 
+async function lookShots(cdp: Protocol, base: string, runs: readonly LookRun[], failures: string[], log: string[]): Promise<void> {
   for (const run of runs) {
-    if (only !== '' && !run.name.includes(only)) continue;
     const t = await openTarget(cdp, `${base}look.html?${run.query}`, run.width, run.height, run.mode, run.scale ?? 1);
     try {
       const ready = await waitFor(t.evaluate, "document.body && document.body.dataset.ready === 'yes'", 15000);
       if (!ready) {
         failures.push(`${run.name}: the look page did not become ready`);
+        progress.drop(1);
         continue;
       }
       await t.evaluate('document.fonts ? document.fonts.ready.then(() => true) : true');
@@ -703,8 +763,7 @@ async function lookShots(cdp: Protocol, base: string, failures: string[], log: s
         if (focused !== true) failures.push(`${run.name}: nothing to focus`);
         await wait(300);
         const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }, t.sessionId);
-        writeFileSync(join(outDir, `${run.name}.png`), Buffer.from(shot.data, 'base64'));
-        log.push(`${run.name}: ${join(outDir, `${run.name}.png`)}`);
+        log.push(`${run.name}: ${savePicture(run.name, shot.data)}`);
         continue;
       }
       await t.evaluate('window.scrollTo(0, 0)');
@@ -712,8 +771,7 @@ async function lookShots(cdp: Protocol, base: string, failures: string[], log: s
       const metrics = await cdp.send<{ cssContentSize: { width: number; height: number } }>('Page.getLayoutMetrics', {}, t.sessionId);
       const height = Math.min(9000, Math.ceil(metrics.cssContentSize.height));
       const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: run.width, height: run.empty === true || run.name.startsWith('look-frame-') ? run.height : height, scale: 1 } }, t.sessionId);
-      writeFileSync(join(outDir, `${run.name}.png`), Buffer.from(shot.data, 'base64'));
-      log.push(`${run.name}: ${join(outDir, `${run.name}.png`)}`);
+      log.push(`${run.name}: ${savePicture(run.name, shot.data)}`);
     } finally {
       for (const p of t.problems) {
         log.push(`${run.name}: ${p}`);
@@ -757,7 +815,21 @@ async function main(): Promise<number> {
     const cdp = new Protocol(chrome.stdio[3] as Writable, chrome.stdio[4] as Readable);
     const exited = new Promise<void>((done) => chrome?.once('exit', () => done()));
 
-    for (const shot of shots()) {
+    const gallery = shots();
+    const playground = existsSync(join(dist, 'playground.html'));
+    const look = existsSync(join(dist, 'look.html'));
+    const looks = look ? lookRuns() : [];
+    progress.plan(gallery.length + looks.length);
+    if (playground) {
+      for (const { example, v } of playgroundRuns()) {
+        const pictures = playgroundPictures(example, v);
+        progress.plan(pictures.sheet + pictures.afterOpen);
+      }
+      progress.plan(scenarios().length);
+    }
+    process.stderr.write(`Taking ${progress.total} pictures into ${outDir}\n`);
+
+    for (const shot of gallery) {
       const { targetId } = await cdp.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank' });
       const { sessionId } = await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
       const problems: string[] = [];
@@ -859,9 +931,7 @@ async function main(): Promise<number> {
         { format: 'png', captureBeyondViewport: shot.full === true, clip: { x: 0, y: 0, width: shot.width, height, scale: 1 } },
         sessionId,
       );
-      const file = join(outDir, `${shot.name}.png`);
-      writeFileSync(file, Buffer.from(shotResult.data, 'base64'));
-      log.push(`${shot.name}: ${file}`);
+      log.push(`${shot.name}: ${savePicture(shot.name, shotResult.data)}`);
 
       // Keyboard in the real browser: Tab stays inside the sheet, Escape declines and closes it.
       if (view === 'sheet-trip-planner' && shot.width > 500 && shot.mode === 'light') {
@@ -889,8 +959,8 @@ async function main(): Promise<number> {
       }
       await cdp.send('Target.closeTarget', { targetId });
     }
-    if (existsSync(join(dist, 'playground.html'))) await playgroundShots(cdp, server.url, failures, log);
-    if (existsSync(join(dist, 'look.html'))) await lookShots(cdp, server.url, failures, log);
+    if (playground) await playgroundShots(cdp, server.url, failures, log);
+    if (look) await lookShots(cdp, server.url, looks, failures, log);
     await cdp.send('Browser.close').catch(() => undefined);
     await Promise.race([exited, wait(10000)]);
   } finally {
