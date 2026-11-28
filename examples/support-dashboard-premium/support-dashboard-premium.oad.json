@@ -12,7 +12,7 @@
     "derivedFrom": {
       "id": "com.example.support-dashboard",
       "version": "1.0.0",
-      "digest": "sha256-pHRrCpsKCANxErFnTF7cFRny-8PFyxCg6mcCwVjWxf4"
+      "digest": "sha256-fHPTrEAxzKo-XcKLUYMCB_kmH-ciGHW1tOaTuD84IKg"
     }
   },
   "uses": {
@@ -43,11 +43,11 @@
     },
     "TicketPage": {
       "title": "Ticket page",
-      "description": "One page of tickets from the help desk, with the cursor for the next page and the total when the help desk knows it.",
+      "description": "One page of tickets from the help desk, with the cursor for the next page (null on the last page) and the total when the help desk knows it.",
       "type": "object",
       "properties": {
         "items": { "type": "array", "items": {"$ref": "#/types/Ticket"} },
-        "next": { "type": "string" },
+        "next": { "type": ["string", "null"] },
         "total": { "type": "integer", "minimum": 0 }
       },
       "required": ["items"],
@@ -183,7 +183,7 @@
     },
     "chartIsPartial": {
       "type": "boolean",
-      "derive": "has(state.overview.next)",
+      "derive": "default(state.overview.next, null) != null",
       "description": "Whether there are more open tickets than the chart counts."
     }
   },
@@ -250,7 +250,7 @@
       "input": {
         "page": { "type": "integer", "description": "The page to show, counting from 1." }
       },
-      "allow": "input.page >= 1 && (input.page <= size(state.cursors) || (input.page == size(state.cursors) + 1 && has(state.ticketPage.next)))",
+      "allow": "input.page >= 1 && (input.page <= size(state.cursors) || (input.page == size(state.cursors) + 1 && default(state.ticketPage.next, null) != null))",
       "steps": [
         {
           "if": "input.page > size(state.cursors)",

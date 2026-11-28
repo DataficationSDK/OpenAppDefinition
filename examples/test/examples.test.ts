@@ -147,9 +147,11 @@ for (const name of appNames()) {
     const doc = readJson(definitionPath(name)) as JsonObject;
     const capabilities = isObject(doc['capabilities']) ? doc['capabilities'] : {};
     const byHost = (alias: string): boolean => isObject(capabilities[alias]) && capabilities[alias]['contract'] === 'core:scheduler';
+    // Records given under `$records` answer every operation of a records capability.
+    const givesRecords = (alias: string): boolean => isObject(capabilities[alias]) && capabilities[alias]['contract'] === 'core:records' && isObject(samples[alias]) && Object.hasOwn(samples[alias], '$records');
     const missing = [...operationsUsed(definitionPath(name))].filter((op) => {
       const [alias, operation] = op.split('.') as [string, string];
-      if (byHost(alias)) return false;
+      if (byHost(alias) || givesRecords(alias)) return false;
       const byAlias = samples[alias];
       return !isObject(byAlias) || !Object.hasOwn(byAlias, operation);
     });

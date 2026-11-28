@@ -10,23 +10,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
-import { exampleDefinition, exampleSample, operations, start, withoutAnswers } from './drive.ts';
+import { exampleDefinition, exampleSample, operations, start } from './drive.ts';
 import type { AuditRecord, Driven, Page, ViewNode } from './drive.ts';
 
 const EXAMPLE = 'support-dashboard-premium';
 const START = '2026-11-13T12:00:00Z';
 const ACTIVE = { field: 'status', op: 'in', value: ['new', 'open', 'pending'] };
 const NEWEST = [{ field: 'updatedAt', direction: 'desc' }];
-const NEXT = 'cursor-eyJvZmZzZXQiOjYwfQ';
 const FRESH = 'Updated now. Refreshes every hour.';
 /** The plain dashboard's folder, so the host can check what Support plus says it is derived from. */
 const PLAIN = resolve(exampleDefinition('support-dashboard'), '..');
+/** The open tickets of the sample by priority, waiting on the team and waiting on the customer. */
 const CHART_ITEMS = [
-  { label: 'Urgent', waitingOnUs: 3, waitingOnCustomer: 1 },
-  { label: 'High', waitingOnUs: 11, waitingOnCustomer: 3 },
-  { label: 'Normal', waitingOnUs: 23, waitingOnCustomer: 7 },
-  { label: 'Low', waitingOnUs: 7, waitingOnCustomer: 5 },
+  { label: 'Urgent', waitingOnUs: 7, waitingOnCustomer: 2 },
+  { label: 'High', waitingOnUs: 30, waitingOnCustomer: 9 },
+  { label: 'Normal', waitingOnUs: 78, waitingOnCustomer: 25 },
+  { label: 'Low', waitingOnUs: 28, waitingOnCustomer: 11 },
 ];
+/** The help desk's tickets as the sample gives them, in the order they were created. */
+const TICKETS = (exampleSample(EXAMPLE)['helpdesk'] as { $records: { subject: string; priority: string }[] })['$records'];
 
 interface ReportItem {
   kind: string;
@@ -95,8 +97,10 @@ async function pageQueries(app: Driven, count: number): Promise<unknown[]> {
 
 /**
  * The same visit to either dashboard: open, pick a bar, change the status,
- * search, order, page, open a ticket and come back, clear the filters. Gives
- * what the screen showed after each step and every query sent to the help desk.
+ * order, page, open a ticket and come back, search, clear the filters. Gives
+ * what the screen showed after each step and every query sent to the help
+ * desk, with each cursor the help desk gave written as `<cursor>`, since a
+ * cursor is good only for the app instance it was given to.
  */
 async function visit(app: Driven, chartId: string): Promise<{ screens: string[]; queries: unknown[] }> {
   const page = app.page;
@@ -111,19 +115,22 @@ async function visit(app: Driven, chartId: string): Promise<{ screens: string[];
   };
   await overview(page);
   screens.push(page.text());
-  await step(() => page.event(chartId, 'select', { index: 0, series: 'waitingOnUs' }), 1);
-  await step(() => page.input({ control: 'choice', text: 'Status' }, 'pending'), 1);
-  await page.input({ control: 'textInput' }, 'refund');
-  await page.waitFor((p) => p.get({ control: 'textInput' }).props['value'] === 'refund', 'the words to be typed');
-  await step(() => page.submit(), 1);
+  await step(() => page.event(chartId, 'select', { index: 2, series: 'waitingOnUs' }), 1);
+  await step(() => page.input({ control: 'choice', text: 'Status' }, 'any'), 1);
   await step(() => page.event({ control: 'table' }, 'sort', { field: 'priority', direction: 'asc' }), 1);
   await step(() => page.event({ control: 'table' }, 'page', { page: 2 }), 1);
   assert.deepEqual(await page.event({ control: 'table' }, 'select', { index: 4 }), { ok: true });
   await page.waitForView('ticket');
   screens.push(page.text());
   await step(() => page.back(), 0);
+  await page.input({ control: 'textInput' }, 'invoice');
+  await page.waitFor((p) => p.get({ control: 'textInput' }).props['value'] === 'invoice', 'the words to be typed');
+  await step(() => page.submit(), 1);
   await step(() => page.press({ control: 'button', text: 'Clear filters' }), 1);
-  const queries = operations(await app.audit(), 'helpdesk.list').map((r) => r.data?.['input']);
+  const queries = operations(await app.audit(), 'helpdesk.list').map((r) => {
+    const input = r.data?.['input'] as Record<string, unknown>;
+    return typeof input['cursor'] === 'string' ? { ...input, cursor: '<cursor>' } : input;
+  });
   return { screens, queries };
 }
 
@@ -184,20 +191,21 @@ test('the dashboard works as before: the same visit gives the same screens and t
   assert.deepEqual(a.queries, b.queries);
   assert.deepEqual(a.screens, b.screens);
   // And the queries are what each step asks for.
-  const urgent = { field: 'priority', op: 'eq', value: 'urgent' };
-  const pending = { field: 'status', op: 'eq', value: 'pending' };
-  const refund = { field: 'subject', op: 'contains', value: 'refund' };
+  const normal = { field: 'priority', op: 'eq', value: 'normal' };
+  const invoice = { field: 'subject', op: 'contains', value: 'invoice' };
   const byPriority = [{ field: 'priority', direction: 'asc' }];
   assert.deepEqual(a.queries.slice(1), [
     { filter: [ACTIVE], sort: NEWEST, limit: 50, cursor: null },
-    { filter: [urgent, ACTIVE], sort: NEWEST, limit: 50, cursor: null },
-    { filter: [urgent, pending], sort: NEWEST, limit: 50, cursor: null },
-    { filter: [urgent, pending, refund], sort: NEWEST, limit: 50, cursor: null },
-    { filter: [urgent, pending, refund], sort: byPriority, limit: 50, cursor: null },
-    { filter: [urgent, pending, refund], sort: byPriority, limit: 50, cursor: NEXT },
+    { filter: [normal, ACTIVE], sort: NEWEST, limit: 50, cursor: null },
+    { filter: [normal], sort: NEWEST, limit: 50, cursor: null },
+    { filter: [normal], sort: byPriority, limit: 50, cursor: null },
+    { filter: [normal], sort: byPriority, limit: 50, cursor: '<cursor>' },
+    { filter: [normal, invoice], sort: byPriority, limit: 50, cursor: null },
     { filter: [ACTIVE], sort: byPriority, limit: 50, cursor: null },
   ], 'clearing the filters keeps the order');
-  assert.match(a.screens[7]!, /^# Tickets\n# Charged twice this month\n/, 'the ticket beside the list');
+  // Every ticket on the list is normal, so the order by priority is the order they came in: the fifth row of page 2 is the 55th.
+  const fifth = TICKETS.filter((x) => x.priority === 'normal')[54]!.subject;
+  assert.ok(a.screens[6]!.startsWith(`# Tickets\n# ${fifth}\n`), 'the ticket beside the list');
 });
 
 test('picking a bar of the fallback chart filters the list; what a chart cannot pick is refused', async (t) => {
@@ -314,8 +322,8 @@ test('the agent sees the same surface as on the plain dashboard', async (t) => {
     await agent.read('priorityChart'),
     CHART_ITEMS.map((c) => ({ priority: c.label.toLowerCase(), ...c })),
   );
-  assert.equal(await agent.read('openCount'), 2847);
-  assert.equal(await agent.read('chartIsPartial'), true);
+  assert.equal(await agent.read('openCount'), 190);
+  assert.equal(await agent.read('chartIsPartial'), false);
   for (const name of ['filterTickets', 'sortTickets', 'goToPage', 'clearFilters']) assert.equal(code(await agent.call(name)), 'action.forbidden', name);
   await assert.rejects(agent.read((await agent.uri('openCount')).replace(/openCount$/, 'filters')));
   const manifest = (await agent.read('manifest')) as { id: string; tools: { name: string }[] };
@@ -323,8 +331,8 @@ test('the agent sees the same surface as on the plain dashboard', async (t) => {
   assert.deepEqual(manifest.tools.map((x) => x.name), ['findTickets']);
 });
 
-test('the help desk cannot be reached: the fallback chart shows empty bars and the page says why', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, sample: withoutAnswers(exampleSample(EXAMPLE), 'helpdesk.list') });
+test('the help desk does not answer: the fallback chart shows empty bars and the page says why', async (t) => {
+  const app = await start(t, { example: EXAMPLE, clock: START, sample: { helpdesk: {} } });
   const page = app.page;
   await page.waitFor((p) => p.shows('Could not load the ticket counts') && p.shows('Could not load this page of tickets'), 'both errors');
   await overview(page);
@@ -347,5 +355,5 @@ test('across a restart: nothing is asked again, the filters are kept and the fal
   await overview(again.page);
   assert.deepEqual(charts(again.page).map((n) => n.id), ['byPriorityBasic']);
   assert.equal(item(await report(again), 'control', 'charts:breakdownChart')?.status, 'degraded');
-  assert.equal(stat(again.page, 'Oldest open ticket'), '22 days');
+  assert.equal(stat(again.page, 'Oldest open ticket'), '23 days');
 });

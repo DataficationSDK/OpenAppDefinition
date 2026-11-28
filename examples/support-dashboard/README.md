@@ -38,5 +38,8 @@ Open the address it prints and allow reading the tickets; they come from `sample
 
 ## Notes
 
-- Counting is capped at the 500 most recently updated open tickets, because a source is a single call and the records contract has no count or aggregate operation. When there are more, the Overview says so under the chart. See the friction log.
-- `sample-data.json` returns one 60-ticket page with a next cursor and a total of 2,847. A mock provider serves it for every `list` call, so the counts and the list show the same rows, whatever the filters say.
+- Counting is capped at the 500 most recently updated open tickets: the figures and the chart are worked out in expressions from one `list` read, and a source is a single call. The records contract also has `count` and `aggregate`, which count in the help desk itself; this app does not use them. When there are more than 500 open tickets, the Overview says so under the chart. See the friction log.
+- `sample-data.json` gives the help desk's tickets under `$records`: 240 tickets, 190 of them open, every priority and status among them, and no urgent ticket closed. The host's own records provider answers every read from them, so the filters, the search, the order and the pages show what a help desk holding those tickets would. The header then reads 190 open, 9 urgent and 34 unassigned.
+- The search finds the words as they are written, capitals included, as the records contract's `contains` compares: `refund` does not find "Refund not received for order".
+- Priorities are ordered as words, so ordering by priority from the top gives Urgent, Normal, Low and then High.
+- The tickets' dates are fixed, in October and November 2026, so the age of the oldest open ticket, and how long ago each ticket last changed, grow as the calendar moves on.

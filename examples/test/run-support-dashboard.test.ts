@@ -5,15 +5,17 @@
  * agent over MCP, a manual clock for the hourly refresh, narrowed and declined
  * permissions, and the data folder across restarts.
  *
- * The sample help desk answers every list call with the same 60 open tickets,
- * a next cursor and a total of 2,847, whatever the query. So these tests check
- * the query the app sends to the help desk, as the audit log records it,
- * rather than which rows come back.
+ * The sample gives the help desk's tickets under `$records`, so the reference
+ * records provider answers every read from them: filters, the search, the
+ * order and the pages the app asks for give the tickets a real help desk
+ * would. These tests check both the query the app sends, as the audit log
+ * records it, and the rows that come back, against the tickets of the sample
+ * filtered and ordered as the records contract says.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ResourceUpdatedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
-import { exampleSample, operations, start, withoutAnswers } from './drive.ts';
+import { exampleSample, operations, start } from './drive.ts';
 import type { AuditRecord, CallResult, Driven, Page, ViewNode } from './drive.ts';
 
 const EXAMPLE = 'support-dashboard';
@@ -21,16 +23,53 @@ const START = '2026-11-13T12:00:00Z';
 /** Not solved yet: the status condition of the counts and of the list's default. */
 const ACTIVE = { field: 'status', op: 'in', value: ['new', 'open', 'pending'] };
 const NEWEST = [{ field: 'updatedAt', direction: 'desc' }];
-/** The cursor the sample help desk gives for the page after the first. */
-const NEXT = 'cursor-eyJvZmZzZXQiOjYwfQ';
 const FRESH = 'Updated now. Refreshes every hour.';
+
+interface Ticket {
+  id: string;
+  subject: string;
+  priority: string;
+  status: string;
+  requester: string;
+  assignee: string | null;
+  channel: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The help desk's tickets as the sample gives them, in the order they were created. */
+const TICKETS = (exampleSample(EXAMPLE)['helpdesk'] as { $records: Ticket[] })['$records'];
+const isActive = (t: Ticket): boolean => ['new', 'open', 'pending'].includes(t.status);
+/** The open tickets by priority, waiting on the team and waiting on the customer, as the sample holds them. */
+const CHART_ITEMS = [
+  { label: 'Urgent', waitingOnUs: 7, waitingOnCustomer: 2 },
+  { label: 'High', waitingOnUs: 30, waitingOnCustomer: 9 },
+  { label: 'Normal', waitingOnUs: 78, waitingOnCustomer: 25 },
+  { label: 'Low', waitingOnUs: 28, waitingOnCustomer: 11 },
+];
+
+/**
+ * The tickets a help desk lists for a filter and an order, as the records
+ * contract defines them: null before any text, text by code point, and ties
+ * in the order the tickets were created.
+ */
+function listed(pass: (t: Ticket) => boolean, sort: { field: string; direction: string } = NEWEST[0]!): Ticket[] {
+  const field = sort.field as keyof Ticket;
+  const compare = (a: string | null, b: string | null): number => (a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1);
+  return TICKETS.filter(pass).sort((a, b) => (sort.direction === 'desc' ? -1 : 1) * compare(a[field], b[field]));
+}
+
+/** The cells of one page of tickets, as the table shows them. */
+function pageOf(tickets: Ticket[], page = 1): unknown[][] {
+  return tickets.slice((page - 1) * 50, page * 50).map((t) => [t.subject, t.priority, t.status, t.requester, t.assignee, t.updatedAt]);
+}
 
 interface Row {
   cells: { field: string; value: unknown }[];
 }
 
-/** The query of one page of the ticket list, as the app should send it. */
-function listQuery(filter: unknown[], sort: unknown[] = NEWEST, cursor: string | null = null): Record<string, unknown> {
+/** The query of one page of the ticket list, as the app should send it; a cursor of `true` stands for any cursor the help desk gave. */
+function listQuery(filter: unknown[], sort: unknown[] = NEWEST, cursor: string | null | true = null): Record<string, unknown> {
   return { filter, sort, limit: 50, cursor };
 }
 
@@ -40,19 +79,25 @@ function reads(records: AuditRecord[], source?: 'overview' | 'ticketPage' | null
 }
 
 /** Waits until the ticket list has been read `count` times and gives the query of each read. */
-async function pageQueries(app: Driven, count: number): Promise<unknown[]> {
+async function pageQueries(app: Driven, count: number): Promise<Record<string, unknown>[]> {
   const records = await app.waitForAudit((r) => reads(r, 'ticketPage').length >= count, `${count} reads of the ticket list`);
-  return reads(records, 'ticketPage').map((r) => r.data?.['input']);
+  return reads(records, 'ticketPage').map((r) => r.data?.['input'] as Record<string, unknown>);
 }
 
 /**
  * Checks that what was just done read the ticket list exactly once more, with
- * `query`. `before` is the number of reads before it.
+ * `query`. `before` is the number of reads before it. A cursor of `true`
+ * stands for any cursor the help desk gave.
  */
 async function readOnceMore(app: Driven, before: number, query: Record<string, unknown>): Promise<void> {
   const queries = await pageQueries(app, before + 1);
   assert.equal(queries.length, before + 1, 'one read for one change');
-  assert.deepEqual(queries.at(-1), query);
+  const last = { ...queries.at(-1)! };
+  if (query['cursor'] === true) {
+    assert.equal(typeof last['cursor'], 'string', 'a cursor the help desk gave');
+    last['cursor'] = true;
+  }
+  assert.deepEqual(last, query);
 }
 
 async function pageReadCount(app: Driven): Promise<number> {
@@ -71,8 +116,19 @@ function rows(page: Page): Row[] {
   return ((table(page).display as { rows?: Row[] } | null)?.rows ?? []) as Row[];
 }
 
+function shown(page: Page): unknown[][] {
+  return rows(page).map((r) => r.cells.map((c) => c.value));
+}
+
 function display(page: Page): Record<string, unknown> {
   return table(page).display as Record<string, unknown>;
+}
+
+/** Waits until the table shows these tickets, on this page of as many as the list holds. */
+async function showsTickets(page: Page, tickets: Ticket[], what: string, at = 1): Promise<void> {
+  const want = JSON.stringify(pageOf(tickets, at));
+  await page.waitFor((p) => JSON.stringify(shown(p)) === want && display(p)['page'] === at && display(p)['total'] === tickets.length, what);
+  assert.equal(display(page)['pageCount'], Math.max(1, Math.ceil(tickets.length / 50)), `${what}: the pages`);
 }
 
 function choice(page: Page, label: 'Priority' | 'Status'): unknown {
@@ -98,6 +154,17 @@ async function open(t: Parameters<typeof start>[0], options: Partial<Parameters<
   return app;
 }
 
+test('the sample holds a help desk to read: every priority and status, open and finished tickets, and a combination that finds nothing', () => {
+  assert.equal(TICKETS.length, 240);
+  assert.equal(TICKETS.filter(isActive).length, 190);
+  for (const p of ['urgent', 'high', 'normal', 'low']) assert.ok(TICKETS.some((t) => t.priority === p), p);
+  for (const s of ['new', 'open', 'pending', 'solved', 'closed']) assert.ok(TICKETS.some((t) => t.status === s), s);
+  for (const c of ['email', 'chat', 'phone', 'web']) assert.ok(TICKETS.some((t) => t.channel === c), c);
+  assert.equal(TICKETS.filter((t) => t.priority === 'urgent' && t.status === 'closed').length, 0, 'no urgent ticket is closed');
+  assert.equal(new Set(TICKETS.map((t) => t.id)).size, TICKETS.length, 'each ticket has its own number');
+  for (const t of TICKETS) assert.ok(t.createdAt <= t.updatedAt && t.updatedAt < START, `${t.id} was opened before its last activity, and both before the tests' day`);
+});
+
 test('opens with the permission given: the counts, the chart and the first page of tickets', async (t) => {
   const app = await open(t);
   assert.deepEqual(
@@ -113,28 +180,24 @@ test('opens with the permission given: the counts, the chart and the first page 
   assert.deepEqual(page.sections(), ['Tickets', 'Overview']);
   assert.equal(page.section, 'Tickets');
   assert.deepEqual(page.titles(), ['Tickets']);
-  assert.equal(stat(page, 'Open tickets'), 2847, 'the help desk total, not the 60 counted');
-  assert.equal(stat(page, 'Urgent'), 4);
+  assert.equal(stat(page, 'Open tickets'), 190, 'the help desk total');
+  assert.equal(stat(page, 'Urgent'), 9);
   assert.deepEqual(page.get({ control: 'stat', text: 'Urgent' }).props['trend'], { direction: 'up', label: 'Needs attention', sentiment: 'negative' });
-  assert.equal(stat(page, 'Unassigned'), 21);
-  assert.equal(stat(page, 'Oldest open ticket'), '21 days', 'the oldest was opened on 23 October');
+  assert.equal(stat(page, 'Unassigned'), 34);
+  assert.equal(stat(page, 'Oldest open ticket'), '22 days', 'the oldest was opened on 22 October');
 
   assert.equal(page.find('byPriority'), undefined, 'the chart is on Overview');
   assert.deepEqual(await page.chooseSection('Overview'), { ok: true });
   await page.waitForView('overview');
   assert.deepEqual([page.section, page.views], ['Overview', ['overview']]);
-  assert.equal(stat(page, 'Open tickets'), 2847, 'the same figures lead');
+  assert.equal(stat(page, 'Open tickets'), 190, 'the same figures lead');
   const chart = page.get('byPriority');
   assert.equal(chart.control, 'org.openappdefinition.core:chart');
   assert.equal(chart.props['kind'], 'bar');
   assert.equal(chart.props['stacked'], true);
-  assert.deepEqual(chart.props['items'], [
-    { label: 'Urgent', waitingOnUs: 3, waitingOnCustomer: 1 },
-    { label: 'High', waitingOnUs: 11, waitingOnCustomer: 3 },
-    { label: 'Normal', waitingOnUs: 23, waitingOnCustomer: 7 },
-    { label: 'Low', waitingOnUs: 7, waitingOnCustomer: 5 },
-  ]);
-  assert.ok(page.shows('Pick a bar to list those tickets. The chart counts the 500 most recently updated of 2,847 open tickets.'), 'the chart says it is partial');
+  assert.deepEqual(chart.props['items'], CHART_ITEMS);
+  assert.ok(page.shows('Pick a bar to list those tickets.'), 'the chart counts every open ticket');
+  assert.equal(page.shows(/^Pick a bar to list those tickets\. The chart counts/), false, 'and does not say it is partial');
   assert.deepEqual(await page.chooseSection('Tickets'), { ok: true });
   await page.waitForView('home');
   for (const alert of ['Could not load the ticket counts', 'Could not load this page of tickets']) assert.equal(page.shows(alert), false, alert);
@@ -144,15 +207,13 @@ test('opens with the permission given: the counts, the chart and the first page 
   assert.equal(choice(page, 'Status'), 'active');
   assert.equal(page.find({ control: 'button', text: 'Clear filters' }), undefined, 'nothing to clear');
   const d = display(page);
-  assert.deepEqual([d['page'], d['pageCount'], d['total'], d['complete']], [1, 57, 2847, false]);
+  assert.deepEqual([d['page'], d['pageCount'], d['total'], d['complete']], [1, 4, 190, false]);
   assert.deepEqual(d['sort'], NEWEST[0]);
-  assert.deepEqual(
-    rows(page)[0]!.cells.map((c) => c.value),
-    ['Need to change account owner', 'normal', 'open', 'Chloe Martin', 'Jordan', '2026-11-12T11:57:00Z'],
-  );
+  assert.deepEqual(shown(page), pageOf(listed(isActive)), 'the 50 open tickets with the latest activity, newest first');
+  assert.deepEqual(shown(page)[0], ['Need to change account owner', 'normal', 'pending', 'Rosa Pinto', 'Sam', '2026-11-13T11:43:00Z']);
   // The priority column is drawn by the cell template, as a badge with a tone.
   const badges = page.findAll({ control: 'badge' });
-  assert.deepEqual(badges.slice(0, 2).map((b) => [b.props['label'], b.props['tone']]), [['Normal', 'neutral'], ['Open', 'neutral']], 'priority and status in words');
+  assert.deepEqual(badges.slice(0, 2).map((b) => [b.props['label'], b.props['tone']]), [['Normal', 'neutral'], ['Waiting on customer', 'warning']], 'priority and status in words');
   assert.deepEqual(page.find({ control: 'badge', text: 'Urgent' })?.props['tone'], 'danger');
   assert.deepEqual(page.find({ control: 'badge', text: 'High' })?.props['tone'], 'warning');
 
@@ -195,14 +256,14 @@ test('the clock: minutes since the update, an hourly re-read of both sources, an
   });
   const oldest = await agent.uri('oldestOpenDays');
   await agent.client.subscribeResource({ uri: oldest });
-  assert.equal(await agent.read('oldestOpenDays'), 21);
+  assert.equal(await agent.read('oldestOpenDays'), 22);
   // Hour by hour: a jump of several hours at once is caught up with fewer reads, all at the time jumped to.
   for (let hour = 14; hour <= 24; hour++) {
     app.advance('PT1H');
     await app.waitForAudit(readAt(hour === 24 ? '2026-11-14T00:00:00Z' : `2026-11-13T${hour}:00:00Z`), `both sources read at ${hour}:00`);
   }
-  await page.waitFor((p) => stat(p, 'Oldest open ticket') === '22 days', 'the oldest ticket to be a day older');
-  assert.equal(await agent.read('oldestOpenDays'), 22, 'the agent reads what the page shows');
+  await page.waitFor((p) => stat(p, 'Oldest open ticket') === '23 days', 'the oldest ticket to be a day older');
+  assert.equal(await agent.read('oldestOpenDays'), 23, 'the agent reads what the page shows');
   assert.ok(changed.includes(oldest), 'the agent heard that oldestOpenDays changed');
   const hourly = reads(await app.auditAll(), 'overview').filter((r) => r.at > START);
   assert.deepEqual(
@@ -212,41 +273,66 @@ test('the clock: minutes since the update, an hourly re-read of both sources, an
   );
 });
 
-test('narrowing the list from the page: priority, status and search each change the query once, and Clear filters puts it back', async (t) => {
+test('narrowing the list from the page: priority, status, both, a search and Clear filters each send one query and show the tickets it finds', async (t) => {
   const app = await open(t);
   const page = app.page;
   let n = await pageReadCount(app);
+  const urgent = { field: 'priority', op: 'eq', value: 'urgent' };
 
   assert.deepEqual(await page.input({ control: 'choice', text: 'Priority' }, 'urgent'), { ok: true });
-  await readOnceMore(app, n++, listQuery([{ field: 'priority', op: 'eq', value: 'urgent' }, ACTIVE]));
-  await page.waitFor((p) => choice(p, 'Priority') === 'urgent' && p.find({ control: 'button', text: 'Clear filters' }) !== undefined, 'the priority to show');
-  assert.equal(table(page).props['empty'], 'No tickets match these filters.');
+  await readOnceMore(app, n++, listQuery([urgent, ACTIVE]));
+  await showsTickets(page, listed((x) => x.priority === 'urgent' && isActive(x)), 'the nine open urgent tickets');
+  assert.equal(rows(page).length, 9);
+  assert.ok(page.find({ control: 'button', text: 'Clear filters' }) !== undefined);
 
   assert.deepEqual(await page.input({ control: 'choice', text: 'Status' }, 'solved'), { ok: true });
-  await readOnceMore(app, n++, listQuery([{ field: 'priority', op: 'eq', value: 'urgent' }, { field: 'status', op: 'eq', value: 'solved' }]));
+  await readOnceMore(app, n++, listQuery([urgent, { field: 'status', op: 'eq', value: 'solved' }]));
+  await showsTickets(page, listed((x) => x.priority === 'urgent' && x.status === 'solved'), 'the three solved urgent tickets');
+  assert.equal(rows(page).length, 3);
+
+  // A combination the help desk holds no ticket for.
+  assert.deepEqual(await page.input({ control: 'choice', text: 'Status' }, 'closed'), { ok: true });
+  await readOnceMore(app, n++, listQuery([urgent, { field: 'status', op: 'eq', value: 'closed' }]));
+  await page.waitFor((p) => display(p)['total'] === 0 && rows(p).length === 0, 'no urgent ticket is closed');
+  assert.equal(table(page).props['empty'], 'No tickets match these filters.');
+  assert.ok(page.shows('No tickets match these filters.'), 'the empty list says why');
 
   // A status the list does not offer is refused by the control and changes nothing.
   const refused = await page.input({ control: 'choice', text: 'Status' }, 'archived');
   assert.equal(code(refused), 'action.invalidInput');
 
   assert.deepEqual(await page.input({ control: 'choice', text: 'Status' }, 'any'), { ok: true });
-  await readOnceMore(app, n++, listQuery([{ field: 'priority', op: 'eq', value: 'urgent' }]));
+  await readOnceMore(app, n++, listQuery([urgent]));
+  await showsTickets(page, listed((x) => x.priority === 'urgent'), 'every urgent ticket');
   assert.deepEqual(await page.input({ control: 'choice', text: 'Priority' }, 'any'), { ok: true });
   await readOnceMore(app, n++, listQuery([]));
-  await page.waitFor((p) => choice(p, 'Priority') === 'any', 'any priority');
-  assert.equal(table(page).props['empty'], 'No tickets with this status.');
+  await showsTickets(page, listed(() => true), 'every ticket, finished ones too');
+  assert.equal(display(page)['total'], 240);
 
-  // The search is applied when submitted, trimmed.
+  // A status alone.
+  assert.deepEqual(await page.input({ control: 'choice', text: 'Status' }, 'pending'), { ok: true });
+  await readOnceMore(app, n++, listQuery([{ field: 'status', op: 'eq', value: 'pending' }]));
+  await showsTickets(page, listed((x) => x.status === 'pending'), 'the tickets waiting on the customer');
+  assert.ok(shown(page).every((r) => r[2] === 'pending'));
+  assert.deepEqual(await page.input({ control: 'choice', text: 'Status' }, 'any'), { ok: true });
+  await readOnceMore(app, n++, listQuery([]));
+
+  // The search is applied when submitted, trimmed, and finds the words as written, capitals and all.
   await page.input({ control: 'textInput' }, '  refund ');
   await page.waitFor((p) => p.get({ control: 'textInput' }).props['value'] === '  refund ', 'the words to be typed');
   assert.equal(await pageReadCount(app), n, 'typing alone does not search');
   assert.deepEqual(await page.submit(), { ok: true });
   await readOnceMore(app, n++, listQuery([{ field: 'subject', op: 'contains', value: 'refund' }]));
-  assert.equal(table(page).props['empty'], 'No tickets match these filters.');
+  const refunds = listed((x) => x.subject.includes('refund'));
+  await showsTickets(page, refunds, 'the tickets whose subject says refund');
+  assert.equal(refunds.length, 5);
+  assert.ok(shown(page).every((r) => String(r[0]).includes('refund')));
+  assert.equal(shown(page).some((r) => r[0] === 'Refund not received for order'), false, 'a subject that starts with a capital is not found by the word in small letters');
 
   assert.deepEqual(await page.press({ control: 'button', text: 'Clear filters' }), { ok: true });
   await readOnceMore(app, n++, listQuery([ACTIVE]));
   await page.waitFor((p) => p.find({ control: 'button', text: 'Clear filters' }) === undefined, 'the button to go');
+  await showsTickets(page, listed(isActive), 'the open tickets again');
   assert.equal(page.get({ control: 'textInput' }).props['value'], null, 'the search box is emptied');
   assert.deepEqual([choice(page, 'Priority'), choice(page, 'Status')], ['any', 'active']);
 
@@ -254,13 +340,16 @@ test('narrowing the list from the page: priority, status and search each change 
   await page.input({ control: 'choice', text: 'Status' }, 'active');
   await page.input({ control: 'choice', text: 'Priority' }, 'low');
   await readOnceMore(app, n++, listQuery([{ field: 'priority', op: 'eq', value: 'low' }, ACTIVE]));
+  await showsTickets(page, listed((x) => x.priority === 'low' && isActive(x)), 'the open low tickets');
   assert.equal(reads(await app.audit(), 'overview').length, 1, 'the counts do not depend on the filters');
+  assert.equal(stat(page, 'Open tickets'), 190, 'nor do the figures');
 });
 
-test('picking a bar of the chart filters the list to that priority and to tickets not solved yet', async (t) => {
+test('picking a bar of the chart lists the open tickets of that priority', async (t) => {
   const app = await open(t);
   const page = app.page;
   await page.input({ control: 'choice', text: 'Status' }, 'closed');
+  await showsTickets(page, listed((x) => x.status === 'closed'), 'the closed tickets');
   let n = (await pageQueries(app, 2)).length;
   await page.chooseSection('Overview');
   await page.waitForView('overview');
@@ -268,11 +357,15 @@ test('picking a bar of the chart filters the list to that priority and to ticket
   assert.deepEqual(await page.event('byPriority', 'select', { index: 1, series: 'waitingOnCustomer' }), { ok: true });
   await readOnceMore(app, n++, listQuery([{ field: 'priority', op: 'eq', value: 'high' }, ACTIVE]));
   await page.waitFor((p) => p.section === 'Tickets' && choice(p, 'Priority') === 'high' && choice(p, 'Status') === 'active', 'Tickets, with the filters following the bar');
+  const high = listed((x) => x.priority === 'high' && isActive(x));
+  await showsTickets(page, high, 'the open high tickets');
+  assert.equal(high.length, CHART_ITEMS[1]!.waitingOnUs + CHART_ITEMS[1]!.waitingOnCustomer, 'as many as the bar counts');
   await page.chooseSection('Overview');
   await page.waitForView('overview');
 
   assert.deepEqual(await page.event('byPriority', 'select', { index: 3, series: 'waitingOnUs' }), { ok: true });
   await readOnceMore(app, n++, listQuery([{ field: 'priority', op: 'eq', value: 'low' }, ACTIVE]));
+  await showsTickets(page, listed((x) => x.priority === 'low' && isActive(x)), 'the open low tickets');
 
   // What a chart cannot pick.
   await page.chooseSection('Overview');
@@ -283,65 +376,92 @@ test('picking a bar of the chart filters the list to that priority and to ticket
   await page.waitForView('overview');
   assert.deepEqual(await page.event('byPriority', 'select', { index: 0, series: 'waitingOnUs' }), { ok: true });
   await readOnceMore(app, n++, listQuery([{ field: 'priority', op: 'eq', value: 'urgent' }, ACTIVE]));
+  await showsTickets(page, listed((x) => x.priority === 'urgent' && isActive(x)), 'the open urgent tickets');
 });
 
-test('ordering the list by a column asks the help desk for that order, from the first page', async (t) => {
+test('ordering the list by a column, both ways: the help desk orders every page, from the first', async (t) => {
   const app = await open(t);
   const page = app.page;
   assert.deepEqual(await page.event({ control: 'table' }, 'page', { page: 2 }), { ok: true });
+  await showsTickets(page, listed(isActive), 'page 2', 2);
   let n = (await pageQueries(app, 2)).length;
 
-  assert.deepEqual(await page.event({ control: 'table' }, 'sort', { field: 'subject', direction: 'asc' }), { ok: true });
-  await readOnceMore(app, n++, listQuery([ACTIVE], [{ field: 'subject', direction: 'asc' }]));
-  await page.waitFor((p) => display(p)['page'] === 1, 'the first page');
-  assert.deepEqual(table(page).props['sort'], { field: 'subject', direction: 'asc' });
-
-  for (const field of ['priority', 'status', 'requester', 'assignee', 'updatedAt']) {
-    assert.deepEqual(await page.event({ control: 'table' }, 'sort', { field, direction: 'desc' }), { ok: true }, field);
-    await readOnceMore(app, n++, listQuery([ACTIVE], [{ field, direction: 'desc' }]));
+  for (const field of ['subject', 'priority', 'status', 'requester', 'assignee', 'updatedAt']) {
+    for (const direction of ['asc', 'desc']) {
+      assert.deepEqual(await page.event({ control: 'table' }, 'sort', { field, direction }), { ok: true }, `${field} ${direction}`);
+      await readOnceMore(app, n++, listQuery([ACTIVE], [{ field, direction }]));
+      await showsTickets(page, listed(isActive, { field, direction }), `ordered by ${field}, ${direction}`);
+      assert.deepEqual(table(page).props['sort'], { field, direction });
+    }
   }
+  // Priorities are words, ordered as text: from the top, Urgent, Normal, Low, then High.
+  await page.event({ control: 'table' }, 'sort', { field: 'priority', direction: 'desc' });
+  await readOnceMore(app, n++, listQuery([ACTIVE], [{ field: 'priority', direction: 'desc' }]));
+  await showsTickets(page, listed(isActive, { field: 'priority', direction: 'desc' }), 'by priority, from the top');
+  assert.deepEqual([...new Set(shown(page).map((r) => r[1]))], ['urgent', 'normal'], 'the nine urgent tickets, then normal ones');
+  // Tickets nobody is assigned to come first in ascending order.
+  await page.event({ control: 'table' }, 'sort', { field: 'assignee', direction: 'asc' });
+  await readOnceMore(app, n++, listQuery([ACTIVE], [{ field: 'assignee', direction: 'asc' }]));
+  await showsTickets(page, listed(isActive, { field: 'assignee', direction: 'asc' }), 'by assignee');
+  assert.deepEqual(shown(page).slice(0, 34).map((r) => r[4]), Array(34).fill(null));
+
   // A column the table does not show, and a direction that does not exist.
   assert.equal(code(await page.event({ control: 'table' }, 'sort', { field: 'channel', direction: 'asc' })), 'action.invalidInput');
   assert.equal(code(await page.event({ control: 'table' }, 'sort', { field: 'subject', direction: 'up' })), 'action.invalidInput');
   assert.equal(await pageReadCount(app), n);
 });
 
-test('paging by cursor: the next page, pages already visited, and pages that cannot be reached yet', async (t) => {
+test('paging by cursor: the next pages to the last, back again, and pages that cannot be reached yet', async (t) => {
   const app = await open(t);
   const page = app.page;
   const go = (p: number) => page.event({ control: 'table' }, 'page', { page: p });
+  const active = listed(isActive);
   let n = await pageReadCount(app);
 
   assert.deepEqual(await go(2), { ok: true });
-  await readOnceMore(app, n++, listQuery([ACTIVE], NEWEST, NEXT));
-  await page.waitFor((p) => display(p)['page'] === 2, 'page 2');
-  // The sample help desk gives the same next cursor on every page, so page 3 asks what page 2 asked, and nothing is read again.
-  assert.deepEqual(await go(3), { ok: true });
-  await page.waitFor((p) => display(p)['page'] === 3, 'page 3');
-  assert.equal(await pageReadCount(app), n);
+  await readOnceMore(app, n++, listQuery([ACTIVE], NEWEST, true));
+  await showsTickets(page, active, 'page 2', 2);
+  const cursors = [(await pageQueries(app, n)).at(-1)!['cursor']];
 
-  // Skipping ahead: the help desk has given no cursor for page 5 yet.
-  const skip = await go(5);
-  assert.equal(code(skip), 'action.forbidden');
-  assert.equal(code(await go(57)), 'action.forbidden', 'the last page is not reachable by cursor');
+  // Skipping ahead: the help desk has given no cursor for page 4 yet.
+  assert.equal(code(await go(4)), 'action.forbidden');
   // Pages the table knows do not exist.
   assert.equal(code(await go(0)), 'action.invalidInput');
-  assert.equal(code(await go(58)), 'action.invalidInput');
+  assert.equal(code(await go(5)), 'action.invalidInput');
   assert.equal(await pageReadCount(app), n, 'refused moves read nothing');
 
+  assert.deepEqual(await go(3), { ok: true });
+  await readOnceMore(app, n++, listQuery([ACTIVE], NEWEST, true));
+  await showsTickets(page, active, 'page 3', 3);
+  cursors.push((await pageQueries(app, n)).at(-1)!['cursor']);
+  assert.notEqual(cursors[1], cursors[0], 'each page has a cursor of its own');
+
+  assert.deepEqual(await go(4), { ok: true });
+  await readOnceMore(app, n++, listQuery([ACTIVE], NEWEST, true));
+  await showsTickets(page, active, 'the last page', 4);
+  assert.equal(rows(page).length, 40, 'the last 40 of 190');
+  assert.equal(display(page)['hasNext'], false, 'the help desk says there is no page after it');
+
+  // Back: each page visited is read again with the cursor kept for it.
+  assert.deepEqual(await go(2), { ok: true });
+  await readOnceMore(app, n++, listQuery([ACTIVE], NEWEST, true));
+  assert.equal((await pageQueries(app, n)).at(-1)!['cursor'], cursors[0], 'the cursor kept for page 2');
+  await showsTickets(page, active, 'page 2 again', 2);
   assert.deepEqual(await go(1), { ok: true });
   await readOnceMore(app, n++, listQuery([ACTIVE]));
+  await showsTickets(page, active, 'page 1 again');
 
   // The hourly refresh re-reads the page that is showing.
-  assert.deepEqual(await go(2), { ok: true });
-  await readOnceMore(app, n++, listQuery([ACTIVE], NEWEST, NEXT));
+  assert.deepEqual(await go(3), { ok: true });
+  await readOnceMore(app, n++, listQuery([ACTIVE], NEWEST, cursors[1] as string));
   app.advance('PT1H');
-  await readOnceMore(app, n++, listQuery([ACTIVE], NEWEST, NEXT));
+  await readOnceMore(app, n++, listQuery([ACTIVE], NEWEST, cursors[1] as string));
+  await showsTickets(page, active, 'page 3 after the refresh', 3);
 
   // A new filter starts again from the first page, with one read.
   assert.deepEqual(await page.input({ control: 'choice', text: 'Priority' }, 'normal'), { ok: true });
   await readOnceMore(app, n++, listQuery([{ field: 'priority', op: 'eq', value: 'normal' }, ACTIVE]));
-  await page.waitFor((p) => display(p)['page'] === 1, 'back to page 1');
+  await showsTickets(page, listed((x) => x.priority === 'normal' && isActive(x)), 'the open normal tickets, from the first page');
   // And the cursors visited before are forgotten.
   assert.equal(code(await go(3)), 'action.forbidden');
 });
@@ -351,17 +471,36 @@ test('a page move the app refuses leaves the table on the page it shows', async 
   const page = app.page;
   assert.deepEqual(await page.event({ control: 'table' }, 'page', { page: 2 }), { ok: true });
   await page.waitFor((p) => display(p)['page'] === 2, 'page 2');
-  assert.equal(code(await page.event({ control: 'table' }, 'page', { page: 5 })), 'action.forbidden');
+  assert.equal(code(await page.event({ control: 'table' }, 'page', { page: 4 })), 'action.forbidden');
   assert.equal(display(page)['page'], 2, 'the page the rows belong to');
   assert.equal(table(page).props['page'], 2);
 });
 
-test('the last page of the help desk: without a next cursor the list goes no further, and the chart is complete', async (t) => {
-  const sample = exampleSample(EXAMPLE);
-  const list = sample['helpdesk']!['list'] as Record<string, unknown>;
-  delete list['next'];
-  delete list['total'];
-  const app = await open(t, { sample, agent: true });
+test('more open tickets than the chart counts: it says it counts the 500 most recently updated', async (t) => {
+  // 520 open tickets, one urgent in every ten, updated a minute apart.
+  const many = Array.from({ length: 520 }, (_, i) => ({
+    ...TICKETS[0]!,
+    id: `T-${10000 + i}`,
+    priority: i % 10 === 0 ? 'urgent' : 'normal',
+    status: 'open',
+    updatedAt: new Date(Date.parse('2026-11-12T00:00:00Z') + i * 60_000).toISOString().replace('.000', ''),
+  }));
+  const app = await open(t, { sample: { helpdesk: { $records: many } }, agent: true });
+  const page = app.page;
+  assert.equal(stat(page, 'Open tickets'), 520, 'the help desk total');
+  assert.equal(stat(page, 'Urgent'), 50, 'counted among the 500 read');
+  await page.chooseSection('Overview');
+  await page.waitForView('overview');
+  assert.ok(page.shows('Pick a bar to list those tickets. The chart counts the 500 most recently updated of 520 open tickets.'));
+  const agent = await app.agent();
+  assert.equal(await agent.read('chartIsPartial'), true);
+  assert.equal(await agent.read('openCount'), 520);
+});
+
+test('a help desk whose one page says there is no next one and gives no total: the list goes no further, and the chart counts what it read', async (t) => {
+  // A fixed answer, as a help desk that does not count would give it.
+  const items = listed(isActive).slice(0, 60);
+  const app = await open(t, { sample: { helpdesk: { list: { items, next: null } } }, agent: true });
   const page = app.page;
   assert.equal(stat(page, 'Open tickets'), 60, 'without a total, the tickets counted');
   assert.equal(page.shows(/^The chart counts the 500/), false, 'the chart counts every open ticket');
@@ -373,7 +512,7 @@ test('the last page of the help desk: without a next cursor the list goes no fur
 });
 
 test('an empty help desk: no counts, no oldest ticket, and the empty list says why', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, sample: { helpdesk: { list: { items: [], total: 0 } } } });
+  const app = await start(t, { example: EXAMPLE, clock: START, sample: { helpdesk: { $records: [] } } });
   const page = app.page;
   await page.waitFor((p) => p.find('freshness')?.props['value'] === FRESH, 'the empty list to load');
   assert.equal(stat(page, 'Open tickets'), 0);
@@ -392,31 +531,33 @@ test('a ticket opens beside the list with its details, and closing it leaves the
   const app = await open(t);
   const page = app.page;
   await page.input({ control: 'choice', text: 'Priority' }, 'high');
-  await pageQueries(app, 2);
+  const high = listed((x) => x.priority === 'high' && isActive(x));
+  await showsTickets(page, high, 'the open high tickets');
 
-  assert.deepEqual(await page.select(/^How do I export my data\? \|/), { ok: true });
+  assert.deepEqual(await page.select(/^How do I export my data\? \| high \| new \|/), { ok: true });
   await page.waitForView('ticket');
   assert.deepEqual(page.titles(), ['Tickets', 'How do I export my data?'], 'beside the list, titled by its subject');
   assert.equal(page.shows('This ticket is no longer in the list'), false);
   assert.deepEqual(page.get({ control: 'badge', text: 'High priority' }).props['tone'], 'warning');
   assert.ok(page.find({ control: 'badge', text: 'New' }) !== undefined);
-  for (const [label, value] of [['Requester', 'Ivan Petrov'], ['Assignee', 'Nobody yet'], ['Opened', 'Nov 10, 2026'], ['Came in by', 'Chat'], ['Last activity', 'yesterday']] as const) {
+  for (const [label, value] of [['Requester', 'Femi Adeyemi'], ['Assignee', 'Nobody yet'], ['Opened', 'Nov 13, 2026'], ['Came in by', 'Chat'], ['Last activity', '26 minutes ago']] as const) {
     assert.ok(page.shows(label) && page.shows(value), `${label}: ${value}`);
   }
   assert.equal(page.find({ control: 'button', text: /^Back/ }), undefined, 'no Back button: the list stays beside it');
   assert.equal(choice(page, 'Priority'), 'high', 'the filters are as they were');
 
-  assert.deepEqual(await page.select(/^Need to change account owner \|/), { ok: true });
-  await page.waitFor((p) => p.titles()[1] === 'Need to change account owner', 'the other ticket beside the list');
-  assert.ok(page.shows('Jordan'));
+  const other = high.find((x) => x.assignee !== null && high.filter((y) => y.subject === x.subject).length === 1)!;
+  assert.deepEqual(await page.select(new RegExp(`^${other.subject.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\|`)), { ok: true });
+  await page.waitFor((p) => p.titles()[1] === other.subject, 'the other ticket beside the list');
+  assert.ok(page.shows(other.assignee!));
   await page.back();
   await page.waitFor((p) => p.views.length === 1, 'the ticket to close');
-  assert.equal(code(await page.event({ control: 'table' }, 'select', { index: 60 })), 'action.invalidInput', 'no row there');
+  assert.equal(code(await page.event({ control: 'table' }, 'select', { index: high.length })), 'action.invalidInput', 'no row there');
   assert.equal(await pageReadCount(app), 2, 'opening a ticket reads nothing');
 });
 
-test('the help desk cannot be reached: both parts of the page say so, the rest still works, and a later start recovers', async (t) => {
-  const failing = await start(t, { example: EXAMPLE, clock: START, sample: withoutAnswers(exampleSample(EXAMPLE), 'helpdesk.list') });
+test('the help desk does not answer: both parts of the page say so, the rest still works, and a later start recovers', async (t) => {
+  const failing = await start(t, { example: EXAMPLE, clock: START, sample: { helpdesk: {} } });
   const page = failing.page;
   await page.waitFor((p) => p.shows('Could not load the ticket counts') && p.shows('Could not load this page of tickets'), 'both errors');
   assert.equal(alertMessage(page, 'Could not load the ticket counts'), 'The help desk did not answer. The counts will appear at the next hourly refresh.');
@@ -442,7 +583,8 @@ test('the help desk cannot be reached: both parts of the page say so, the rest s
   await loaded(recovered);
   assert.equal(recovered.page.shows('Could not load the ticket counts'), false);
   assert.equal(recovered.page.shows('Could not load this page of tickets'), false);
-  assert.equal(stat(recovered.page, 'Open tickets'), 2847);
+  assert.equal(stat(recovered.page, 'Open tickets'), 190);
+  assert.deepEqual(shown(recovered.page), pageOf(listed((x) => x.priority === 'urgent' && isActive(x))), 'the priority chosen before is kept');
 });
 
 test('a refresh that fails keeps the last counts and page and says so, and the next refresh recovers', async (t) => {
@@ -453,7 +595,7 @@ test('a refresh that fails keeps the last counts and page and says so, and the n
   await page.waitFor((p) => p.shows('Could not load the ticket counts') && p.shows('Could not load this page of tickets'), 'both refreshes to fail');
   assert.equal(alertMessage(page, 'Could not load the ticket counts'), 'Showing the counts from the last successful refresh.');
   assert.equal(alertMessage(page, 'Could not load this page of tickets'), 'Showing the page as it was last loaded.');
-  assert.equal(stat(page, 'Open tickets'), 2847, 'the last counts stay');
+  assert.equal(stat(page, 'Open tickets'), 190, 'the last counts stay');
   assert.equal(rows(page).length > 0, true, 'the last page stays');
   assert.equal(page.get('freshness').props['value'], 'Updated 1 hour ago. Refreshes every hour.');
 
@@ -480,7 +622,7 @@ test('a refresh beyond a narrowed rate is put off: the last counts and page stay
   assert.deepEqual(await log(), ['12:00 overview ok', '12:00 ticketPage ok', '12:00 ticketPage ok'], 'no read was made');
   assert.equal(page.shows('Could not load the ticket counts'), false, 'a read put off is not an error');
   assert.equal(page.shows('Could not load this page of tickets'), false);
-  assert.equal(stat(page, 'Open tickets'), 2847, 'the last counts stay');
+  assert.equal(stat(page, 'Open tickets'), 190, 'the last counts stay');
   assert.equal(rows(page).length > 0, true, 'the last page stays');
   assert.equal(page.get('freshness').props['value'], 'Updated 1 hour ago. Refreshes every hour.');
 
@@ -531,17 +673,12 @@ test('the agent sees exactly what the agent surface lists', async (t) => {
   const listed = ['openCount', 'urgentCount', 'unassignedCount', 'oldestOpenDays', 'priorityChart', 'chartIsPartial'];
   assert.deepEqual(await agent.resources(), [...listed, 'audit', 'events', 'manifest', 'report'].sort());
   assert.deepEqual(Object.fromEntries(await Promise.all(listed.map(async (n) => [n, await agent.read(n)] as const))), {
-    openCount: 2847,
-    urgentCount: 4,
-    unassignedCount: 21,
-    oldestOpenDays: 21,
-    priorityChart: [
-      { priority: 'urgent', label: 'Urgent', waitingOnUs: 3, waitingOnCustomer: 1 },
-      { priority: 'high', label: 'High', waitingOnUs: 11, waitingOnCustomer: 3 },
-      { priority: 'normal', label: 'Normal', waitingOnUs: 23, waitingOnCustomer: 7 },
-      { priority: 'low', label: 'Low', waitingOnUs: 7, waitingOnCustomer: 5 },
-    ],
-    chartIsPartial: true,
+    openCount: 190,
+    urgentCount: 9,
+    unassignedCount: 34,
+    oldestOpenDays: 22,
+    priorityChart: ['urgent', 'high', 'normal', 'low'].map((priority, i) => ({ priority, ...CHART_ITEMS[i]! })),
+    chartIsPartial: false,
   });
 
   // Entries not listed read as unknown, and cannot be watched.
@@ -584,8 +721,10 @@ test("the agent's findTickets: the query it sends, guards both ways, and input t
 
   const found = await agent.call('findTickets');
   assert.equal(code(found), 'ok');
-  const tickets = found.ok ? (found.value as { id: string }[]) : [];
-  assert.equal(tickets[0]?.id, 'T-48232');
+  const tickets = found.ok ? (found.value as Ticket[]) : [];
+  assert.deepEqual(tickets, listed(isActive).slice(0, 20), 'the 20 open tickets with the latest activity');
+  const narrowed = await agent.call('findTickets', { priority: 'low', status: 'pending', limit: 100 });
+  assert.deepEqual(narrowed.ok ? narrowed.value : null, listed((x) => x.priority === 'low' && x.status === 'pending'), 'what it asks for, and nothing else');
   assert.equal(code(await agent.call('findTickets', { priority: 'urgent', status: 'solved', search: '  refund ', limit: 100 })), 'ok');
   assert.equal(code(await agent.call('findTickets', { priority: null, status: 'any', search: '   ', limit: 1 })), 'ok');
 
@@ -598,11 +737,12 @@ test("the agent's findTickets: the query it sends, guards both ways, and input t
 
   const records = await app.audit();
   const calls = reads(records, null);
-  assert.equal(reads(records).length, base + 3, 'refused calls never reach the help desk');
+  assert.equal(reads(records).length, base + 4, 'refused calls never reach the help desk');
   assert.deepEqual(
     calls.map((r) => r.data?.['input']),
     [
       { filter: [ACTIVE], sort: NEWEST, limit: 20 },
+      { filter: [{ field: 'priority', op: 'eq', value: 'low' }, { field: 'status', op: 'eq', value: 'pending' }], sort: NEWEST, limit: 100 },
       {
         filter: [
           { field: 'priority', op: 'eq', value: 'urgent' },
@@ -641,35 +781,37 @@ test('findTickets refuses a priority or status it does not offer, as the page do
 test('what persists across a restart: the filters and the order, but not the page or the words being typed', async (t) => {
   const app = await open(t);
   const page = app.page;
-  await page.input({ control: 'choice', text: 'Priority' }, 'high');
-  await page.input({ control: 'textInput' }, 'refund');
-  await page.waitFor((p) => p.get({ control: 'textInput' }).props['value'] === 'refund', 'the words to be typed');
+  const byRequester = { field: 'requester', direction: 'desc' };
+  const found = listed((x) => x.subject.includes('not'), byRequester);
+  assert.equal(found.length, 51, 'two pages of tickets whose subject says not');
+  await page.input({ control: 'choice', text: 'Status' }, 'any');
+  await page.input({ control: 'textInput' }, 'not');
+  await page.waitFor((p) => p.get({ control: 'textInput' }).props['value'] === 'not', 'the words to be typed');
   await page.submit();
-  await page.event({ control: 'table' }, 'sort', { field: 'requester', direction: 'desc' });
+  await page.event({ control: 'table' }, 'sort', byRequester);
+  await showsTickets(page, found, 'the tickets found, by requester');
   await page.event({ control: 'table' }, 'page', { page: 2 });
+  await showsTickets(page, found, 'the second page', 2);
   await page.input({ control: 'textInput' }, 'half typed');
-  const kept = [
-    { field: 'priority', op: 'eq', value: 'high' },
-    ACTIVE,
-    { field: 'subject', op: 'contains', value: 'refund' },
-  ];
-  await readOnceMore(app, 4, listQuery(kept, [{ field: 'requester', direction: 'desc' }], NEXT));
+  const kept = [{ field: 'subject', op: 'contains', value: 'not' }];
+  await readOnceMore(app, 4, listQuery(kept, [byRequester], true));
 
   const again = await app.restart({ clock: '2026-11-14T09:00:00Z' });
   assert.deepEqual(again.reviewed, [], 'the permission given before is not asked again');
   await loaded(again);
   const p2 = again.page;
   assert.equal(p2.view, 'home');
-  assert.equal(choice(p2, 'Priority'), 'high');
+  assert.deepEqual([choice(p2, 'Priority'), choice(p2, 'Status')], ['any', 'any']);
   assert.ok(p2.find({ control: 'button', text: 'Clear filters' }) !== undefined);
-  assert.deepEqual(table(p2).props['sort'], { field: 'requester', direction: 'desc' });
+  assert.deepEqual(table(p2).props['sort'], byRequester);
   assert.equal(display(p2)['page'], 1, 'the page is for one visit only');
+  await showsTickets(p2, found, 'the first page of what the kept filters find');
   assert.equal(p2.get({ control: 'textInput' }).props['value'], null, 'the half-typed search is gone');
-  assert.equal(stat(p2, 'Oldest open ticket'), '22 days');
+  assert.equal(stat(p2, 'Oldest open ticket'), '23 days');
   const after = reads(await again.audit()).filter((r) => r.at === '2026-11-14T09:00:00Z');
   assert.deepEqual(
     after.map((r) => r.data?.['input']),
-    [{ filter: [ACTIVE], sort: NEWEST, limit: 500 }, listQuery(kept, [{ field: 'requester', direction: 'desc' }])],
+    [{ filter: [ACTIVE], sort: NEWEST, limit: 500 }, listQuery(kept, [byRequester])],
     'the first read after the restart uses the kept filters and order, from the first page',
   );
 });
