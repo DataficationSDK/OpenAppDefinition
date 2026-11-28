@@ -180,7 +180,7 @@ In a horizontal stack the first child, when it is a `core:text`, a `core:heading
 
 ## Actions of one control
 
-What a person does with one chart, table, list, group, canvas or diagram (edit it, export it, add to it, choose its period) goes in that control's `actions` slot, which the host draws at the end of the control's header. What a person does with the whole view stays a button of the view. The weather app refreshes its forecast from the header of the list of days:
+What a person does with one chart, table, list, group, canvas or diagram (edit it, export it, add to it, choose its period) goes in that control's `actions` slot, which the host draws at the end of the control's header. The slot is for buttons and a choice whose options say what they are: the host shows no label there, so an input that needs its label goes in the content, and a canvas's own settings in its `tools` slot. What a person does with the whole view stays a button of the view. The weather app refreshes its forecast from the header of the list of days:
 
 ```json example=weather#/surfaces/visual/views/home/body/children/4/slots/actions
 { "control": "core:button", "props": { "label": "Refresh the forecast", "icon": "refresh", "iconOnly": true, "emphasis": "low" }, "on": { "press": { "refresh": "state.forecast" } } }
