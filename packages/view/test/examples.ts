@@ -65,7 +65,7 @@ export interface LoadedExample {
 /**
  * One page of the records a sample gives under `$records`, as a records
  * provider lists them: those that pass every eq, ne, in and contains
- * condition, ordered by the sort keys (null first, then by value), ties in
+ * condition (contains ignoring letter case), ordered by the sort keys (null first, then by value), ties in
  * the order given, paged by an offset carried in the cursor.
  */
 function listRecords(records: Record<string, unknown>[], input: Record<string, unknown>): unknown {
@@ -77,7 +77,7 @@ function listRecords(records: Record<string, unknown>[], input: Record<string, u
       if (c.op === 'eq') return v === c.value;
       if (c.op === 'ne') return v !== c.value;
       if (c.op === 'in') return Array.isArray(c.value) && c.value.includes(v);
-      if (c.op === 'contains') return typeof v === 'string' && typeof c.value === 'string' && v.includes(c.value);
+      if (c.op === 'contains') return typeof v === 'string' && typeof c.value === 'string' && v.toLowerCase().includes(c.value.toLowerCase());
       return false;
     });
   const order = (a: unknown, b: unknown): number => (a === b ? 0 : a === null || a === undefined ? -1 : b === null || b === undefined ? 1 : (a as string) < (b as string) ? -1 : 1);

@@ -1,4 +1,4 @@
-sections: *"Overview" (overview), "Words and figures" (words), "Inputs" (inputs), "Forms and actions" (actions), "Lists and tables" (data), "Charts" (charts), "Diagrams" (diagrams), "Layout" (layout), "Canvas" (canvas)
+sections: *"Overview" (overview, icon home), "Words and figures" (words, icon file), "Inputs" (inputs, icon edit), "Forms and actions" (actions, icon check), "Lists and tables" (data, icon menu), "Charts" (charts, icon image), "Diagrams" (diagrams, icon share), "Layout" (layout, icon copy), "Canvas" (canvas, icon location)
 view overview "Component gallery"
 design org.openappdefinition.design.default 0.2.0
 - generic (stack)
