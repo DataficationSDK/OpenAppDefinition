@@ -52,6 +52,12 @@ These are not reported: the app checks clean and looks right when you try it alo
 { "control": "core:stack", "props": { "direction": "horizontal" }, "children": [ { "control": "core:heading", "props": { "value": "Next days", "level": 3 } }, { "control": "core:button", "props": { "label": "Refresh", "icon": "refresh" }, "on": { "press": { "refresh": "state.forecast" } } } ] }
 ```
 
+**A picker drawn as shapes on a canvas.** Circles on a `core:canvas` as a row of colors, or squares as tools: a canvas grows with its column, so each dot can be a hand wide, and it is one picture, not a radio group, so a screen reader cannot tell the options apart and the keyboard cannot move between them. Fix: a `core:choice` whose options carry `swatch` or `icon` (see `controls`); a canvas's tools go in its `tools` slot.
+
+```json quiet=groceries#/surfaces/visual/views/home/body/children/3
+{ "control": "core:canvas", "props": { "label": "Pen color", "aspect": 5, "scene": [ { "kind": "circle", "x": 0.1, "y": 0.5, "r": 0.08, "fill": "text" }, { "kind": "circle", "x": 0.3, "y": 0.5, "r": 0.08, "fill": "accent" } ] } }
+```
+
 **One section written by hand for each item of the app's data.** The navigation keeps the notebooks there were when it was written: one made later never gets a section, and one taken away keeps a section that opens an empty page. Fix: one section with `each` over the list, as the notes app does (see `views`).
 
 ```json quiet=notes#/surfaces/visual/navigation/1/sections

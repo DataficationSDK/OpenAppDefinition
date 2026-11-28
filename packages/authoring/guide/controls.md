@@ -22,6 +22,7 @@ Controls are the parts a view is built from. They come from the core catalog, wh
 | Explain how parts connect: an architecture, a flow, a process | `core:diagram`: give `boxes` and `connections`, never positions; the host lays them out |
 | Let a person type text, a number or a date | `core:textInput`, `core:numberInput`, `core:dateInput` |
 | Let a person pick | `core:toggle` (on or off), `core:choice` (one option), `core:multiChoice` (several), `core:slider` (a number in a range) |
+| Let a person pick a color or a tool | `core:choice` with a `swatch` or an `icon` on every option |
 | Let a person attach a file or take a photo | `core:fileInput` (needs no permission) |
 | Gather inputs that are sent together | `core:form`, with `submit` and `cancel` |
 | Start something | `core:button` |
@@ -38,6 +39,12 @@ Things to know:
 
 ```json quiet=groceries#/surfaces/visual/views/home/body/children/3
 { "control": "core:choice", "props": { "label": "Item", "options": "=state.items.map(i, {value: i.id, label: i.name})" } }
+```
+
+- **Colors and tools.** A choice of colors or of tools is a `core:choice` whose options all carry `swatch` (a color name, as a canvas shape's `fill` takes) or `icon`: the host draws up to 12 as small color dots or tool buttons, one picked. Never draw a picker on a canvas (see `mistakes`). A canvas's own tools go in its `tools` slot: such choices and icon-only buttons, in a vertical stack, drawn beside the surface.
+
+```json quiet=groceries#/surfaces/visual/views/home/body/children/3
+{ "control": "core:choice", "props": { "label": "Pen", "options": [ { "value": "black", "label": "Black", "swatch": "text" }, { "value": "teal", "label": "Teal", "swatch": "accent" } ] } }
 ```
 
 - **Charts.** Say what the numbers are: `unit` for what they count (`"hours"`, `"kg"`; money and percentages take `format` instead) and `valueLabel` for what they are, with `categoryLabel` for the categories. For a ranking or long category names, lay bars on their side with `"orientation": "horizontal"`. Show a target on a bar, line or area chart with `"goal": { "value": 40, "label": "Weekly target" }`.
