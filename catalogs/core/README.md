@@ -87,7 +87,7 @@ Named types defined under `types` in the catalog and referenced by the contracts
 | `GeoPoint` | A position on Earth in WGS 84 coordinates. Fields: `latitude`, `longitude`, `accuracy`?. |
 | `Principal` | A person, agent or app as the directory knows it, with the fields of the user value that expressions see other than person. Fields: `id`, `kind`, `name`, `roles`, `onBehalfOf`. |
 | `Record` | One record in a collection: an object with a stable id and any other fields the collection defines. Fields: `id`. |
-| `RecordCondition` | One test a record must pass. Conditions in a list must all pass. Fields: `field`, `op`, `value`. |
+| `RecordCondition` | One test a record must pass. Conditions in a list must all pass. `eq`, `ne` and `in` compare exactly; `lt`, `lte`, `gt` and `gte` hold only between two numbers or two strings; `contains` holds between two strings when the field contains the value once both are mapped to lower case by the Unicode default case conversion with no locale (`String.prototype.toLowerCase`), with no normalization and no folding of accents, so `"Refund for a cancelled booking"` contains `"REFUND"` but not `"réfund"`. Fields: `field`, `op`, `value`. |
 | `RecordPage` | One page of records from a list operation. Fields: `items`, `next`?, `total`?. |
 | `RecordCount` | How many records pass a filter. Fields: `count`. |
 | `RecordMeasure` | One value computed over the records of a group, told apart by op. sum and avg use only number values; min and max use the record sort order over values that are not null. Variants by `op`: `count` (`field`?); `sum` (`field`); `min` (`field`); `max` (`field`); `avg` (`field`). Fields marked ? are optional. |

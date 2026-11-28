@@ -332,7 +332,7 @@
         "op": {
           "type": "string",
           "enum": ["eq", "ne", "lt", "lte", "gt", "gte", "contains", "in"],
-          "description": "The comparison. eq, ne and in compare exactly, with no conversion between kinds; lt, lte, gt and gte hold only between two numbers or two strings; contains holds when the field and the value are both strings and the field contains the value, matching case exactly."
+          "description": "The comparison. eq, ne and in compare exactly, with no conversion between kinds; lt, lte, gt and gte hold only between two numbers or two strings; contains holds when the field and the value are both strings and the field contains the value once both are mapped to lower case by the Unicode default case conversion with no locale (what ECMAScript's String.prototype.toLowerCase gives), with no normalization and no folding of accents: \"Refund for a cancelled booking\" contains \"refund\" and \"REFUND\" but not \"réfund\"."
         },
         "value": { "description": "The value to compare against. For in, a list of values." }
       },
