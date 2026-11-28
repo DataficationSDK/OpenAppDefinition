@@ -66,6 +66,8 @@ import { MARK_HEADER, RUN_HEADER } from './browser/rejoin.ts';
 import { FILE_CSP, PAGE_CSS, fontFiles, iconSvg, manifestJson, pageBundle, pageCsp, pageHtml } from './page.ts';
 import type { PageData } from './page.ts';
 import { painterControls } from './painter.ts';
+import { PageViews } from './shown.ts';
+import type { PageView } from './shown.ts';
 import { HostRequests } from './requests.ts';
 import { loadSource } from './source.ts';
 import type { AppSource, LoadedSource, Person } from './source.ts';
@@ -444,6 +446,8 @@ interface Connection {
   seat: Seat;
   res: ServerResponse;
   view?: SessionServer;
+  /** The person's session as this page shows it: the number of views side by side is the page's own. */
+  page?: PageView;
   handler?: (text: string) => void;
   heartbeat: ReturnType<typeof setInterval>;
   closed: boolean;
@@ -636,6 +640,8 @@ class AppServer {
   private readonly refusedUploads = new Map<string, string>();
   readonly seats: Seat[] = [];
   private readonly connections = new Map<string, Connection>();
+  /** The pages served from each presenter, with the number of views each shows. */
+  private readonly pageViews = new WeakMap<LocalSession, PageViews>();
   private readonly agentSessions = new Map<string, AgentSession>();
   /** Requests at the agent endpoint under way now. */
   private agentRequests = 0;
@@ -1389,7 +1395,13 @@ class AppServer {
         };
       },
     };
-    conn.view = serveSession(presenter, transport, { maxMessageLength: 65536, maxPending: 64 });
+    let pages = this.pageViews.get(presenter);
+    if (pages === undefined) {
+      pages = new PageViews(presenter);
+      this.pageViews.set(presenter, pages);
+    }
+    conn.page = pages.page();
+    conn.view = serveSession(conn.page, transport, { maxMessageLength: 65536, maxPending: 64 });
   }
 
   private drop(conn: Connection): void {
@@ -1398,6 +1410,7 @@ class AppServer {
     clearInterval(conn.heartbeat);
     try {
       conn.view?.close();
+      conn.page?.close();
     } catch {
       // Already closed.
     }
