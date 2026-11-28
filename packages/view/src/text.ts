@@ -591,9 +591,10 @@ function index(node: ViewNode, byKey: Map<string, ViewNode>): void {
 
 /**
  * The offered sections on one line, in order: each with its label, view,
- * icon and a count above zero, the current one marked with `*`; a group as
- * its heading in square brackets before its sections; and how many more
- * were left out.
+ * icon and a count above zero, the current one marked with `*`; a group in
+ * square brackets, its heading and a colon first and its sections after
+ * it, so that where the group ends is plain; and how many more were left
+ * out.
  */
 function sectionsText(surface: ResolvedSurface): string {
   const sections = surface.sections ?? [];
@@ -606,7 +607,7 @@ function sectionsText(surface: ResolvedSurface): string {
     for (const item of nav.items) {
       if (item.kind === 'group') {
         const inner = items(item.items);
-        parts.push(`[${q(item.heading)}]${inner.length === 0 ? '' : ` ${inner.join(', ')}`}`);
+        parts.push(`[${q(item.heading)}: ${inner.length === 0 ? 'none offered' : inner.join(', ')}]`);
       } else parts.push(...items([item]));
     }
   }

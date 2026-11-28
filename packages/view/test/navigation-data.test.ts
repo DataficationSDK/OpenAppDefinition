@@ -85,7 +85,7 @@ test('resolution: sections in order, one for each element, with labels, counts a
     ],
     leftOut: 0,
   }, 'the owner holds every role, so the leads group is offered');
-  assert.match(renderText(t), /^sections: \*"Activity" \(activity, icon bell\), \["Channels"\] "General" \(channel, count 2\), "Random" \(channel\), "New channel" \(newChannel, icon add\), "General again" \(channel\), \["Leads"\] "Lead activity" \(activity\)$/m);
+  assert.match(renderText(t), /^sections: \*"Activity" \(activity, icon bell\), \["Channels": "General" \(channel, count 2\), "Random" \(channel\), "New channel" \(newChannel, icon add\)\], "General again" \(channel\), \["Leads": "Lead activity" \(activity\)\]$/m, 'a group in brackets, so that a section after it is plainly not in it');
 });
 
 test('choosing: by key, the section\'s view opens with its input; a section and a navigate step to the same view and input mark the first section that equals it; choosing the open one returns to it', async () => {
