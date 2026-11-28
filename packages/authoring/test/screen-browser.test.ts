@@ -81,7 +81,7 @@ const CASES: AppCase[] = [
   { name: 'a long app', data: { oadScreen: 1, app: 'long-list', definition: longList(), version: '1', address: FAKE_ADDRESS }, expect: 'Row number 80', press: 'Mark all', after: 'Marked yes', tall: true },
 ];
 
-test('the screen in a real browser draws the app, sends only what it may, and keeps its own words in view', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 100_000 }, async (t) => {
+test('the screen in a real browser draws the app, sends only what it may, and keeps its own words in view', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 300_000 }, async (t) => {
   // The page as it is served: packed.
   const page = (await screenPage()).html;
   assert.match(page, /var PACKED = "/);

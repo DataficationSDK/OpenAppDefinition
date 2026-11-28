@@ -28,7 +28,7 @@ async function deadPort(): Promise<number> {
   return port;
 }
 
-test('a result from before the app could be shown running: the page runs its preview, says nothing entered is kept, and its button says what to do', { skip: SKIP, timeout: 105_000 }, async (t) => {
+test('a result from before the app could be shown running: the page runs its preview, says nothing entered is kept, and its button says what to do', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { drafts } = tempRoot(t);
   t.after(endAll);
   const u = await startServer('U', drafts);

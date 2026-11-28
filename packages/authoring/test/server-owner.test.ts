@@ -199,6 +199,33 @@ test('a start that loses the race for the data to another process waits for that
   assert.ok(asked >= 2, 'the record was asked for again after the start found the data in use');
 });
 
+test('a start that loses the race to a process slow to write its record, as on a busy computer, still waits for it and answers with its address', async (t) => {
+  const { drafts } = tempRoot(t);
+  const m = await serverProcess(t, drafts);
+  const created = await m.call('create_app', { name: 'counter', definition: counter(), intent: 'Count presses' });
+  assert.equal(created.isError, false, created.text);
+  const address = addressIn(created.text);
+  // The record comes four seconds after this process, its start refused for the data in use, begins to wait for it: the other process took that long to start the app and write it.
+  const path = recordPath(drafts, 'counter');
+  renameSync(path, `${path}.aside`);
+  const u = await inThisProcess(t, drafts);
+  const live = u.runs.owners.live.bind(u.runs.owners);
+  let asked = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  t.after(() => clearTimeout(timer));
+  Object.assign(u.runs.owners, {
+    live: async (...a: Parameters<typeof live>) => {
+      if (asked++ === 1) timer = setTimeout(() => renameSync(`${path}.aside`, path), 4000);
+      return live(...a);
+    },
+  });
+  const opened = await u.drafts.exclusive('counter', () => u.runs.open('counter'));
+  assert.ok(opened.ok, opened.ok ? '' : opened.message);
+  assert.equal(opened.url, address);
+  assert.equal(opened.elsewhere, true);
+  assert.equal(u.runs.isRunning('counter'), false);
+});
+
 test('the words a record gives for a version held back reach a note cleaned and bounded, whoever wrote the record', async (t) => {
   const { drafts } = tempRoot(t);
   const here = await inThisProcess(t, drafts);

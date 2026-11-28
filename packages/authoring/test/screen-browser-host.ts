@@ -316,7 +316,7 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
     const url = `http://127.0.0.1:${address.port}/`;
     chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars', '--disable-extensions', '--disable-background-networking', '--disable-renderer-backgrounding', 'about:blank'], { stdio: 'ignore' });
     const portFile = join(profile, 'DevToolsActivePort');
-    const cdpPort = await until('Chrome to start', () => (existsSync(portFile) ? readFileSync(portFile, 'utf8').split('\n')[0] || null : null), 20_000);
+    const cdpPort = await until('Chrome to start', () => (existsSync(portFile) ? readFileSync(portFile, 'utf8').split('\n')[0] || null : null), 60_000);
     let mainTarget = '';
     const tab = await until('a tab', async () => {
       try {
@@ -412,9 +412,9 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
           // A frame with an opaque origin may run in a process of its own: it is then a target of its own, not in the page's tree, and its target id is its frame's id.
           const targets = (await send('Target.getTargets')) as { targetInfos: { targetId: string; type: string; attached: boolean }[] };
           return targets.targetInfos.find((x) => x.type === 'iframe' && x.attached && !framesSeen.has(x.targetId))?.targetId;
-        });
+        }, 60_000);
         framesSeen.add(frameId);
-        const ctx = await until('the frame to run script', () => contexts.get(frameId));
+        const ctx = await until('the frame to run script', () => contexts.get(frameId), 60_000);
         const inFrame = async <T>(expression: string): Promise<T> => {
           const r = await send('Runtime.evaluate', { expression, contextId: ctx.id, returnByValue: true, awaitPromise: true }, ctx.session);
           if (r['exceptionDetails'] !== undefined) throw new Error(`the frame threw: ${JSON.stringify(r['exceptionDetails']).slice(0, 300)}`);
@@ -511,8 +511,10 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
     }
     if (chrome !== undefined && chrome.exitCode === null && chrome.signalCode === null) {
       chrome.kill('SIGTERM');
-      await until('Chrome to end', () => chrome!.exitCode !== null || chrome!.signalCode !== null, 3000).catch(() => {
+      await until('Chrome to end', () => chrome!.exitCode !== null || chrome!.signalCode !== null, 3000).catch(async () => {
         chrome!.kill('SIGKILL');
+        // A busy computer may take a while to end it; its profile is removed only once it has.
+        await until('Chrome to end when killed', () => chrome!.exitCode !== null || chrome!.signalCode !== null, 30_000).catch(() => {});
       });
     }
     if (server !== undefined) {
@@ -520,7 +522,7 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
       await new Promise<void>((r) => server!.close(() => r()));
     }
     await sleep(200);
-    rmSync(profile, { recursive: true, force: true });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 

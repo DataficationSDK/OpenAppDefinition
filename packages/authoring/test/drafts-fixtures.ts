@@ -11,10 +11,29 @@ export const here = dirname(fileURLToPath(import.meta.url));
 export const CORE = { id: 'org.openappdefinition.core', version: '^0.2.0' };
 export const AGENT = { kind: 'agent' as const, id: 'test-client' };
 
-/** A folder of the test's own, removed when it ends; `drafts` is the drafts folder inside it, not yet made. */
+/** Folders of the tests here, removed again as the test process ends. */
+const made = new Set<string>();
+process.once('exit', () => {
+  for (const root of made) rmSync(root, { recursive: true, force: true });
+});
+
+/**
+ * A folder of the test's own, removed when it ends; `drafts` is the drafts folder inside it, not yet made.
+ * The folder is removed before what the test started later is ended, since the test's end runs its cleanups in the
+ * order they were made: a process or an app that is still writing into it then is no failure of the test here, the
+ * helpers that start them remove what they wrote once they have ended, and whatever is left is removed again as the
+ * test process ends.
+ */
 export function tempRoot(t: { after(fn: () => void): void }): { root: string; drafts: string } {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'oad-drafts-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  made.add(root);
+  t.after(() => {
+    try {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch (e) {
+      if ((e as { code?: unknown }).code !== 'ENOTEMPTY') throw e;
+    }
+  });
   return { root, drafts: join(root, 'drafts') };
 }
 

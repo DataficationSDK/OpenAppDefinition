@@ -37,7 +37,7 @@ function refusal(a: Answer): unknown {
   return (a.result as ToolResult | undefined)?.structuredContent ?? a.error;
 }
 
-test('the page key through two real processes: in the page U serves and nowhere else, and a handle without it starts nothing', { skip: SKIP, timeout: 105_000 }, async (t) => {
+test('the page key through two real processes: in the page U serves and nowhere else, and a handle without it starts nothing', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { drafts } = tempRoot(t);
   t.after(endAll);
   const m: Served = await startServer('M', drafts);

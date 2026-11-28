@@ -21,7 +21,7 @@ import type { Served } from './real-chat-server.ts';
 const ARM = (text: string) =>
   `(() => { window.__res = undefined; const host = document.querySelector('.oad-screen-app > *'); const root = host && host.shadowRoot ? host.shadowRoot : document; window.__press = undefined; if (!window.__pressWatch) { window.__pressWatch = true; window.addEventListener('pointerdown', () => { if (window.__press === undefined) window.__press = performance.now(); }, true); } const want = new RegExp(${JSON.stringify(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))} + '(?!\\\\d)'); const o = new MutationObserver(() => { if (window.__press !== undefined && want.test(root.textContent || '')) { window.__res = performance.now() - window.__press; o.disconnect(); } }); o.observe(root, { subtree: true, childList: true, characterData: true }); return true; })()`;
 
-test('the real page in a real browser, against two real processes of the tools on one drafts folder', { skip: SKIP, timeout: 105_000 }, async (t) => {
+test('the real page in a real browser, against two real processes of the tools on one drafts folder', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { drafts } = tempRoot(t);
   t.after(endAll);
   let m: Served = await startServer('M', drafts);

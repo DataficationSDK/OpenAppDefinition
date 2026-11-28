@@ -33,7 +33,7 @@ async function served(t: { after(fn: () => void): void }): Promise<Child> {
   const { drafts } = tempRoot(t);
   const child = spawn(process.execPath, [join(here, 'server-stdio-child.ts'), drafts], { stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
   // A process that still held a socket, a timer or a worker would not exit, and is ended after a minute.
-  const killer = setTimeout(() => child.kill('SIGKILL'), 60_000);
+  const killer = setTimeout(() => child.kill('SIGKILL'), 600_000);
   t.after(() => {
     clearTimeout(killer);
     child.kill('SIGKILL');

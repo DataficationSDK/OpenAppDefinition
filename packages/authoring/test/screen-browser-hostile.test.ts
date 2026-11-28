@@ -204,7 +204,7 @@ async function checkCatalog(browser: Browser, page: string, frame: string, sandb
   return `${frame}: said it needs more than the preview has`;
 }
 
-test('the screen in a real browser loads nothing an app names, follows none of its links, keeps its strip in view, and says what it cannot show', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 100_000 }, async (t) => {
+test('the screen in a real browser loads nothing an app names, follows none of its links, keeps its strip in view, and says what it cannot show', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 300_000 }, async (t) => {
   const html = (await screenPage()).html;
   const frames: [string, string, string | undefined][] = [
     ['strict', framedDocument(html), undefined],

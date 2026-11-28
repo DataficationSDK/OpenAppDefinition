@@ -30,7 +30,7 @@ async function settled(f: Frame, limitMs = 40_000): Promise<string> {
   }, limitMs);
 }
 
-test('quit and start again with the page key: the same key and address, the newest result opens the app with every item; after the key is made anew, an old page and an old result say what a person sees', { skip: SKIP, timeout: 105_000 }, async (t) => {
+test('quit and start again with the page key: the same key and address, the newest result opens the app with every item; after the key is made anew, an old page and an old result say what a person sees', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { drafts } = tempRoot(t);
   t.after(endAll);
   let m = await startServer('M', drafts);

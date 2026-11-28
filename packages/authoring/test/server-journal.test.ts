@@ -14,7 +14,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { serveAuthoringStdio } from '../src/serve.ts';
 import { createAuthoringServer } from '../src/server.ts';
-import { CALLS_FILE, KEPT_CALLS_FILE, MAX_DIAGNOSTIC_CODES, callRecord } from '../src/server-journal.ts';
+import { CALLS_FILE, CallJournal, KEPT_CALLS_FILE, MAX_DIAGNOSTIC_CODES, callRecord } from '../src/server-journal.ts';
 import type { CallRecord } from '../src/server-journal.ts';
 import { broken, counter, listing, tempRoot } from './drafts-fixtures.ts';
 import { connected } from './server-helpers.ts';
@@ -261,6 +261,25 @@ test('two servers on one drafts folder give whole lines', async (t) => {
   assert.equal(lines.filter((l) => l['event'] === 'start').length, 2);
   assert.equal(lines.filter((l) => l['tool'] === 'list_apps').length, each);
   assert.equal(lines.filter((l) => l['tool'] === 'guide' && l['topic'] === 'state').length, each);
+});
+
+test('a server that closes while writing the record is slow, as on a busy computer, waits until its last lines are written', async (t) => {
+  // Each line takes a second and a half to reach the file, so the two lines here take three seconds.
+  const proto = CallJournal.prototype as unknown as { append(text: string): Promise<void> };
+  const append = proto.append;
+  proto.append = async function (this: unknown, text: string): Promise<void> {
+    await new Promise((r) => setTimeout(r, 1500));
+    return append.call(this, text);
+  };
+  try {
+    const c = await connected(t, { recordCalls: true });
+    assert.equal((await c.call('list_apps', {})).isError, false);
+    await c.served.close();
+    const lines = linesOf(join(c.folder, CALLS_FILE));
+    assert.deepEqual(lines.map((l) => l['event'] ?? l['tool']), ['start', 'list_apps']);
+  } finally {
+    proto.append = append;
+  }
 });
 
 test('served over standard input and output the record is kept, and recordCalls: false turns it off', async (t) => {

@@ -16,7 +16,7 @@ import { CHROME, SKIP, checkSent, handleOf, load, record, servedKey, sleep } fro
 import { until, withChat } from './real-chat-host.ts';
 import { endAll, startServer, textOf } from './real-chat-server.ts';
 
-test('a frame drawn far below the part of the chat in view makes no call and starts nothing; scrolled into view, it starts and shows the app', { skip: SKIP, timeout: 105_000 }, async (t) => {
+test('a frame drawn far below the part of the chat in view makes no call and starts nothing; scrolled into view, it starts and shows the app', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { drafts } = tempRoot(t);
   t.after(endAll);
   const m = await startServer('M', drafts);

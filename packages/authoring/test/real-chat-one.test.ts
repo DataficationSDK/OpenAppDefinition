@@ -17,7 +17,7 @@ import { CHROME, SKIP, checkSent, handleOf, load, servedKey, sleep } from './rea
 import { until, withChat } from './real-chat-host.ts';
 import { endAll, startServer, textOf } from './real-chat-server.ts';
 
-test('one process for the model and the page: the app works in the frame, and a permission it asks is answered in the browser, where the frame sends the person', { skip: SKIP, timeout: 105_000 }, async (t) => {
+test('one process for the model and the page: the app works in the frame, and a permission it asks is answered in the browser, where the frame sends the person', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { drafts } = tempRoot(t);
   t.after(endAll);
   const one = await startServer('one', drafts);

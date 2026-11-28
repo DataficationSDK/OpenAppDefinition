@@ -1,8 +1,11 @@
 /**
  * The time limit holds on an app that takes far longer than any limit to
- * open: the look is ended at the shortest limit, three seconds, and says so,
- * the caller's thread stays responsive while it runs, and nothing of the look
- * runs after it returned.
+ * open: the look is ended at its limit and says so, the caller's thread stays
+ * responsive while it runs, and nothing of the look runs after it returned.
+ * The limit is the shortest a look takes, three seconds, on a computer that
+ * starts a look in a third of it; on a busier one, where starting takes
+ * longer, it is three times what starting takes, in whole seconds, so that
+ * the look's thread is at work on the app when the limit comes.
  *
  * The app works out hundreds of derived values as it opens, each within its
  * cost budget and each taking tenths of a second. The budget bounds
@@ -17,10 +20,10 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { look } from '../src/look.ts';
 import { runLook } from '../src/look-run.ts';
-import { NOW, leftovers, resources, slowToOpenApp, writeApp } from './look-fixtures.ts';
+import { NOW, SHORTEST_LIMIT_MS, leftovers, limitFor, resources, slowToOpenApp, startingMs, writeApp } from './look-fixtures.ts';
 
-/** The time limit of every look here, the shortest a look takes. */
-const LIMIT = 3000;
+/** The time limit of every look here: the shortest a look takes, or longer on a computer slow to start a look (see above). */
+let LIMIT = SHORTEST_LIMIT_MS;
 /** Derived entries of the app looked at. */
 const ENTRIES = 400;
 /** Entries of the app measured with no limit, to know how long one takes. */
@@ -54,6 +57,7 @@ before(async () => {
   const base = await unbounded(0);
   const sample = await unbounded(SAMPLE);
   perEntry = Math.max(0, (sample - base) / SAMPLE);
+  LIMIT = limitFor(await startingMs(scratch), SHORTEST_LIMIT_MS);
 });
 
 /** Why the app is not slow enough to test the limit, or undefined when it is. */
@@ -71,7 +75,8 @@ async function cpuOver(ms: number): Promise<number> {
   return (used.user + used.system) / 1000;
 }
 
-const ENDED = new RegExp(`^The app did not open within the time limit of ${LIMIT} ms; starting the look took (\\d+) ms of it\\.$`);
+/** The failure of a look ended at the limit while its thread was at work on the app. */
+const ended = (): RegExp => new RegExp(`^The app did not open within the time limit of ${LIMIT} ms; starting the look took (\\d+) ms of it\\.$`);
 
 test('an app that would take over ten times the limit to open is ended at the limit, and the failure says how long starting took', async (t) => {
   const why = tooFast();
@@ -89,7 +94,7 @@ test('an app that would take over ten times the limit to open is ended at the li
   assert.ok(took < LIMIT + 5000, `the look returned after ${Math.round(took)} ms; with no limit the app would open in about ${Math.round(perEntry * ENTRIES)} ms`);
   assert.equal(r.ok, false);
   // The look's thread was ready before the limit, so the part of it that starting took is known and told.
-  const words = ENDED.exec(r.failure ?? '');
+  const words = ended().exec(r.failure ?? '');
   assert.ok(words !== null, r.failure);
   const start = Number(words[1]);
   assert.ok(start < LIMIT, r.failure);
@@ -118,7 +123,7 @@ test("the caller's thread stays responsive while such a look runs to its limit",
   // A free thread pauses for a few milliseconds at most; one held by the app's values would show the seconds they took.
   assert.ok(longest < 250, `the caller's thread went ${Math.round(longest)} ms without its timer firing`);
   assert.equal(r.ok, false);
-  assert.match(r.failure ?? '', ENDED, 'the look ran until its limit');
+  assert.match(r.failure ?? '', ended(), 'the look ran until its limit');
 });
 
 /** The threads of this process, as the system lists them. */
@@ -136,7 +141,7 @@ test('nothing of a look runs after it returned at its limit: no handle, no threa
   const threadsBefore = threads();
   const r = await look({ definition: path }, { now: NOW, timeoutMs: LIMIT });
   assert.equal(r.ok, false);
-  assert.match(r.failure ?? '', ENDED, 'the look ran until its limit');
+  assert.match(r.failure ?? '', ended(), 'the look ran until its limit');
   assert.deepEqual(await leftovers(held), [], 'no handle is left');
   assert.ok(threads() <= threadsBefore, 'the look thread is gone');
   // The app's values still being worked out would use about a thousand milliseconds of processor time each second.

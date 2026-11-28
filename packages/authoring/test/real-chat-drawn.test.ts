@@ -30,7 +30,7 @@ async function heights(f: Frame): Promise<number[]> {
   return (await f.fromPage()).filter((m) => m.method === 'ui/notifications/size-changed').map((m) => m.params?.['height'] as number);
 }
 
-test('every frame drawn again, one right after another or far below and scrolled into view, shows the app or says a newer one is shown, and none asks to be as tall as nothing', { skip: SKIP, timeout: 105_000 }, async (t) => {
+test('every frame drawn again, one right after another or far below and scrolled into view, shows the app or says a newer one is shown, and none asks to be as tall as nothing', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { drafts } = tempRoot(t);
   t.after(endAll);
   let m: Served = await startServer('M', drafts);

@@ -7,6 +7,7 @@ import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFile
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { look } from '../src/look.ts';
 
 export const here = dirname(fileURLToPath(import.meta.url));
 export const repo = resolve(here, '../../..');
@@ -130,6 +131,39 @@ export function safetyApp(): Record<string, unknown> {
       },
     },
   };
+}
+
+/** The shortest time limit a look takes, in milliseconds. */
+export const SHORTEST_LIMIT_MS = 3000;
+
+/**
+ * How long starting a look takes on this computer now, in milliseconds: the
+ * longer of two looks at an app that spins as soon as it opens, as their
+ * failures tell it, or the shortest limit when a look did not even start
+ * within it. Starting a look counts against its time limit, and it takes
+ * longer the busier the computer is.
+ */
+export async function startingMs(t: { after(fn: () => void): void }): Promise<number> {
+  const definition = stuckApp();
+  (definition['rules'] as Record<string, unknown>)['onOpen'] = { description: 'Spins as the app opens.', when: { lifecycle: 'open' }, do: [{ run: 'spin' }] };
+  const path = writeApp(t, definition);
+  let longest = 0;
+  for (let i = 0; i < 2; i++) {
+    const r = await look({ definition: path }, { now: NOW, timeoutMs: SHORTEST_LIMIT_MS });
+    const took = /starting the look took (\d+) ms of it/.exec(r.failure ?? '');
+    longest = Math.max(longest, took === null ? SHORTEST_LIMIT_MS : Number(took[1]));
+  }
+  return longest;
+}
+
+/**
+ * A time limit for a test of what a look does at its limit: in whole
+ * seconds, at least `least` and at most `most`, and at least `times` the
+ * time starting a look takes now, so that how busy the computer is does not
+ * decide what the look reached by its limit.
+ */
+export function limitFor(startMs: number, least: number, times = 3, most = 60_000): number {
+  return Math.min(most, Math.max(least, Math.ceil((times * startMs) / 1000) * 1000));
 }
 
 /** An app with a module that never returns, run by a button, and a rule that keeps writing. */

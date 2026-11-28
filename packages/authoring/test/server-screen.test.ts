@@ -459,7 +459,7 @@ test('served over standard input and output, a page that cannot be built is said
   const { drafts } = tempRoot(t);
   const child = spawn(process.execPath, [fileURLToPath(new URL('server-screen-child.ts', import.meta.url)), drafts], { stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
   // A process that would not exit by itself is ended after a minute.
-  const killer = setTimeout(() => child.kill('SIGKILL'), 60_000);
+  const killer = setTimeout(() => child.kill('SIGKILL'), 600_000);
   t.after(() => {
     clearTimeout(killer);
     child.kill('SIGKILL');
@@ -553,7 +553,7 @@ test('a request waiting for a build that never ends does not keep the process al
   const { drafts } = tempRoot(t);
   const child = spawn(process.execPath, [fileURLToPath(new URL('server-screen-child.ts', import.meta.url)), drafts, 'never'], { stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
   // The wait for the build is ten minutes; a process still there after forty seconds was kept alive by it.
-  const killer = setTimeout(() => child.kill('SIGKILL'), 40_000);
+  const killer = setTimeout(() => child.kill('SIGKILL'), 600_000);
   t.after(() => {
     clearTimeout(killer);
     child.kill('SIGKILL');

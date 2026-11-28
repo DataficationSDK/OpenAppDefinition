@@ -72,8 +72,12 @@ test('a change written by the process that does not run the app is started there
   assert.equal(replaced.state, 'elsewhere');
   assert.equal('held' in replaced, false);
   let after = before;
+  // A poll asked while the new version starts may be answered asleep, after it waited its whole bound, on a computer
+  // busy enough to make the start slower than that: the new version is waited for.
   await eventually(async () => {
-    after = running(await u.road.view('counter', { since: -1 }));
+    const a = await u.road.view('counter', { since: -1 });
+    if (a.ok && a.state !== 'running') return false;
+    after = running(a);
     return after.epoch !== before.epoch;
   }, 'the app to run the new version');
   assert.match(textsOf(after.tree), /Total 0/);
@@ -84,7 +88,9 @@ test('a change written by the process that does not run the app is started there
   writeFileSync(join(drafts, 'counter', 'app.oad.json'), JSON.stringify(counter({ id: 'com.example.tally', version: '9.0.0' }), null, 2));
   let held = after;
   await eventually(async () => {
-    held = running(await u.road.view('counter', { since: -1 }));
+    const a = await u.road.view('counter', { since: -1 });
+    if (a.ok && a.state !== 'running') return false;
+    held = running(a);
     return held.current === false;
   }, 'the new version to be held back');
   assert.equal(held.epoch, after.epoch);

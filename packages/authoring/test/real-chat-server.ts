@@ -7,9 +7,9 @@
  */
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** The command line of the tools, as a chat product's configuration names it. */
@@ -53,7 +53,11 @@ process.on('exit', () => {
   for (const c of alive) c.kill('SIGKILL');
 });
 
-/** Ends every process started here that is still running, and removes the home folder they were given. */
+/**
+ * Ends every process started here that is still running, and removes the home folder they were given. A test removes
+ * its drafts folder before this runs, so what a process wrote there before it ended is removed here too, with the
+ * folder around it when nothing else is left in it.
+ */
 export async function endAll(): Promise<void> {
   const waits: Promise<void>[] = [];
   for (const c of alive) {
@@ -64,14 +68,26 @@ export async function endAll(): Promise<void> {
   alive.clear();
   if (home !== undefined) rmSync(home, { recursive: true, force: true });
   home = undefined;
+  for (const drafts of folders) {
+    rmSync(drafts, { recursive: true, force: true });
+    try {
+      rmdirSync(dirname(drafts));
+    } catch {
+      // Not empty, or already gone: the test's own folder is the test's to remove.
+    }
+  }
+  folders.clear();
 }
 
 let home: string | undefined;
+/** The drafts folders the processes started here were given. */
+const folders = new Set<string>();
 
 /** Starts the tools on `drafts` and initializes them as a client that draws pages. */
 export async function startServer(name: string, drafts: string): Promise<Served> {
   // The process is given a home folder of its own inside the temporary folder: nothing of the person's home is read or written.
   home ??= mkdtempSync(join(tmpdir(), 'oad-real-chat-home-'));
+  folders.add(drafts);
   const child = spawn(process.execPath, [CLI, 'author', '--drafts', drafts], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, HOME: home } });
   alive.add(child);
   let stderr = '';

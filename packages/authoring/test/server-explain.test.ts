@@ -44,14 +44,16 @@ test('while a change of a definition built to be slow is worked out, the server 
 
 test('a change whose effect is not worked out within its time limit is still made, the person is told to look the app over, and the version is not started in place of the running one', async (t) => {
   // The stand-in thread says the version before has loaded and then never says more, whatever the machine's speed:
-  // the limit of 3000 ms is reached by the stall, and is far from the time a thread takes to start.
-  const c = await connected(t, { explainTimeoutMs: 3000, threadEntry: STAND_IN });
+  // the limit is reached by the stall. The same limit holds for timing the checks of the version created first, which
+  // a thread does in well under a second on a quiet machine and in several on a busy one: the limit is far above both.
+  const LIMIT = 10_000;
+  const c = await connected(t, { explainTimeoutMs: LIMIT, threadEntry: STAND_IN });
   const made = await c.call('create_app', { name: 'counter', definition: counter(), intent: 'count' });
   const url = addressIn(made.text);
   const changed = await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/meta/description', value: STALLS_WORKED_OUT }], intent: 'say what it does' });
   assert.equal(changed.isError, false, changed.text.slice(0, 400));
   assert.match(changed.text, /^Changed "counter" to version 1\.0\.1/);
-  assert.match(changed.text, /\nTell the person:\n- What this change widens could not be worked out \(working out what the change does reached its time limit of 3000 ms and was stopped\)\. Tell the person to look over the app before they use it\./);
+  assert.ok(changed.text.includes(`\nTell the person:\n- What this change widens could not be worked out (working out what the change does reached its time limit of ${LIMIT} ms and was stopped). Tell the person to look over the app before they use it.`), changed.text);
   assert.doesNotMatch(changed.text, /The change in plain words:/);
   assert.ok(changed.text.includes('\nIf this change removed or renamed an action, an input of an action, an export or a value agents can read, raise the major number of the version yourself, since the tools could not work that out: change_app with { "op": "replace", "path": "/version", "value": "2.0.0" }.\n'), changed.text);
   // How long the checks of the new version take was never said: it is held as too slow to start on this thread.
@@ -64,7 +66,7 @@ test('a change whose effect is not worked out within its time limit is still mad
   assert.equal((await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/meta/description', value: STALLS_TAKEN_BACK }], intent: 'stall' })).isError, false);
   const undone = await c.call('undo_change', { name: 'counter' });
   assert.equal(undone.isError, true);
-  assert.equal(undone.text, 'Taking back the last change of "counter" replays its history, which did not finish within the time limit of 3000 ms, so nothing was taken back. Make the change you want with change_app instead.');
+  assert.equal(undone.text, `Taking back the last change of "counter" replays its history, which did not finish within the time limit of ${LIMIT} ms, so nothing was taken back. Make the change you want with change_app instead.`);
   assert.equal(readHistoryFile(c.folder, 'counter').entries.length, 3);
   assert.equal(c.served.drafts.explaining, 0);
 });

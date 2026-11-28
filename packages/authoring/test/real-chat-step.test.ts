@@ -33,7 +33,7 @@ const HELD = `(() => { const r = document.querySelector('.oad-screen-app'); retu
 const sentToApp = (page: { relayed: { name: string; args: Record<string, unknown>; sentAt: number }[] }, since: number): string[] =>
   page.relayed.filter((r) => r.name === 'app_view' && r.sentAt >= since && typeof r.args['message'] === 'string').map((r) => String(r.args['message']).slice(0, 120));
 
-test('a step the chat cannot take: the frame waits with its notice, Open in browser and Cancel, answering nothing while the person waits and holding the app, which a press then does not reach; the file is chosen in the browser and the app goes on in both; a step cancelled in the frame frees the app', { skip: SKIP, timeout: 105_000 }, async (t) => {
+test('a step the chat cannot take: the frame waits with its notice, Open in browser and Cancel, answering nothing while the person waits and holding the app, which a press then does not reach; the file is chosen in the browser and the app goes on in both; a step cancelled in the frame frees the app', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { root, drafts } = tempRoot(t);
   t.after(endAll);
   const file = join(root, 'note.txt');

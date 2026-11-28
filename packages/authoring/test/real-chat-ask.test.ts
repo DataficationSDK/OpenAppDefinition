@@ -43,7 +43,7 @@ async function create(m: Served, name: string): Promise<DrawnCall> {
   return { tool: 'create_app', args, result };
 }
 
-test('a permission the app asks is put to the person in the frame and answered by their own press alone, one press when the mouse rested on it and a second when it came in at once; the model\'s process cannot answer it', { skip: SKIP, timeout: 105_000 }, async (t) => {
+test('a permission the app asks is put to the person in the frame and answered by their own press alone, one press when the mouse rested on it and a second when it came in at once; the model\'s process cannot answer it', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { drafts } = tempRoot(t);
   t.after(endAll);
   const m = await startServer('M', drafts);

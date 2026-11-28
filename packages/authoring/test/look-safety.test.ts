@@ -11,7 +11,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { look } from '../src/look.ts';
 import { runLook } from '../src/look-run.ts';
-import { NOW, here, leftovers, listing, resources, safetyApp, stuckApp, writeApp } from './look-fixtures.ts';
+import { NOW, SHORTEST_LIMIT_MS, here, leftovers, limitFor, listing, resources, safetyApp, startingMs, stuckApp, writeApp } from './look-fixtures.ts';
 
 /** A stand-in for the network that records every request it is given and answers none. */
 function recorder(): { calls: string[]; fetch: (input: unknown) => Promise<never> } {
@@ -99,16 +99,20 @@ test('a look that fails half way says so, keeps what it saw and leaves nothing b
 });
 
 test('a look cut by its time limit ends with a note that says so, and leaves nothing behind', async (t) => {
-  // The module runs for ever (its own limit is ten seconds), so a six second look cannot see it end.
+  // The module runs for ever (its own limit is ten seconds), so a look of six seconds, or of up to nine on a computer
+  // slow to start a look, cannot see it end. The limit leaves the app time to open before the first press, whose share
+  // of the time is a quarter of what is left once a second is kept to take the host down.
+  const limit = limitFor(await startingMs(t), 6000, 4, 9000);
+  const share = Math.floor((limit - 1000) / 4);
   const path = writeApp(t, stuckApp());
   const before = resources();
   const started = Date.now();
-  const r = await look({ definition: path }, { now: NOW, timeoutMs: 6000, acts: Array.from({ length: 8 }, () => ({ press: 'Spin' })) });
+  const r = await look({ definition: path }, { now: NOW, timeoutMs: limit, acts: Array.from({ length: 8 }, () => ({ press: 'Spin' })) });
   assert.ok(Date.now() - started < 40_000, 'the look ended long before the module would have');
   assert.equal(r.ok, true);
-  assert.ok(r.notes.some((n) => n.startsWith('the look reached its time limit of 6000 ms and')), r.notes.join('\n'));
-  assert.ok(r.notes.includes('the app had not come to rest 1250 ms after press "Spin"; the screen shows it as it was then'), r.notes.join('\n'));
-  // Each press waits its share of the time (1250 ms) for an answer that never comes, so eight cannot fit in 5000 ms.
+  assert.ok(r.notes.some((n) => n.startsWith(`the look reached its time limit of ${limit} ms and`)), r.notes.join('\n'));
+  assert.ok(r.notes.includes(`the app had not come to rest ${share} ms after press "Spin"; the screen shows it as it was then`), r.notes.join('\n'));
+  // Each press waits its share of the time for an answer that never comes, so eight cannot fit in what is left.
   assert.ok(r.screens.length >= 1 && r.screens.length < 9, 'not every act was done');
   assert.doesNotMatch(r.screens.map((s) => s.text).join('\n'), /spun [1-9]/, 'the module never returned');
   assert.deepEqual(await leftovers(before), []);
@@ -119,14 +123,16 @@ test('a look that runs out of time before the app opens says the app did not ope
   // The module runs as the app opens.
   (definition['rules'] as Record<string, unknown>)['onOpen'] = { description: 'Spins as the app opens.', when: { lifecycle: 'open' }, do: [{ run: 'spin' }] };
   const path = writeApp(t, definition);
+  // The shortest limit, or three times what starting a look takes on a computer slow to start one.
+  const limit = limitFor(await startingMs(t), SHORTEST_LIMIT_MS);
   const before = resources();
-  const r = await look({ definition: path }, { now: NOW, timeoutMs: 3000 });
+  const r = await look({ definition: path }, { now: NOW, timeoutMs: limit });
   assert.equal(r.ok, false);
   // The look's thread was ready long before the limit, so the failure says how much of it starting took, and the rest is the app's.
-  const words = /^The app did not open within the time limit of 3000 ms; starting the look took (\d+) ms of it\.$/.exec(r.failure ?? '');
+  const words = new RegExp(`^The app did not open within the time limit of ${limit} ms; starting the look took (\\d+) ms of it\\.$`).exec(r.failure ?? '');
   assert.ok(words !== null, r.failure);
-  assert.ok(Number(words[1]) < 3000, r.failure);
-  assert.ok(r.notes.includes(`the look reached its time limit of 3000 ms and stopped before the app had opened; starting the look took ${words[1]} ms of it`), r.notes.join('\n'));
+  assert.ok(Number(words[1]) < limit, r.failure);
+  assert.ok(r.notes.includes(`the look reached its time limit of ${limit} ms and stopped before the app had opened; starting the look took ${words[1]} ms of it`), r.notes.join('\n'));
   assert.deepEqual(await leftovers(before), []);
 });
 

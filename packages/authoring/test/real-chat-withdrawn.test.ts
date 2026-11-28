@@ -32,7 +32,7 @@ function listed(page: Conversation, frame: number): string[] {
   return ids;
 }
 
-test('a sheet in the frame goes when its question is answered in the browser instead, and the app is usable in the frame again', { skip: SKIP, timeout: 105_000 }, async (t) => {
+test('a sheet in the frame goes when its question is answered in the browser instead, and the app is usable in the frame again', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { drafts } = tempRoot(t);
   t.after(endAll);
   const m = await startServer('M', drafts);
@@ -74,7 +74,7 @@ test('a sheet in the frame goes when its question is answered in the browser ins
   assert.equal(await u.end(), 0);
 });
 
-test('a sheet in the frame goes when the model changes the app and so starts it again; the new run\'s question is shown and one press answers it', { skip: SKIP, timeout: 105_000 }, async (t) => {
+test('a sheet in the frame goes when the model changes the app and so starts it again; the new run\'s question is shown and one press answers it', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { drafts } = tempRoot(t);
   t.after(endAll);
   const m = await startServer('M', drafts);
@@ -89,6 +89,7 @@ test('a sheet in the frame goes when the model changes the app and so starts it 
     const askedAt = Date.now();
     const changed = await m.call('change_app', { name: 'asks', patch: [{ op: 'replace', path: '/meta/name', value: 'Things to do' }], intent: 'Call it things to do' });
     assert.equal(changed.isError, undefined, textOf(changed));
+    t.diagnostic(`change_app says of the start: ${textOf(changed).split('\n').filter((l) => /start|shown/i.test(l)).join(' ')}`);
     const changedAt = Date.now();
     await until('the old sheet to go', async () => !(await f.text()).includes(SHEET), 15_000).catch(async (e: Error) => {
       const states = page.relayed.filter((r) => r.frame === 0 && r.sentAt >= askedAt).map((r) => `${r.sentAt - askedAt}:${JSON.stringify(r.result?.structuredContent?.['state'] ?? r.result?.structuredContent?.['refused'] ?? r.error)}${r.result?.structuredContent?.['newest'] === false ? ' not newest' : ''}`);
@@ -103,9 +104,14 @@ test('a sheet in the frame goes when the model changes the app and so starts it 
     const sheet = await approving(f).then(() => f.text());
     t.diagnostic(`after "${SHOW_HERE_BUTTON}": ${sheet}`);
     assert.equal(sheet.includes(PAUSED), false, 'the sheet is shown beside words that say the app is paused');
+    // On a busy computer the new run may still be starting when the frame is shown again, with the version before it
+    // shown meanwhile: its question is waited for, a while at most.
+    const shownAt = Date.now();
+    await until('the new run to ask again', () => (listed(page, 0).length >= 2 ? true : null), 60_000).catch(() => {});
     const ids = listed(page, 0);
-    t.diagnostic(`requests listed to the frame: ${ids.length} (${ids.map((i) => i.slice(0, 8)).join(', ')})`);
+    t.diagnostic(`requests listed to the frame: ${ids.length} (${ids.map((i) => i.slice(0, 8)).join(', ')}), ${Date.now() - shownAt} ms after the frame was shown again; it shows: ${await f.text()}`);
     assert.ok(ids.length >= 2, 'the new run asked again');
+    await approving(f);
     await allowHere(page, f);
     await f.waitText('Nothing to do.', 15_000);
     const answers = page.relayed.filter((r) => r.name === 'app_answer');

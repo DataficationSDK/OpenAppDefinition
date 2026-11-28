@@ -6,7 +6,8 @@
  */
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { join } from 'node:path';
+import { rmSync, rmdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { request } from 'node:http';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { createAppRoad } from '../src/app-road.ts';
@@ -29,19 +30,39 @@ export interface ServerProcess {
 }
 
 /**
- * A server of the tools in a child process on `drafts`, initialized. It is killed when the test ends, whatever happened.
+ * Removes a drafts folder, and the folder it is in when nothing else is left
+ * there: what a process wrote after the test removed its own folder, which
+ * the test removes before the processes and apps it started have ended.
+ */
+function removeWritten(drafts: string): void {
+  rmSync(drafts, { recursive: true, force: true });
+  try {
+    rmdirSync(dirname(drafts));
+  } catch {
+    // Not empty, or already gone: the test's own folder is the test's to remove.
+  }
+}
+
+/**
+ * A server of the tools in a child process on `drafts`, initialized. It is killed when the test ends, whatever happened,
+ * and once it has exited, whatever it wrote after the test removed its folder is removed too.
  * With `gapMs`, each start in place it makes is held that long between the version before and the next.
  */
-export async function serverProcess(t: { after(fn: () => void): void }, drafts: string, options: { gapMs?: number } = {}): Promise<ServerProcess> {
+export async function serverProcess(t: { after(fn: () => void | Promise<void>): void }, drafts: string, options: { gapMs?: number } = {}): Promise<ServerProcess> {
   const child = spawn(process.execPath, [join(here, 'server-owner-child.ts'), drafts, ...(options.gapMs === undefined ? [] : [String(options.gapMs)])], { stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
-  const killer = setTimeout(() => child.kill('SIGKILL'), 100_000);
-  t.after(() => {
+  // Only a safety net for a test that never ends: the test's own end kills it first.
+  const killer = setTimeout(() => child.kill('SIGKILL'), 600_000);
+  const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+  t.after(async () => {
     clearTimeout(killer);
-    child.kill('SIGKILL');
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL');
+      await exited;
+    }
+    removeWritten(drafts);
   });
   let stderr = '';
   child.stderr!.setEncoding('utf8').on('data', (d: string) => (stderr += d));
-  const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
   let buffer = '';
   const waiting = new Map<number, (m: Record<string, unknown>) => void>();
   child.stdout!.setEncoding('utf8').on('data', (d: string) => {
@@ -97,6 +118,7 @@ export async function inThisProcess(t: { after(fn: () => void | Promise<void>): 
   t.after(async () => {
     await road.close();
     await runs.closeAll();
+    removeWritten(folder);
   });
   return { drafts, runs, road };
 }

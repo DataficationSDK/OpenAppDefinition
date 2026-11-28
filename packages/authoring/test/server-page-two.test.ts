@@ -37,7 +37,7 @@ interface Tools {
 /** A server of the tools in a child process on `drafts`, initialized by a client that draws screens. */
 async function tools(t: { after(fn: () => void): void }, drafts: string): Promise<Tools> {
   const child = spawn(process.execPath, [join(here, 'server-page-child.ts'), drafts], { stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
-  const killer = setTimeout(() => child.kill('SIGKILL'), 100_000);
+  const killer = setTimeout(() => child.kill('SIGKILL'), 600_000);
   t.after(() => {
     clearTimeout(killer);
     child.kill('SIGKILL');

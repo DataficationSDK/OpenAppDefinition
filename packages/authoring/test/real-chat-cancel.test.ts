@@ -35,7 +35,7 @@ async function stepWaiting(m: Served, page: Conversation, name: string): Promise
   return { frame, handle: handleOf(created), askedAt };
 }
 
-test('Cancel in the frame, pressed by the person, ends the step once', { skip: SKIP, timeout: 105_000 }, async (t) => {
+test('Cancel in the frame, pressed by the person, ends the step once', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { drafts } = tempRoot(t);
   t.after(endAll);
   const m = await startServer('M', drafts);
@@ -71,7 +71,7 @@ test('Cancel in the frame, pressed by the person, ends the step once', { skip: S
   assert.equal(await u.end(), 0);
 });
 
-test('a person who takes longer than thirty seconds to choose the file: the frame still says what waits for them, shows no refusal and has answered nothing; the file is then chosen in the browser and the app goes on in both', { skip: SKIP, timeout: 105_000 }, async (t) => {
+test('a person who takes longer than thirty seconds to choose the file: the frame still says what waits for them, shows no refusal and has answered nothing; the file is then chosen in the browser and the app goes on in both', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { root, drafts } = tempRoot(t);
   t.after(endAll);
   const file = join(root, 'note.txt');

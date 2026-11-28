@@ -28,7 +28,7 @@ async function shows(page: Conversation, f: Frame, part: string, limitMs: number
   });
 }
 
-test('four apps drawn one after another while at most three run: the one used least recently, counting use in the browser, is paused, and what the person entered is kept', { skip: SKIP, timeout: 105_000 }, async (t) => {
+test('four apps drawn one after another while at most three run: the one used least recently, counting use in the browser, is paused, and what the person entered is kept', { skip: SKIP, timeout: 300_000 }, async (t) => {
   const { drafts } = tempRoot(t);
   t.after(endAll);
   const m = await startServer('M', drafts);

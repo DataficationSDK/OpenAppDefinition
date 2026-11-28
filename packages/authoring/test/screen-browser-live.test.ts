@@ -202,7 +202,7 @@ async function allow(host: HostPage): Promise<void> {
   await until('the sheet to close on one press', async () => !(await host.text()).includes(label), 5000);
 }
 
-test('the screen in a real browser paints the real app: opens it, keeps what is entered, follows another page, asks a permission of the person, holds what a hostile app names, and says when the tools stop', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 105_000 }, async (t) => {
+test('the screen in a real browser paints the real app: opens it, keeps what is entered, follows another page, asks a permission of the person, holds what a hostile app names, and says when the tools stop', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 300_000 }, async (t) => {
   const html = framedDocument((await screenPage()).html);
   const dir = mkdtempSync(join(tmpdir(), 'oad-screen-live-'));
   const opened: LiveTools[] = [];
@@ -293,7 +293,7 @@ test('the screen in a real browser paints the real app: opens it, keeps what is 
   });
 });
 
-test('the permission sheet in a real browser, for a person who was typing in the chat: a press too soon after the mouse came in is not an answer and says to press again, the next press allows; and the keyboard allows once the delay has passed', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 90_000 }, async (t) => {
+test('the permission sheet in a real browser, for a person who was typing in the chat: a press too soon after the mouse came in is not an answer and says to press again, the next press allows; and the keyboard allows once the delay has passed', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 300_000 }, async (t) => {
   const html = framedDocument((await screenPage()).html);
   const dir = mkdtempSync(join(tmpdir(), 'oad-screen-press-'));
   const opened: LiveTools[] = [];
@@ -350,7 +350,7 @@ test('the permission sheet in a real browser, for a person who was typing in the
   });
 });
 
-test('the permission sheet in a real browser, in a frame that has the focus: when the page around moves the frame so that the approving button comes under a resting mouse, a press is not an answer and says to press again, and the next press after the delay allows', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 90_000 }, async (t) => {
+test('the permission sheet in a real browser, in a frame that has the focus: when the page around moves the frame so that the approving button comes under a resting mouse, a press is not an answer and says to press again, and the next press after the delay allows', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 300_000 }, async (t) => {
   const html = framedDocument((await screenPage()).html);
   const dir = mkdtempSync(join(tmpdir(), 'oad-screen-moved-'));
   const opened: LiveTools[] = [];
@@ -441,7 +441,7 @@ function rows(id: string, count: number): Record<string, unknown> {
   };
 }
 
-test('in a real browser, the app itself fills the frame in full screen, tall or short, whatever the host says while it is there, and takes the cap again inline', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 100_000 }, async (t) => {
+test('in a real browser, the app itself fills the frame in full screen, tall or short, whatever the host says while it is there, and takes the cap again inline', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 300_000 }, async (t) => {
   const html = framedDocument((await screenPage()).html);
   const dir = mkdtempSync(join(tmpdir(), 'oad-screen-full-'));
   const opened: LiveTools[] = [];
@@ -468,7 +468,7 @@ test('in a real browser, the app itself fills the frame in full screen, tall or 
   });
 });
 
-test('in a real browser, a frame drawn out of view makes no call until it is scrolled into view, and then opens the app',{ skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 105_000 }, async (t) => {
+test('in a real browser, a frame drawn out of view makes no call until it is scrolled into view, and then opens the app',{ skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 300_000 }, async (t) => {
   const html = framedDocument((await screenPage()).html);
   const dir = mkdtempSync(join(tmpdir(), 'oad-screen-sight-'));
   const opened: LiveTools[] = [];

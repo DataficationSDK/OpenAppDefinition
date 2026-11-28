@@ -278,7 +278,7 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
     const url = `http://127.0.0.1:${address.port}/`;
     chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars', '--window-size=1000,1000', '--disable-extensions', '--disable-background-networking', '--disable-renderer-backgrounding', 'about:blank'], { stdio: 'ignore' });
     const portFile = join(profile, 'DevToolsActivePort');
-    cdpPort = await until('Chrome to start', () => (existsSync(portFile) ? readFileSync(portFile, 'utf8').split('\n')[0] || null : null), 30_000);
+    cdpPort = await until('Chrome to start', () => (existsSync(portFile) ? readFileSync(portFile, 'utf8').split('\n')[0] || null : null), 60_000);
     const newTab = (address: string) =>
       until('a tab', async () => {
         try {
@@ -413,7 +413,7 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
         };
         const visit = `?visit=${++visits}`;
         await send('Page.navigate', { url: url + visit });
-        await until('the chat page', () => onTop<boolean>(`location.search === ${JSON.stringify(visit)} && typeof window.__add === "function"`).catch(() => false), 20_000);
+        await until('the chat page', () => onTop<boolean>(`location.search === ${JSON.stringify(visit)} && typeof window.__add === "function"`).catch(() => false), 60_000);
         const frames: Frame[] = [];
         return {
           frames,
@@ -450,14 +450,14 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
               if (inTree !== undefined) return inTree;
               const targets = (await send('Target.getTargets')) as { targetInfos: { targetId: string; type: string; attached: boolean }[] };
               return targets.targetInfos.find((x) => x.type === 'iframe' && x.attached && !framesSeen.has(x.targetId))?.targetId;
-            }, 20_000);
+            }, 60_000);
             framesSeen.add(frameId);
-            await until(`the frame ${index} to run script`, () => contexts.get(frameId), 20_000);
+            await until(`the frame ${index} to run script`, () => contexts.get(frameId), 60_000);
             const inFrame = async <T>(expression: string): Promise<T> => {
               let r: Record<string, unknown> | undefined;
               // While the frame's first document gives way to its own, its context is gone for a moment: the evaluation waits for the new one.
               for (let tries = 0; r === undefined; tries++) {
-                const ctx = await until(`the frame ${index} to run script`, () => contexts.get(frameId), 10_000);
+                const ctx = await until(`the frame ${index} to run script`, () => contexts.get(frameId), 60_000);
                 try {
                   r = await send('Runtime.evaluate', { expression, contextId: ctx.id, returnByValue: true, awaitPromise: true }, ctx.session);
                 } catch (e) {
@@ -629,8 +629,10 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
     }
     if (chrome !== undefined && chrome.exitCode === null && chrome.signalCode === null) {
       chrome.kill('SIGTERM');
-      await until('Chrome to end', () => chrome!.exitCode !== null || chrome!.signalCode !== null, 3000).catch(() => {
+      await until('Chrome to end', () => chrome!.exitCode !== null || chrome!.signalCode !== null, 3000).catch(async () => {
         chrome!.kill('SIGKILL');
+        // A busy computer may take a while to end it; its profile is removed only once it has.
+        await until('Chrome to end when killed', () => chrome!.exitCode !== null || chrome!.signalCode !== null, 30_000).catch(() => {});
       });
     }
     if (server !== undefined) {
@@ -638,6 +640,6 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
       await new Promise<void>((r) => server!.close(() => r()));
     }
     await sleep(200);
-    rmSync(profile, { recursive: true, force: true });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
