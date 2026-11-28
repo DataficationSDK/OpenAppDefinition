@@ -1080,7 +1080,7 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
       'Tells what changed since you last asked, for when you are not told of changes as they happen. Give the marker its last answer gave you; leave it out the first time. ' +
       'It answers with the names of the state entries you may read that changed since, the events you may observe since with how many of each, your own calls that failed since with the code of each (null for a code of the app\'s own), the time of each, and a new marker. ' +
       `It gives names, counts, codes and times only, never a value: read the values through the resources and tools you have. Each list holds at most ${MAX_CHANGES_LISTED}, the newest, with a count of the rest. ` +
-      'A marker that is unknown, too old or of another connection is answered with reset: true and a new marker: then read again from the start.',
+      'A marker that is unknown, too old or of another connection is answered with reset: true and a new marker: then read again from the start. So is the first question when more has happened on the connection than is kept.',
     inputSchema: {
       type: 'object',
       properties: { since: { type: 'string', maxLength: MAX_MARKER_LENGTH, description: 'The marker the last answer of this tool gave. Leave it out the first time.' } },

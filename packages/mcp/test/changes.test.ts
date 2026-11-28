@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CHANGES_TOOL, MAX_CHANGE_FAILURES, MAX_CHANGES_LISTED, toolNameOf } from '../src/index.ts';
-import { ChangeLedger, ENTRY_NAME, EVENT_NAME, RESET_NOTE, TOOL_NAME } from '../src/changes.ts';
+import { ChangeLedger, ENTRY_NAME, EVENT_NAME, RESET_NOTE, START_RESET_NOTE, TOOL_NAME } from '../src/changes.ts';
 import type { ChangesAnswer } from '../src/changes.ts';
 import { INITIAL_MEMO, INITIAL_PIN, SECRET_MEMO, SECRET_PIN, agentFor, agentSession, alice, connect, delegate, loadAgent, loadOk, makeHost, savings, ticks } from './helpers.ts';
 
@@ -142,6 +142,40 @@ test('a marker that is unknown, ahead, too old or of another connection gets the
   assert.deepEqual(fresh.events, []);
   await s.close();
   await other.close();
+});
+
+test('a first question without a marker, after more has happened than is kept, is told so in a fixed text of its own, with a marker that works', async () => {
+  const { host } = makeHost();
+  const app = await loadOk(host, savings());
+  const s = await connect({ host, app: await agentSession(host, app, agentFor(alice)), limits: { maxEvents: 2 } });
+  for (let i = 0; i < 4; i++) await s.call('deposit', { amount: 1 });
+  const { text, answer } = await changes(s);
+  assert.deepEqual(Object.keys(answer).sort(), ['marker', 'note', 'reset'], text);
+  assert.equal((answer as { note: string }).note, START_RESET_NOTE);
+  assert.match(START_RESET_NOTE, /^More has happened on this connection than is kept/);
+  assertNothingOf(text);
+  // The answer is as bounded as the other: a fixed text and a marker.
+  assert.ok(text.length <= START_RESET_NOTE.length + 120, text);
+  const next = answered((await changes(s, answer.marker)).answer);
+  assert.deepEqual(next.events, []);
+  // A marker that cannot be answered still gets the first text.
+  assert.equal(((await changes(s, 'garbage')).answer as { note: string }).note, RESET_NOTE);
+  await s.close();
+});
+
+test('the ledger tells a first question that more has happened than is kept, by events or by failed calls, and a marker too old that it is too old', () => {
+  const events = new ChangeLedger(2, '0123456789abcdef');
+  const start = events.marker();
+  for (let i = 0; i < 3; i++) events.event('saved', '2026-01-01T00:00:00Z');
+  assert.deepEqual(events.since(undefined, () => true, true), { marker: events.marker(), reset: true, note: START_RESET_NOTE });
+  assert.deepEqual(events.since(start, () => true, true), { marker: events.marker(), reset: true, note: RESET_NOTE });
+  const calls = new ChangeLedger(10, '0123456789abcdef');
+  for (let i = 0; i < MAX_CHANGE_FAILURES; i++) calls.failed('deposit', 'action.declined', null);
+  assert.equal('reset' in calls.since(undefined, () => true, true), false, 'as many failed calls as are kept are all told');
+  calls.failed('deposit', 'action.declined', null);
+  assert.deepEqual(calls.since(undefined, () => true, true), { marker: calls.marker(), reset: true, note: START_RESET_NOTE });
+  // Nothing from the app is in either text.
+  for (const note of [RESET_NOTE, START_RESET_NOTE]) assert.equal(/deposit|saved|action\./.test(note), false);
 });
 
 test('its name is one no action, part action or other tool of the adapter can have', () => {

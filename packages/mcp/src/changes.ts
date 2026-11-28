@@ -16,8 +16,10 @@
  * The marker is made here and is short: the connection's own random tag
  * and a number. A marker that is not of that shape, is of another
  * connection, is ahead of the sequence or is older than what is kept is
- * answered with a fixed text that says to read again from the start. Every
- * answer is bounded by what is kept, which is bounded.
+ * answered with a fixed text that says to read again from the start; a
+ * first question, without a marker, after more has happened than is kept,
+ * with a second fixed text that says so. Every answer is bounded by what is
+ * kept, which is bounded.
  */
 import { ERROR_CODES } from '@openappdefinition/runtime';
 
@@ -52,6 +54,10 @@ const MAX_NAME = 256;
 /** The fixed answer to a marker that cannot be answered. */
 export const RESET_NOTE =
   'This marker is unknown, too old or of another connection, so what changed since it cannot be told. Read again from the start through the resources and tools you have, then ask with the marker given here.';
+
+/** The fixed answer to a first question, without a marker, when more has happened on the connection than is kept. */
+export const START_RESET_NOTE =
+  'More has happened on this connection than is kept, so what changed since its start cannot be told in full. Read from the start through the resources and tools you have, then ask with the marker given here.';
 
 export type ChangesAnswer =
   | { marker: string; reset: true; note: string }
@@ -126,8 +132,9 @@ export class ChangeLedger {
   /**
    * What changed after `since` (from the start of the connection when it is
    * undefined): the entries for which `readable` is true now, the events
-   * when `events` is true, and the agent's failed calls; or the fixed
-   * answer when the marker cannot be answered.
+   * when `events` is true, and the agent's failed calls; or a fixed
+   * answer when the marker cannot be answered, or when no marker is given
+   * and some of what happened since the start is no longer kept.
    */
   since(since: unknown, readable: (entry: string) => boolean, events: boolean): ChangesAnswer {
     const marker = this.marker();
@@ -138,7 +145,7 @@ export class ChangeLedger {
       if (m === null || m[1] !== this.tag || !Number.isSafeInteger(n) || n > this.tick) return { marker, reset: true, note: RESET_NOTE };
       from = n;
     }
-    if (from < this.floor) return { marker, reset: true, note: RESET_NOTE };
+    if (from < this.floor) return { marker, reset: true, note: since === undefined ? START_RESET_NOTE : RESET_NOTE };
     const changed = [...this.entries.entries()].filter(([name, c]) => c.tick > from && readable(name)).sort((a, b) => a[1].tick - b[1].tick);
     const byEvent = new Map<string, { count: number; last: string | null; tick: number }>();
     if (events) {
