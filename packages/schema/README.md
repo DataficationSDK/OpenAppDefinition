@@ -1,5 +1,7 @@
 # @openappdefinition/schema
 
+Part of the reference implementation of [Open App Definition](../../README.md) 0.2, a draft that may change before 1.0. The package is not published to a package registry yet: it runs from a clone of this repository with Node 24.3 or later.
+
 Checks the structure of Open App Definition documents against the OAD 0.2 JSON Schemas.
 
 OAD has five kinds of document: a definition (the app itself), a catalog (the contracts of the capabilities and controls an app may use, and the types they share), a design system, a history sidecar (the changes made to a definition) and a signature sidecar. Their schemas are kept in `spec/0.2/schema/` and this package imports them from there as JSON modules, so there is one copy and no file access at run time. It checks shape only: required members, types, patterns, the allowed shapes of steps and nodes. Whether names resolve, types agree, grants cover what is used and so on is the semantic validation of `@openappdefinition/core`, which calls this package first. The package depends only on `ajv` and imports nothing from Node, so it runs in a browser too.
@@ -66,8 +68,8 @@ locate('definition', counter);
 From `packages/schema`:
 
 ```sh
-node --test
-../../node_modules/.bin/tsc --noEmit -p .
+npm test
+npm run typecheck
 ```
 
 The tests check that the schemas are the files in `spec/0.2/schema/`, run the conformance fixtures and the JSON examples of the specification, and check that nothing under `src` needs Node.

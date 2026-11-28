@@ -1,6 +1,7 @@
 {
   "name": "@openappdefinition/runtime",
   "version": "0.2.0",
+  "description": "Loads and runs an Open App Definition: state, actions, rules, flows, parts and one gate for every outside effect.",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {

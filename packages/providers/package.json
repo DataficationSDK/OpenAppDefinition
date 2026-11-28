@@ -1,6 +1,7 @@
 {
   "name": "@openappdefinition/providers",
   "version": "0.2.0",
+  "description": "Reference providers for the Open App Definition core capabilities, a file store, and providers that answer from sample data.",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {

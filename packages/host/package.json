@@ -1,6 +1,7 @@
 {
   "name": "@openappdefinition/host",
   "version": "0.2.0",
+  "description": "The reference Node host for Open App Definition apps: one app for people in a browser and for an agent at once.",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {

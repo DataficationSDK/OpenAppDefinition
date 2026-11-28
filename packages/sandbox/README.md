@@ -1,5 +1,7 @@
 # @openappdefinition/sandbox
 
+Part of the reference implementation of [Open App Definition](../../README.md) 0.2, a draft that may change before 1.0. The package is not published to a package registry yet: it runs from a clone of this repository with Node 24.3 or later.
+
 Runs OAD code modules (`core.md` section 11) with runtime `js`. A module is an ECMAScript module whose default export is a pure function from JSON input to JSON output. This package is the boundary between that untrusted code and the host.
 
 ```ts

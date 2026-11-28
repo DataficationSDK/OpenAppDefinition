@@ -1,6 +1,7 @@
 {
   "name": "@openappdefinition/mcp",
   "version": "0.2.0",
+  "description": "Serves a running Open App Definition app to an agent over the Model Context Protocol.",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {

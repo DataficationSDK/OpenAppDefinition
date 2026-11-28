@@ -1,6 +1,7 @@
 {
   "name": "@openappdefinition/grants",
   "version": "0.2.0",
+  "description": "Issues, narrows, delegates and revokes Open App Definition permissions, authorizes every use and keeps the audit log.",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {

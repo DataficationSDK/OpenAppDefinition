@@ -1,6 +1,7 @@
 {
   "name": "@openappdefinition/web",
   "version": "0.2.0",
+  "description": "Draws a running Open App Definition app in a browser, with the permission sheet, confirmations and App info.",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {

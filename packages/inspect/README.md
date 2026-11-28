@@ -1,5 +1,7 @@
 # @openappdefinition/inspect
 
+Part of the reference implementation of [Open App Definition](../../README.md) 0.2, a draft that may change before 1.0. The package is not published to a package registry yet: it runs from a clone of this repository with Node 24.3 or later.
+
 Says what an Open App Definition app does, from its definition alone, without running it.
 
 The specification requires that a person can find out what an app does before using it (`spec/0.2/core.md`, "Inspection, explanation and audit"), and that agents can discover what an app offers them ("Agent surface"). This package computes both from a linked definition: a plain-language explanation of everything the app holds, does, uses and asks permission for; the agent manifest; and the explanation of a change between two versions, which lists first everything that widens what the app may touch. It depends on `@openappdefinition/core`, whose `link` produces the input it works on, and `@openappdefinition/expr`, and it imports nothing from Node. The CLI uses it to decide when a change needs consent, and hosts use it for the agent manifest and for what they show a person.
@@ -158,8 +160,8 @@ These are the analyses the explanation, the manifest and the change explanation 
 From `packages/inspect`:
 
 ```sh
-node --test
-../../node_modules/.bin/tsc --noEmit -p .
+npm test
+npm run typecheck
 ```
 
 `test/golden.test.ts` compares the explanation and manifest of every example and every valid conformance fixture with the files in `test/golden/`.

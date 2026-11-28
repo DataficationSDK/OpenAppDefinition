@@ -1,6 +1,7 @@
 {
   "name": "@openappdefinition/sandbox",
   "version": "0.2.0",
+  "description": "Runs Open App Definition code modules in an isolated engine with time, memory and stack limits.",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {

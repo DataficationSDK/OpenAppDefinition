@@ -1,5 +1,7 @@
 # @openappdefinition/expr
 
+Part of the reference implementation of [Open App Definition](../../README.md) 0.2, a draft that may change before 1.0. The package is not published to a package registry yet: it runs from a clone of this repository with Node 24.3 or later.
+
 The OAD expression language: parsing, evaluation under a cost budget, the standard functions, paths, the pattern dialect, and the static analysis a validator needs (what an expression reads, and its static type).
 
 An OAD definition computes with expressions: in fields that are always expressions (`when`, `derive`, `allow` and others), in dynamic values (JSON values whose strings that start with `=` are expressions) and in paths (writable locations such as `state.form.amount`). The language is a subset of the Common Expression Language (CEL) plus template strings, defined in `spec/0.2/expressions.md`. It has no side effects and always terminates: every evaluation has a budget of cost units. This package has no dependencies and imports nothing from Node. `@openappdefinition/core` uses it to check definitions, `@openappdefinition/grants` to evaluate grant conditions, `@openappdefinition/runtime` to run apps and `@openappdefinition/inspect` to describe them.
@@ -102,8 +104,8 @@ The types of "Static types" in the chapter, used to find expressions that are ce
 From `packages/expr`:
 
 ```sh
-node --test
-../../node_modules/.bin/tsc --noEmit -p .
+npm test
+npm run typecheck
 ```
 
 Besides the unit tests, `test/conformance.test.ts` runs every vector in `conformance/0.2/expressions/`, the conformance suite of the chapter (section "Conformance").

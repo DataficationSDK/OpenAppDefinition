@@ -1,6 +1,7 @@
 {
   "name": "@openappdefinition/schema",
   "version": "0.2.0",
+  "description": "Checks Open App Definition documents against the OAD JSON Schemas.",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {

@@ -1,6 +1,7 @@
 {
   "name": "@openappdefinition/expr",
   "version": "0.2.0",
+  "description": "Open App Definition expression language: parsing, evaluation under a cost budget and static analysis.",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {

@@ -1,5 +1,7 @@
 # @openappdefinition/grants
 
+Part of the reference implementation of [Open App Definition](../../README.md) 0.2, a draft that may change before 1.0. The package is not published to a package registry yet: it runs from a clone of this repository with Node 24.3 or later.
+
 Permission enforcement and the audit log for Open App Definition hosts.
 
 A definition only requests grants. A host issues them when a person entitled to answer approves, and checks every outside effect against them at one chokepoint. This package is that chokepoint's logic (`GrantStore`) and the log of core section 15 (`AuditLog`). It depends only on `@openappdefinition/expr`, imports nothing from Node, and takes its clock and id generator as arguments, so every result is deterministic under test. It knows nothing of hosts, sessions or providers: the caller tells it who acts and what a contract says, and it decides.

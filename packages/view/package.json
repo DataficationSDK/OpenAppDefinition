@@ -1,6 +1,7 @@
 {
   "name": "@openappdefinition/view",
   "version": "0.2.0",
+  "description": "Resolves a running Open App Definition app's view into a plain tree that any painter can draw.",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {

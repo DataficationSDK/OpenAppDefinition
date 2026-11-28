@@ -1,5 +1,7 @@
 # @openappdefinition/cli
 
+Part of the reference implementation of [Open App Definition](../../README.md) 0.2, a draft that may change before 1.0. The package is not published to a package registry yet: it runs from a clone of this repository with Node 24.3 or later.
+
 `oad` is the command line for Open App Definition apps. It checks a
 definition, says in plain language what the app does, shows what an edit
 changes, applies edits safely, and runs the app.
@@ -28,15 +30,17 @@ oad: old-app.oad.json: it is written for OAD 0.1, and this tool reads OAD 0.2 on
 
 The packages are not published, so `oad` runs from a checkout of this
 repository with Node 24.3 or later, which runs the TypeScript sources
-directly:
+directly. From the root of the checkout:
 
 ```sh
-npm install
+npm ci
 node packages/cli/src/bin.ts --help
 ```
 
-`packages/cli/src/bin.ts` is executable, so it can also be linked onto your
-`PATH` under the name `oad`. The examples below assume that.
+After `npm ci`, `npx oad` runs the same command from anywhere inside the
+checkout. `packages/cli/src/bin.ts` is executable, so it can also be linked
+onto your `PATH` under the name `oad`. The examples below write `oad` and are
+run from the root of the checkout.
 
 ## Commands
 
@@ -51,8 +55,7 @@ also replay (one that starts from a base it does not hold is not replayed).
 
 ```console
 $ oad validate examples/word-game/word-game.oad.json
-  warning trigger.noBackground at /rules/tick/when/every: without a grant on a background capability this rule runs only while a surface is active
-examples/word-game/word-game.oad.json: definition passes (0 errors, 1 warning)
+examples/word-game/word-game.oad.json: definition passes (0 errors, 0 warnings)
 ```
 
 | Option | Meaning |
@@ -136,6 +139,10 @@ input), checks the result and prints a plain-language summary of the change.
 - If the change widens what the app may do, nothing is written unless
   `--allow-wider` is given: the summary is printed with the changes that need
   consent, and the command exits 3. See [Consent](#consent-for-wider-changes).
+- If the patch leaves the definition's `version` as it was, nothing is
+  written unless `--keep-version` is given: the summary is printed with a
+  line that says so, and the command exits 1. To give the change a version,
+  the patch also replaces `/version`.
 - Otherwise the result is written to `--out <file>`, or over the original
   with `--in-place`. With neither, the patched definition is printed on
   standard output (the summary then goes to standard error) and nothing is

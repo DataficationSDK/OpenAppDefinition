@@ -1,5 +1,7 @@
 # OAD Core catalog
 
+Part of [Open App Definition](../../README.md) 0.2, a draft that may change before 1.0.
+
 Baseline controls and capabilities that every host is expected to understand: layout, content, input, action, data and freeform drawing controls, plus typed access to notifications, background timing, the network, files, device media, location, people, record collections, sharing and the clipboard.
 
 | | |

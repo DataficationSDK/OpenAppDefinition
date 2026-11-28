@@ -1,5 +1,7 @@
 # @openappdefinition/core
 
+Part of the reference implementation of [Open App Definition](../../README.md) 0.2, a draft that may change before 1.0. The package is not published to a package registry yet: it runs from a clone of this repository with Node 24.3 or later.
+
 Everything that can be known about an Open App Definition without running it: linking, the semantic checks, static types, value validation, digests, patches and history.
 
 An OAD definition is a JSON document that describes an app. It uses catalogs (documents that declare the contracts of capabilities and controls), may include other definitions as parts, and names a design system. This package resolves those references against a registry (linking), then checks the definition against every rule of `spec/0.2/validation.md`, reporting each problem as a diagnostic with a stable code and a JSON Pointer. It also gives the definition's types as JSON Schema and as the static types of the expression language, validates values against them, computes canonical digests, and applies, inverts and records the patches that change a definition. It depends on `@openappdefinition/schema` for structure and `@openappdefinition/expr` for expressions. The main entry imports nothing from Node and runs in browsers; `@openappdefinition/core/node` adds loading registries from folders. The runtime, the inspector, the CLI and the hosts are all built on it.
@@ -162,8 +164,8 @@ Guards and classifiers that read untyped JSON safely: `stepKind(step)` (one of `
 From `packages/core`:
 
 ```sh
-node --test
-../../node_modules/.bin/tsc --noEmit -p .
+npm test
+npm run typecheck
 ```
 
 The tests include the semantic conformance fixtures under `conformance/0.2/` and check that `spec/0.2/validation.md` lists exactly the codes of `DIAGNOSTIC_CODES`, with the same severities.

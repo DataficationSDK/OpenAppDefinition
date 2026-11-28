@@ -1,6 +1,7 @@
 {
   "name": "@openappdefinition/authoring",
   "version": "0.2.0",
+  "description": "What a model needs to write an Open App Definition app: a guide in short topics, screens as text, and the oad author tool server.",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {

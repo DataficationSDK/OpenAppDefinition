@@ -1,6 +1,7 @@
 {
   "name": "@openappdefinition/inspect",
   "version": "0.2.0",
+  "description": "Explains an Open App Definition app and a change to it in plain language, and builds the manifest agents read.",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {

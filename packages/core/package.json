@@ -1,6 +1,7 @@
 {
   "name": "@openappdefinition/core",
   "version": "0.2.0",
+  "description": "Links an Open App Definition to its catalogs, runs the semantic checks, computes digests, applies patches and history.",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {

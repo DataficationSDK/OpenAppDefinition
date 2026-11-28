@@ -1,5 +1,7 @@
 # @openappdefinition/authoring
 
+Part of the reference implementation of [Open App Definition](../../README.md) 0.2, a draft that may change before 1.0. The package is not published to a package registry yet: it runs from a clone of this repository with Node 24.3 or later.
+
 What a person or a model needs to write an Open App Definition app without the specification at hand: a guide in topics, each short enough to read on its own, whose every example is checked against the implementation; a way to look at an app's screens as text, without a browser; and a tool server through which a model in a chat product writes an app for a person and runs it.
 
 The guide is written for a reader who has never seen OAD and has nothing else: no specification, no examples folder, no source code. A reader with only the `start` topic should be able to write a small app that passes `oad validate` at the first or second try; one who also reads two or three more topics should be able to write an app with records, a form, a flow and a permission.

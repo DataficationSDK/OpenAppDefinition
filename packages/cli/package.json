@@ -1,6 +1,7 @@
 {
   "name": "@openappdefinition/cli",
   "version": "0.2.0",
+  "description": "The oad command: validate, explain, diff, patch, upgrade and run Open App Definition apps.",
   "type": "module",
   "license": "Apache-2.0",
   "bin": {

@@ -1,5 +1,7 @@
 # @openappdefinition/providers
 
+Part of the reference implementation of [Open App Definition](../../README.md) 0.2, a draft that may change before 1.0. The package is not published to a package registry yet: it runs from a clone of this repository with Node 24.3 or later.
+
 Reference implementations of the ten capability contracts in the core catalog (`org.openappdefinition.core` 0.2.0), scripted providers that answer from sample data, and `providersFor`, which chooses providers for a definition. Hosts pass the result to `new Host({ providers })` from `@openappdefinition/runtime`.
 
 `src/` runs in browsers and Node alike and uses only standard globals (`fetch`, `URL`, `AbortSignal`, `crypto`, `TextEncoder`, `structuredClone`, `queueMicrotask`). Time comes from an injected `Clock` and identifiers from an injected id source, so every test is deterministic. Node-only helpers live in `@openappdefinition/providers/node`.
@@ -376,4 +378,4 @@ Options (`ProvidersForOptions`):
 
 ## Tests
 
-From this folder: `node --test` and `../../node_modules/.bin/tsc --noEmit -p .`. Every test runs on a `ManualClock` and a counter id source, with an injected `fetch` and no network, and interactive operations are answered by `scriptedInteractions`. Tests that concern a person use three people (Alice, Bob, Carol) on one instance and an agent acting for one of them. `test/examples.test.ts` loads all eight examples on a `Host` with `providersFor` and their own `sample-data.json`, opens their surfaces and reports sourced entries that end in error; `test/host.test.ts` runs the reference HTTP and records providers behind the runtime's gate; `test/control.test.ts` covers steering providers; `test/sample-records.test.ts` covers records a sample gives under `$records`.
+From this folder: `npm test` and `npm run typecheck`. Every test runs on a `ManualClock` and a counter id source, with an injected `fetch` and no network, and interactive operations are answered by `scriptedInteractions`. Tests that concern a person use three people (Alice, Bob, Carol) on one instance and an agent acting for one of them. `test/examples.test.ts` loads all eight examples on a `Host` with `providersFor` and their own `sample-data.json`, opens their surfaces and reports sourced entries that end in error; `test/host.test.ts` runs the reference HTTP and records providers behind the runtime's gate; `test/control.test.ts` covers steering providers; `test/sample-records.test.ts` covers records a sample gives under `$records`.
