@@ -71,6 +71,23 @@ for (const name of SAMPLE_ORDER) {
   });
 }
 
+test('the support dashboard answers from its tickets: a search narrows the list to what it finds, and Clear filters brings the rest back', { skip: SKIP }, async () => {
+  const b = browser as Browser;
+  await b.open(`${server?.base}playground.html?example=support-dashboard`);
+  await b.waitFor('the app or its sheet', "window.__pg.state() === 'ready' || !!window.__pg.dialog()", 30_000);
+  await b.approve();
+  await b.waitFor('the app to run', "window.__pg.state() === 'ready'", 30_000);
+  // The ticket with the latest activity leads the list of open tickets.
+  await b.waitFor('the open tickets', "/Need to change account owner/.test(window.__pg.appText())", 15_000);
+  await b.press('the search box', "window.__pg.appField('Words in the subject')");
+  await b.type('refund');
+  await b.press('Search', "window.__pg.appButton('Search')");
+  await b.waitFor('the tickets the search finds', "/Asked for a refund, got store credit/.test(window.__pg.appText()) && !/Need to change account owner/.test(window.__pg.appText())", 15_000);
+  assert.doesNotMatch(String(await b.value('window.__pg.appText()')), /Order stuck at customs since October/, 'a ticket the words are not in is not listed');
+  await b.press('Clear filters', "window.__pg.appButton('Clear filters')");
+  await b.waitFor('the open tickets again', "/Need to change account owner/.test(window.__pg.appText())", 15_000);
+});
+
 test('no sample asked another origin for anything', { skip: SKIP }, async () => {
   const b = browser as Browser;
   assert.ok(b.requests.length > 40, 'the requests were recorded');

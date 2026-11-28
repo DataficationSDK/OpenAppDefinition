@@ -270,7 +270,7 @@ const INTERACTIONS: Record<string, Interaction> = {
   'purchase-approval': { steps: [{ press: 'New request' }, { type: 'Standing desk', into: 'What do you want to buy?' }, { type: '350', into: 'Total price' }, { type: 'Office Supply Co', into: 'Vendor' }, { choose: 'Equipment', in: 'Category' }, { press: 'Submit for approval' }], expectView: 'home', expectText: 'Standing desk' },
   'site-inspection': { steps: [{ press: 'Add your details' }, { type: 'Sam Lee', into: 'Your name' }, { type: 'Acme Surveys', into: 'Company' }, { press: 'Save' }], expectView: 'home', expectText: 'Sam Lee' },
   'support-dashboard': { steps: [{ type: 'export', into: 'Words in the subject' }, { press: 'Search' }], expectText: 'How do I export my data?' },
-  'support-dashboard-premium': { steps: [{ type: 'refund', into: 'Words in the subject' }, { press: 'Search' }], expectText: 'Refund not received for order' },
+  'support-dashboard-premium': { steps: [{ type: 'Refund', into: 'Words in the subject' }, { press: 'Search' }], expectText: 'Refund not received for order' },
   'trip-planner': { steps: [{ press: 'Add a cost' }, { type: 'Flights to Lisbon', into: 'What is it?' }, { choose: 'Flights', in: 'Category' }, { type: '320', into: 'Amount' }, { press: 'Add cost' }], expectView: 'home', expectText: 'Flights to Lisbon' },
   'trip-savings': { steps: [{ press: 'Add cash' }, { type: '25', into: 'Amount' }, { type: 'Birthday money', into: 'Note' }, { press: 'Add' }], expectView: 'home', expectText: 'Birthday money' },
   // The game's messages are drawn on its canvas; the round starting shows the Pause button.
