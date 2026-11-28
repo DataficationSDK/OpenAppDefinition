@@ -228,10 +228,20 @@ function facts(node: ViewNode): string[] {
       if (isObject(d['sort'])) out.push(`sorted by ${q(d['sort']['field'])} ${word(d['sort']['direction'])}`);
       if (d['count'] === 0 && typeof p['empty'] === 'string') out.push(`empty ${q(p['empty'])}`);
       break;
-    case 'chart':
-      out.push(word(p['kind']), `${Array.isArray(p['items']) ? p['items'].length : 0} record(s)`);
-      out.push(`series ${drawnSeries(p).map((s) => `${q(seriesLabel(s))}${formatWords(s['format'] ?? p['format'], s['currency'] ?? p['currency'], NUMBER_FORMATS)}`).join(', ')}`);
+    case 'chart': {
+      out.push(word(p['kind']), ...(p['kind'] === 'bar' && p['orientation'] === 'horizontal' ? ['horizontal'] : []), `${Array.isArray(p['items']) ? p['items'].length : 0} record(s)`);
+      const drawn = drawnSeries(p);
+      // A unit is said with plain numbers only; a series' own, which overrides the chart's, beside its name.
+      const plain = (s: { [key: string]: Json }): boolean => !NUMBER_FORMATS.has(String(s['format'] ?? p['format']));
+      const ownUnit = (s: { [key: string]: Json }): string => (typeof s['unit'] === 'string' && s['unit'] !== '' && plain(s) ? ` (unit ${q(s['unit'])})` : '');
+      out.push(`series ${drawn.map((s) => `${q(seriesLabel(s))}${formatWords(s['format'] ?? p['format'], s['currency'] ?? p['currency'], NUMBER_FORMATS)}${ownUnit(s)}`).join(', ')}`);
+      if (typeof p['unit'] === 'string' && drawn.some((s) => s['unit'] === undefined && plain(s))) out.push(`unit ${q(p['unit'])}`);
+      if (typeof p['categoryLabel'] === 'string') out.push(`category axis ${q(p['categoryLabel'])}`);
+      if (typeof p['valueLabel'] === 'string') out.push(`value axis ${q(p['valueLabel'])}`);
+      const goal = p['goal'];
+      if (isObject(goal) && typeof goal['value'] === 'number') out.push(`goal ${q(goal['value'])}${typeof goal['label'] === 'string' ? ` ${q(goal['label'])}` : ''}`);
       break;
+    }
     case 'diagram': {
       const boxes = Array.isArray(p['boxes']) ? p['boxes'] : [];
       const groups = Array.isArray(p['groups']) ? p['groups'] : [];

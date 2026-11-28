@@ -513,6 +513,9 @@ function chartFields(props: Readonly<Record<string, Json>>): string[] {
   return list(props['series']).map((s) => (isObject(s) ? s['field'] : undefined)).filter((f): f is string => typeof f === 'string');
 }
 
+/** Categories a horizontal bar chart draws, at most; the painter draws the same number and its table holds them all. */
+export const CHART_HORIZONTAL_BARS = 30;
+
 const chart: ControlModel = {
   prepare(ctx) {
     const p = ctx.node.props;
@@ -526,13 +529,34 @@ const chart: ControlModel = {
       for (const f of keep) if (isObject(item) && Object.hasOwn(item, f)) out[f] = item[f] ?? null;
       return out;
     });
-    const props: Record<string, Json> = { items: slim };
-    // A series of its own currency format uses the chart's currency, else env.currency; with neither it is shown plainly.
+    const props: Record<string, Json | undefined> = { items: slim };
+    const kind = p['kind'];
+    // Props a kind has no use for are ignored, and the presenter says so.
+    if (p['orientation'] === 'horizontal' && kind !== 'bar') {
+      ctx.diagnose('view.prop', 'orientation applies to a bar chart only; it is ignored', `kind: ${String(kind).slice(0, 16)}`);
+      props['orientation'] = undefined;
+    }
+    if (p['goal'] !== undefined && (kind === 'pie' || kind === 'scatter')) {
+      ctx.diagnose('view.prop', 'a goal applies to a bar, line or area chart only; it is ignored', `kind: ${kind}`);
+      props['goal'] = undefined;
+    }
+    if (p['orientation'] === 'horizontal' && kind === 'bar' && items.length > CHART_HORIZONTAL_BARS) {
+      ctx.diagnose('view.limit', `the horizontal bar chart has ${items.length} categories; the first ${CHART_HORIZONTAL_BARS} are drawn, and the table of its data holds them all`);
+    }
     const series = list(p['series']);
+    const drawn = (kind === 'pie' ? series.slice(0, 1) : series).filter((s): s is { [key: string]: Json } => isObject(s));
+    // A unit is said with plain numbers only: money and shares are shown without it.
+    const unitless = drawn.filter((s) => {
+      const unit = s['unit'] ?? p['unit'];
+      const format = s['format'] ?? p['format'];
+      return typeof unit === 'string' && (format === 'currency' || format === 'percent');
+    });
+    if (unitless.length > 0) ctx.diagnose('view.prop', 'a unit is shown with plain numbers only; values formatted as currency or percent are shown without it', `series: ${unitless.map((s) => String(s['field']).slice(0, 32)).join(', ').slice(0, 128)}`);
+    // A series of its own currency format uses the chart's currency, else env.currency; with neither it is shown plainly, still without a unit.
     if (series.some((s) => isObject(s) && s['format'] === 'currency')) {
       const currency = typeof p['currency'] === 'string' ? p['currency'] : ctx.currency;
       if (currency !== null && typeof p['currency'] !== 'string') props['currency'] = currency;
-      if (currency === null) props['series'] = series.map((s) => (isObject(s) && s['format'] === 'currency' ? { ...s, format: 'plain' } : s));
+      if (currency === null) props['series'] = series.map((s) => (isObject(s) && s['format'] === 'currency' ? { ...s, format: 'plain', ...(typeof (s['unit'] ?? p['unit']) === 'string' ? { unit: '' } : {}) } : s));
     }
     return { props, data: { items, fields } };
   },
