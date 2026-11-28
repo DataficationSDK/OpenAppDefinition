@@ -4,10 +4,10 @@ import { REDACTED } from '@openappdefinition/grants';
 import type { AuditEntry } from '@openappdefinition/grants';
 import { explain } from '@openappdefinition/inspect';
 import type { Explanation } from '@openappdefinition/inspect';
-import { Host } from '@openappdefinition/runtime';
+import { Host, ManualClock } from '@openappdefinition/runtime';
 import type { ApprovalRequest, Approver } from '@openappdefinition/runtime';
 import { auditView, explanationView, reportView } from '../src/index.ts';
-import { alice, dom, example, exampleNames, linked, registry, standIns } from './helpers.ts';
+import { alice, dom, example, exampleNames, linked, loadFor, registry, sampleProviders } from './helpers.ts';
 
 const d = dom();
 after(() => d.close());
@@ -71,16 +71,16 @@ test('explanation segments are drawn by kind, and hostile text stays text', () =
   assert.equal(view.querySelector('li[data-topic="identity"]') !== null, true);
 });
 
-test('the report lists what is missing first, then degraded, then satisfied', async () => {
+test('the report lists what is missing first, then degraded, then satisfied', async (t) => {
   const { definition, sample } = example('support-dashboard-premium');
   const reg = registry();
   const host = new Host({
     registry: reg,
-    providers: standIns(linked(definition, reg), sample),
+    providers: sampleProviders(linked(definition, reg), sample),
     approver: approve((r) => r.required),
     controls: (catalogId) => (catalogId === 'com.example.premium-charts' ? 'none' : 'full'),
   });
-  const loaded = await host.load(definition, { principal: alice });
+  const loaded = await loadFor(t, host, definition, { principal: alice });
   // An optional request is not asked at load, so nothing is missing for this app; one missing item is added to see the order.
   assert.equal(loaded.report.items.some((i) => i.status === 'missing'), false);
   const items = [...loaded.report.items, { kind: 'grant' as const, name: 'chartExport', status: 'missing' as const, note: 'not granted', detail: { required: false } }];
@@ -100,14 +100,18 @@ test('the report lists what is missing first, then degraded, then satisfied', as
   assert.equal(failed.querySelectorAll('b, script').length, 0);
 });
 
-test('the audit view shows time, kind, principal, outcome, redaction and the cause chain', async () => {
+test('the audit view shows time, kind, principal, outcome, redaction and the cause chain', async (t) => {
   const { definition, sample } = example('trip-savings');
   const reg = registry();
-  const host = new Host({ registry: reg, providers: standIns(linked(definition, reg), sample), approver: approve(() => true) });
-  const loaded = await host.load(definition, { principal: alice });
+  // The host and the sample's bank keep one clock, moved by the test: the bank's first deposit after the start arrives 3 seconds in.
+  const clock = new ManualClock('2026-11-13T09:00:00Z');
+  const host = new Host({ registry: reg, providers: sampleProviders(linked(definition, reg), sample, clock), approver: approve(() => true), clock });
+  const loaded = await loadFor(t, host, definition, { principal: alice });
   assert.ok(loaded.ok);
   if (!loaded.ok) return;
   await loaded.app.open('visual');
+  clock.advance(4000);
+  await loaded.app.settled();
   await loaded.app.invoke('setGoal', { amount: 1500 }, { surface: 'visual' });
   const refused = await loaded.app.invoke('noSuchAction', {}, { surface: 'visual' });
   assert.equal(refused.ok, false);
@@ -130,8 +134,11 @@ test('the audit view shows time, kind, principal, outcome, redaction and the cau
   assert.ok(records.some((r) => JSON.stringify((r as { data?: unknown }).data).includes(REDACTED)));
   // The chain is computed only when asked for, root first.
   assert.equal(asked.length, 0);
-  const last = records[records.length - 1] as AuditEntry;
-  const lastItem = items[items.length - 1] as HTMLElement;
+  // The newest record that has a cause; the refusal of a person's own call, which may come last, has none.
+  const at = records.findLastIndex((r) => (r as AuditEntry).cause !== undefined && (r as AuditEntry).cause !== null);
+  assert.ok(at >= 0, 'a record has a cause');
+  const last = records[at] as AuditEntry;
+  const lastItem = items[at] as HTMLElement;
   const button = lastItem.querySelector('button[aria-expanded]') as HTMLButtonElement;
   assert.ok(button !== null && last.cause !== undefined);
   button.click();

@@ -1,18 +1,19 @@
 /**
  * The gallery: the host interface drawn with real data from the examples.
- * Each permission sheet comes from loading an example with the runtime in
- * the page, with stand-in providers that answer from its sample data.
+ * Each example is opened with the runtime in the page, as the playground
+ * opens it: with the providers of the providers package answering from its
+ * sample data, its permission sheet first and its view once allowed.
  *
  * `?view=<section>` shows one section on its own, with real modal dialogs;
  * without it every section is shown, each in its own host root with dialogs
  * contained in the root. `?mode=dark` uses the design system's dark mode.
  */
-import { MemoryRegistry, capabilityContract, check } from '@openappdefinition/core';
+import { MemoryRegistry, check } from '@openappdefinition/core';
 import type { Definition, Linked } from '@openappdefinition/core';
 import type { Principal } from '@openappdefinition/grants';
 import { explain } from '@openappdefinition/inspect';
 import { Host } from '@openappdefinition/runtime';
-import type { ApprovalRequest, Approver, CapabilityProvider, CodeRunner } from '@openappdefinition/runtime';
+import type { ApprovalRequest, Approver, CodeRunner } from '@openappdefinition/runtime';
 import type { InteractionRequest } from '@openappdefinition/providers';
 import {
   auditView,
@@ -21,13 +22,17 @@ import {
   createHostRoot,
   createInteractionHost,
   installFonts,
+  createShellRouter,
   createWorkerCodeRunner,
   elements,
   explanationView,
+  mountLocalApp,
   reportView,
   requestKey,
+  webControls,
 } from '../src/index.ts';
 import type { HostRoot, WorkerCodeRunner } from '../src/index.ts';
+import { galleryProviders } from './gallery-providers.ts';
 
 import coreCatalog from '../../../catalogs/core/core.oadcatalog.json' with { type: 'json' };
 import defaultDesign from '../../../catalogs/core/default.oaddesign.json' with { type: 'json' };
@@ -54,6 +59,8 @@ interface Example {
   name: string;
   definition: Definition;
   sample: Record<string, unknown>;
+  /** Who the example is opened for, when its sample gives the people it is about. */
+  person?: Principal;
 }
 
 const EXAMPLES: Example[] = [
@@ -61,7 +68,7 @@ const EXAMPLES: Example[] = [
   { name: 'trip-savings', definition: tripSavings as unknown as Definition, sample: tripSavingsData as Record<string, unknown> },
   { name: 'support-dashboard-premium', definition: supportPremium as unknown as Definition, sample: supportPremiumData as Record<string, unknown> },
   { name: 'support-dashboard', definition: supportDashboard as unknown as Definition, sample: supportDashboardData as Record<string, unknown> },
-  { name: 'purchase-approval', definition: purchaseApproval as unknown as Definition, sample: purchaseApprovalData as Record<string, unknown> },
+  { name: 'purchase-approval', definition: purchaseApproval as unknown as Definition, sample: purchaseApprovalData as Record<string, unknown>, person: { id: 'u-0388', kind: 'person', name: 'Sam Ortiz', roles: [], onBehalfOf: null } },
   { name: 'site-inspection', definition: siteInspection as unknown as Definition, sample: siteInspectionData as Record<string, unknown> },
   { name: 'expense-agent', definition: expenseAgent as unknown as Definition, sample: expenseAgentData as Record<string, unknown> },
   { name: 'word-game', definition: wordGame as unknown as Definition, sample: {} },
@@ -69,11 +76,6 @@ const EXAMPLES: Example[] = [
 
 const alice: Principal = { id: 'alice', kind: 'person', name: 'Alice Moreau', roles: [], onBehalfOf: null };
 const helper: Principal = { id: 'agent-7', kind: 'agent', name: 'Expense helper', roles: [], onBehalfOf: alice };
-
-/** Pricing given to stand-in providers so the sheet shows how paid services are disclosed. */
-const PRICED: Record<string, { model: 'paid' | 'metered'; terms: string }> = {
-  'org.openappdefinition.core:files': { model: 'metered', terms: 'https://files.example.com/pricing' },
-};
 
 /** A request as the runtime would put it to an approver, from the fields that matter for the sheet. */
 function req(r: { name: string; part: string[]; target: { capability: string; contract: string; scopes: { name: string; description: string; sensitivity: string }[] } | { code: string }; reason: string; required: boolean; where?: string; rate?: { count: number; per: string }; duration?: string; replaces?: boolean; changes?: ApprovalRequest['changes']; provider?: { id: string; name?: string; pricing?: unknown }; traits?: { background: boolean; egress: boolean }; config?: Record<string, unknown>; origin?: string }): ApprovalRequest {
@@ -97,52 +99,6 @@ function registry(): MemoryRegistry {
   const reg = new MemoryRegistry();
   for (const doc of [coreCatalog, defaultDesign, expensesCatalog, financeCatalog, chartsCatalog, tripSavings]) reg.tryAdd(doc);
   return reg;
-}
-
-/**
- * The answers a stand-in gives for one alias of a sample document: the
- * outputs it gives by operation, and for starting data under `$demo` its
- * transactions, policy and claims as what a first read of them returns
- * (the providers package answers such data truly; a stand-in only shows it).
- */
-function fixedAnswers(given: unknown): Record<string, unknown> {
-  if (typeof given !== 'object' || given === null) return {};
-  const outputs = given as Record<string, unknown>;
-  const demo = outputs['$demo'];
-  if (typeof demo !== 'object' || demo === null) return outputs;
-  const data = demo as Record<string, unknown>;
-  return { listTransactions: data['transactions'], getPolicy: data['policy'], listClaims: data['claims'], ...outputs };
-}
-
-/** One stand-in provider per contract an example uses, answering every operation from its sample data. */
-function providersFor(linked: Linked, sample: Example['sample']): CapabilityProvider[] {
-  const out: CapabilityProvider[] = [];
-  const seen = new Set<string>();
-  const visit = (l: Linked): void => {
-    for (const alias of Object.keys(l.definition.capabilities ?? {})) {
-      const m = capabilityContract(l, alias);
-      if (m === undefined) continue;
-      const contract = `${m.catalog.id}:${m.name}`;
-      if (seen.has(contract)) continue;
-      seen.add(contract);
-      const pricing = PRICED[contract];
-      out.push({
-        id: `example.stand-in.${m.name}`,
-        contract,
-        version: m.catalog.version,
-        ...(pricing === undefined ? {} : { pricing }),
-        connect: () => ({
-          call: async (operation: string) => {
-            const data = fixedAnswers(sample[alias])[operation];
-            return data === undefined ? null : structuredClone(data);
-          },
-        }),
-      });
-    }
-    for (const child of Object.values(l.parts)) visit(child);
-  };
-  visit(linked);
-  return out;
 }
 
 function linkedOf(ex: Example, reg: MemoryRegistry): Linked {
@@ -185,6 +141,8 @@ interface Section {
   title: string;
   note: string;
   render(root: HostRoot, frame: HTMLElement): Promise<void> | void;
+  /** Draws into the frame with a shell of its own, in place of `render` into a host root made for it. */
+  shell?(frame: HTMLElement, dialogs: 'modal' | 'contained'): Promise<void>;
 }
 
 function placeholder(root: HostRoot, text: string): void {
@@ -192,17 +150,24 @@ function placeholder(root: HostRoot, text: string): void {
 }
 
 function sheetSection(ex: Example): Section {
+  const person = ex.person ?? alice;
   return {
     id: `sheet-${ex.name}`,
     title: `Permission sheet: ${ex.definition.meta.name}`,
-    note: `Shown while the runtime loads the ${ex.name} example with stand-in providers.`,
-    render(root) {
-      placeholder(root, 'The app\u2019s own view appears here once it opens.');
+    note: `The ${ex.name} example opened for ${person.name ?? person.id} with its sample data, as the playground opens it: its permission sheet first, then its view once allowed.`,
+    render() {
+      throw new Error('this section draws with a shell of its own');
+    },
+    async shell(frame, dialogs) {
       const reg = registry();
       const linked = linkedOf(ex, reg);
-      const approver = createApprover(root, { describeApp: () => ({ name: ex.definition.meta.name, description: ex.definition.meta.description }) });
-      const host = new Host({ registry: reg, providers: providersFor(linked, ex.sample), approver, codeRunner: codeRunner() as CodeRunner });
-      void host.load(ex.definition, { principal: alice });
+      const router = createShellRouter();
+      const set = galleryProviders(linked, ex.sample, { interactions: router.interactions, people: [{ id: person.id, name: person.name ?? person.id }] });
+      const host = new Host({ registry: reg, providers: set.providers, approver: router.approver, codeRunner: codeRunner() as CodeRunner, controls: webControls, isHostReference: set.isHostReference });
+      // The app opens once its sheet is answered, which a person may never do: the section is drawn without waiting for it.
+      void mountLocalApp(frame, { host, router, definition: ex.definition, load: { principal: person, instance: 'gallery' }, files: set.files, registry: reg, mode, dialogs }).catch((e: unknown) => {
+        frame.append(h('p', { class: 'gallery-error' }, `This section failed: ${(e as Error).message}`));
+      });
     },
   };
 }
@@ -367,7 +332,7 @@ const reportSection: Section = {
     const linked = linkedOf(ex, reg);
     const host = new Host({
       registry: reg,
-      providers: providersFor(linked, ex.sample),
+      providers: galleryProviders(linked, ex.sample).providers,
       approver: approveRequired,
       controls: (catalogId) => (catalogId === 'com.example.premium-charts' ? 'none' : 'full'),
     });
@@ -380,17 +345,19 @@ const reportSection: Section = {
 const auditSection: Section = {
   id: 'audit',
   title: 'Audit view',
-  note: 'The trip-savings example after setting a goal and adding a cash deposit, newest first. Work that read the sensitive bank deposits is recorded with its values redacted.',
+  note: 'The trip-savings example after setting a goal, adding a cash deposit and the bank\u2019s first deposit since, newest first. Work that read the sensitive bank deposits is recorded with its values redacted.',
   async render(root) {
     const ex = EXAMPLES[1] as Example;
     const reg = registry();
     const linked = linkedOf(ex, reg);
-    const host = new Host({ registry: reg, providers: providersFor(linked, ex.sample), approver: approveAll });
+    const host = new Host({ registry: reg, providers: galleryProviders(linked, ex.sample).providers, approver: approveAll });
     const loaded = await host.load(ex.definition, { principal: alice });
     if (loaded.ok) {
       await loaded.app.open('visual');
       await loaded.app.invoke('setGoal', { amount: 1500 }, { surface: 'visual' });
       await loaded.app.invoke('addCashDeposit', { amount: 40, note: 'Birthday money' }, { surface: 'visual' });
+      // The sample's bank posts its first deposit after the start a few seconds in; the app reads it then.
+      await new Promise((resolve) => setTimeout(resolve, 3500));
       await loaded.app.settled();
     }
     const records = host.audit.query({}).slice().reverse();
@@ -472,10 +439,11 @@ async function main(): Promise<void> {
     const frame = h('div', { class: 'gallery-frame' });
     if (only === null) page.append(h('section', { class: 'gallery-section', attrs: { id: s.id } }, h('h2', null, s.title), h('p', null, s.note), frame));
     else page.append(frame);
-    const root = createHostRoot(frame, { mode, dialogs: only === null ? 'contained' : 'modal', label: s.title });
+    const dialogs = only === null ? 'contained' : 'modal';
+    const draw = s.shell === undefined ? () => s.render(createHostRoot(frame, { mode, dialogs, label: s.title }), frame) : () => s.shell!(frame, dialogs);
     jobs.push(
       Promise.resolve()
-        .then(() => s.render(root, frame))
+        .then(draw)
         .catch((e: unknown) => {
           frame.append(h('p', { class: 'gallery-error' }, `This section failed: ${(e as Error).message}`));
         }),

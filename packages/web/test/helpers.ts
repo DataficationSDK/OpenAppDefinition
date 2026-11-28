@@ -3,7 +3,11 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
-import { MemoryRegistry, capabilityContract, check } from '@openappdefinition/core';
+import { MemoryRegistry, check } from '@openappdefinition/core';
+import { providersFor } from '@openappdefinition/providers';
+import { ManualClock } from '@openappdefinition/runtime';
+import type { App, Host, LoadOptions, LoadResult } from '@openappdefinition/runtime';
+import type { TestContext } from 'node:test';
 import type { Definition, Linked } from '@openappdefinition/core';
 import type { ApprovalRequest, CapabilityProvider, Principal } from '@openappdefinition/runtime';
 
@@ -74,44 +78,34 @@ export function linked(definition: Definition, reg = registry()): Linked {
 }
 
 /**
- * The answers a stand-in gives for one alias of a sample document: the
- * outputs it gives by operation, and for starting data under `$demo` its
- * transactions, policy and claims as what a first read of them returns
- * (the providers package answers such data truly; a stand-in only shows it).
+ * The providers of the providers package for an example, answering from
+ * its sample data as a host answers from it (`$records`, `$people` and
+ * `$demo` included), on a clock of their own so that nothing they set to
+ * run later keeps a test running.
  */
-function fixedAnswers(given: unknown): Record<string, unknown> {
-  if (typeof given !== 'object' || given === null) return {};
-  const outputs = given as Record<string, unknown>;
-  const demo = outputs['$demo'];
-  if (typeof demo !== 'object' || demo === null) return outputs;
-  const data = demo as Record<string, unknown>;
-  return { listTransactions: data['transactions'], getPolicy: data['policy'], listClaims: data['claims'], ...outputs };
+export function sampleProviders(l: Linked, sample: Record<string, unknown>, clock: ManualClock = new ManualClock('2026-11-13T09:00:00Z')): CapabilityProvider[] {
+  let n = 0;
+  return providersFor(l, { sample: sample as never, clock, newId: () => `id-${++n}` }).providers;
 }
 
-/** Stand-in providers answering from an example's sample data. */
-export function standIns(l: Linked, sample: Record<string, unknown>, pricing: Record<string, CapabilityProvider['pricing']> = {}): CapabilityProvider[] {
-  const out: CapabilityProvider[] = [];
-  const seen = new Set<string>();
-  const visit = (x: Linked): void => {
-    for (const alias of Object.keys(x.definition.capabilities ?? {})) {
-      const m = capabilityContract(x, alias);
-      if (m === undefined) continue;
-      const contract = `${m.catalog.id}:${m.name}`;
-      if (seen.has(contract)) continue;
-      seen.add(contract);
-      const price = pricing[contract];
-      out.push({
-        id: `test.${m.name}`,
-        contract,
-        version: m.catalog.version,
-        ...(price === undefined ? {} : { pricing: price }),
-        connect: () => ({ call: async (op: string) => structuredClone(fixedAnswers(sample[alias])[op] ?? null) }),
-      });
+/**
+ * Loads a definition on a host for test `t`, and closes the app when the
+ * test ends, whether it passed or failed: an app left open by a failed
+ * assertion would keep its timers, and the test file, running.
+ */
+export function loadFor(t: TestContext, host: Host, definition: unknown, options: LoadOptions): Promise<LoadResult> {
+  let app: App | undefined;
+  t.after(async () => {
+    try {
+      await app?.dispose();
+    } catch {
+      // Closed already.
     }
-    for (const c of Object.values(x.parts)) visit(c);
-  };
-  visit(l);
-  return out;
+  });
+  return host.load(definition as Definition, options).then((r) => {
+    if (r.ok) app = r.app;
+    return r;
+  });
 }
 
 export const alice: Principal = { id: 'alice', kind: 'person', name: 'Alice', roles: [], onBehalfOf: null };

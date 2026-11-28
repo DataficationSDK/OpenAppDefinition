@@ -6,7 +6,7 @@ import { Host } from '@openappdefinition/runtime';
 import type { ApprovalRequest } from '@openappdefinition/runtime';
 import { changeWords, createApprover, createHostRoot, isNarrowing, requestTags, requestWords, shorterDurations, shortTitle } from '../src/index.ts';
 import type { HostRoot } from '../src/index.ts';
-import { alice, app, capRequest, choose, codeRequest, dom, example, helper, key, linked, registry, standIns, ticks } from './helpers.ts';
+import { alice, app, capRequest, choose, codeRequest, dom, example, helper, key, linked, loadFor, registry, sampleProviders, ticks } from './helpers.ts';
 
 const d = dom();
 after(() => d.close());
@@ -339,13 +339,13 @@ test('a request asked later is a small prompt next to what the person pressed: A
   root.dispose();
 });
 
-test('the runtime loads an example through the sheet, with a part’s request and a shorter duration', async () => {
+test('the runtime loads an example through the sheet, with a part’s request and a shorter duration', async (t) => {
   const { definition, sample } = example('trip-planner');
   const reg = registry();
   const root = createHostRoot(d.container);
   const approver = createApprover(root, { activationDelayMs: 0, describeApp: () => ({ name: definition.meta.name, description: definition.meta.description }) });
-  const host = new Host({ registry: reg, providers: standIns(linked(definition, reg), sample), approver });
-  const loading = host.load(definition, { principal: alice });
+  const host = new Host({ registry: reg, providers: sampleProviders(linked(definition, reg), sample), approver });
+  const loading = loadFor(t, host, definition, { principal: alice });
   for (let i = 0; i < 50 && root.layer.querySelector('dialog') === null; i++) await ticks(1);
   const s = sheet(root);
   assert.match(s.dialog.querySelector('h2')?.textContent ?? '', /Open “Trip planner”\?/i);
@@ -365,18 +365,18 @@ test('the runtime loads an example through the sheet, with a part’s request an
   root.dispose();
 });
 
-test('Not now keeps the app closed, allows nothing and asks again next time', async () => {
+test('Not now keeps the app closed, allows nothing and asks again next time', async (t) => {
   const { definition, sample } = example('support-dashboard');
   const reg = registry();
   const root = createHostRoot(d.container);
-  const host = new Host({ registry: reg, providers: standIns(linked(definition, reg), sample), approver: createApprover(root, { activationDelayMs: 0 }) });
-  const loading = host.load(definition, { principal: alice, instance: 'desk' });
+  const host = new Host({ registry: reg, providers: sampleProviders(linked(definition, reg), sample), approver: createApprover(root, { activationDelayMs: 0 }) });
+  const loading = loadFor(t, host, definition, { principal: alice, instance: 'desk' });
   for (let i = 0; i < 50 && root.layer.querySelector('dialog') === null; i++) await ticks(1);
   sheet(root).button('decline').click();
   const loaded = await loading;
   assert.equal(loaded.ok, false);
   assert.equal(host.grants.list({ kind: 'capability', valid: true }).length, 0);
-  const again = host.load(definition, { principal: alice, instance: 'desk' });
+  const again = loadFor(t, host, definition, { principal: alice, instance: 'desk' });
   for (let i = 0; i < 50 && root.layer.querySelector('dialog') === null; i++) await ticks(1);
   assert.ok(root.layer.querySelector('dialog') !== null, 'nothing was remembered, so the sheet is shown again');
   sheet(root).button('confirm').click();

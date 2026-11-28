@@ -7,7 +7,7 @@ import { createSession } from '@openappdefinition/view';
 import type { ResolvedSurface } from '@openappdefinition/view';
 import { NOT_CONFIRMED_WORDS, createApprover, createConfirm, createHostRoot, createShell, mount, webControls } from '../src/index.ts';
 import type { HostRoot, Shell } from '../src/index.ts';
-import { alice, dom, example, helper, key, linked, registry, standIns, ticks } from './helpers.ts';
+import { alice, dom, example, helper, key, linked, loadFor, registry, sampleProviders, ticks } from './helpers.ts';
 import { ScriptedSession, node, question, settle, view } from './paint-helpers.ts';
 
 const d = dom();
@@ -77,14 +77,14 @@ test('hostile action names, descriptions and values stay text', async () => {
   root.dispose();
 });
 
-test('the runtime runs a confirm action only after approval through the dialog', async () => {
+test('the runtime runs a confirm action only after approval through the dialog', async (t) => {
   const { definition, sample } = example('trip-savings');
   const reg = registry();
   const root = createHostRoot(d.container);
   const approvals = createHostRoot(d.container, { dialogs: 'contained' });
   const approver = createApprover(approvals, { activationDelayMs: 0 });
-  const host = new Host({ registry: reg, providers: standIns(linked(definition, reg), sample), approver });
-  const loading = host.load(definition, { principal: alice });
+  const host = new Host({ registry: reg, providers: sampleProviders(linked(definition, reg), sample), approver });
+  const loading = loadFor(t, host, definition, { principal: alice });
   for (let i = 0; i < 50 && approvals.layer.querySelector('dialog') === null; i++) await ticks(1);
   for (const r of Array.from(approvals.layer.querySelectorAll<HTMLInputElement>('input[type="radio"][value="allow"]'))) {
     r.checked = true;
