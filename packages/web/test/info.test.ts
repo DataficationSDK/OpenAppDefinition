@@ -221,3 +221,31 @@ test('the audit view shows a record in outline as what an outline holds, with no
   assert.match(entries[1]?.querySelector('summary')?.textContent ?? '', /What the outline holds/);
   assert.match(entries[1]?.textContent ?? '', /3 times, the last /);
 });
+
+test('What it does offers "Download this app" where the host names a file, and a press asks the host to save it; anyone else is offered nothing', async () => {
+  let saved = 0;
+  const offered = open({ you: 'ana', downloadName: () => 'com.example.desk.oad.json', download: () => void saved++ });
+  offered.shell.openInfo('what');
+  await settle(16);
+  const button = offered.root.layer.querySelector('button[data-action="download"]') as HTMLButtonElement | null;
+  assert.equal(button?.textContent, 'Download this app');
+  assert.match(offered.root.layer.querySelector('[data-part="download"]')?.textContent ?? '', /Saved as com\.example\.desk\.oad\.json\. The file holds the app, not what anyone entered in it\./);
+  assert.equal(offered.root.layer.querySelector('[data-part="download"] [href]'), null, 'the panel holds no address');
+  button!.click();
+  assert.equal(saved, 1);
+  const refusals: AppInfoSource[] = [
+    { you: 'ben', downloadName: () => null, download: () => {} },
+    { you: 'ben', download: () => {} },
+    { you: 'ben', downloadName: () => 'a.oad.json' },
+    { you: 'ben', downloadName: () => Promise.reject(new Error('refused')), download: () => {} },
+    { you: 'ben', downloadName: () => '../a.oad.json', download: () => {} },
+    { you: 'ben', downloadName: () => 'a.html', download: () => {} },
+  ];
+  for (const source of refusals) {
+    const t = open(source);
+    t.shell.openInfo('what');
+    await settle(16);
+    assert.equal(t.root.layer.querySelector('[data-part="download"]'), null);
+    assert.doesNotMatch(t.root.layer.textContent ?? '', /Download this app/);
+  }
+});

@@ -102,7 +102,17 @@ export interface AppInfoSource {
   report?(): Maybe<ResolutionReport | null>;
   /** For the developer option only: every record of the instance as this computer keeps it, which is the host's own view and not what anyone using the app reads. */
   records?(): Maybe<readonly AuditEntry[]>;
+  /**
+   * The name the app's definition is saved under, for the person the host
+   * offers it to (the owner); null for anyone else, who is offered nothing.
+   */
+  downloadName?(): Maybe<string | null>;
+  /** Saves the app's definition, as an ordinary download from the host that serves the page. */
+  download?(): void;
 }
+
+/** The name a saved definition may have: letters, digits, dots, hyphens and underscores, then `.oad.json`. */
+const DOWNLOAD_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.oad\.json$/;
 
 /** Most people listed, and most pages read for them. */
 const MAX_PEOPLE = 200;
@@ -445,7 +455,23 @@ export function infoPanel(
       h('h3', { class: 'oad-h4' }, 'On this computer'),
       h('ul', { class: 'oad-lines' }, ...ctx.missing.map((m) => h('li', null, m)), ...ctx.simplified.slice(0, 20).map((s) => h('li', null, h('span', { attrs: { dir: 'auto' } }, s.label), ` ${s.note}`))),
     );
-    fill('what', summary, simpler, full);
+    fill('what', summary, simpler, full, await downloadBlock());
+  };
+
+  /** `Download this app`, for the person the host offers the definition to; the host saves it, and the panel holds no address. */
+  const downloadBlock = async (): Promise<HTMLElement | null> => {
+    const save = ctx.source.download;
+    const name = await safe(ctx.source.downloadName?.bind(ctx.source));
+    if (save === undefined || typeof name !== 'string' || !DOWNLOAD_NAME.test(name)) return null;
+    const button = h('button', { class: 'oad-btn oad-btn--small', attrs: { type: 'button', 'data-action': 'download' } }, 'Download this app') as HTMLButtonElement;
+    button.addEventListener('click', () => {
+      try {
+        save.call(ctx.source);
+      } catch {
+        // Nothing more to do here: the browser says how a download went.
+      }
+    });
+    return h('div', { class: 'oad-info-notes', attrs: { 'data-part': 'download' } }, button, h('p', { class: 'oad-muted oad-small' }, `Saved as ${name}. The file holds the app, not what anyone entered in it.`));
   };
 
   const drawPermissions = async (): Promise<void> => {
