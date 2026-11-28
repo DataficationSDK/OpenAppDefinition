@@ -3244,6 +3244,16 @@
               "type": "string",
               "initial": "pen",
               "description": "The tool of the sketch."
+            },
+            "penSize": {
+              "type": "number",
+              "initial": 6,
+              "description": "How thick the pen and the rectangle draw, from 1 to 12."
+            },
+            "textSize": {
+              "type": "number",
+              "initial": 20,
+              "description": "How large the text tool writes: 14, 20 or 28."
             }
           },
           "body": {
@@ -3358,7 +3368,7 @@
                 "control": "core:group",
                 "props": {
                   "title": "Canvas with tools",
-                  "description": "A canvas's tools slot: a choice of tools and a choice of inks, drawn as a strip beside the surface, and its actions in a bar above it. Press the surface to draw with the tool and ink picked."
+                  "description": "A canvas's tools slot: the tools and inks in a strip beside the surface, the settings of the chosen tool in a bar under it, and its actions in a bar above it. Press the surface to draw with the tool, ink and size picked."
                 },
                 "children": [
                   {
@@ -3368,7 +3378,7 @@
                       "summary": "=`A sketch of ${size(view.marks)} marks.`",
                       "aspect": 1.5,
                       "background": "surface",
-                      "scene": "=view.marks.map(m, m.tool == 'rectangle' ? {kind: 'rect', x: m.x - 0.04, y: m.y - 0.08, width: 0.08, height: 0.16, stroke: m.ink, strokeWidth: 0.006} : (m.tool == 'text' ? {kind: 'text', x: m.x, y: m.y, text: 'Aa', size: 0.05, fill: m.ink} : {kind: 'circle', x: m.x, y: m.y, r: 0.012, fill: m.ink}))"
+                      "scene": "=view.marks.map(m, m.tool == 'rectangle' ? {kind: 'rect', x: m.x - 0.04, y: m.y - 0.08, width: 0.08, height: 0.16, stroke: m.ink, strokeWidth: m.size * 0.001} : (m.tool == 'text' ? {kind: 'text', x: m.x, y: m.y, text: 'Aa', size: m.size * 0.0025, fill: m.ink} : {kind: 'circle', x: m.x, y: m.y, r: m.size * 0.002, fill: m.ink}))"
                     },
                     "on": {
                       "pointer": {
@@ -3389,7 +3399,8 @@
                                   "x": "=event.x",
                                   "y": "=event.y",
                                   "tool": "=view.tool",
-                                  "ink": "=view.ink"
+                                  "ink": "=view.ink",
+                                  "size": "=view.tool == 'text' ? view.textSize : view.penSize"
                                 }
                               }
                             ]
@@ -3503,6 +3514,43 @@
                             "bind": {
                               "value": "view.ink"
                             }
+                          },
+                          {
+                            "control": "core:slider",
+                            "when": "view.tool in ['pen', 'rectangle']",
+                            "props": {
+                              "label": "Pen size",
+                              "min": 1,
+                              "max": 12,
+                              "step": 1
+                            },
+                            "bind": {
+                              "value": "view.penSize"
+                            }
+                          },
+                          {
+                            "control": "core:choice",
+                            "when": "view.tool == 'text'",
+                            "props": {
+                              "label": "Text size",
+                              "options": [
+                                {
+                                  "value": 14,
+                                  "label": "Small"
+                                },
+                                {
+                                  "value": 20,
+                                  "label": "Medium"
+                                },
+                                {
+                                  "value": 28,
+                                  "label": "Large"
+                                }
+                              ]
+                            },
+                            "bind": {
+                              "value": "view.textSize"
+                            }
                           }
                         ]
                       }
@@ -3511,7 +3559,7 @@
                   {
                     "control": "core:text",
                     "props": {
-                      "value": "=`${size(view.marks)} marks, drawing with the ${view.tool}.`",
+                      "value": "=`${size(view.marks)} marks, drawing with the ${view.tool == 'text' ? 'text tool' : view.tool}.`",
                       "style": "caption"
                     }
                   }
