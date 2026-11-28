@@ -76,7 +76,8 @@ Named types defined under `types` in the catalog and referenced by the contracts
 | `ChoiceOption` | One option a person can pick. Fields: `value`, `label`, `description`?. |
 | `Trend` | Which way a figure is moving and whether that is good news. Fields: `direction`, `label`?, `sentiment`?. |
 | `TableColumn` | One column of a table: which field of each item it shows and how to read it. Fields: `field`, `label`, `format`?, `currency`?, `sortable`?. |
-| `ChartSeries` | One set of values plotted in a chart, taken from a numeric field of each item. Fields: `field`, `label`, `color`?, `format`?. |
+| `ChartSeries` | One set of values plotted in a chart, taken from a numeric field of each item. Fields: `field`, `label`, `color`?, `format`?, `unit`?. |
+| `ChartGoal` | A value the figures are measured against, such as a target or a limit, drawn as a quiet dashed line across the plot. Fields: `value`, `label`?. |
 | `Shape` | One element of a canvas scene, told apart by kind. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (radius, stroke width, text size) are fractions of the canvas width, so hit testing uses the canvas aspect. Colors are design token names; an unknown name falls back to the host's nearest default and the canvas is reported as degraded. Shapes are drawn in list order, so later shapes appear on top. Variants by `kind`: `rect` (`id`?, `x`, `y`, `width`, `height`, `fill`?, `stroke`?, `strokeWidth`?, `rotation`?, `opacity`?); `circle` (`id`?, `x`, `y`, `r`, `fill`?, `stroke`?, `strokeWidth`?, `opacity`?); `line` (`id`?, `x`, `y`, `x2`, `y2`, `stroke`?, `strokeWidth`?, `opacity`?); `text` (`id`?, `x`, `y`, `text`, `size`?, `align`?, `fill`?, `rotation`?, `opacity`?); `image` (`id`?, `x`, `y`, `width`, `height`, `source`, `rotation`?, `opacity`?). Fields marked ? are optional. |
 | `DiagramBox` | One part shown in a diagram: a component, a person, a place data is kept, or a system outside what is shown. The host decides its size, place and colours. Fields: `id`, `label`, `detail`?, `group`?, `kind`?. |
 | `DiagramConnection` | A line from one box to another, such as a call, a message or data that flows. The host routes it. Fields: `from`, `to`, `label`?, `id`?, `style`?, `arrows`?. |
@@ -783,6 +784,11 @@ Show how numbers compare or change, drawn from a list of records. Say which fiel
 | `stacked` | `boolean` | `false` | For bar and area: stack series on top of each other instead of side by side. |
 | `format` | `NumberFormat` | `"plain"` | How values are read, for every series that does not set its own format. |
 | `currency` | string matching `^[A-Z]{3}$` | optional | ISO 4217 currency code for values whose format is currency. Defaults to env.currency; with neither, they are shown as plain numbers. |
+| `unit` | string of 1 to 24 characters | optional | What the plain numbers count, such as hours or kg, shown after each value as written: never translated or made plural by the host. A series may set its own. Values formatted as currency or percent are shown without it. |
+| `categoryLabel` | string of 1 to 80 characters | optional | What the categories are, such as Month: the title of the category axis (the horizontal number for scatter) and the heading of the first column of the data's table. A pie draws no axis; it is still read aloud and heads the table. |
+| `valueLabel` | string of 1 to 80 characters | optional | What the values are, such as Hours worked: the title of the value axis, read aloud with the chart. A pie draws no axis; it is still read aloud. |
+| `orientation` | `"vertical" \| "horizontal"` | `"vertical"` | For bar: horizontal lays the bars on their side, categories down the side with the first at the top and values along the bottom, as for a ranking or long category names. Ignored for other kinds. |
+| `goal` | `ChartGoal` | optional | For bar, line and area: a value to measure the figures against, such as `{ "value": 40, "label": "Weekly target" }`, drawn as a dashed line across the plot and read aloud. The value axis always reaches it. Ignored for pie and scatter. |
 
 **Events**
 
@@ -797,9 +803,9 @@ Show how numbers compare or change, drawn from a list of records. Say which fiel
 
 **Children:** none.
 
-**Surfaces:** visual full: Axes, legend and colors are chosen by the host and design system. The host should offer the data as a table for people who cannot see the chart. voice degraded: Spoken as a short summary: what is shown, the highest and lowest values, and the overall direction; its actions are offered after the summary, by their labels.
+**Surfaces:** visual full: Axes, legend and colors are chosen by the host and design system. The host should offer the data as a table for people who cannot see the chart. voice degraded: Spoken as a short summary: what is shown, the highest and lowest values, and the overall direction; its actions are offered after the summary, by their labels. A unit is spoken after each value as written, such as 38 hours, and a goal by its label and value with how the figures stand against it, such as: the weekly target of 40 hours was passed in March.
 
-**Accessibility:** role `figure` (the host may use `img` for another presentation), name from `label`. Keyboard: ArrowRight: Moves to the next data point; ArrowLeft: Moves to the previous data point; Enter: Picks the focused data point.
+**Accessibility:** role `figure` (the host may use `img` for another presentation), name from `label`. Keyboard: ArrowRight: Moves to the next data point; in a horizontal bar chart, to the next series of the same category; ArrowLeft: Moves to the previous data point; in a horizontal bar chart, to the previous series of the same category; ArrowDown: Moves to the next series of the same data point; in a horizontal bar chart, to the next category; ArrowUp: Moves to the previous series of the same data point; in a horizontal bar chart, to the previous category; Enter: Picks the focused data point.
 
 ### canvas
 

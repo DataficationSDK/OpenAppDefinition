@@ -104,9 +104,21 @@
         "field": { "type": "string", "description": "Name of the numeric item field holding this series' values." },
         "label": { "type": "string", "description": "Name of the series, shown in legends and read aloud." },
         "color": { "type": "string", "description": "Optional color token name from the design system. When absent the host assigns one; an unknown name falls back to the host's nearest default and the chart is reported as degraded." },
-        "format": { "$ref": "#/types/NumberFormat", "description": "How this series' values are read. When present it overrides the chart's format." }
+        "format": { "$ref": "#/types/NumberFormat", "description": "How this series' values are read. When present it overrides the chart's format." },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 24, "description": "What this series' plain numbers count, such as kg; when present it overrides the chart's unit. Values formatted as currency or percent are shown without it." }
       },
       "required": ["field", "label"],
+      "additionalProperties": false
+    },
+    "ChartGoal": {
+      "title": "Chart goal",
+      "description": "A value the figures are measured against, such as a target or a limit, drawn as a quiet dashed line across the plot.",
+      "type": "object",
+      "properties": {
+        "value": { "type": "number", "description": "Where the line is drawn, in the chart's values, such as 40. In a stacked chart it is compared with the whole stack." },
+        "label": { "type": "string", "minLength": 1, "maxLength": 40, "description": "What the goal is, such as Weekly target, shown at the end of the line and read aloud. Without it the line is called Goal." }
+      },
+      "required": ["value"],
       "additionalProperties": false
     },
     "Shape": {
@@ -1344,6 +1356,31 @@
             "type": { "type": "string", "pattern": "^[A-Z]{3}$" },
             "description": "ISO 4217 currency code for values whose format is currency. Defaults to env.currency; with neither, they are shown as plain numbers.",
             "required": false
+          },
+          "unit": {
+            "type": { "type": "string", "minLength": 1, "maxLength": 24 },
+            "description": "What the plain numbers count, such as hours or kg, shown after each value as written: never translated or made plural by the host. A series may set its own. Values formatted as currency or percent are shown without it.",
+            "required": false
+          },
+          "categoryLabel": {
+            "type": { "type": "string", "minLength": 1, "maxLength": 80 },
+            "description": "What the categories are, such as Month: the title of the category axis (the horizontal number for scatter) and the heading of the first column of the data's table. A pie draws no axis; it is still read aloud and heads the table.",
+            "required": false
+          },
+          "valueLabel": {
+            "type": { "type": "string", "minLength": 1, "maxLength": 80 },
+            "description": "What the values are, such as Hours worked: the title of the value axis, read aloud with the chart. A pie draws no axis; it is still read aloud.",
+            "required": false
+          },
+          "orientation": {
+            "type": { "type": "string", "enum": ["vertical", "horizontal"] },
+            "description": "For bar: horizontal lays the bars on their side, categories down the side with the first at the top and values along the bottom, as for a ranking or long category names. Ignored for other kinds.",
+            "default": "vertical"
+          },
+          "goal": {
+            "type": "ChartGoal",
+            "description": "For bar, line and area: a value to measure the figures against, such as { \"value\": 40, \"label\": \"Weekly target\" }, drawn as a dashed line across the plot and read aloud. The value axis always reaches it. Ignored for pie and scatter.",
+            "required": false
           }
         },
         "events": {
@@ -1360,15 +1397,17 @@
       },
       "surfaces": {
         "visual": { "support": "full", "note": "Axes, legend and colors are chosen by the host and design system. The host should offer the data as a table for people who cannot see the chart." },
-        "voice": { "support": "degraded", "note": "Spoken as a short summary: what is shown, the highest and lowest values, and the overall direction; its actions are offered after the summary, by their labels." }
+        "voice": { "support": "degraded", "note": "Spoken as a short summary: what is shown, the highest and lowest values, and the overall direction; its actions are offered after the summary, by their labels. A unit is spoken after each value as written, such as 38 hours, and a goal by its label and value with how the figures stand against it, such as: the weekly target of 40 hours was passed in March." }
       },
       "accessibility": {
         "role": "figure",
         "alternateRoles": ["img"],
         "labelProp": "label",
         "keyboard": [
-          { "key": "ArrowRight", "does": "Moves to the next data point." },
-          { "key": "ArrowLeft", "does": "Moves to the previous data point." },
+          { "key": "ArrowRight", "does": "Moves to the next data point; in a horizontal bar chart, to the next series of the same category." },
+          { "key": "ArrowLeft", "does": "Moves to the previous data point; in a horizontal bar chart, to the previous series of the same category." },
+          { "key": "ArrowDown", "does": "Moves to the next series of the same data point; in a horizontal bar chart, to the next category." },
+          { "key": "ArrowUp", "does": "Moves to the previous series of the same data point; in a horizontal bar chart, to the previous category." },
           { "key": "Enter", "does": "Picks the focused data point." }
         ]
       },
