@@ -700,7 +700,7 @@
                 "control": "core:group",
                 "props": {
                   "title": "Text",
-                  "description": "core:text. Words in one of three styles."
+                  "description": "core:text. Words in one of three styles, and a text that arrives formatted, drawn from a small subset of Markdown with format markdown."
                 },
                 "children": [
                   {
@@ -721,6 +721,13 @@
                     "props": {
                       "value": "Caption: for a quiet note beside or below something else.",
                       "style": "caption"
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "### A formatted reply\nText from a model or a service can be **strong**, *emphasized* or `code`, with a [link](https://example.com/guide).\n\n1. Numbered steps\n2. With points inside\n   - one more level\n\n> A quotation, set apart.\n\n| Plan | Seats | Price |\n| --- | ---: | ---: |\n| Small | 5 | 12 |\n| Team | 25 | 48 |\n\n```\noad run app.oad.json\n```\n\n---\n\nAnything else, such as <b>HTML</b>, is shown as it is.",
+                      "format": "markdown"
                     }
                   }
                 ]

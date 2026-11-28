@@ -2,8 +2,9 @@
  * Component gallery, driven end to end through the reference host: it opens
  * without asking for anything, its nine sections each show their page, every
  * control of the core catalog is drawn on one page or another, the charts
- * say what their numbers are, and the form adds a note only when it has a
- * title.
+ * say what their numbers are, the formatted text on Words and figures is read
+ * into every construct of its subset, and the form adds a note only when it
+ * has a title.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -54,6 +55,19 @@ test('the charts page ranks teams on bars laid on their side, with a unit and na
   assert.deepEqual(line.props['goal'], { value: 6000, label: 'Monthly target' });
   await app.page.event({ control: 'chart', where: (n) => n.props['orientation'] === 'horizontal' }, 'select', { index: 0, series: 'hours' });
   await app.page.waitFor((p) => p.shows('You picked Customer onboarding and training: 164 hours.'), 'what was picked');
+});
+
+test('the formatted text on Words and figures shows every construct of its subset', async (t) => {
+  const app = await start(t, { example: EXAMPLE, approve: 'none' });
+  await app.page.chooseSection('Words and figures');
+  const text = visibleNodes(app.page.tree()).find((n) => n.control === 'org.openappdefinition.core:text' && n.props['format'] === 'markdown');
+  assert.ok(text !== undefined, 'a formatted text is drawn');
+  const display = text.display as { blocks: { kind: string; runs?: { strong?: boolean; emphasis?: boolean; code?: boolean; link?: number }[] }[]; links: string[] };
+  assert.deepEqual(display.blocks.map((b) => b.kind), ['heading', 'paragraph', 'list', 'quote', 'table', 'code', 'rule', 'paragraph']);
+  const runs = display.blocks[1]!.runs!;
+  for (const mark of ['strong', 'emphasis', 'code', 'link'] as const) assert.ok(runs.some((r) => r[mark] !== undefined), mark);
+  assert.deepEqual(display.links, ['https://example.com/guide']);
+  assert.deepEqual(text.degraded, []);
 });
 
 test('the form adds a note only once it has a title', async (t) => {

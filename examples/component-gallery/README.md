@@ -7,7 +7,7 @@ Every built-in control of the core catalog, in one app, each with a live example
 An overview and eight pages, listed as the app's main sections, each showing a group of the core catalog's 30 controls with data of its own:
 
 - **Overview**: what each page holds, as figures and links to the pages.
-- **Words and figures**: headings, text in its styles, badges in each tone, alerts, icons, figures with trends, progress bars and a slider.
+- **Words and figures**: headings, text in its styles and a formatted text with every construct it reads, badges in each tone, alerts, icons, figures with trends, progress bars and a slider.
 - **Inputs**: every field kind (text, number, date, a choice, several choices, a switch, a slider) and a file input whose chosen pictures are shown as images.
 - **Forms and actions**: a form that adds a note to a list, buttons by emphasis, links to a view and to a web address, and a dialog.
 - **Lists and tables**: a team as a list and as a sortable table with dates, money, percentages and a status drawn as a badge in its cell. The table has an action of its own at the end of its header.
