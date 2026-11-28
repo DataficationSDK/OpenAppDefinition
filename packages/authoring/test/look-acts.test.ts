@@ -6,11 +6,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { look } from '../src/look.ts';
-import { CORE, NOW, exampleDefinition, writeApp } from './look-fixtures.ts';
+import { CORE, NOW, exampleDefinition, tripSavingsWithFixedBank, writeApp } from './look-fixtures.ts';
+
+const trip = tripSavingsWithFixedBank();
 
 test('trip savings: the acts reach the form, fill it, submit it and show the new row', async () => {
   const r = await look(
-    { definition: exampleDefinition('trip-savings') },
+    trip,
     { now: NOW, acts: [{ press: 'Add cash' }, { set: 'Amount', value: 25 }, { set: 'note', value: 'Birthday money' }, { press: 'Add' }] },
   );
   assert.equal(r.ok, true);
@@ -31,7 +33,7 @@ test('trip savings: the acts reach the form, fill it, submit it and show the new
 });
 
 test('a row of a table is pressed by its text or its first cell, and back leaves the view on top', async () => {
-  const r = await look({ definition: exampleDefinition('trip-savings') }, { now: NOW, acts: [{ press: '2026-11-10 | 250 | Payday transfer | Bank' }, { back: true }, { press: '2026-11-06' }] });
+  const r = await look(trip, { now: NOW, acts: [{ press: '2026-11-10 | 250 | Payday transfer | Bank' }, { back: true }, { press: '2026-11-06' }] });
   assert.deepEqual(r.screens.map((s) => s.problems), [[], [], [], []]);
   assert.match(r.screens[1]!.text, /^view deposit "Payday transfer" \[2 of 2\] \[can go back\]/);
   assert.match(r.screens[2]!.text, /^view home "Your savings"\n/);
@@ -48,7 +50,7 @@ test('an act that cannot be done is a problem line that says what is there, and 
     ['press', /^an act is an object such as \{ "press": "Save" \}; it was skipped$/],
   ];
   for (const [act, problem] of cases) {
-    const r = await look({ definition: exampleDefinition('trip-savings') }, { now: NOW, acts: [{ answer: 'yes' }, act as never, { press: 'Add cash' }, { back: true }] });
+    const r = await look(trip, { now: NOW, acts: [{ answer: 'yes' }, act as never, { press: 'Add cash' }, { back: true }] });
     const problems = r.screens.map((s) => s.problems);
     assert.equal(r.screens.length, 3, `the walk ends at ${JSON.stringify(act)}`);
     assert.deepEqual(problems[1], ['no question is waiting for an answer']);

@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { look, lookText } from '../src/look.ts';
-import { CORE, EXAMPLES, NOW, brokenApp, exampleDefinition, exampleSource, writeApp } from './look-fixtures.ts';
+import { CORE, EXAMPLES, NOW, brokenApp, exampleDefinition, exampleSource, tripSavingsWithFixedBank, writeApp } from './look-fixtures.ts';
 
 for (const name of EXAMPLES) {
   test(`${name} looks without a problem line and shows every section`, async () => {
@@ -30,7 +30,7 @@ for (const name of EXAMPLES) {
 }
 
 test('the first screen of trip savings, as one text', async () => {
-  const text = lookText(await look({ definition: exampleDefinition('trip-savings') }, { now: NOW }));
+  const text = lookText(await look(tripSavingsWithFixedBank(), { now: NOW }));
   const lines = text.split('\n');
   assert.equal(lines[0], 'app com.example.trip-savings 1.0.0 "Trip savings"');
   assert.equal(lines[1], 'checks: passed, no warnings');
@@ -50,7 +50,7 @@ test('the first screen of trip savings, as one text', async () => {
 });
 
 test('declining an optional request shows the app without it; declining a required one keeps it closed', async () => {
-  const without = await look({ definition: exampleDefinition('trip-savings') }, { now: NOW, decline: ['progressNotices'], allowOptional: 'at once' });
+  const without = await look(tripSavingsWithFixedBank(), { now: NOW, decline: ['progressNotices'], allowOptional: 'at once' });
   assert.equal(without.ok, true);
   assert.deepEqual(without.asked.map((a) => [a.key, a.required, a.answer]), [['readSavingsDeposits', true, 'allowed'], ['progressNotices', false, 'declined']]);
   assert.deepEqual(without.screens[0]!.problems, []);

@@ -58,10 +58,14 @@ A `core:records` capability that reads records kept elsewhere, such as tickets i
 
 The host's records provider then answers every operation from them: filters, sorting, paging, counts and aggregates follow what the app asks, what it writes is kept, and its first screen is not empty. A fixed answer for `list` gives the same page whatever the filter, the order or the cursor. The records are for everyone, never under `$person`, and the alias holds nothing beside them.
 
+## People in a directory
+
+A `core:directory` capability gives its people under `$people`, each with their manager's id: `{ "people": { "$people": [{ "id": "u-1", "name": "Ana Silva", "manager": "u-2" }, { "id": "u-2", "name": "Mara Lind" }] } }`. The host's directory answers from them.
+
 ## Writing good answers
 
 - **Make the answer look like the real service.** The app's expressions read the answer's fields (`state.forecast.body.days` above), so name the fields as the service does.
-- **Use the dates the app expects.** An app that filters by date shows nothing if every sample date is in the past. Pick dates near the day you run it, or let the app's own logic cope.
+- **Keep dates current.** Give `"$asOf": "2026-11-13"` at the top level: the day your dates were written for. The host moves each value its type declares a `date` or `datetime` by whole weeks to today, so weekdays and gaps stay. A date in text or in an untyped value, such as the weather `body` above, is not moved: pick dates the app copes with.
 - **Answers per person.** Under the top-level key `$person`, each key is a person's id and holds answers for that person only, in the same shape as the whole document. Everyone else gets the answers at the top level.
 - **Errors.** A sample cannot make a call fail; an app's error handling is tried by leaving the operation out of the sample, which makes its calls fail.
 

@@ -2,7 +2,8 @@
  * Small apps written for the tests of `look`, and helpers to see that a look
  * leaves nothing behind.
  */
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { after } from 'node:test';
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +20,22 @@ export function exampleDefinition(name: string): string {
 export function exampleSource(name: string): { definition: string; registry?: string[] } {
   const definition = exampleDefinition(name);
   return name === 'trip-planner' ? { definition, registry: [join(repo, 'examples', 'trip-savings')] } : { definition };
+}
+
+/**
+ * Trip savings beside a sample whose bank lists every deposit of the
+ * example's starting data as a fixed answer, the same whatever the clock, so
+ * a screen shows money saved and rows to press: a copy of its definition in a
+ * folder of its own, removed when the test file ends.
+ */
+export function tripSavingsWithFixedBank(): { definition: string; registry: string[] } {
+  const dir = mkdtempSync(join(tmpdir(), 'oad-look-trip-'));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const definition = join(dir, 'trip-savings.oad.json');
+  copyFileSync(exampleDefinition('trip-savings'), definition);
+  const sample = JSON.parse(readFileSync(join(repo, 'examples', 'trip-savings', 'sample-data.json'), 'utf8')) as { bank: { $demo: { transactions: unknown[] } } };
+  writeFileSync(join(dir, 'sample-data.json'), JSON.stringify({ bank: { listTransactions: sample.bank.$demo.transactions } }));
+  return { definition, registry: [join(repo, 'examples', 'catalogs')] };
 }
 
 export const CORE = { id: 'org.openappdefinition.core', version: '^0.2.0' };
