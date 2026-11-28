@@ -29,8 +29,11 @@ async function loadExample(name: string, config: Partial<HostConfig> = {}): Prom
     const handlers: Record<string, () => unknown> = {};
     // Records a sample gives under `$records` stand in for one unfiltered page of a list; the providers package answers them truly.
     const records = sample[alias]?.['$records'];
+    // Starting data under `$demo` stands in the same way: its transactions, policy and claims as fixed answers.
+    const demo = (sample[alias]?.['$demo'] ?? {}) as Record<string, unknown>;
+    const fromDemo: Record<string, unknown> = { listTransactions: demo['transactions'], getPolicy: demo['policy'], listClaims: demo['claims'] };
     for (const op of Object.keys(m.contract.interface.operations ?? {})) {
-      const data = Array.isArray(records) && op === 'list' ? { items: records, next: null, total: records.length } : sample[alias]?.[op];
+      const data = Array.isArray(records) && op === 'list' ? { items: records, next: null, total: records.length } : (sample[alias]?.[op] ?? fromDemo[op]);
       handlers[op] = () => {
         if (data === undefined) throw new Error(`no sample output for ${alias}.${op}`);
         return structuredClone(data);

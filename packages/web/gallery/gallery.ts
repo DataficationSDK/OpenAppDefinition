@@ -53,17 +53,17 @@ import wordGame from '../../../examples/word-game/word-game.oad.json' with { typ
 interface Example {
   name: string;
   definition: Definition;
-  sample: Record<string, Record<string, unknown>>;
+  sample: Record<string, unknown>;
 }
 
 const EXAMPLES: Example[] = [
-  { name: 'trip-planner', definition: tripPlanner as unknown as Definition, sample: tripPlannerData as Record<string, Record<string, unknown>> },
-  { name: 'trip-savings', definition: tripSavings as unknown as Definition, sample: tripSavingsData as Record<string, Record<string, unknown>> },
-  { name: 'support-dashboard-premium', definition: supportPremium as unknown as Definition, sample: supportPremiumData as Record<string, Record<string, unknown>> },
-  { name: 'support-dashboard', definition: supportDashboard as unknown as Definition, sample: supportDashboardData as Record<string, Record<string, unknown>> },
-  { name: 'purchase-approval', definition: purchaseApproval as unknown as Definition, sample: purchaseApprovalData as Record<string, Record<string, unknown>> },
-  { name: 'site-inspection', definition: siteInspection as unknown as Definition, sample: siteInspectionData as Record<string, Record<string, unknown>> },
-  { name: 'expense-agent', definition: expenseAgent as unknown as Definition, sample: expenseAgentData as Record<string, Record<string, unknown>> },
+  { name: 'trip-planner', definition: tripPlanner as unknown as Definition, sample: tripPlannerData as Record<string, unknown> },
+  { name: 'trip-savings', definition: tripSavings as unknown as Definition, sample: tripSavingsData as Record<string, unknown> },
+  { name: 'support-dashboard-premium', definition: supportPremium as unknown as Definition, sample: supportPremiumData as Record<string, unknown> },
+  { name: 'support-dashboard', definition: supportDashboard as unknown as Definition, sample: supportDashboardData as Record<string, unknown> },
+  { name: 'purchase-approval', definition: purchaseApproval as unknown as Definition, sample: purchaseApprovalData as Record<string, unknown> },
+  { name: 'site-inspection', definition: siteInspection as unknown as Definition, sample: siteInspectionData as Record<string, unknown> },
+  { name: 'expense-agent', definition: expenseAgent as unknown as Definition, sample: expenseAgentData as Record<string, unknown> },
   { name: 'word-game', definition: wordGame as unknown as Definition, sample: {} },
 ];
 
@@ -99,6 +99,21 @@ function registry(): MemoryRegistry {
   return reg;
 }
 
+/**
+ * The answers a stand-in gives for one alias of a sample document: the
+ * outputs it gives by operation, and for starting data under `$demo` its
+ * transactions, policy and claims as what a first read of them returns
+ * (the providers package answers such data truly; a stand-in only shows it).
+ */
+function fixedAnswers(given: unknown): Record<string, unknown> {
+  if (typeof given !== 'object' || given === null) return {};
+  const outputs = given as Record<string, unknown>;
+  const demo = outputs['$demo'];
+  if (typeof demo !== 'object' || demo === null) return outputs;
+  const data = demo as Record<string, unknown>;
+  return { listTransactions: data['transactions'], getPolicy: data['policy'], listClaims: data['claims'], ...outputs };
+}
+
 /** One stand-in provider per contract an example uses, answering every operation from its sample data. */
 function providersFor(linked: Linked, sample: Example['sample']): CapabilityProvider[] {
   const out: CapabilityProvider[] = [];
@@ -118,7 +133,7 @@ function providersFor(linked: Linked, sample: Example['sample']): CapabilityProv
         ...(pricing === undefined ? {} : { pricing }),
         connect: () => ({
           call: async (operation: string) => {
-            const data = sample[alias]?.[operation];
+            const data = fixedAnswers(sample[alias])[operation];
             return data === undefined ? null : structuredClone(data);
           },
         }),

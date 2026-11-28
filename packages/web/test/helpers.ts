@@ -73,8 +73,23 @@ export function linked(definition: Definition, reg = registry()): Linked {
   return r.linked;
 }
 
+/**
+ * The answers a stand-in gives for one alias of a sample document: the
+ * outputs it gives by operation, and for starting data under `$demo` its
+ * transactions, policy and claims as what a first read of them returns
+ * (the providers package answers such data truly; a stand-in only shows it).
+ */
+function fixedAnswers(given: unknown): Record<string, unknown> {
+  if (typeof given !== 'object' || given === null) return {};
+  const outputs = given as Record<string, unknown>;
+  const demo = outputs['$demo'];
+  if (typeof demo !== 'object' || demo === null) return outputs;
+  const data = demo as Record<string, unknown>;
+  return { listTransactions: data['transactions'], getPolicy: data['policy'], listClaims: data['claims'], ...outputs };
+}
+
 /** Stand-in providers answering from an example's sample data. */
-export function standIns(l: Linked, sample: Record<string, Record<string, unknown>>, pricing: Record<string, CapabilityProvider['pricing']> = {}): CapabilityProvider[] {
+export function standIns(l: Linked, sample: Record<string, unknown>, pricing: Record<string, CapabilityProvider['pricing']> = {}): CapabilityProvider[] {
   const out: CapabilityProvider[] = [];
   const seen = new Set<string>();
   const visit = (x: Linked): void => {
@@ -90,7 +105,7 @@ export function standIns(l: Linked, sample: Record<string, Record<string, unknow
         contract,
         version: m.catalog.version,
         ...(price === undefined ? {} : { pricing: price }),
-        connect: () => ({ call: async (op: string) => structuredClone(sample[alias]?.[op] ?? null) }),
+        connect: () => ({ call: async (op: string) => structuredClone(fixedAnswers(sample[alias])[op] ?? null) }),
       });
     }
     for (const c of Object.values(x.parts)) visit(c);
