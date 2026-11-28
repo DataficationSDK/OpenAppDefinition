@@ -43,6 +43,8 @@ import type { Replaced } from './server-runs.ts';
 import { DESCRIPTIONS, INSTRUCTIONS, MAX_RESULT_CHARS, SHOWN_DESCRIPTIONS, askedLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
 import { CHANGED_SENTENCE, CREATED_OPEN_SENTENCE, ELSEWHERE_SENTENCE, IMPORTED_SENTENCE, OPENED_SENTENCE, SCREEN_SENTENCE, closedWords, notShownSentence } from './server-text.ts';
 import { SCREEN_SERVER_CAPABILITIES } from './screen-server.ts';
+import { lookLimits } from './look-run.ts';
+import { USE_REPORT_TOOL, markShown, readShown, useLine, useOf, useReportText } from './use-report.ts';
 import { omittedOf, wireScreen } from './server-screen.ts';
 import type { ScreenBuilder } from './server-screen.ts';
 
@@ -152,6 +154,36 @@ function carried(from: CallToolResult, to: CallToolResult): CallToolResult {
   if (from.structuredContent !== undefined) to.structuredContent = from.structuredContent;
   if (from._meta !== undefined) to._meta = from._meta;
   return to;
+}
+
+/**
+ * Ends `result` with `line` as its last line, in place, within the bound
+ * its text keeps: `bound`, or its own length when that is longer (a text
+ * cut at its bound carries a note past it). A text that would grow past
+ * that is cut first, with a note, so that the line is always there and the
+ * bound always holds.
+ */
+export function endWith(result: CallToolResult, line: string, bound: number): CallToolResult {
+  let at = -1;
+  for (let i = result.content.length - 1; i >= 0; i--) {
+    if (result.content[i]!.type === 'text') {
+      at = i;
+      break;
+    }
+  }
+  if (at < 0) {
+    result.content.push({ type: 'text', text: line });
+    return result;
+  }
+  const text = (result.content[at] as { type: 'text'; text: string }).text.replace(/\n+$/, '');
+  const limit = Math.max(bound, text.length);
+  let body = text;
+  if (body.length + 1 + line.length > limit) {
+    const mark = '\n[cut to make room for the line below]';
+    body = `${body.slice(0, Math.max(0, limit - 1 - line.length - mark.length))}${mark}`;
+  }
+  result.content[at] = { type: 'text', text: `${body}\n${line}` };
+  return result;
 }
 
 function indented(screen: string): string[] {
@@ -529,6 +561,47 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     return text(lines);
   };
 
+  /** The use report of a draft, from the host's record of its real use; what it shows is recorded as shown. */
+  const readUseReport = async (args: Record<string, unknown>): Promise<CallToolResult> => {
+    const named = nameOf(USE_REPORT_TOOL, args);
+    if (!named.ok) return named.result;
+    const name = named.name;
+    const at = await drafts.check(name);
+    if (!at.ok) return fromRefusal(at);
+    const use = await useOf(drafts, name);
+    if (use === undefined) return refuse('not-a-definition', `The definition of "${name}" cannot be read as an app with an id, so its record of use cannot be found. read_app shows the definition.`);
+    const shown = await readShown(drafts.folder, name);
+    const out = text([useReportText(name, use.read, use.actions, shown)]);
+    if (use.read.state === 'read') await markShown(drafts.folder, name, use.read.summary);
+    return out;
+  };
+
+  /**
+   * The line that ends a result about the draft `name` while the model has not been shown something that went wrong
+   * in its real use; undefined when there is none, or when it cannot be worked out.
+   */
+  const lineFor = async (name: string): Promise<string | undefined> => {
+    try {
+      if (!(await drafts.check(name)).ok) return undefined;
+      const use = await useOf(drafts, name);
+      if (use === undefined) return undefined;
+      return useLine(use.read, await readShown(drafts.folder, name));
+    } catch {
+      return undefined;
+    }
+  };
+
+  /** The bound a tool's text keeps today, which the line must not push it past. */
+  const boundOf = (tool: ToolName, args: Record<string, unknown>): number => {
+    if (tool === 'read_app') return MAX_READ_CHARS;
+    if (tool === 'look_at_app') {
+      const options = lookOptionsOf(args);
+      const limits = options.ok ? lookLimits(options.value) : undefined;
+      return limits?.ok === true ? limits.maxChars : MAX_RESULT_CHARS;
+    }
+    return MAX_RESULT_CHARS;
+  };
+
   const handlers: Record<ToolName, (args: Record<string, unknown>) => CallToolResult | Promise<CallToolResult>> = {
     guide,
     create_app: createApp,
@@ -539,6 +612,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     open_app: openApp,
     list_apps: listApps,
     undo_change: undoChange,
+    read_use_report: readUseReport,
   };
 
   const answer = async (request: CallToolRequest): Promise<CallToolResult> => {
@@ -550,7 +624,12 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (!fields.ok) return refuse('bad-input', fields.message);
     inFlight++;
     try {
-      return await handlers[tool as ToolName](fields.value);
+      const result = await handlers[tool as ToolName](fields.value);
+      // A result about one draft ends with the line about its real use, while there is something in it the model was not shown.
+      const name = fields.value['name'];
+      if (tool === USE_REPORT_TOOL || typeof name !== 'string' || draftNameProblem(name) !== undefined) return result;
+      const line = await lineFor(name);
+      return line === undefined ? result : endWith(result, line, boundOf(tool as ToolName, fields.value));
     } catch {
       return refuse('failed', `${tool} failed in a way the tools did not expect, and nothing more is known. Read the app with read_app or list_apps to see where it stands, and try again.`);
     } finally {

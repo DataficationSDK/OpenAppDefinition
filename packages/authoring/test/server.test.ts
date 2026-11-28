@@ -18,7 +18,7 @@ test('the whole walk: guide, create, the page, change, the same page with the ne
   // The person is told what create_app's result asks first, before any checking: for this client, the address.
   assert.match(INSTRUCTIONS, /After create_app succeeds, tell the person at once what its result asks you to tell them, before you check or improve anything; go on checking after that\./);
   const { tools } = await c.client.listTools();
-  assert.deepEqual(tools.map((x) => x.name), ['guide', 'create_app', 'import_app', 'change_app', 'look_at_app', 'read_app', 'open_app', 'list_apps', 'undo_change']);
+  assert.deepEqual(tools.map((x) => x.name), ['guide', 'create_app', 'import_app', 'change_app', 'look_at_app', 'read_app', 'open_app', 'list_apps', 'undo_change', 'read_use_report']);
   for (const tool of tools) {
     assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
     assert.equal(tool.description, DESCRIPTIONS[tool.name as keyof typeof DESCRIPTIONS]);

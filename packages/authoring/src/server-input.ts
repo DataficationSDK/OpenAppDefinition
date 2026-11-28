@@ -172,6 +172,7 @@ export const INPUT_SCHEMAS = {
   open_app: { type: 'object', properties: { name: NAME_SCHEMA }, required: ['name'], additionalProperties: false },
   list_apps: { type: 'object', properties: {}, additionalProperties: false },
   undo_change: { type: 'object', properties: { name: NAME_SCHEMA }, required: ['name'], additionalProperties: false },
+  read_use_report: { type: 'object', properties: { name: NAME_SCHEMA }, required: ['name'], additionalProperties: false },
 } as const;
 
 export type ToolName = keyof typeof INPUT_SCHEMAS;

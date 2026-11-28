@@ -49,6 +49,8 @@ oad patch water.oad.json --patch edit.json --in-place --history --by agent:edito
 
 `oad undo water.oad.json --in-place` takes back the last recorded change.
 
+Before you change an app the person has used, call the tool read_use_report: it says which actions failed for them, with the host's code, and which permissions they declined.
+
 ## Versions
 
 - Raise `version` with every change. `oad patch --history` refuses a change that leaves it as it was.

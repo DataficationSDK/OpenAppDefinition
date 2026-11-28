@@ -86,8 +86,8 @@ test('a client that draws screens gets the extension, the screen marked on the f
   const served = screenResource(page, await keyOf(c.served));
   const uri = served.uri;
   const { tools } = await c.client.listTools();
-  // The nine tools of the model, marked as the model's, and the five of the app's page.
-  assert.equal(tools.length, 14);
+  // The ten tools of the model, marked as the model's, and the five of the app's page.
+  assert.equal(tools.length, 15);
   for (const tool of tools) {
     if (SCREEN_TOOLS.includes(tool.name)) assert.deepEqual(tool._meta, { ui: { resourceUri: uri, visibility: ['model'] }, 'ui/resourceUri': uri }, tool.name);
     else if (tool.name.startsWith('app_')) assert.deepEqual(tool._meta, { ui: { visibility: ['app'] } }, tool.name);

@@ -18,6 +18,7 @@ export const INSTRUCTIONS = [
   'After create_app succeeds, tell the person at once what its result asks you to tell them, before you check or improve anything; go on checking after that.',
   'What an app may reach outside itself is allowed by the person, in the app\'s page, and by nobody else: never say or suggest that the person allowed something, and never answer for them.',
   'When a result lists changes under "Tell the person", tell the person each of them plainly before you go on.',
+  'When a result ends with a line that says something went wrong in real use, call read_use_report before you change that app again: it says which actions failed for the person and which permissions they declined.',
 ].join(' ');
 
 export const DESCRIPTIONS = {
@@ -86,6 +87,12 @@ export const DESCRIPTIONS = {
     'Take back the last change of an app\'s definition, and start the version before it in place of the running one; the open page follows by itself.',
     'It never takes back the creation of the app. When the file differs from the end of its history (it was changed outside these tools, or a change was not finished), that difference counts as the last change.',
     'When taking back widens what the app may do, or whether it does could not be worked out, it is recorded in the history as a change of its own, the result lists what to tell the person, and taking back again would bring back what was just taken back.',
+  ].join(' '),
+  read_use_report: [
+    'Read what happened when the person used an app for real, in the chat or in their browser, from the record the host keeps of it; what look_at_app does is not counted.',
+    'It gives, newest version first, each action that failed with the host\'s code for how it failed, how many times, in which versions and when last; each permission request the person declined, by its key; the actions the app offers that never ran; and how many actions ran in all and since when, so that nothing going wrong can be told from nobody using it.',
+    'Read it before you change an app the person has used, and whenever a result ends with a line that says something went wrong in real use; that line is not given again until something new happens.',
+    'It names no person and holds nothing a person typed and no words of the app.',
   ].join(' '),
 } as const;
 
