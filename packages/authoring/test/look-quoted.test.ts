@@ -187,7 +187,7 @@ test('the app\'s name, a view\'s title, an option\'s label, the words of a refus
   assert.ok(all.includes(`    The app's reason, in its own words: ${q}`), all);
   assert.ok(all.includes(`  view home ${q}`), all);
   assert.equal(r.screens[1]!.problems[0], `setting "Level" to "bad" was refused: ${q}`);
-  assert.ok(r.screens[1]!.problems.includes(`listbox (choice) "Level" shows an error in the app's words: ${q}`), r.screens[1]!.problems.join('\n'));
+  assert.ok(r.screens[1]!.problems.includes(`radiogroup (choice) "Level" shows an error in the app's words: ${q}`), r.screens[1]!.problems.join('\n'));
   assert.match(r.screens[1]!.text, new RegExp(`\\[error \\(app's words\\): ${q.replace(/[\\"]/g, (c) => `\\${c}`)}\\]`));
   assert.equal(r.screens[2]!.problems[0], `"Level" did not take the value: "Huge" is neither the value nor the label of one of its options; its options are ${q} ("low"), "Bad" ("bad"); nothing was written`);
 });

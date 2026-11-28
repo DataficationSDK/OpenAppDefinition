@@ -13,7 +13,7 @@ import { dirname } from 'node:path';
 import { evaluate } from '@openappdefinition/expr';
 import { MAX_CASCADE } from '@openappdefinition/runtime';
 import type { App, RequestView } from '@openappdefinition/runtime';
-import { createSession, doneLine, renderText } from '@openappdefinition/view';
+import { choiceForm, choiceOptions, choiceRole, createSession, doneLine, renderText } from '@openappdefinition/view';
 import type { LocalSession, ResolvedSurface, Section, SessionResult, ViewNode } from '@openappdefinition/view';
 import { FileNames, MAX_LINE, clean, cleanText } from './look-clean.ts';
 import { MAX_NAMES_LOOKED, MAX_OFFERED, MIN_PART, Places, byName, mapScreen, readable, shortControl, textsOf } from './look-scope.ts';
@@ -23,7 +23,7 @@ import { MAX_ASKED, MAX_SENT, declaredRoles, lookHost, unreachableInLook, wordin
 import type { AskedRequest, LookClock, LookHost } from './look-host.ts';
 import { DEFAULT_MAX_CHARS, DEFAULT_TIMEOUT_MS, MAX_ACTS, MAX_MAX_CHARS, MAX_TIMEOUT_MS, paintPlan, selectProblem } from './look.ts';
 import type { LookOptions, LookResult, LookScreen, LookSource, PaintPlan } from './look.ts';
-import { hitTest } from '@openappdefinition/web';
+import { hasIcon, hitTest } from '@openappdefinition/web';
 
 /** For tests only: stand-ins a test uses to watch what a look does. */
 export interface LookHooks {
@@ -474,9 +474,17 @@ function drawn(surface: ResolvedSurface): ViewNode[] {
   return out;
 }
 
+/** The web host, which draws the page the look reads: a choice is named by the form it is drawn in. */
+const PAGE_HOST = { drawsIcon: hasIcon };
+
+/** A node's role as the page gives it: a choice's from the form the page draws it in. */
+function pageRole(n: ViewNode): string {
+  return n.control === 'org.openappdefinition.core:choice' ? choiceRole(choiceForm(choiceOptions(n.props['options'], hasIcon))) : n.accessibility.role;
+}
+
 function nodeWords(n: ViewNode): string {
   const label = n.accessibility.label;
-  return `${n.accessibility.role} (${token(shortControl(n.control), 120)})${label === null || label === '' ? '' : ` ${said(label, 120)}`}`;
+  return `${pageRole(n)} (${token(shortControl(n.control), 120)})${label === null || label === '' ? '' : ` ${said(label, 120)}`}`;
 }
 
 /**
@@ -2107,7 +2115,7 @@ class Screens {
     const saidLines = this.said === undefined ? [] : [fitLine(cleanText(this.said, MAX_CLEANED), MAX_LINE)];
     this.said = undefined;
     // The lines about permissions come after the questions and before the presenter's diagnostics, which end the screen's text.
-    const rendered = cleanText(renderText(flatSurface(moneyShown(pageProblems(surface, this.touched), this.viewer.app.linked))), MAX_CLEANED).replace(/\n+$/, '').split('\n').map((l) => fitLine(l, MAX_LINE));
+    const rendered = cleanText(renderText(flatSurface(moneyShown(pageProblems(surface, this.touched), this.viewer.app.linked)), PAGE_HOST), MAX_CLEANED).replace(/\n+$/, '').split('\n').map((l) => fitLine(l, MAX_LINE));
     const at = rendered.indexOf('diagnostics:');
     let text = [...saidLines, ...(at < 0 ? [...rendered, ...permissions] : [...rendered.slice(0, at), ...permissions, ...rendered.slice(at)])].join('\n');
     const left = this.maxChars - this.used;

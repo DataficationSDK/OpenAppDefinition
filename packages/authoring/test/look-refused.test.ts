@@ -121,7 +121,7 @@ test('a press and a value the app refuses in a require are the app\'s own refusa
   assert.equal(r.screens.length, 5);
   assert.equal(r.screens[1]!.problems[0], 'pressing "Bump" was refused: "Bumping is closed."');
   assert.equal(r.screens[2]!.problems[0], 'setting "Pick" to "b" was refused: "B is not allowed today."');
-  assert.ok(r.screens[2]!.problems.includes('listbox (choice) "Pick" shows an error in the app\'s words: "B is not allowed today."'));
+  assert.ok(r.screens[2]!.problems.includes('radiogroup (choice) "Pick" shows an error in the app\'s words: "B is not allowed today."'));
   assert.deepEqual(r.screens.map((s) => shown(s.text)), ['count 0 pick a cleared false', 'count 0 pick a cleared false', 'count 0 pick a cleared false', 'count 1 pick a cleared false', 'count 1 pick c cleared false']);
   assert.doesNotMatch(lookText(r), /not tried/);
 });

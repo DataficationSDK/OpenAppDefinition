@@ -71,6 +71,22 @@ test('chores: the housemate is chosen by the name on the screen, and a name not 
     { now: NOW, acts: [{ press: 'Join the house' }, { press: 'Add a chore' }, { set: 'Who does it', value: 'you' }, { set: 'Who does it', value: 'Nobody' }] },
   );
   assert.deepEqual(r.screens[3]!.problems, []);
-  assert.match(r.screens[3]!.text, /listbox \(choice\) "Who does it" value "You"/);
+  assert.match(r.screens[3]!.text, /radiogroup \(choice\) "Who does it" value "You"/);
   assert.equal(r.screens[4]!.problems[0], '"Who does it" did not take the value: "Nobody" is neither the value nor the label of one of its options; its options are "You" ("local-user"); nothing was written');
+});
+
+test('a look names the form the page draws a choice in: a palette with each symbol or color, or why options with pictures are not one', async (t) => {
+  const app = sizesApp(4) as { surfaces: { visual: { views: { home: { body: { children: unknown[] } } } } } };
+  const tools = ['pointer', 'edit', 'eraser'].map((icon) => ({ value: icon, label: `The ${icon}`, icon }));
+  const colors = Array.from({ length: 13 }, (_, i) => ({ value: `c${i}`, label: `Color ${i}`, swatch: 'accent' }));
+  app.surfaces.visual.views.home.body.children = [
+    { control: 'core:choice', props: { label: 'Tool', options: tools }, bind: { value: 'state.size' } },
+    { control: 'core:choice', props: { label: 'Ink', options: colors }, bind: { value: 'state.size' } },
+    { control: 'core:choice', props: { label: 'Mark', options: [...tools.slice(0, 2), { value: 'x', label: 'Plain' }] }, bind: { value: 'state.size' } },
+  ];
+  const r = await look({ definition: writeApp(t, app) }, { now: NOW });
+  const text = r.screens[0]!.text;
+  assert.match(text, /^  - radiogroup \(choice\) "Tool" symbol palette value none options "The pointer" \(pointer\), "The edit" \(edit\), "The eraser" \(eraser\) \[bound value\]$/m);
+  assert.match(text, /^  - combobox \(choice\) "Ink" value none options "Color 0", .*"Color 12" \[not a palette: 13 options, at most 12\] \[bound value\]$/m);
+  assert.match(text, /^  - radiogroup \(choice\) "Mark" value none options "The pointer" \(symbol pointer\), "The edit" \(symbol edit\), "Plain" \[not a palette: "Plain" has no symbol the host draws\] \[bound value\]$/m);
 });
