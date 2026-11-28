@@ -103,12 +103,18 @@ function stat(page: Page, label: string): unknown {
   return page.get({ control: 'stat', text: label }).props['value'];
 }
 
+/**
+ * The longest a tick of the clock, or what follows from it, is waited for. It only stops a test that would otherwise
+ * hang: the round waits for a hundred ticks one after another, and a busy computer may take seconds to draw one.
+ */
+const TICK_WAIT_MS = 60_000;
+
 /** Moves the clock on a second at a time, as a clock does, waiting for each tick to be drawn. */
 async function seconds(app: Driven, page: Page, n: number): Promise<void> {
   for (let i = 0; i < n; i++) {
     const before = secondsLeft(page);
     app.advance(1000);
-    await page.waitFor((p) => !summary(p).startsWith('Letters ') || secondsLeft(p) !== before, `the tick at ${before} seconds`);
+    await page.waitFor((p) => !summary(p).startsWith('Letters ') || secondsLeft(p) !== before, `the tick at ${before} seconds`, TICK_WAIT_MS);
   }
 }
 
@@ -377,13 +383,13 @@ test('the clock: a second a tick, a warning at ten, nothing while paused, and th
   assert.equal(secondsLeft(page), 11);
   assert.notEqual(message(page), 'Ten seconds left!');
   await seconds(app, page, 1);
-  await page.waitFor((p) => secondsLeft(p) === 10 && message(p) === 'Ten seconds left!', 'the warning');
+  await page.waitFor((p) => secondsLeft(p) === 10 && message(p) === 'Ten seconds left!', 'the warning', TICK_WAIT_MS);
   assert.equal(timerBar(page).fill, 'warning');
 
   // Paused, the clock stands still and the board is covered; tapping the cover plays on.
   const tile = tiles(page)[0]!;
   assert.deepEqual(await page.press({ control: 'button', text: 'Pause' }), { ok: true });
-  await page.waitFor((p) => summary(p) === 'Paused.', 'the pause');
+  await page.waitFor((p) => summary(p) === 'Paused.', 'the pause', TICK_WAIT_MS);
   assert.deepEqual(overlay(page), ['Paused', 'Tap to keep playing']);
   assert.deepEqual(page.findAll({ control: 'button' }).map((b) => b.props['label']), ['Keep going', 'End round']);
   assert.equal(page.find({ control: 'form' }), undefined);
@@ -391,14 +397,14 @@ test('the clock: a second a tick, a warning at ten, nothing while paused, and th
   assert.equal(!covered.ok && covered.error.code, 'action.invalidInput', 'a tile under the cover is not drawn, so it cannot be tapped');
   app.advance(30_000);
   assert.deepEqual(await pointer(page, 'overlay'), { ok: true });
-  await page.waitFor((p) => summary(p).startsWith('Letters '), 'play to go on');
+  await page.waitFor((p) => summary(p).startsWith('Letters '), 'play to go on', TICK_WAIT_MS);
   assert.equal(secondsLeft(page), 10);
   assert.equal(message(page), 'Ten seconds left!');
 
   await seconds(app, page, 9);
   assert.equal(secondsLeft(page), 1);
   await seconds(app, page, 1);
-  await page.waitFor((p) => summary(p) === 'Round over with 1 points.', 'the end of the round');
+  await page.waitFor((p) => summary(p) === 'Round over with 1 points.', 'the end of the round', TICK_WAIT_MS);
   assert.deepEqual(overlay(page), ['Time is up! 1 point', 'Tap to play again']);
   const said = scene(page).filter((x) => x.kind === 'text').map((x) => x.text);
   assert.deepEqual(said, ['Time is up! 1 point', `You found 1 of ${possible.length} words.`, 'Tap to play again']);
