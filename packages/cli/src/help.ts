@@ -397,9 +397,9 @@ The colour mode follows the system's setting.
 
 Examples:
   Purchase approvals shared by three people. Dmitri Holt is the owner: he
-  sets the app up and holds every role, finance among them. The sample
-  directory makes Marisol Vega everyone's manager. Sam Ortiz asks to buy
-  something.
+  sets the app up and holds every role, finance among them. In the sample
+  directory Marisol Vega manages both Dmitri and Sam Ortiz. Sam Ortiz asks
+  to buy something.
 
   oad run examples/purchase-approval/purchase-approval.oad.json \\
     --person 'u-0177:Dmitri Holt' --person 'u-0412:Marisol Vega' \\
