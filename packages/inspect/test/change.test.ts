@@ -584,6 +584,29 @@ test('a catalog update that makes a used prop load from the web is an outside ch
   assert.ok(found !== undefined && found.outside === true, result.permissions.map(text).join('\n'));
 });
 
+test('a prop that can load from the web is reported only while the app holds a grant that permits it', async () => {
+  const app = (body: Def, web: boolean): Def => ({
+    oad: '0.2', id: 'com.example.sketch', version: '1.0.0', meta: { name: 'Sketch', description: 'Sketch.' },
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
+    state: { marks: { type: 'list', items: { type: 'object', fields: { x: { type: 'number' }, y: { type: 'number' } } }, initial: [] } },
+    ...(web ? { capabilities: { img: { contract: 'core:http', description: 'Images.', config: { origin: 'https://img.example' } } }, grants: { pics: { capability: 'img', scopes: ['http.read'], reason: 'Show pictures.' } } } : {}),
+    surfaces: { visual: { start: 'home', views: { home: { body } } } },
+  });
+  const words = { control: 'core:text', props: { value: 'Nothing yet.' } };
+  const canvas = { control: 'core:canvas', props: { label: 'Board', scene: "=state.marks.map(m, {kind: 'circle', x: m.x, y: m.y, r: 0.02, fill: 'accent'})" } };
+  const image = { control: 'core:image', props: { source: 'https://img.example/a.png', alt: 'A picture.' } };
+  const report = async (before: Def, after: Def): Promise<string> => renderChange(explainChange(await linkWith(before, []), await linkWith(after, [])), 'text');
+  // Without a grant a host makes no request for a prop, whatever it names: a new canvas or image loads nothing.
+  assert.doesNotMatch(await report(app(words, false), app(canvas, false)), /loads content from the web/);
+  assert.doesNotMatch(await report(app(words, false), app(image, false)), /loads content from the web/);
+  // With a grant, a new prop that can load is reported.
+  assert.match(await report(app(words, true), app(canvas, true)), /The screen home now loads content from the web for its canvas control \(the scene prop\), from wherever its value points/);
+  // The first grant makes a prop the app already had able to load: it is reported then.
+  assert.match(await report(app(image, false), app(image, true)), /The screen home now loads content from the web for its image control \(the source prop\), from “https:\/\/img\.example”\./);
+  // A prop that could load before and still can is not reported again.
+  assert.doesNotMatch(await report(app(image, true), app(image, true)), /loads content from the web/);
+});
+
 test('a capability that stops being personal, a scope described differently and new pricing are reported', async () => {
   const notes = (version: string, edit: (c: Def) => void = () => {}): Def => {
     const c: Def = {

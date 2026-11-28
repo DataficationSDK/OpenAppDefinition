@@ -19,7 +19,7 @@ import { callSites, sourceSites } from './outside.ts';
 import type { CallSite, SensitiveRead } from './outside.ts';
 import type { Origin } from './withhold.ts';
 import { describeHandler, describeSteps, sensitiveEntries } from './steps.ts';
-import { agentEvents, agentResources, agentTools, byUseOf, reachableOrigins, sensitivity } from './surface.ts';
+import { agentEvents, agentResources, agentTools, byUseOf, egressOrigins, reachableOrigins, sensitivity } from './surface.ts';
 import type { ByUse } from './surface.ts';
 import { MAX_NAME_TEXT, author, cat, count, durationWords, everyWords, isNameShaped, joinList, line, lit, nm, num, rateWords, t, words } from './text.ts';
 import { asString, entriesOf, isObject, keysOf, own, strings } from './util.ts';
@@ -642,7 +642,10 @@ class ChangeWriter {
   /**
    * Control props that load content from the web, each control resolved
    * against the catalog of its own version: a catalog update can make a prop
-   * the definition already uses fetch from the network.
+   * the definition already uses fetch from the network. A prop can load only
+   * while the app holds a grant that permits loading from the web: without
+   * one a host makes no such request whatever the prop names, so nothing is
+   * reported, and with the first such grant every prop that can load is.
    */
   private remote(): void {
     const sites = (linked: Linked): Map<string, { view: string; control: string; prop: string; value: unknown; pointer: string }> => {
@@ -663,9 +666,11 @@ class ChangeWriter {
       }
       return out;
     };
+    if (egressOrigins(this.after).length === 0) return;
+    const could = egressOrigins(this.before).length > 0;
     const before = sites(this.before);
     for (const [key, site] of sites(this.after)) {
-      if (before.has(key)) continue;
+      if (could && before.has(key)) continue;
       const origin = staticOrigin(site.value);
       const reads = this.readsWithheld(site.value);
       this.add('added', 'surfaces', site.pointer, RANK.outside, cat(
