@@ -1,0 +1,2265 @@
+{
+  "oad": "0.2",
+  "id": "com.example.gridsketch",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Grid Sketch",
+    "description": "Draw small pictures square by square: a pencil, an eraser, a fill and a colour picker, thirty-two colours, layers, undo, and saving the picture as an SVG file.",
+    "icon": "edit",
+    "tags": [
+      "drawing",
+      "pixel art"
+    ]
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    },
+    "design": {
+      "id": "com.example.gridsketch.colours",
+      "version": "^1.0.0"
+    }
+  },
+  "capabilities": {
+    "files": {
+      "contract": "core:files",
+      "description": "Saves the picture as an SVG file where you choose, when you ask for it.",
+      "required": false
+    }
+  },
+  "grants": {
+    "saveFiles": {
+      "capability": "files",
+      "scopes": [
+        "files.save"
+      ],
+      "operations": [
+        "save"
+      ],
+      "reason": "Save the picture as an SVG file, under a name and in a place you choose, each time you press Save as SVG. Nothing else is read or written.",
+      "required": false
+    }
+  },
+  "types": {
+    "Layer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "pixels": {
+          "type": "string",
+          "description": "One character per square, row by row from the top left: the key of a palette colour, or a dot for an empty square."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "visible",
+        "pixels"
+      ],
+      "additionalProperties": false
+    },
+    "Snapshot": {
+      "type": "object",
+      "properties": {
+        "side": {
+          "type": "integer"
+        },
+        "activeLayer": {
+          "type": "string"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/types/Layer"
+          }
+        }
+      },
+      "required": [
+        "side",
+        "activeLayer",
+        "layers"
+      ],
+      "additionalProperties": false
+    },
+    "Swatch": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "hex": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "token",
+        "hex"
+      ],
+      "additionalProperties": false
+    },
+    "Run": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "len": {
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "len",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "CellPaint": {
+      "type": "object",
+      "properties": {
+        "i": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "k": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "i",
+        "k"
+      ],
+      "additionalProperties": false
+    },
+    "PixelPaint": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The column, from 0 at the left edge."
+        },
+        "y": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The row, from 0 at the top edge."
+        },
+        "color": {
+          "type": "string",
+          "description": "A palette colour by its name, or an empty text for the current colour."
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "color"
+      ],
+      "additionalProperties": false
+    },
+    "LayerRow": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "painted": {
+          "type": "integer"
+        },
+        "position": {
+          "type": "integer"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "visible",
+        "active",
+        "painted",
+        "position",
+        "note"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "side": {
+      "type": "integer",
+      "initial": 16,
+      "description": "How many squares the picture has on each side."
+    },
+    "layers": {
+      "type": "Layer[]",
+      "initial": [
+        {
+          "id": "l1",
+          "name": "Pot",
+          "visible": true,
+          "pixels": "...................................................................................................................................................................................................mmmmmmmmmm.......llllllll........llllllll.........kkkkkk....."
+        },
+        {
+          "id": "l2",
+          "name": "Cactus",
+          "visible": true,
+          "pixels": ".......................................................................us..........u..usst..s.....us..usst..st....us..usst..st....us..usst..st....usssusstsst.........usst............usst......................................................................"
+        },
+        {
+          "id": "l3",
+          "name": "Details",
+          "visible": true,
+          "pixels": ".......................DD.............DqqD.............DD...................................D...........r..........r........r..........r................................r......................................................................................."
+        }
+      ],
+      "description": "The layers of the picture, from the bottom one to the top one; each is drawn over the ones before it."
+    },
+    "activeLayer": {
+      "type": "string",
+      "initial": "l3",
+      "description": "The id of the layer being painted on."
+    },
+    "color": {
+      "type": "string",
+      "initial": "D",
+      "internal": true,
+      "description": "The key of the current colour."
+    },
+    "tool": {
+      "type": {
+        "type": "string",
+        "enum": [
+          "pencil",
+          "eraser",
+          "fill",
+          "picker"
+        ]
+      },
+      "initial": "pencil",
+      "description": "What pressing on the picture does: pencil, eraser, fill or picker."
+    },
+    "showGrid": {
+      "type": "boolean",
+      "initial": true,
+      "description": "Whether lines between the squares are drawn."
+    },
+    "nextLayer": {
+      "type": "integer",
+      "initial": 4,
+      "internal": true,
+      "description": "The number the next new layer is given."
+    },
+    "undoStack": {
+      "type": "Snapshot[]",
+      "initial": [],
+      "internal": true,
+      "description": "The picture before each of the last 30 changes, the latest last."
+    },
+    "redoStack": {
+      "type": "Snapshot[]",
+      "initial": [],
+      "internal": true,
+      "description": "Changes taken back by undo, the latest last, until something new is drawn."
+    },
+    "strokeX": {
+      "type": "integer",
+      "initial": -1,
+      "scope": "session",
+      "internal": true,
+      "description": "The column of the last square of the stroke being drawn, or -1 when none is."
+    },
+    "strokeY": {
+      "type": "integer",
+      "initial": -1,
+      "scope": "session",
+      "internal": true,
+      "description": "The row of the last square of the stroke being drawn."
+    },
+    "cursorX": {
+      "type": "integer",
+      "initial": 0,
+      "scope": "session",
+      "internal": true,
+      "description": "The column of the keyboard cursor."
+    },
+    "cursorY": {
+      "type": "integer",
+      "initial": 0,
+      "scope": "session",
+      "internal": true,
+      "description": "The row of the keyboard cursor."
+    },
+    "cursorShown": {
+      "type": "boolean",
+      "initial": false,
+      "scope": "session",
+      "internal": true,
+      "description": "Whether the keyboard cursor is drawn: after an arrow key, until the pointer is used."
+    },
+    "spaceDown": {
+      "type": "boolean",
+      "initial": false,
+      "scope": "session",
+      "internal": true,
+      "description": "Whether Space is held on the picture, so that arrow keys draw."
+    },
+    "fillWork": {
+      "type": "string",
+      "initial": "",
+      "scope": "session",
+      "internal": true,
+      "description": "Working space of the fill while it spreads."
+    },
+    "fillGrowing": {
+      "type": "boolean",
+      "initial": false,
+      "scope": "session",
+      "internal": true,
+      "description": "Whether the fill spread in its last round."
+    },
+    "palette": {
+      "type": "Swatch[]",
+      "derive": "[{'key':'a','name':'Black','token':'paintBlack','hex':'#15161a'},{'key':'b','name':'Charcoal','token':'paintCharcoal','hex':'#3a3d46'},{'key':'c','name':'Slate','token':'paintSlate','hex':'#6a7080'},{'key':'d','name':'Silver','token':'paintSilver','hex':'#a8aeba'},{'key':'e','name':'Mist','token':'paintMist','hex':'#d9dde5'},{'key':'f','name':'White','token':'paintWhite','hex':'#fcfcfd'},{'key':'g','name':'Wine','token':'paintWine','hex':'#6b1d2e'},{'key':'h','name':'Red','token':'paintRed','hex':'#d0383a'},{'key':'i','name':'Coral','token':'paintCoral','hex':'#f07a62'},{'key':'j','name':'Blush','token':'paintBlush','hex':'#f6c0b8'},{'key':'k','name':'Brown','token':'paintBrown','hex':'#74462a'},{'key':'l','name':'Rust','token':'paintRust','hex':'#b0522c'},{'key':'m','name':'Tan','token':'paintTan','hex':'#d79a62'},{'key':'n','name':'Sand','token':'paintSand','hex':'#ecd5a4'},{'key':'o','name':'Orange','token':'paintOrange','hex':'#f08c25'},{'key':'p','name':'Gold','token':'paintGold','hex':'#d9a21d'},{'key':'q','name':'Yellow','token':'paintYellow','hex':'#f6d845'},{'key':'r','name':'Lime','token':'paintLime','hex':'#b9d749'},{'key':'s','name':'Leaf','token':'paintLeaf','hex':'#4ea345'},{'key':'t','name':'Forest','token':'paintForest','hex':'#22603a'},{'key':'u','name':'Mint','token':'paintMint','hex':'#92dba0'},{'key':'v','name':'Teal','token':'paintTeal','hex':'#1f8c88'},{'key':'w','name':'Ice','token':'paintIce','hex':'#bfe8f0'},{'key':'x','name':'Sky','token':'paintSky','hex':'#5db4e8'},{'key':'y','name':'Blue','token':'paintBlue','hex':'#2e5fd0'},{'key':'z','name':'Navy','token':'paintNavy','hex':'#1d2863'},{'key':'A','name':'Lavender','token':'paintLavender','hex':'#c2a9ec'},{'key':'B','name':'Violet','token':'paintViolet','hex':'#7650c6'},{'key':'C','name':'Plum','token':'paintPlum','hex':'#4b2558'},{'key':'D','name':'Pink','token':'paintPink','hex':'#e67fb4'},{'key':'E','name':'Magenta','token':'paintMagenta','hex':'#b8357f'},{'key':'F','name':'Olive','token':'paintOlive','hex':'#6f7b2b'}]",
+      "description": "The colours, each with its key (the character used in picture), name and hex value."
+    },
+    "paletteByKey": {
+      "type": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/types/Swatch"
+        }
+      },
+      "internal": true,
+      "derive": "state.palette.indexBy(p, p.key)",
+      "description": "The colours by key."
+    },
+    "paletteByName": {
+      "type": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/types/Swatch"
+        }
+      },
+      "internal": true,
+      "derive": "state.palette.indexBy(p, lower(p.name))",
+      "description": "The colours by name in lower case."
+    },
+    "currentColor": {
+      "type": "Swatch",
+      "derive": "state.paletteByKey[state.color]",
+      "description": "The colour the pencil and the fill paint with."
+    },
+    "activeName": {
+      "type": "string",
+      "internal": true,
+      "derive": "default(state.layers.find(l, l.id == state.activeLayer).name, '')",
+      "description": "The name of the layer being painted on."
+    },
+    "composite": {
+      "type": "string[]",
+      "internal": true,
+      "derive": "let(n2, state.side * state.side, let(vis, reverse(state.layers.filter(l, l.visible)).map(l, split(l.pixels, '')), size(vis) == 0 ? range(n2).map(i, '.') : (size(vis) == 1 ? vis[0] : range(n2).map(i, let(f, vis.find(c, c[i] != '.'), f == null ? '.' : f[i])))))",
+      "description": "What shows in each square: the top shown layer that is painted there, or a dot."
+    },
+    "picture": {
+      "type": "string[]",
+      "derive": "range(state.side).map(r, join(slice(state.composite, r * state.side, (r + 1) * state.side), ''))",
+      "description": "The picture as it shows now, one text per row from the top: each character is the key of a palette colour, a dot is an empty square. Hidden layers are left out."
+    },
+    "runs": {
+      "type": "Run[]",
+      "internal": true,
+      "derive": "let(n, state.side, let(c, state.composite, range(n * n).filter(i, c[i] != '.' && (i % n == 0 || c[i - 1] != c[i])).map(i, {x: i % n, y: floor(i / n), key: c[i], len: default(range(n - i % n).find(k, k > 0 && c[i + k] != c[i]), n - i % n)})))",
+      "description": "The painted squares as runs of one colour along each row. Kept apart from the shapes so that each has the whole budget of an expression."
+    },
+    "paintedCount": {
+      "type": "integer",
+      "internal": true,
+      "derive": "state.composite.count(c, c != '.')",
+      "description": "How many squares show a colour."
+    },
+    "pictureShapes": {
+      "type": "core:Shape[]",
+      "internal": true,
+      "derive": "let(n, state.side, let(h, 1 / n, state.runs.map(r, {'kind': 'rect', 'x': r.x / n, 'y': r.y * h, 'width': r.len / n + 0.0012, 'height': h + 0.0012, 'fill': state.paletteByKey[r.key].token})))",
+      "description": "The painted squares as shapes."
+    },
+    "sheetShapes": {
+      "type": "core:Shape[]",
+      "internal": true,
+      "derive": "let(n, state.side, let(b, n / 2, let(w, 1 / b, let(h, 1 / b, range(b * b).filter(i, (i % b + floor(i / b)) % 2 == 1).map(i, {'kind': 'rect', 'x': (i % b) * w, 'y': floor(i / b) * h, 'width': w, 'height': h, 'fill': 'sheetShade'})))))",
+      "description": "A faint checker behind the squares, so that empty squares read as empty."
+    },
+    "gridShapes": {
+      "type": "core:Shape[]",
+      "internal": true,
+      "derive": "let(n, state.side, state.showGrid ? range(n - 1).map(k, {'kind': 'line', 'x': (k + 1) / n, 'y': 0, 'x2': (k + 1) / n, 'y2': 1, 'stroke': (k + 1) % 8 == 0 ? 'outline' : 'gridLine', 'strokeWidth': 0.0016, 'opacity': (k + 1) % 8 == 0 ? 0.45 : 1}) + range(n - 1).map(k, {'kind': 'line', 'x': 0, 'y': (k + 1) / n, 'x2': 1, 'y2': (k + 1) / n, 'stroke': (k + 1) % 8 == 0 ? 'outline' : 'gridLine', 'strokeWidth': 0.0016, 'opacity': (k + 1) % 8 == 0 ? 0.45 : 1}) : [])",
+      "description": "Lines between the squares, a little stronger every eight squares."
+    },
+    "cursorShapes": {
+      "type": "core:Shape[]",
+      "internal": true,
+      "derive": "state.cursorShown ? [{'kind': 'rect', 'x': state.cursorX / state.side, 'y': state.cursorY / state.side, 'width': 1 / state.side, 'height': 1 / state.side, 'stroke': 'focus', 'strokeWidth': 0.006}] : []",
+      "description": "The keyboard cursor."
+    },
+    "paletteShapes": {
+      "type": "core:Shape[]",
+      "internal": true,
+      "derive": "flatten(enumerate(state.palette).map(e, let(cx, (e.index % 8) / 8, let(cy, floor(e.index / 8) / 4, e.value.key == state.color ? [{'kind': 'rect', 'x': cx + 0.004, 'y': cy + 0.008, 'width': 0.117, 'height': 0.234, 'fill': 'surface', 'stroke': 'text', 'strokeWidth': 0.006}, {'kind': 'rect', 'id': e.value.name, 'x': cx + 0.016, 'y': cy + 0.032, 'width': 0.093, 'height': 0.186, 'fill': e.value.token}] : [{'kind': 'rect', 'id': e.value.name, 'x': cx + 0.01, 'y': cy + 0.02, 'width': 0.105, 'height': 0.21, 'fill': e.value.token, 'stroke': 'outline', 'strokeWidth': 0.002}]))))",
+      "description": "The palette as shapes, the current colour framed."
+    },
+    "layerRows": {
+      "type": "LayerRow[]",
+      "derive": "reverse(enumerate(state.layers).map(e, {id: e.value.id, name: e.value.name, visible: e.value.visible, active: e.value.id == state.activeLayer, painted: size(replace(e.value.pixels, '.', '')), position: e.index + 1, note: e.value.id == state.activeLayer ? 'Painting here' : `${e.value.visible ? '' : 'Hidden, '}${size(replace(e.value.pixels, '.', ''))} ${plural(size(replace(e.value.pixels, '.', '')), {one: 'square', other: 'squares'})}`}))",
+      "description": "The layers from the top one down, with whether each is shown, which is being painted on, and how many squares each has painted."
+    },
+    "summary": {
+      "type": "string",
+      "internal": true,
+      "derive": "let(used, distinct(state.composite.filter(c, c != '.')).map(k, state.paletteByKey[k].name), let(at, state.composite[state.cursorY * state.side + state.cursorX], `Picture of ${state.side} by ${state.side} squares, ${state.paintedCount} painted${size(used) == 0 ? '' : ` in ${join(slice(used, 0, 8), ', ')}${size(used) > 8 ? ' and more' : ''}`}. ${state.tool == 'eraser' ? 'Eraser' : (state.tool == 'fill' ? 'Fill' : (state.tool == 'picker' ? 'Pick colour' : 'Pencil'))}, colour ${state.currentColor.name}, on layer ${state.activeName}. Cursor at column ${state.cursorX + 1}, row ${state.cursorY + 1}: ${at == '.' ? 'empty' : state.paletteByKey[at].name}.`))",
+      "description": "What the picture shows, in words, for people who cannot see it."
+    },
+    "canUndo": {
+      "type": "boolean",
+      "internal": true,
+      "derive": "size(state.undoStack) > 0",
+      "description": "Whether there is a change to undo."
+    },
+    "canRedo": {
+      "type": "boolean",
+      "internal": true,
+      "derive": "size(state.redoStack) > 0",
+      "description": "Whether there is a change to redo."
+    }
+  },
+  "actions": {
+    "remember": {
+      "description": "Keep the picture as it is now, so that the next change can be undone.",
+      "internal": true,
+      "steps": [
+        {
+          "set": "state.undoStack",
+          "to": "=slice(state.undoStack + [{side: state.side, activeLayer: state.activeLayer, layers: state.layers}], -30)"
+        },
+        {
+          "set": "state.redoStack",
+          "to": "=[]"
+        }
+      ]
+    },
+    "writeCells": {
+      "description": "Paint squares of one layer, each with its own colour key, a dot to clear it.",
+      "internal": true,
+      "input": {
+        "layer": {
+          "type": "string",
+          "description": "The id of the layer."
+        },
+        "paints": {
+          "type": "CellPaint[]",
+          "description": "The squares, by position row by row from the top left, with the key to write."
+        }
+      },
+      "steps": [
+        {
+          "set": "state.layers[id=input.layer].pixels",
+          "to": "=let(p, state.layers.find(l, l.id == input.layer).pixels, size(input.paints) == 1 ? substring(p, 0, input.paints[0].i) + input.paints[0].k + substring(p, input.paints[0].i + 1) : let(m, input.paints.indexBy(c, string(c.i)), let(cs, split(p, ''), join(range(size(cs)).map(i, string(i) in m ? m[string(i)].k : cs[i]), ''))))"
+        },
+        {
+          "set": "state.layers[id=input.layer].visible",
+          "to": true
+        }
+      ]
+    },
+    "paintPixel": {
+      "description": "Paint one square of the picture with a colour. It can be undone.",
+      "input": {
+        "x": {
+          "type": "integer",
+          "description": "The column of the square, from 0 at the left edge."
+        },
+        "y": {
+          "type": "integer",
+          "description": "The row of the square, from 0 at the top edge."
+        },
+        "color": {
+          "type": "string",
+          "description": "A colour of the palette by its name, such as Leaf or Navy. Left empty, the current colour.",
+          "default": ""
+        },
+        "layer": {
+          "type": "string",
+          "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+          "default": ""
+        }
+      },
+      "require": [
+        {
+          "that": "input.x >= 0 && input.x < state.side",
+          "message": "=`x runs from 0 to ${state.side - 1}.`"
+        },
+        {
+          "that": "input.y >= 0 && input.y < state.side",
+          "message": "=`y runs from 0 to ${state.side - 1}.`"
+        },
+        {
+          "that": "input.color == '' || lower(trim(input.color)) in state.paletteByName",
+          "message": "=`${input.color} is not in the palette. The colours are ${join(state.palette.map(p, p.name), ', ')}.`"
+        },
+        {
+          "that": "input.layer == '' || state.layers.exists(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer)))",
+          "message": "=`There is no layer called ${input.layer}. The layers are ${join(state.layers.map(l, l.name), ', ')}.`"
+        }
+      ],
+      "steps": [
+        {
+          "let": "layer",
+          "to": "=input.layer == '' ? state.activeLayer : state.layers.find(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer))).id"
+        },
+        {
+          "run": "remember"
+        },
+        {
+          "run": "writeCells",
+          "with": {
+            "layer": "=layer",
+            "paints": "=[{i: input.y * state.side + input.x, k: input.color == '' ? state.color : state.paletteByName[lower(trim(input.color))].key}]"
+          }
+        }
+      ]
+    },
+    "paintPixels": {
+      "description": "Paint many squares at once, each with its own colour, as one change that one undo takes back. Use it to draw a figure in a single call; send up to 800 squares per call, and the rest in another.",
+      "input": {
+        "pixels": {
+          "type": "PixelPaint[]",
+          "description": "The squares to paint: x (column) and y (row) from 0 at the top left, and a palette colour by name, or an empty text for the current colour. At most one per square of the picture."
+        },
+        "layer": {
+          "type": "string",
+          "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+          "default": ""
+        }
+      },
+      "require": [
+        {
+          "that": "size(input.pixels) > 0 && size(input.pixels) <= state.side * state.side",
+          "message": "=`Give between 1 and ${state.side * state.side} squares.`"
+        },
+        {
+          "that": "input.pixels.all(p, p.x < state.side && p.y < state.side)",
+          "message": "=`Columns and rows run from 0 to ${state.side - 1}.`"
+        },
+        {
+          "that": "input.pixels.all(p, p.color == '' || lower(trim(p.color)) in state.paletteByName)",
+          "message": "=`Some colours are not in the palette. The colours are ${join(state.palette.map(p, p.name), ', ')}.`"
+        },
+        {
+          "that": "input.layer == '' || state.layers.exists(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer)))",
+          "message": "=`There is no layer called ${input.layer}. The layers are ${join(state.layers.map(l, l.name), ', ')}.`"
+        }
+      ],
+      "steps": [
+        {
+          "let": "layer",
+          "to": "=input.layer == '' ? state.activeLayer : state.layers.find(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer))).id"
+        },
+        {
+          "run": "remember"
+        },
+        {
+          "run": "writeCells",
+          "with": {
+            "layer": "=layer",
+            "paints": "=input.pixels.map(p, {i: p.y * state.side + p.x, k: p.color == '' ? state.color : state.paletteByName[lower(trim(p.color))].key})"
+          }
+        }
+      ]
+    },
+    "drawLine": {
+      "description": "Paint a straight line of squares from one square to another, both ends included. It can be undone.",
+      "input": {
+        "fromX": {
+          "type": "integer",
+          "description": "The column the line starts at, from 0 at the left."
+        },
+        "fromY": {
+          "type": "integer",
+          "description": "The row the line starts at, from 0 at the top."
+        },
+        "toX": {
+          "type": "integer",
+          "description": "The column the line ends at."
+        },
+        "toY": {
+          "type": "integer",
+          "description": "The row the line ends at."
+        },
+        "color": {
+          "type": "string",
+          "description": "A colour of the palette by its name, such as Leaf or Navy. Left empty, the current colour.",
+          "default": ""
+        },
+        "layer": {
+          "type": "string",
+          "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+          "default": ""
+        }
+      },
+      "require": [
+        {
+          "that": "input.fromX >= 0 && input.fromX < state.side",
+          "message": "=`fromX runs from 0 to ${state.side - 1}.`"
+        },
+        {
+          "that": "input.fromY >= 0 && input.fromY < state.side",
+          "message": "=`fromY runs from 0 to ${state.side - 1}.`"
+        },
+        {
+          "that": "input.toX >= 0 && input.toX < state.side",
+          "message": "=`toX runs from 0 to ${state.side - 1}.`"
+        },
+        {
+          "that": "input.toY >= 0 && input.toY < state.side",
+          "message": "=`toY runs from 0 to ${state.side - 1}.`"
+        },
+        {
+          "that": "input.color == '' || lower(trim(input.color)) in state.paletteByName",
+          "message": "=`${input.color} is not in the palette. The colours are ${join(state.palette.map(p, p.name), ', ')}.`"
+        },
+        {
+          "that": "input.layer == '' || state.layers.exists(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer)))",
+          "message": "=`There is no layer called ${input.layer}. The layers are ${join(state.layers.map(l, l.name), ', ')}.`"
+        }
+      ],
+      "steps": [
+        {
+          "let": "layer",
+          "to": "=input.layer == '' ? state.activeLayer : state.layers.find(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer))).id"
+        },
+        {
+          "run": "remember"
+        },
+        {
+          "run": "writeCells",
+          "with": {
+            "layer": "=layer",
+            "paints": "=let(dx, input.toX - input.fromX, let(dy, input.toY - input.fromY, let(st, max(abs(dx), abs(dy)), range(st + 1).map(t, st == 0 ? (input.fromY) * state.side + (input.fromX) : round(input.fromY + dy * t / st) * state.side + round(input.fromX + dx * t / st))))).map(c, {i: c, k: input.color == '' ? state.color : state.paletteByName[lower(trim(input.color))].key})"
+          }
+        }
+      ]
+    },
+    "erasePixel": {
+      "description": "Clear one square of a layer, so that the layers under it show through. It can be undone.",
+      "input": {
+        "x": {
+          "type": "integer",
+          "description": "The column of the square, from 0 at the left edge."
+        },
+        "y": {
+          "type": "integer",
+          "description": "The row of the square, from 0 at the top edge."
+        },
+        "layer": {
+          "type": "string",
+          "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+          "default": ""
+        }
+      },
+      "require": [
+        {
+          "that": "input.x >= 0 && input.x < state.side",
+          "message": "=`x runs from 0 to ${state.side - 1}.`"
+        },
+        {
+          "that": "input.y >= 0 && input.y < state.side",
+          "message": "=`y runs from 0 to ${state.side - 1}.`"
+        },
+        {
+          "that": "input.layer == '' || state.layers.exists(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer)))",
+          "message": "=`There is no layer called ${input.layer}. The layers are ${join(state.layers.map(l, l.name), ', ')}.`"
+        }
+      ],
+      "steps": [
+        {
+          "let": "layer",
+          "to": "=input.layer == '' ? state.activeLayer : state.layers.find(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer))).id"
+        },
+        {
+          "run": "remember"
+        },
+        {
+          "run": "writeCells",
+          "with": {
+            "layer": "=layer",
+            "paints": "=[{i: input.y * state.side + input.x, k: '.'}]"
+          }
+        }
+      ]
+    },
+    "fill": {
+      "description": "Fill the area around a square: every square of the same colour (or every empty square) that touches it, side by side, on one layer, is painted. It can be undone.",
+      "input": {
+        "x": {
+          "type": "integer",
+          "description": "The column of the square, from 0 at the left edge."
+        },
+        "y": {
+          "type": "integer",
+          "description": "The row of the square, from 0 at the top edge."
+        },
+        "color": {
+          "type": "string",
+          "description": "A colour of the palette by its name, such as Leaf or Navy. Left empty, the current colour.",
+          "default": ""
+        },
+        "layer": {
+          "type": "string",
+          "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+          "default": ""
+        }
+      },
+      "require": [
+        {
+          "that": "input.x >= 0 && input.x < state.side",
+          "message": "=`x runs from 0 to ${state.side - 1}.`"
+        },
+        {
+          "that": "input.y >= 0 && input.y < state.side",
+          "message": "=`y runs from 0 to ${state.side - 1}.`"
+        },
+        {
+          "that": "input.color == '' || lower(trim(input.color)) in state.paletteByName",
+          "message": "=`${input.color} is not in the palette. The colours are ${join(state.palette.map(p, p.name), ', ')}.`"
+        },
+        {
+          "that": "input.layer == '' || state.layers.exists(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer)))",
+          "message": "=`There is no layer called ${input.layer}. The layers are ${join(state.layers.map(l, l.name), ', ')}.`"
+        }
+      ],
+      "steps": [
+        {
+          "run": "floodFill",
+          "with": {
+            "x": "=input.x",
+            "y": "=input.y",
+            "key": "=input.color == '' ? state.color : state.paletteByName[lower(trim(input.color))].key",
+            "layer": "=input.layer == '' ? state.activeLayer : state.layers.find(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer))).id"
+          }
+        }
+      ]
+    },
+    "floodFill": {
+      "description": "Fill the area of one colour around a square of a layer.",
+      "internal": true,
+      "input": {
+        "x": {
+          "type": "integer",
+          "description": "Column."
+        },
+        "y": {
+          "type": "integer",
+          "description": "Row."
+        },
+        "key": {
+          "type": "string",
+          "description": "The key to fill with."
+        },
+        "layer": {
+          "type": "string",
+          "description": "The layer id."
+        }
+      },
+      "steps": [
+        {
+          "let": "n",
+          "to": "=state.side"
+        },
+        {
+          "let": "start",
+          "to": "=input.y * n + input.x"
+        },
+        {
+          "let": "cs",
+          "to": "=split(state.layers.find(l, l.id == input.layer).pixels, '')"
+        },
+        {
+          "let": "target",
+          "to": "=cs[start]"
+        },
+        {
+          "if": "target != input.key",
+          "then": [
+            {
+              "run": "remember"
+            },
+            {
+              "set": "state.fillWork",
+              "to": "=join(range(n * n).map(i, i == start ? '#' : (cs[i] == target ? 'T' : '0')), '')"
+            },
+            {
+              "set": "state.fillGrowing",
+              "to": true
+            },
+            {
+              "each": "range(n * n / 2 + 1)",
+              "do": [
+                {
+                  "if": "state.fillGrowing",
+                  "then": [
+                    {
+                      "let": "turned",
+                      "to": "=let(c, split(state.fillWork, ''), join(range(n * n).map(i, c[(i % n) * n + floor(i / n)]), ''))"
+                    },
+                    {
+                      "let": "down",
+                      "to": "=let(c, split(join(range(n).map(r, join(split(substring(turned, r * n, r * n + n), '0').map(run, indexOf(run, '#') >= 0 ? replace(run, 'T', '#') : run), '0')), ''), ''), join(range(n * n).map(i, c[(i % n) * n + floor(i / n)]), ''))"
+                    },
+                    {
+                      "let": "across",
+                      "to": "=join(range(n).map(r, join(split(substring(down, r * n, r * n + n), '0').map(run, indexOf(run, '#') >= 0 ? replace(run, 'T', '#') : run), '0')), '')"
+                    },
+                    {
+                      "set": "state.fillGrowing",
+                      "to": "=across != state.fillWork"
+                    },
+                    {
+                      "set": "state.fillWork",
+                      "to": "=across"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "set": "state.layers[id=input.layer].pixels",
+              "to": "=let(w, split(state.fillWork, ''), join(range(n * n).map(i, w[i] == '#' ? input.key : cs[i]), ''))"
+            },
+            {
+              "set": "state.layers[id=input.layer].visible",
+              "to": true
+            },
+            {
+              "set": "state.fillWork",
+              "to": ""
+            }
+          ]
+        }
+      ]
+    },
+    "pickColor": {
+      "description": "Take the colour that shows in a square as the current colour, and go back to the pencil.",
+      "input": {
+        "x": {
+          "type": "integer",
+          "description": "The column of the square, from 0 at the left edge."
+        },
+        "y": {
+          "type": "integer",
+          "description": "The row of the square, from 0 at the top edge."
+        }
+      },
+      "require": [
+        {
+          "that": "input.x >= 0 && input.x < state.side",
+          "message": "=`x runs from 0 to ${state.side - 1}.`"
+        },
+        {
+          "that": "input.y >= 0 && input.y < state.side",
+          "message": "=`y runs from 0 to ${state.side - 1}.`"
+        },
+        {
+          "that": "state.composite[input.y * state.side + input.x] != '.'",
+          "message": "That square is empty, so there is no colour to take."
+        }
+      ],
+      "steps": [
+        {
+          "set": "state.color",
+          "to": "=state.composite[input.y * state.side + input.x]"
+        },
+        {
+          "set": "state.tool",
+          "to": "pencil"
+        },
+        {
+          "return": "=state.paletteByKey[state.composite[input.y * state.side + input.x]].name"
+        }
+      ],
+      "output": "string"
+    },
+    "chooseColor": {
+      "description": "Choose the colour the pencil and the fill paint with, by its name in the palette.",
+      "input": {
+        "color": {
+          "type": "string",
+          "description": "A palette colour by its name, such as Leaf or Navy."
+        }
+      },
+      "require": [
+        {
+          "that": "lower(trim(input.color)) in state.paletteByName",
+          "message": "=`${input.color} is not in the palette. The colours are ${join(state.palette.map(p, p.name), ', ')}.`"
+        }
+      ],
+      "steps": [
+        {
+          "set": "state.color",
+          "to": "=state.paletteByName[lower(trim(input.color))].key"
+        },
+        {
+          "if": "state.tool in ['eraser', 'picker']",
+          "then": [
+            {
+              "set": "state.tool",
+              "to": "pencil"
+            }
+          ]
+        }
+      ]
+    },
+    "stepColor": {
+      "description": "Move the choice of colour across the palette, as the arrow keys do.",
+      "internal": true,
+      "input": {
+        "by": {
+          "type": "integer",
+          "description": "How many colours to move, forward or back."
+        }
+      },
+      "steps": [
+        {
+          "set": "state.color",
+          "to": "=let(i, indexOf(state.palette.map(p, p.key), state.color), state.palette[(i + input.by + 32) % 32].key)"
+        },
+        {
+          "if": "state.tool in ['eraser', 'picker']",
+          "then": [
+            {
+              "set": "state.tool",
+              "to": "pencil"
+            }
+          ]
+        }
+      ]
+    },
+    "chooseTool": {
+      "description": "Choose what pressing on the picture does: pencil paints squares, eraser clears them, fill fills an area of one colour, picker takes a colour from the picture.",
+      "input": {
+        "tool": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "pencil",
+              "eraser",
+              "fill",
+              "picker"
+            ]
+          },
+          "description": "pencil, eraser, fill or picker."
+        }
+      },
+      "steps": [
+        {
+          "set": "state.tool",
+          "to": "=input.tool"
+        }
+      ]
+    },
+    "undo": {
+      "description": "Take back the last change to the picture. Showing and hiding layers is not a change to the picture and is left as it is.",
+      "require": [
+        {
+          "that": "size(state.undoStack) > 0",
+          "message": "There is nothing to undo."
+        }
+      ],
+      "steps": [
+        {
+          "let": "shown",
+          "to": "=state.layers.indexBy(l, l.id)"
+        },
+        {
+          "let": "back",
+          "to": "=last(state.undoStack)"
+        },
+        {
+          "set": "state.redoStack",
+          "to": "=slice(state.redoStack + [{side: state.side, activeLayer: state.activeLayer, layers: state.layers}], -30)"
+        },
+        {
+          "set": "state.undoStack",
+          "to": "=slice(state.undoStack, 0, size(state.undoStack) - 1)"
+        },
+        {
+          "set": "state.side",
+          "to": "=back.side"
+        },
+        {
+          "set": "state.layers",
+          "to": "=back.layers.map(l, l.id in shown ? merge(l, {visible: shown[l.id].visible}) : l)"
+        },
+        {
+          "set": "state.activeLayer",
+          "to": "=back.activeLayer"
+        },
+        {
+          "set": "state.cursorX",
+          "to": "=min(state.cursorX, back.side - 1)"
+        },
+        {
+          "set": "state.cursorY",
+          "to": "=min(state.cursorY, back.side - 1)"
+        }
+      ]
+    },
+    "redo": {
+      "description": "Make again the last change that undo took back.",
+      "require": [
+        {
+          "that": "size(state.redoStack) > 0",
+          "message": "There is nothing to redo."
+        }
+      ],
+      "steps": [
+        {
+          "let": "shown",
+          "to": "=state.layers.indexBy(l, l.id)"
+        },
+        {
+          "let": "again",
+          "to": "=last(state.redoStack)"
+        },
+        {
+          "set": "state.undoStack",
+          "to": "=slice(state.undoStack + [{side: state.side, activeLayer: state.activeLayer, layers: state.layers}], -30)"
+        },
+        {
+          "set": "state.redoStack",
+          "to": "=slice(state.redoStack, 0, size(state.redoStack) - 1)"
+        },
+        {
+          "set": "state.side",
+          "to": "=again.side"
+        },
+        {
+          "set": "state.layers",
+          "to": "=again.layers.map(l, l.id in shown ? merge(l, {visible: shown[l.id].visible}) : l)"
+        },
+        {
+          "set": "state.activeLayer",
+          "to": "=again.activeLayer"
+        },
+        {
+          "set": "state.cursorX",
+          "to": "=min(state.cursorX, again.side - 1)"
+        },
+        {
+          "set": "state.cursorY",
+          "to": "=min(state.cursorY, again.side - 1)"
+        }
+      ]
+    },
+    "clearLayer": {
+      "description": "Clear every square of a layer. The person is asked first; undo brings the squares back.",
+      "input": {
+        "layer": {
+          "type": "string",
+          "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+          "default": ""
+        }
+      },
+      "require": [
+        {
+          "that": "input.layer == '' || state.layers.exists(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer)))",
+          "message": "=`There is no layer called ${input.layer}. The layers are ${join(state.layers.map(l, l.name), ', ')}.`"
+        }
+      ],
+      "confirm": {
+        "message": "=`Clear every square of the layer ${input.layer == '' ? state.activeName : state.layers.find(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer))).name}? Undo brings them back.`"
+      },
+      "steps": [
+        {
+          "let": "layer",
+          "to": "=input.layer == '' ? state.activeLayer : state.layers.find(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer))).id"
+        },
+        {
+          "run": "remember"
+        },
+        {
+          "set": "state.layers[id=layer].pixels",
+          "to": "=padStart('', state.side * state.side, '.')"
+        }
+      ]
+    },
+    "newPicture": {
+      "description": "Put the picture away and start an empty one with three layers. The person is asked first; undo brings the old picture back.",
+      "input": {
+        "side": {
+          "type": {
+            "type": "integer",
+            "enum": [
+              16,
+              24,
+              32
+            ]
+          },
+          "description": "Squares on each side: 16, 24 or 32.",
+          "default": 32
+        }
+      },
+      "confirm": {
+        "message": "=`Start a new picture of ${input.side} by ${input.side} squares? The one you have is put away; Undo brings it back.`"
+      },
+      "steps": [
+        {
+          "run": "remember"
+        },
+        {
+          "set": "state.side",
+          "to": "=input.side"
+        },
+        {
+          "set": "state.layers",
+          "to": "=[1, 2, 3].map(k, {id: `l${state.nextLayer + k - 1}`, name: `Layer ${k}`, visible: true, pixels: padStart('', input.side * input.side, '.')})"
+        },
+        {
+          "set": "state.activeLayer",
+          "to": "=`l${state.nextLayer}`"
+        },
+        {
+          "set": "state.nextLayer",
+          "to": "=state.nextLayer + 3"
+        },
+        {
+          "set": "state.cursorX",
+          "to": "=min(state.cursorX, input.side - 1)"
+        },
+        {
+          "set": "state.cursorY",
+          "to": "=min(state.cursorY, input.side - 1)"
+        }
+      ]
+    },
+    "addLayer": {
+      "description": "Add an empty layer on top of the others and paint on it. A picture has at most 6 layers. It can be undone.",
+      "input": {
+        "name": {
+          "type": "string",
+          "description": "A name for the layer. Left empty, it is numbered.",
+          "default": ""
+        }
+      },
+      "output": "string",
+      "require": [
+        {
+          "that": "size(state.layers) < 6",
+          "message": "A picture has at most 6 layers. Remove one first."
+        },
+        {
+          "that": "size(trim(input.name)) <= 40",
+          "message": "Keep the name to 40 characters."
+        }
+      ],
+      "steps": [
+        {
+          "let": "id",
+          "to": "=`l${state.nextLayer}`"
+        },
+        {
+          "run": "remember"
+        },
+        {
+          "append": "state.layers",
+          "value": {
+            "id": "=id",
+            "name": "=trim(input.name) == '' ? `Layer ${size(state.layers) + 1}` : trim(input.name)",
+            "visible": true,
+            "pixels": "=padStart('', state.side * state.side, '.')"
+          }
+        },
+        {
+          "set": "state.activeLayer",
+          "to": "=id"
+        },
+        {
+          "set": "state.nextLayer",
+          "to": "=state.nextLayer + 1"
+        },
+        {
+          "return": "=id"
+        }
+      ]
+    },
+    "removeLayer": {
+      "description": "Remove a layer and everything painted on it. The person is asked first; undo brings it back. The last layer cannot be removed.",
+      "input": {
+        "layer": {
+          "type": "string",
+          "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+          "default": ""
+        }
+      },
+      "require": [
+        {
+          "that": "input.layer == '' || state.layers.exists(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer)))",
+          "message": "=`There is no layer called ${input.layer}. The layers are ${join(state.layers.map(l, l.name), ', ')}.`"
+        },
+        {
+          "that": "size(state.layers) > 1",
+          "message": "A picture keeps at least one layer. Clear it instead."
+        }
+      ],
+      "confirm": {
+        "message": "=`Remove the layer ${input.layer == '' ? state.activeName : state.layers.find(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer))).name} and what is painted on it? Undo brings it back.`"
+      },
+      "steps": [
+        {
+          "let": "layer",
+          "to": "=input.layer == '' ? state.activeLayer : state.layers.find(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer))).id"
+        },
+        {
+          "let": "at",
+          "to": "=indexOf(state.layers.map(l, l.id), layer)"
+        },
+        {
+          "run": "remember"
+        },
+        {
+          "remove": "state.layers",
+          "where": "item.id == layer"
+        },
+        {
+          "if": "state.activeLayer == layer",
+          "then": [
+            {
+              "set": "state.activeLayer",
+              "to": "=state.layers[max(0, at - 1)].id"
+            }
+          ]
+        }
+      ]
+    },
+    "moveLayer": {
+      "description": "Move a layer one place up (drawn over more of the others) or down. It can be undone.",
+      "input": {
+        "layer": {
+          "type": "string",
+          "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+          "default": ""
+        },
+        "direction": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down"
+            ]
+          },
+          "description": "up or down."
+        }
+      },
+      "require": [
+        {
+          "that": "input.layer == '' || state.layers.exists(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer)))",
+          "message": "=`There is no layer called ${input.layer}. The layers are ${join(state.layers.map(l, l.name), ', ')}.`"
+        },
+        {
+          "that": "let(i, indexOf(state.layers.map(l, l.id), input.layer == '' ? state.activeLayer : state.layers.find(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer))).id), input.direction == 'up' ? i < size(state.layers) - 1 : i > 0)",
+          "message": "=input.direction == 'up' ? 'That layer is already on top.' : 'That layer is already at the bottom.'"
+        }
+      ],
+      "steps": [
+        {
+          "let": "i",
+          "to": "=indexOf(state.layers.map(l, l.id), input.layer == '' ? state.activeLayer : state.layers.find(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer))).id)"
+        },
+        {
+          "let": "j",
+          "to": "=input.direction == 'up' ? i + 1 : i - 1"
+        },
+        {
+          "run": "remember"
+        },
+        {
+          "set": "state.layers",
+          "to": "=range(size(state.layers)).map(k, k == i ? state.layers[j] : (k == j ? state.layers[i] : state.layers[k]))"
+        }
+      ]
+    },
+    "showLayer": {
+      "description": "Show or hide a layer. A hidden layer is kept but not drawn, and painting on it shows it again.",
+      "input": {
+        "layer": {
+          "type": "string",
+          "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+          "default": ""
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "true to show the layer, false to hide it."
+        }
+      },
+      "require": [
+        {
+          "that": "input.layer == '' || state.layers.exists(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer)))",
+          "message": "=`There is no layer called ${input.layer}. The layers are ${join(state.layers.map(l, l.name), ', ')}.`"
+        }
+      ],
+      "steps": [
+        {
+          "set": "state.layers[id=input.layer == '' ? state.activeLayer : state.layers.find(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer))).id].visible",
+          "to": "=input.visible"
+        }
+      ]
+    },
+    "selectLayer": {
+      "description": "Choose the layer the pencil, eraser and fill work on.",
+      "input": {
+        "layer": {
+          "type": "string",
+          "description": "The layer, by its id or its name."
+        }
+      },
+      "require": [
+        {
+          "that": "state.layers.exists(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer)))",
+          "message": "=`There is no layer called ${input.layer}. The layers are ${join(state.layers.map(l, l.name), ', ')}.`"
+        }
+      ],
+      "steps": [
+        {
+          "set": "state.activeLayer",
+          "to": "=state.layers.find(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer))).id"
+        }
+      ]
+    },
+    "renameLayer": {
+      "description": "Give a layer a new name.",
+      "input": {
+        "layer": {
+          "type": "string",
+          "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+          "default": ""
+        },
+        "name": {
+          "type": "string",
+          "description": "The new name."
+        }
+      },
+      "require": [
+        {
+          "that": "input.layer == '' || state.layers.exists(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer)))",
+          "message": "=`There is no layer called ${input.layer}. The layers are ${join(state.layers.map(l, l.name), ', ')}.`"
+        },
+        {
+          "that": "size(trim(input.name)) > 0 && size(trim(input.name)) <= 40",
+          "message": "Give a name of 1 to 40 characters."
+        }
+      ],
+      "steps": [
+        {
+          "let": "layer",
+          "to": "=input.layer == '' ? state.activeLayer : state.layers.find(l, l.id == input.layer || lower(l.name) == lower(trim(input.layer))).id"
+        },
+        {
+          "set": "state.layers[id=layer].name",
+          "to": "=trim(input.name)"
+        }
+      ]
+    },
+    "savePicture": {
+      "description": "Save the picture as it shows (hidden layers left out) as an SVG file. The person chooses the name and the place; nothing is saved without them.",
+      "input": {
+        "name": {
+          "type": "string",
+          "description": "The file name to suggest.",
+          "default": "picture.svg"
+        }
+      },
+      "output": "boolean",
+      "require": [
+        {
+          "that": "state.paintedCount > 0",
+          "message": "The picture is empty: paint something first."
+        }
+      ],
+      "steps": [
+        {
+          "let": "n",
+          "to": "=state.side"
+        },
+        {
+          "let": "body",
+          "to": "=join(state.runs.map(r, `<rect x=\"${r.x}\" y=\"${r.y}\" width=\"${r.len}\" height=\"1\" fill=\"${state.paletteByKey[r.key].hex}\"/>`), '')"
+        },
+        {
+          "let": "svg",
+          "to": "=`<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${n} ${n}\" width=\"${n * 16}\" height=\"${n * 16}\" shape-rendering=\"crispEdges\">${body}</svg>\\n`"
+        },
+        {
+          "let": "fileName",
+          "to": "=endsWith(lower(trim(input.name)), '.svg') ? trim(input.name) : `${trim(input.name)}.svg`"
+        },
+        {
+          "call": "files.save",
+          "with": {
+            "name": "=fileName",
+            "content": "=svg",
+            "as": "text",
+            "mediaType": "image/svg+xml"
+          },
+          "as": "saved",
+          "onError": [
+            {
+              "if": "error.code == 'capability.unavailable'",
+              "then": [
+                {
+                  "fail": "picture.notSaved",
+                  "message": "The picture can be saved only while the app is open on a screen of the person, who chooses the name and the place. Ask them to open the app and press Save as SVG."
+                }
+              ]
+            },
+            {
+              "return": false
+            }
+          ]
+        },
+        {
+          "return": "=saved != null"
+        }
+      ]
+    },
+    "pointAt": {
+      "description": "Handle a press, a drag or a release on the picture with the current tool.",
+      "internal": true,
+      "input": {
+        "phase": {
+          "type": "string",
+          "description": "down, move, up or cancel."
+        },
+        "x": {
+          "type": "number",
+          "description": "Across the canvas, from 0 to 1."
+        },
+        "y": {
+          "type": "number",
+          "description": "Down the canvas, from 0 to 1."
+        }
+      },
+      "steps": [
+        {
+          "let": "n",
+          "to": "=state.side"
+        },
+        {
+          "let": "cx",
+          "to": "=min(n - 1, max(0, floor(input.x * n)))"
+        },
+        {
+          "let": "cy",
+          "to": "=min(n - 1, max(0, floor(input.y * n)))"
+        },
+        {
+          "let": "key",
+          "to": "=state.tool == 'eraser' ? '.' : state.color"
+        },
+        {
+          "if": "input.phase == 'down'",
+          "then": [
+            {
+              "set": "state.cursorShown",
+              "to": false
+            },
+            {
+              "set": "state.cursorX",
+              "to": "=cx"
+            },
+            {
+              "set": "state.cursorY",
+              "to": "=cy"
+            },
+            {
+              "if": "state.tool in ['pencil', 'eraser']",
+              "then": [
+                {
+                  "run": "remember"
+                },
+                {
+                  "run": "writeCells",
+                  "with": {
+                    "layer": "=state.activeLayer",
+                    "paints": "=[{i: cy * n + cx, k: key}]"
+                  }
+                },
+                {
+                  "set": "state.strokeX",
+                  "to": "=cx"
+                },
+                {
+                  "set": "state.strokeY",
+                  "to": "=cy"
+                }
+              ]
+            },
+            {
+              "if": "state.tool == 'fill'",
+              "then": [
+                {
+                  "run": "floodFill",
+                  "with": {
+                    "x": "=cx",
+                    "y": "=cy",
+                    "key": "=key",
+                    "layer": "=state.activeLayer"
+                  }
+                }
+              ]
+            },
+            {
+              "if": "state.tool == 'picker' && state.composite[cy * n + cx] != '.'",
+              "then": [
+                {
+                  "set": "state.color",
+                  "to": "=state.composite[cy * n + cx]"
+                },
+                {
+                  "set": "state.tool",
+                  "to": "pencil"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "if": "input.phase in ['move', 'up'] && state.strokeX >= 0 && state.tool in ['pencil', 'eraser'] && (cx != state.strokeX || cy != state.strokeY)",
+          "then": [
+            {
+              "run": "writeCells",
+              "with": {
+                "layer": "=state.activeLayer",
+                "paints": "=let(dx, cx - state.strokeX, let(dy, cy - state.strokeY, let(st, max(abs(dx), abs(dy)), range(st + 1).map(t, st == 0 ? (state.strokeY) * state.side + (state.strokeX) : round(state.strokeY + dy * t / st) * state.side + round(state.strokeX + dx * t / st))))).map(c, {i: c, k: key})"
+              }
+            },
+            {
+              "set": "state.strokeX",
+              "to": "=cx"
+            },
+            {
+              "set": "state.strokeY",
+              "to": "=cy"
+            }
+          ]
+        },
+        {
+          "if": "input.phase in ['up', 'cancel']",
+          "then": [
+            {
+              "set": "state.strokeX",
+              "to": -1
+            },
+            {
+              "set": "state.strokeY",
+              "to": -1
+            }
+          ]
+        }
+      ]
+    },
+    "pressKey": {
+      "description": "Handle a key on the picture: the arrow keys move the cursor, Space or Enter uses the tool there, and arrows with Space held draw.",
+      "internal": true,
+      "input": {
+        "key": {
+          "type": "string",
+          "description": "The key."
+        },
+        "phase": {
+          "type": "string",
+          "description": "down or up."
+        },
+        "repeat": {
+          "type": "boolean",
+          "description": "Whether the key is held and repeating.",
+          "default": false
+        }
+      },
+      "steps": [
+        {
+          "let": "n",
+          "to": "=state.side"
+        },
+        {
+          "let": "key",
+          "to": "=state.tool == 'eraser' ? '.' : state.color"
+        },
+        {
+          "if": "input.phase == 'down' && input.key in ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']",
+          "then": [
+            {
+              "let": "nx",
+              "to": "=min(n - 1, max(0, state.cursorX + (input.key == 'ArrowRight' ? 1 : (input.key == 'ArrowLeft' ? -1 : 0))))"
+            },
+            {
+              "let": "ny",
+              "to": "=min(n - 1, max(0, state.cursorY + (input.key == 'ArrowDown' ? 1 : (input.key == 'ArrowUp' ? -1 : 0))))"
+            },
+            {
+              "set": "state.cursorShown",
+              "to": true
+            },
+            {
+              "if": "state.spaceDown && state.strokeX >= 0 && state.tool in ['pencil', 'eraser']",
+              "then": [
+                {
+                  "run": "writeCells",
+                  "with": {
+                    "layer": "=state.activeLayer",
+                    "paints": "=[{i: ny * n + nx, k: key}]"
+                  }
+                },
+                {
+                  "set": "state.strokeX",
+                  "to": "=nx"
+                },
+                {
+                  "set": "state.strokeY",
+                  "to": "=ny"
+                }
+              ]
+            },
+            {
+              "set": "state.cursorX",
+              "to": "=nx"
+            },
+            {
+              "set": "state.cursorY",
+              "to": "=ny"
+            }
+          ]
+        },
+        {
+          "if": "input.phase == 'down' && !input.repeat && input.key in ['Space', 'Enter']",
+          "then": [
+            {
+              "set": "state.cursorShown",
+              "to": true
+            },
+            {
+              "if": "state.tool in ['pencil', 'eraser']",
+              "then": [
+                {
+                  "run": "remember"
+                },
+                {
+                  "run": "writeCells",
+                  "with": {
+                    "layer": "=state.activeLayer",
+                    "paints": "=[{i: state.cursorY * n + state.cursorX, k: key}]"
+                  }
+                },
+                {
+                  "set": "state.strokeX",
+                  "to": "=state.cursorX"
+                },
+                {
+                  "set": "state.strokeY",
+                  "to": "=state.cursorY"
+                },
+                {
+                  "set": "state.spaceDown",
+                  "to": "=input.key == 'Space'"
+                }
+              ]
+            },
+            {
+              "if": "state.tool == 'fill'",
+              "then": [
+                {
+                  "run": "floodFill",
+                  "with": {
+                    "x": "=state.cursorX",
+                    "y": "=state.cursorY",
+                    "key": "=key",
+                    "layer": "=state.activeLayer"
+                  }
+                }
+              ]
+            },
+            {
+              "if": "state.tool == 'picker' && state.composite[state.cursorY * n + state.cursorX] != '.'",
+              "then": [
+                {
+                  "set": "state.color",
+                  "to": "=state.composite[state.cursorY * n + state.cursorX]"
+                },
+                {
+                  "set": "state.tool",
+                  "to": "pencil"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "if": "input.phase == 'up' && input.key in ['Space', 'Enter']",
+          "then": [
+            {
+              "set": "state.spaceDown",
+              "to": false
+            },
+            {
+              "set": "state.strokeX",
+              "to": -1
+            },
+            {
+              "set": "state.strokeY",
+              "to": -1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "agent": {
+      "instructions": "A picture is a square grid of squares on layers. A square is named by its column x and row y, both from 0 at the top left up to side minus 1. Read picture to see what shows: one text per row, each character the key of a colour in palette and a dot for an empty square. Colours are given by their palette name. To draw a figure, use paintPixels with its squares in one call (up to 800 squares a call); drawLine and fill help with outlines and areas. Each drawing tool is one step that undo takes back. clearLayer, removeLayer and newPicture ask the person first. savePicture lets the person choose where the SVG file goes.",
+      "tools": {
+        "include": [
+          "paintPixel",
+          "paintPixels",
+          "drawLine",
+          "erasePixel",
+          "fill",
+          "pickColor",
+          "chooseColor",
+          "chooseTool",
+          "undo",
+          "redo",
+          "clearLayer",
+          "newPicture",
+          "addLayer",
+          "removeLayer",
+          "moveLayer",
+          "showLayer",
+          "selectLayer",
+          "renameLayer",
+          "savePicture"
+        ]
+      },
+      "resources": {
+        "include": [
+          "side",
+          "picture",
+          "palette",
+          "currentColor",
+          "tool",
+          "layerRows",
+          "activeLayer"
+        ]
+      }
+    },
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "state": {
+            "newSide": {
+              "type": "integer",
+              "initial": "=state.side",
+              "description": "The size chosen for a new picture."
+            },
+            "layerName": {
+              "type": "string?",
+              "description": "The new name being typed for the layer being painted on."
+            }
+          },
+          "body": {
+            "control": "core:grid",
+            "props": {
+              "columns": 2,
+              "gap": "large"
+            },
+            "children": [
+              {
+                "control": "core:stack",
+                "props": {
+                  "gap": "medium"
+                },
+                "children": [
+                  {
+                    "control": "core:canvas",
+                    "id": "picture",
+                    "props": {
+                      "scene": "=state.sheetShapes + state.pictureShapes + state.gridShapes + state.cursorShapes",
+                      "label": "=`Picture, ${state.side} by ${state.side}`",
+                      "summary": "=state.summary",
+                      "aspect": 1,
+                      "background": "sheet",
+                      "keys": [
+                        "ArrowLeft",
+                        "ArrowRight",
+                        "ArrowUp",
+                        "ArrowDown",
+                        "Space",
+                        "Enter"
+                      ]
+                    },
+                    "on": {
+                      "pointer": {
+                        "run": "pointAt",
+                        "with": {
+                          "phase": "=event.phase",
+                          "x": "=event.x",
+                          "y": "=event.y"
+                        }
+                      },
+                      "key": {
+                        "run": "pressKey",
+                        "with": {
+                          "key": "=event.key",
+                          "phase": "=event.phase",
+                          "repeat": "=event.repeat"
+                        }
+                      }
+                    },
+                    "slots": {
+                      "actions": {
+                        "control": "core:choice",
+                        "props": {
+                          "label": "Tool",
+                          "options": [
+                            {
+                              "value": "pencil",
+                              "label": "Pencil"
+                            },
+                            {
+                              "value": "eraser",
+                              "label": "Eraser"
+                            },
+                            {
+                              "value": "fill",
+                              "label": "Fill"
+                            },
+                            {
+                              "value": "picker",
+                              "label": "Pick colour"
+                            }
+                          ]
+                        },
+                        "bind": {
+                          "value": "state.tool"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "control": "core:stack",
+                    "props": {
+                      "direction": "horizontal",
+                      "gap": "small",
+                      "align": "center"
+                    },
+                    "children": [
+                      {
+                        "control": "core:button",
+                        "props": {
+                          "label": "Undo",
+                          "icon": "back",
+                          "disabled": "=!state.canUndo"
+                        },
+                        "on": {
+                          "press": {
+                            "run": "undo"
+                          }
+                        }
+                      },
+                      {
+                        "control": "core:button",
+                        "props": {
+                          "label": "Redo",
+                          "icon": "forward",
+                          "disabled": "=!state.canRedo"
+                        },
+                        "on": {
+                          "press": {
+                            "run": "redo"
+                          }
+                        }
+                      },
+                      {
+                        "control": "core:button",
+                        "props": {
+                          "label": "Save as SVG",
+                          "icon": "download",
+                          "emphasis": "low",
+                          "disabled": "=state.paintedCount == 0"
+                        },
+                        "on": {
+                          "press": {
+                            "run": "savePicture",
+                            "with": {
+                              "name": "grid-sketch.svg"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "style": "caption",
+                      "value": "=state.tool == 'fill' ? `Fill with ${state.currentColor.name} on ${state.activeName}: press an area to fill it.` : (state.tool == 'picker' ? 'Pick colour: press a square to take its colour.' : (state.tool == 'eraser' ? `Eraser on ${state.activeName}: press or drag to clear squares. On the keyboard, the arrow keys move a cursor and Space clears.` : `Pencil in ${state.currentColor.name} on ${state.activeName}: press or drag to paint. On the keyboard, the arrow keys move a cursor and Space paints; hold Space and move to draw a line.`))"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:grid",
+                "props": {
+                  "columns": 2,
+                  "gap": "large"
+                },
+                "children": [
+                  {
+                    "control": "core:stack",
+                    "props": {
+                      "gap": "large"
+                    },
+                    "children": [
+                      {
+                        "control": "core:group",
+                        "props": {
+                          "title": "Colour",
+                          "description": "=`Painting in ${state.currentColor.name}. On the palette, the arrow keys move through the colours.`"
+                        },
+                        "children": [
+                          {
+                            "control": "core:canvas",
+                            "id": "palette",
+                            "props": {
+                              "scene": "=state.paletteShapes",
+                              "label": "Palette",
+                              "summary": "=`${state.currentColor.name} is chosen, colour ${indexOf(state.palette.map(p, p.key), state.color) + 1} of 32.`",
+                              "aspect": 2,
+                              "keys": [
+                                "ArrowLeft",
+                                "ArrowRight",
+                                "ArrowUp",
+                                "ArrowDown"
+                              ]
+                            },
+                            "on": {
+                              "pointer": {
+                                "if": "event.phase == 'down' && event.target != null",
+                                "then": [
+                                  {
+                                    "run": "chooseColor",
+                                    "with": {
+                                      "color": "=event.target"
+                                    }
+                                  }
+                                ]
+                              },
+                              "key": {
+                                "if": "event.phase == 'down'",
+                                "then": [
+                                  {
+                                    "run": "stepColor",
+                                    "with": {
+                                      "by": "=event.key == 'ArrowRight' ? 1 : (event.key == 'ArrowLeft' ? -1 : (event.key == 'ArrowDown' ? 8 : -8))"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "control": "core:group",
+                        "props": {
+                          "title": "Layers",
+                          "description": "Press a layer to paint on it; its switch shows or hides it. The top layer is drawn over the others."
+                        },
+                        "slots": {
+                          "actions": {
+                            "control": "core:button",
+                            "props": {
+                              "label": "Add layer",
+                              "icon": "add",
+                              "iconOnly": true,
+                              "emphasis": "low",
+                              "disabled": "=size(state.layers) >= 6"
+                            },
+                            "on": {
+                              "press": {
+                                "run": "addLayer"
+                              }
+                            }
+                          }
+                        },
+                        "children": [
+                          {
+                            "control": "core:list",
+                            "props": {
+                              "label": "Layers",
+                              "items": "=state.layerRows",
+                              "empty": "No layers."
+                            },
+                            "on": {
+                              "select": {
+                                "run": "selectLayer",
+                                "with": {
+                                  "layer": "=event.item.id"
+                                }
+                              }
+                            },
+                            "slots": {
+                              "item": {
+                                "control": "core:stack",
+                                "props": {
+                                  "direction": "horizontal",
+                                  "align": "center"
+                                },
+                                "children": [
+                                  {
+                                    "control": "core:toggle",
+                                    "props": {
+                                      "label": "=item.name",
+                                      "value": "=item.visible"
+                                    },
+                                    "on": {
+                                      "change": {
+                                        "run": "showLayer",
+                                        "with": {
+                                          "layer": "=item.id",
+                                          "visible": "=event.value"
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "control": "core:text",
+                                    "props": {
+                                      "value": "=item.note",
+                                      "style": "=item.active ? 'emphasis' : 'caption'"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          {
+                            "control": "core:stack",
+                            "props": {
+                              "direction": "horizontal",
+                              "gap": "small",
+                              "align": "center"
+                            },
+                            "children": [
+                              {
+                                "control": "core:button",
+                                "props": {
+                                  "label": "Move up",
+                                  "icon": "up",
+                                  "iconOnly": true,
+                                  "emphasis": "low",
+                                  "disabled": "=!can('moveLayer', {direction: 'up'})"
+                                },
+                                "on": {
+                                  "press": {
+                                    "run": "moveLayer",
+                                    "with": {
+                                      "direction": "up"
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "control": "core:button",
+                                "props": {
+                                  "label": "Move down",
+                                  "icon": "down",
+                                  "iconOnly": true,
+                                  "emphasis": "low",
+                                  "disabled": "=!can('moveLayer', {direction: 'down'})"
+                                },
+                                "on": {
+                                  "press": {
+                                    "run": "moveLayer",
+                                    "with": {
+                                      "direction": "down"
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "control": "core:button",
+                                "props": {
+                                  "label": "Remove layer",
+                                  "icon": "delete",
+                                  "iconOnly": true,
+                                  "emphasis": "low",
+                                  "destructive": true,
+                                  "disabled": "=size(state.layers) <= 1"
+                                },
+                                "on": {
+                                  "press": {
+                                    "run": "removeLayer"
+                                  }
+                                }
+                              },
+                              {
+                                "control": "core:button",
+                                "props": {
+                                  "label": "Clear layer",
+                                  "emphasis": "low",
+                                  "destructive": true
+                                },
+                                "on": {
+                                  "press": {
+                                    "run": "clearLayer"
+                                  }
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "control": "core:form",
+                            "props": {
+                              "submitLabel": "Rename"
+                            },
+                            "on": {
+                              "submit": [
+                                {
+                                  "run": "renameLayer",
+                                  "with": {
+                                    "name": "=default(view.layerName, '')"
+                                  }
+                                },
+                                {
+                                  "set": "view.layerName",
+                                  "to": null
+                                }
+                              ]
+                            },
+                            "children": [
+                              {
+                                "control": "core:textInput",
+                                "props": {
+                                  "label": "=`New name for ${state.activeName}`",
+                                  "required": true,
+                                  "maxLength": 40
+                                },
+                                "bind": {
+                                  "value": "view.layerName"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Picture"
+                    },
+                    "children": [
+                      {
+                        "control": "core:toggle",
+                        "props": {
+                          "label": "Lines between squares"
+                        },
+                        "bind": {
+                          "value": "state.showGrid"
+                        }
+                      },
+                      {
+                        "control": "core:choice",
+                        "props": {
+                          "label": "Size of a new picture",
+                          "options": [
+                            {
+                              "value": 16,
+                              "label": "16 by 16"
+                            },
+                            {
+                              "value": 24,
+                              "label": "24 by 24"
+                            },
+                            {
+                              "value": 32,
+                              "label": "32 by 32"
+                            }
+                          ]
+                        },
+                        "bind": {
+                          "value": "view.newSide"
+                        }
+                      },
+                      {
+                        "control": "core:button",
+                        "props": {
+                          "label": "New picture",
+                          "icon": "add",
+                          "destructive": true
+                        },
+                        "on": {
+                          "press": {
+                            "run": "newPicture",
+                            "with": {
+                              "side": "=view.newSide"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

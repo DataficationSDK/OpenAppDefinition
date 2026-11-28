@@ -8,8 +8,8 @@ import type { Diagnostic } from '@openappdefinition/core';
 import { loadRegistryFromDirectory } from '@openappdefinition/core/node';
 
 // Every example must pass the semantic checks with no error and no warning,
-// resolved against the published catalogs, the example catalogs and the other
-// examples.
+// resolved against the published catalogs, the example catalogs and design
+// systems, and the other examples.
 
 const examplesDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoDir = resolve(examplesDir, '..');
@@ -29,6 +29,7 @@ const apps = readdirSync(examplesDir, { withFileTypes: true })
 
 const catalogDir = join(examplesDir, 'catalogs');
 const catalogs = readdirSync(catalogDir).filter((file) => file.endsWith('.oadcatalog.json')).sort();
+const designs = readdirSync(catalogDir).filter((file) => file.endsWith('.oaddesign.json')).sort();
 
 const registry = await loadRegistryFromDirectory(join(repoDir, 'catalogs'), {
   onError: (file, error) => {
@@ -36,10 +37,11 @@ const registry = await loadRegistryFromDirectory(join(repoDir, 'catalogs'), {
   },
 });
 for (const file of catalogs) registry.add(readJson(join(catalogDir, file)) as never);
+for (const file of designs) registry.add(readJson(join(catalogDir, file)) as never);
 for (const name of apps) registry.add(readJson(join(examplesDir, name, `${name}.oad.json`)) as never);
 
-test('there are nine example apps', () => {
-  assert.equal(apps.length, 9);
+test('there are ten example apps', () => {
+  assert.equal(apps.length, 10);
 });
 
 for (const file of catalogs) {

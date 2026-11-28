@@ -68,7 +68,7 @@ function digestOf(value: Json): string {
 
 test('every app folder has a definition, a README and sample data', () => {
   const names = appNames();
-  assert.ok(names.length >= 8, `expected at least eight example apps, found ${names.length}`);
+  assert.ok(names.length >= 10, `expected at least ten example apps, found ${names.length}`);
   for (const name of names) {
     assert.ok(existsSync(join(examplesDir, name, 'README.md')), `${name} has no README.md`);
     assert.ok(existsSync(join(examplesDir, name, 'sample-data.json')), `${name} has no sample-data.json`);
@@ -92,7 +92,8 @@ for (const { kind, path } of documents()) {
     for (const item of located) {
       try {
         if (item.kind === 'expression') parse(item.value as string);
-        else if (item.kind === 'path') parsePath(item.value as string);
+        // Selectors such as [id=x] are allowed in the targets of set, append, remove and patch steps and in bind (expressions.md, "Paths").
+        else if (item.kind === 'path') parsePath(item.value as string, { selectors: /\/(set|append|remove|patch)$|\/bind\//.test(item.pointer) });
         else for (const expression of valueExpressions(item.value)) parse(expression.source);
       } catch (error) {
         problems.push(`  ${item.pointer}: ${(error as Error).message}`);
@@ -149,9 +150,11 @@ for (const name of appNames()) {
     const byHost = (alias: string): boolean => isObject(capabilities[alias]) && capabilities[alias]['contract'] === 'core:scheduler';
     // Records given under `$records` answer every operation of a records capability.
     const givesRecords = (alias: string): boolean => isObject(capabilities[alias]) && capabilities[alias]['contract'] === 'core:records' && isObject(samples[alias]) && Object.hasOwn(samples[alias], '$records');
+    // Saving a file is answered by the person in the host's own sheet, never by a sample.
+    const byPerson = (alias: string, operation: string): boolean => isObject(capabilities[alias]) && capabilities[alias]['contract'] === 'core:files' && operation === 'save';
     const missing = [...operationsUsed(definitionPath(name))].filter((op) => {
       const [alias, operation] = op.split('.') as [string, string];
-      if (byHost(alias) || givesRecords(alias)) return false;
+      if (byHost(alias) || givesRecords(alias) || byPerson(alias, operation)) return false;
       const byAlias = samples[alias];
       return !isObject(byAlias) || !Object.hasOwn(byAlias, operation);
     });
