@@ -5,7 +5,7 @@ SUMMARY
 -------
 
 - “Component gallery” is an app with the id “com.example.component-gallery”, version “1.0.0”.
-- Its author describes it as: “Every built-in control of the core catalog on seven pages, each with a live example to try.”
+- Its author describes it as: “Every built-in control of the core catalog on eight pages, each with a live example to try.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 6 values and offers 2 actions.
 - On its own: nothing. Everything it does starts with an action someone takes.

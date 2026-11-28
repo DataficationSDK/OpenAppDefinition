@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "meta": {
     "name": "Component gallery",
-    "description": "Every built-in control of the core catalog on seven pages, each with a live example to try."
+    "description": "Every built-in control of the core catalog on eight pages, each with a live example to try."
   },
   "uses": {
     "catalogs": {
