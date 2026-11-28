@@ -243,6 +243,56 @@ This section settles behaviour that a control's props and events do not show on 
 - **icon.** An icon whose `name` the host does not know shows no symbol; its `label`, if any, is still given to assistive technology.
 - **actions.** The `actions` slot of `group`, `chart`, `table`, `list`, `canvas` and `diagram` is drawn on the line of the control's title (a group's `title`, the others' `label`; a `table`, `list` or `canvas` that has actions shows its `label` as that title), at its trailing end, or under the title when the line has no room for both. An `alert` draws its actions after its message, apart from its control to dismiss it. Assistive technology meets them after the title and before the content, as the control's own. A surface without a visual form offers them by their labels after the control's summary.
 - **button.** With `iconOnly` true and an `icon` the host draws the icon alone; the `label` stays the accessible name and is shown when the pointer rests on the button or keyboard focus is on it. Without an `icon` it draws the label (`prop.iconOnlyWithoutIcon`). While the handler of a press has not finished, the host does not raise `press` again from the same button, and after a short wait shows that the button is working, without changing its size; a form's submit action behaves the same. A label that does not fit the button's place wraps onto more lines.
+- **text.** `format` is `plain` (the default) or `markdown`. A plain text shows its `value` as it is. A markdown text reads the subset of Markdown below, the same on every host, and shows everything else as the characters it is. `style` sets the size and weight of ordinary text in both formats.
+
+  **Lines and blocks.** The value is split into lines at `\n`, `\r\n` and `\r`; a tab at the start of a line counts as spaces to the next multiple of four. A line of only spaces is blank. A line indented by four spaces or more starts no block. Blocks are read in the order below; a paragraph is the default.
+
+  | Construct | Written | Shown |
+  | --- | --- | --- |
+  | Paragraph | `Lines of words`, ending at a blank line or at a line that starts another block | A paragraph. Each line break inside it is kept as a line break. Spaces at the start and end of each line are dropped. |
+  | Heading | `# Title`, `## Part`, `### Detail`: one to six `#`, then a space or the end of the line | A heading of level 1, 2 or 3; four to six `#` are level 3. A closing run of `#` after a space is dropped. `#tag` with no space is a paragraph. |
+  | Rule | `---`, `***` or `___`: three or more of one of these, with spaces between them or not, alone on the line | A horizontal rule. Under a paragraph it is a rule, never a heading. |
+  | Quotation | `> Words`: lines that start with `>`; one space after it is dropped | A quotation holding the blocks read from those lines. It ends at the first line that does not start with `>`. |
+  | List | `- one`, `* one`, or `1. one` (up to nine digits and a `.`), then a space or the end of the line | A list; numbered lists start at the first item's number. An item holds its first line and the lines after it indented by at least two spaces, or to the column of its text, read as blocks; a blank line inside it is kept when the next line is indented so. The next item of the same marker (`-`, `*`, or a number) continues the list, also after blank lines; another marker starts another list. A list inside an item is drawn one level in; a list inside that, and deeper, is drawn at that second level, its items following the item they were in. A numbered item ends a paragraph only when it is numbered 1, and an item with no text never does. |
+  | Block of code | ` ``` ` or more backticks, a language word after them allowed and ignored, then the lines up to a line of at least as many backticks | The lines exactly as written, in a monospaced face, read from left to right. Without a closing line, the block runs to the end of the text. |
+  | Table | A row with `\|`, followed by a row of cells of dashes, each with an optional `:` at either end, with the same number of cells: `\| Name \| Cost \|` then `\| --- \| ---: \|`; then rows up to a blank line or a line without `\|` | A table with that header row; `:---:` centres a column and `---:` aligns it to the end. A pipe at the start and end of a row is optional. A row with fewer cells is filled with empty ones, and cells beyond the header's are dropped. A pipe with a backslash before it, or inside code in a line, does not divide cells. A table ends a paragraph. |
+
+  **In a line.** Inside paragraphs, headings, list items and table cells:
+
+  | Construct | Written | Shown |
+  | --- | --- | --- |
+  | Code | `` `code` ``: a run of backticks up to the next run of exactly as many | The characters as written, in a monospaced face; line breaks inside become spaces, and one space at each end is dropped when both are there. Nothing inside is read. Without a closing run the backticks are characters. |
+  | Link | `[words](https://example.com/page)`: an address with no spaces, which may hold one pair of parentheses | The words as a link to the address. A link holds no other link. |
+  | Address | `<https://example.com>`: `http://`, `https://`, `mailto:` or `tel:` inside angle brackets | The address as a link to itself. |
+  | Strong | `**words**` | Strong words. |
+  | Emphasis | `*words*` or `_words_` | Emphasized words. `***words***` is both. |
+  | Escape | `\*`: a backslash before an ASCII punctuation character | The character itself, read as nothing else. |
+
+  A run of `*` or `_` opens when the character after it is not white space and, when it is punctuation, the character before it is white space or punctuation; it closes when the same holds the other way round. A single `*` or `_` neither opens nor closes inside a word, so `2*3*4` and `snake_case` stay as they are; `**` may sit inside a word, but not between two ASCII letters or digits, so `2**10` stays as it is. A `*` or `_` with white space on both sides is a character. A closer pairs with the nearest open run of the same kind (`*`, `**`, `***` or `_`), and runs opened between them stay characters. Runs of four or more `*`, and two or more `_`, are characters. Code, links and addresses are read before emphasis, and emphasis never crosses a link's words.
+
+  **Shown as its characters:** HTML of any kind and character references such as `&amp;`; images (`![words](address)`, the whole of it); reference links, footnotes and task lists; links whose brackets are not followed at once by `(address)`; underline headings, indented code, `~~~` fences, `+` lists, numbers followed by `)`; and anything else not listed above.
+
+  **Links.** A link's address is a link only when `core:link` would follow it as a `url` (http, https, mailto or tel, with no user name or password before the host, no spaces or control characters, at most 2048 characters); otherwise its words are shown as text, not as a link. A person must activate it; the host shows where it leads (the address's host, or the address of an email or phone link) before leaving, never fetches it beforehand, and a host that holds links holds these the same way. Nothing in a formatted text is fetched, loaded or run: it never opens a view, runs an action or writes state, and an image is never loaded because of it.
+
+  **Bounds.** A host reads at most the first 20,000 characters (`characters`), keeps at most 500 blocks and list items (`blocks`), reads quotations and list items at most 5 deep (`nesting`; deeper `>` and list markers are shown as characters), and keeps at most 100 rows (`tableRows`) and 12 columns (`tableColumns`) of each table. What is beyond a bound is not shown, the text says so where it ends, and the node is reported as `degraded` with a view diagnostic. Reading is linear in the length of the text.
+
+  **Other surfaces.** A heading in a text is exposed to assistive technology below every heading the view itself draws; lists are lists and tables are tables with header cells. A surface that cannot format shows or speaks the text without its markup; markup is never read aloud as symbols, and a table is spoken as a summary of its columns and number of rows.
+
+  For example, this value:
+
+  ```
+  ## Trip
+  We fly on **Friday**; the code is `LX 1234`.
+  1. Pack
+  2. Leave
+  > Gates close early.
+  | Day | Cost |
+  | --- | ---: |
+  | Friday | 240 |
+  Details at [the airline](https://example.com/flights).
+  ```
+
+  is a heading of level 2, a paragraph with strong words and code, a numbered list of two items, a quotation, a table of one row whose second column is aligned to the end, and a paragraph with a link that shows it leads to `example.com`.
 - **fileInput.** File references in `value` come only from the host, from its file chooser or a capture. Choosing a file, or taking a photo or a recording, through `fileInput` is the person's own act and needs no grant; reading the file's contents goes through a capability.
 
 ## 9. Core capability behaviour

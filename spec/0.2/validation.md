@@ -275,6 +275,7 @@ In these cases `goal` is a state entry of type `number`, `deposits` of type `fin
 | `prop.unknown` | error | Node `props` MUST be declared by the contract or be a common prop: `variant`, `hidden`, `disabled`. |
 | `prop.missing` | error | Every required prop MUST be set in `props` or bound in `bind`. |
 | `prop.iconOnlyWithoutIcon` | warning | A node that sets `iconOnly` to `true` SHOULD set `icon`, when its control declares both. Without an icon the host shows the label. |
+| `prop.markdownInPlainText` | warning | A `core:text` whose `format` is absent or `plain` SHOULD NOT have a literal `value` that is plainly written in Markdown: a pair of `**` around words, a link written `[words](http...)`, `[words](https...)` or `[words](mailto...)`, a line that starts with `#` to `###` and a space, or two or more lines that start with `- `. A host shows such a value with its markup. A lone asterisk, a minus sign or brackets alone are not reported, nor is a value computed by an expression. Reported at the `value`. |
 | `bind.invalid` | error | `bind` MUST name a prop the contract marks `bindable`, or an output. |
 | `slot.unknown` | error | `slots` MUST name slots the contract declares. |
 | `slot.missing` | error | Every slot the contract marks `required` MUST be filled. |
