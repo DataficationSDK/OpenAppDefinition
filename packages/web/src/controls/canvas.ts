@@ -14,6 +14,15 @@
  * the release, so a gesture ends where the pointer was let go; after a
  * cancel, or once the canvas is gone, it is dropped.
  *
+ * With actions the label and the actions are drawn as a bar on top of the
+ * surface, and bar and surface are one card, as wide as the surface: the
+ * pointer positions stay fractions of the surface alone. The `tools` slot
+ * is drawn in the same card as a strip at the start edge of the surface,
+ * its controls one under another (a stack in the slot gives its children),
+ * in a group named for the canvas; where the canvas has less than
+ * `NARROW_WIDTH` of width the strip is a bar between the title bar and the surface,
+ * whose controls wrap onto more lines.
+ *
  * Image shapes load only an `http` or `https` address the presenter let
  * through, or an address the host gives for its own reference, and never a
  * source listed in `blocked`. Images are loaded with the element helper and
@@ -22,8 +31,8 @@
 import { clean, safeUrl, setAttr, setStyle } from '../dom.ts';
 import type { Json, ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer } from '../paint/types.ts';
-import { fieldNum, fieldStr, isPlain, list, num, str } from '../paint/tree.ts';
-import { labelOf, setText } from './common.ts';
+import { fieldNum, fieldStr, isPlain, list, num, slot, str } from '../paint/tree.ts';
+import { CORE, labelOf, setText } from './common.ts';
 import { labelHeadline } from './header.ts';
 
 /** Tells the page a picture from the internet was held; what the page does with it never changes the drawing. */
@@ -173,13 +182,30 @@ function hitShapes(shapes: readonly CanvasShape[], x: number, y: number, aspect:
 
 const KEY_NAMES: Record<string, string> = { ' ': 'Space', Spacebar: 'Space' };
 
+/** Below this width of its card a canvas draws its tools as a bar above the surface, as a diagram lays itself out for a narrow width. */
+export const NARROW_WIDTH = 600;
+
+/** The nodes of a canvas's `tools` slot, as the presenter filled it. */
+export function toolSlot(node: ViewNode): ViewNode[] {
+  return slot(node, 'tools').flatMap((i) => (Array.isArray(i.nodes) ? i.nodes : []));
+}
+
+/** The controls of a canvas's `tools` slot, in order: a stack in the slot gives its children. */
+export function toolNodes(node: ViewNode): ViewNode[] {
+  return toolSlot(node).flatMap((n) => (n.control === `${CORE}stack` && !n.hidden ? n.children : [n]));
+}
+
 export const canvas: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const summaryId = ctx.id('canvas-summary');
   const board = h('canvas', { class: 'oad-c-canvas-board', attrs: { tabindex: 0, 'aria-describedby': summaryId } });
   const summary = h('p', { class: 'oad-visually-hidden', attrs: { id: summaryId, 'aria-live': 'polite' } });
   const frame = h('div', { class: 'oad-c-canvas-frame' }, board);
-  const element = h('div', { class: 'oad-c-canvas' }, frame, summary);
+  // The card holds the title bar, when there is one, and the surface; without a bar it adds nothing to the drawing.
+  const body = h('div', { class: 'oad-c-canvas-body' }, frame);
+  const tools = h('div', { class: 'oad-c-canvas-tools', attrs: { role: 'group' } });
+  const card = h('div', { class: 'oad-c-canvas-card' }, body);
+  const element = h('div', { class: 'oad-c-canvas' }, card, summary);
   const headline = labelHeadline(ctx);
   let shapes: CanvasShape[] = [];
   let aspect = 1;
@@ -441,9 +467,32 @@ export const canvas: ControlRenderer = (ctx) => {
     void ctx.event('key', { key: name, phase: 'up', repeat: false });
   });
 
+  // The strip is a column beside a wide surface and a bar above a narrow one; in the bar, a control that begins a line has no rule before it.
+  const lines = (): void => {
+    if (tools.parentNode === null || !element.isConnected) return;
+    const narrow = element.getBoundingClientRect().width < NARROW_WIDTH;
+    setAttr(card, 'data-narrow', narrow);
+    // Beside the surface the strip is no taller than the surface, which keeps its aspect; more tools than fit scroll in the strip.
+    const height = Math.round(frame.getBoundingClientRect().height);
+    if (narrow || height <= 0) tools.style.removeProperty('max-height');
+    else setStyle(tools, 'max-height', `${height}px`);
+    setAttr(tools, 'data-scrolls', !narrow && height > 0 && tools.scrollHeight > height + 1);
+    let top: number | undefined;
+    // The controls in the strip: the slot's nodes, and the children of a stack among them.
+    const items = (Array.from(tools.children) as HTMLElement[]).flatMap((c) => (c.classList.contains('oad-c-stack') ? (Array.from(c.children) as HTMLElement[]) : [c]));
+    for (const c of items) {
+      const t = Math.round(c.getBoundingClientRect().top);
+      setAttr(c, 'data-line-start', top !== undefined && t > top + 1);
+      top = t;
+    }
+  };
   const Observer = (ctx.document.defaultView as unknown as { ResizeObserver?: typeof ResizeObserver } | null)?.ResizeObserver;
-  const observer = Observer === undefined ? undefined : new Observer(() => requestDraw());
+  const observer = Observer === undefined ? undefined : new Observer(() => {
+    lines();
+    requestDraw();
+  });
   observer?.observe(frame);
+  observer?.observe(element);
 
   return {
     element,
@@ -459,7 +508,20 @@ export const canvas: ControlRenderer = (ctx) => {
       setAttr(board, 'aria-label', label);
       setAttr(board, 'tabindex', interactive ? 0 : -1);
       setText(board, label);
-      headline.update(node, labelOf(node), element);
+      headline.update(node, labelOf(node), card);
+      const strip = toolSlot(node);
+      if (strip.length > 0) {
+        if (tools.parentNode !== body) body.insertBefore(tools, frame);
+        ctx.children(tools, strip);
+        const title = clean(labelOf(node), 200);
+        setAttr(tools, 'aria-label', title === '' ? 'Tools' : `Tools for ${title}`);
+        ctx.afterPaint(() => lines());
+      } else if (tools.parentNode !== null) {
+        ctx.children(tools, []);
+        tools.remove();
+      }
+      setAttr(card, 'data-tools', strip.length > 0);
+      setAttr(card, 'data-card', card.firstElementChild !== body || strip.length > 0);
       const sum = clean(str(node.props, 'summary') ?? '', 1000);
       setText(summary, sum);
       setAttr(board, 'aria-describedby', sum === '' ? null : summaryId);

@@ -102,7 +102,8 @@ export function fieldShell(ctx: RenderContext, controlId: string, labelTag: 'lab
     describedBy: () => [hasHint ? hintId : null, hasError ? errorId : null].filter((x) => x !== null).join(' ') || null,
     update(node, o) {
       setText(labelText, o.label);
-      setText(requiredMark, o.required === true ? ' (required)' : '');
+      // `required` means an option must be given before an enclosing form can submit, so the words show only inside a form.
+      setText(requiredMark, o.required === true && ctx.ancestor(FORM) !== undefined ? ' (required)' : '');
       const hintText = o.hint ?? '';
       hasHint = hintText !== '';
       setText(hint, hintText);

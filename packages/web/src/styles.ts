@@ -643,6 +643,34 @@ const RULES = `
 .oad-root .oad-c-option-text { display: flex; flex-direction: column; min-width: 0; }
 .oad-root .oad-c-choice-set:disabled .oad-c-option { cursor: not-allowed; color: var(--oad-ui-muted); }
 .oad-root .oad-c-choice-set[aria-invalid="true"] .oad-c-options { border-inline-start: 2px solid var(--oad-ui-danger); padding-inline-start: 12px; }
+/* An option's color or symbol before its label in the radio form, centred on the label's first line. */
+.oad-root .oad-c-option-mark { display: inline-flex; flex: none; align-items: center; height: 1lh; color: var(--oad-ui-secondary); }
+.oad-root .oad-c-option-mark .oad-c-dot { width: 16px; height: 16px; }
+.oad-root .oad-c-option-mark .oad-icon { width: 20px; height: 20px; }
+/* A palette: the choice's radio group drawn as its colors or its symbols, where an input sits under its label. Each option is a press target of the icon-only button's size; its label is its name and its tip. */
+.oad-root .oad-c-palette { gap: 6px; }
+.oad-root .oad-c-palette > legend { margin-bottom: 6px; }
+.oad-root .oad-c-palette-box { display: flex; min-width: 0; }
+.oad-root .oad-c-palette-row { display: flex; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.oad-root .oad-c-palette-item { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 8px; color: var(--oad-ui-secondary); cursor: pointer; }
+.oad-root .oad-c-palette-input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.oad-root .oad-c-palette-mark { display: inline-flex; pointer-events: none; }
+.oad-root .oad-c-palette-item .oad-icon { width: 20px; height: 20px; }
+.oad-root .oad-c-palette-item:has(> .oad-c-palette-input:focus-visible) { outline: 2px solid var(--oad-ui-focus); outline-offset: -2px; }
+.oad-root .oad-c-palette-item:hover > .oad-c-button-tip { opacity: 1; clip-path: inset(0); transition: opacity var(--oad-ui-quick) ease 400ms, clip-path 0s linear 400ms; }
+.oad-root .oad-c-palette-item:has(> .oad-c-palette-input:focus-visible) > .oad-c-button-tip { opacity: 1; clip-path: inset(0); transition: none; }
+/* Colors: dots of one size, the picked one ringed; the first dot lines up with the label. A hairline inside each dot keeps its edge on a surface of its own color. */
+.oad-root .oad-c-palette-row[data-kind="swatch"] { margin-inline-start: -10px; max-width: calc(100% + 10px); }
+.oad-root .oad-c-palette-row[data-kind="swatch"] > .oad-c-palette-item { border-radius: 50%; }
+.oad-root .oad-c-dot { display: block; flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--oad-c-dot-color, var(--oad-ui-accent)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--oad-ui-text) 24%, transparent); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.oad-root .oad-c-palette-item[data-checked] .oad-c-dot { outline: 2px solid var(--oad-ui-text); outline-offset: 2px; }
+/* Tools: square buttons sitting together, the picked one raised as a pressed segment is. */
+.oad-root .oad-c-palette-row[data-kind="icon"] { gap: 2px; padding: 2px; border-radius: 10px; background: color-mix(in srgb, var(--oad-ui-text) 5%, var(--oad-ui-surface)); }
+.oad-root .oad-c-palette-row[data-kind="icon"] > .oad-c-palette-item:hover { color: var(--oad-ui-text); }
+.oad-root .oad-c-palette-row[data-kind="icon"] > .oad-c-palette-item[data-checked] { background: var(--oad-ui-surface); color: var(--oad-ui-text); box-shadow: 0 1px 2px rgba(16, 18, 22, 0.08), 0 0 0 1px color-mix(in srgb, var(--oad-ui-outline) 75%, var(--oad-ui-text)); }
+.oad-root .oad-c-palette:disabled .oad-c-palette-item { cursor: not-allowed; color: var(--oad-ui-muted); }
+.oad-root .oad-c-palette:disabled .oad-c-dot { opacity: 0.45; }
+.oad-root .oad-c-palette[aria-invalid="true"] .oad-c-palette-box { border-inline-start: 2px solid var(--oad-ui-danger); padding-inline-start: 12px; }
 .oad-root .oad-select { -webkit-appearance: none; appearance: none; padding-inline-end: 36px; cursor: pointer; background-image: linear-gradient(45deg, transparent 50%, var(--oad-ui-secondary) 50%), linear-gradient(135deg, var(--oad-ui-secondary) 50%, transparent 50%); background-position: calc(100% - 19px) 52%, calc(100% - 14px) 52%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; }
 .oad-root .oad-select:dir(rtl) { background-position: 14px 52%, 19px 52%; }
 /* An iPhone or iPad draws a date or time field at a size of its own: wider than its place, lower than the other fields, its text in the middle. There the page draws it, like every other field. */
@@ -886,6 +914,43 @@ const RULES = `
 .oad-root .oad-c-canvas-board { display: block; width: 100%; height: 100%; touch-action: none; }
 .oad-root .oad-c-canvas-board:focus-visible { outline: 3px solid var(--oad-ui-focus); outline-offset: -3px; }
 .oad-root .oad-c-canvas[data-disabled] { opacity: 0.6; }
+/* A canvas with a title bar: the bar (its label and actions) and the surface are one card, so the bar is exactly as wide as the surface. The surface keeps its aspect; the bar is outside the area that takes the pointer. */
+.oad-root .oad-c-canvas-card[data-card] { max-width: calc(48rem + 2px); margin: 0 auto; overflow: clip; border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-box); background: var(--oad-ui-surface); }
+.oad-root .oad-c-canvas-card[data-card] > .oad-c-head { margin: 0; min-height: 48px; padding: 2px 4px 2px 16px; align-items: center; border-bottom: 1px solid var(--oad-ui-hairline); }
+.oad-root .oad-c-canvas-card[data-card] > .oad-c-head > .oad-c-actions { height: auto; }
+.oad-root .oad-c-canvas-card[data-card] > .oad-c-head > .oad-c-actions[data-wrapped] { margin: 4px 0 6px -12px; }
+.oad-root .oad-c-canvas-card[data-card] > .oad-c-head > .oad-c-actions:not([data-wrapped]) :is(.oad-c-button--icon.oad-btn--quiet:last-child, .oad-c-stack > .oad-c-button--icon.oad-btn--quiet:last-child) { margin-inline-end: 0; }
+.oad-root .oad-c-canvas-card[data-card] .oad-c-canvas-frame { max-width: none; border: 0; border-radius: 0; }
+/* Tools: a strip at the start edge of the surface, its controls one under another with a rule between them; the card is as wide as strip and surface. Where the canvas is narrow the strip is a bar above the surface whose controls wrap. In the strip a control's own label and hint are its accessible name and description only. */
+.oad-root .oad-c-canvas-card[data-tools] { width: fit-content; max-width: 100%; }
+.oad-root .oad-c-canvas-card[data-tools] > .oad-c-canvas-body { display: flex; align-items: flex-start; }
+.oad-root .oad-c-canvas-card[data-tools]:not([data-narrow]) .oad-c-canvas-tools { align-self: stretch; }
+.oad-root .oad-c-canvas-card[data-tools] .oad-c-canvas-frame { flex: 0 1 auto; align-self: flex-start; width: 48rem; min-width: 0; }
+.oad-root .oad-c-canvas-tools { flex: none; display: flex; flex-direction: column; align-items: center; gap: 13px; padding: 6px; border-inline-end: 1px solid var(--oad-ui-hairline); }
+.oad-root .oad-c-canvas-tools[data-scrolls] { overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.oad-root .oad-c-canvas-card .oad-c-canvas-tools > .oad-c-stack { display: flex; flex-direction: column; align-items: center; gap: 13px; margin: 0; }
+.oad-root :is(.oad-c-canvas-tools > :not(.oad-c-stack), .oad-c-canvas-tools > .oad-c-stack > *) { position: relative; flex: none; align-self: stretch; margin: 0; }
+.oad-root :is(.oad-c-canvas-tools > .oad-c-button, .oad-c-canvas-tools > .oad-c-stack > .oad-c-button) { align-self: center; }
+.oad-root .oad-c-canvas-card .oad-c-canvas-tools > .oad-c-stack { align-self: stretch; }
+.oad-root :is(.oad-c-canvas-tools > :not(.oad-c-stack) + :not(.oad-c-stack), .oad-c-canvas-tools > .oad-c-stack > * + *)::before { content: ""; position: absolute; top: -7px; inset-inline: -6px; border-top: 1px solid var(--oad-ui-hairline); pointer-events: none; }
+.oad-root .oad-c-canvas-tools :is(.oad-label, .oad-help) { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+.oad-root .oad-c-canvas-tools .oad-c-palette { gap: 0; }
+.oad-root .oad-c-canvas-tools .oad-c-palette-row { display: grid; grid-template-columns: 44px; justify-content: center; gap: 2px; width: 100%; padding: 0; margin: 0; max-width: none; background: none; }
+.oad-root .oad-c-canvas-tools:has(.oad-c-palette-row > :nth-child(9)) .oad-c-palette-row { grid-template-columns: repeat(2, 44px); }
+.oad-root .oad-c-canvas-tools .oad-c-palette-row[data-kind="swatch"] { gap: 0; }
+.oad-root .oad-c-canvas-tools .oad-c-palette-row[data-kind="icon"] > .oad-c-palette-item[data-checked] { background: var(--oad-ui-tint); color: var(--oad-ui-on-tint); box-shadow: none; }
+.oad-root .oad-c-canvas-tools .oad-btn--quiet:not(.oad-btn--caution) { color: var(--oad-ui-secondary); }
+.oad-root .oad-c-canvas-tools .oad-btn--quiet:not(.oad-btn--caution):hover { color: var(--oad-ui-text); }
+.oad-root .oad-c-canvas-card:not([data-narrow]) .oad-c-canvas-tools .oad-c-button-tip { top: 50%; left: calc(100% + 6px); inset-inline-end: auto; transform: translateY(-50%); }
+.oad-root .oad-c-canvas-card[data-narrow] > .oad-c-canvas-body { flex-direction: column; align-items: stretch; }
+.oad-root .oad-c-canvas-card[data-narrow][data-tools] { width: auto; max-width: calc(48rem + 2px); }
+.oad-root .oad-c-canvas-card[data-narrow] .oad-c-canvas-frame { width: auto; }
+.oad-root .oad-c-canvas-card[data-narrow] :is(.oad-c-canvas-tools, .oad-c-canvas-tools > .oad-c-stack) { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 4px 13px; }
+.oad-root .oad-c-canvas-card[data-narrow] .oad-c-canvas-tools { padding: 4px 6px; border-inline-end: 0; border-bottom: 1px solid var(--oad-ui-hairline); }
+.oad-root .oad-c-canvas-card[data-narrow] :is(.oad-c-canvas-tools > :not(.oad-c-stack) + :not(.oad-c-stack), .oad-c-canvas-tools > .oad-c-stack > * + *)::before { top: 0; bottom: 0; inset-inline: -7px auto; border-top: 0; border-inline-start: 1px solid var(--oad-ui-hairline); }
+.oad-root .oad-c-canvas-card[data-narrow] .oad-c-canvas-tools [data-line-start]::before { content: none; }
+.oad-root .oad-c-canvas-card[data-narrow] .oad-c-palette-row { display: flex; flex-wrap: wrap; }
+.oad-root :is(.oad-c-group[data-emphasis="high"], .oad-c-dialog) .oad-c-canvas-card[data-card] { border-color: transparent; }
 
 /* Diagram: the chart's card and title; tinted bands; boxes on the surface with a thin edge and a top edge in their group's colour; quiet lines with labels on plates of the surface. Sizes match the layout's (diagram-layout.ts). */
 .oad-root .oad-c-diagram {
@@ -1277,6 +1342,10 @@ const RULES = `
   .oad-root .oad-c-tab[aria-selected="true"]::after { background: Highlight; }
   .oad-root .oad-c-table-grid tr[data-selected] > :is(th, td) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .oad-root .oad-c-mark--active { stroke: Highlight; }
+  .oad-root .oad-c-dot { forced-color-adjust: none; border: 1px solid CanvasText; }
+  .oad-root .oad-c-palette-item[data-checked] .oad-c-dot { outline-color: Highlight; }
+  .oad-root .oad-c-palette-row[data-kind="icon"] { border: 1px solid CanvasText; }
+  .oad-root .oad-c-palette-row[data-kind="icon"] > .oad-c-palette-item[data-checked] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 .oad-root .oad-shell-closed-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .oad-root .oad-info-row-ask { display: flex; flex-direction: column; gap: 6px; max-width: 18rem; }

@@ -62,6 +62,16 @@ const ICONS: Readonly<Record<string, string>> = Object.freeze({
   tag: 'M5 5h7l7.5 7.5-7 7L5 12zM8.5 8.5h.01',
   inbox: 'M4 13h4.5l1.5 3h4l1.5-3H20M4 13v6h16v-6l-2.5-8h-11z',
   money: 'M3 6h18v12H3zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM6 12h.01M18 12h.01',
+  undo: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
+  redo: 'M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
+  eraser: 'M9 20l-5-5L13 6l5 5zM8.5 10.5l5 5M9 20h11',
+  line: 'M5 19L19 5',
+  rectangle: 'M4 7h16v10H4z',
+  ellipse: 'M4 12a8 5.5 0 1 0 16 0a8 5.5 0 1 0-16 0z',
+  text: 'M5 7V5h14v2M12 5v14M9.5 19h5',
+  pointer: 'M6 3v15.5l4.2-4H17zM10.8 15l2.9 5.6',
+  hand: 'M8 13V6a1.5 1.5 0 0 1 3 0v5M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V6a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-7 7h-.5a6 6 0 0 1-4.9-2.6l-2.3-3.2a1.5 1.5 0 0 1 2.4-1.8L8 15',
+  fill: 'M3 12l7-7 7 7-7 7zM3 12h14M19.5 15.5s2 2.3 2 3.5a2 2 0 0 1-4 0c0-1.2 2-3.5 2-3.5z',
 });
 
 /** Icons the host itself uses that are not in the contract's vocabulary. */
@@ -72,7 +82,7 @@ const HOST_ICONS: Readonly<Record<string, string>> = Object.freeze({
 });
 
 /** Icons that point along the reading direction and are mirrored in right-to-left text. */
-const DIRECTIONAL = new Set(['back', 'forward', 'external']);
+const DIRECTIONAL = new Set(['back', 'forward', 'external', 'undo', 'redo']);
 
 /** The icon names every host should know: the icon vocabulary. */
 export const ICON_NAMES: readonly string[] = Object.freeze(Object.keys(ICONS));
