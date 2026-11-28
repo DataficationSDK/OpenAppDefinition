@@ -280,3 +280,23 @@ export const NOTIFICATION_WORDS = Object.freeze({
   /** The browser's own notification that stands for several. */
   folded: (n: number): string => `${n} new notifications`,
 });
+
+/**
+ * What the host says about the app's main navigation: the control that
+ * folds the sidebar to a strip of icons and opens it again, the control
+ * that opens the sections as a panel on a narrow window, and the line for
+ * sections that were left out. The app's own labels are never put into
+ * these sentences.
+ */
+export const NAVIGATION_WORDS = Object.freeze({
+  /** The folding control's name while the sidebar is open: what pressing it does. */
+  fold: 'Fold the navigation to icons',
+  /** The folding control's name while the sidebar is folded. */
+  unfold: 'Open the navigation',
+  /** Read before the chosen section on the control that opens the panel on a narrow window. */
+  sections: 'Main sections:',
+  /** The one line at the end for sections that were left out. */
+  more: (n: number): string => `${n} more not shown`,
+  /** The same, as the folded strip shows it. */
+  moreShort: (n: number): string => `+${n}`,
+});

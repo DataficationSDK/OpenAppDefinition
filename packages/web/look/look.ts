@@ -10,11 +10,15 @@
  * drawn), `offline` (the connection lost), `ended` with `&reason=<reason>`
  * (the session ended), `closed` (an app that did not open), `turned-off`
  * (something it needs is turned off); `?sections=many` gives it nine
- * sections and `?name=long` a name of sixty characters.
+ * sections, `?sections=groups` a navigation made from data (channels in a
+ * group with counts of one to four digits and a long label, an empty
+ * group, and sections left out, the chosen one far down the list), and
+ * `?name=long` a name of sixty characters. `&folded=1` draws the sidebar
+ * folded to its strip of icons, as a person left it.
  */
 import { DEFAULT_DESIGN, createHostRoot, createShell, mount, resolveTokens } from '../src/index.ts';
 import type { AppInfoSource, ControlRenderer, FileAccess, MountOptions, Tokens } from '../src/index.ts';
-import type { DesignTokens, ResolvedDesign } from '@openappdefinition/view';
+import type { DesignTokens, ResolvedDesign, ResolvedNavigation, Section } from '@openappdefinition/view';
 import brand from '../../view/test/fixtures/brand.oaddesign.json' with { type: 'json' };
 import { LookSession } from './session.ts';
 import { SCENES } from './scenes.ts';
@@ -61,10 +65,22 @@ if (scene === undefined) {
   const many = params.get('sections') === 'many';
   const appName = params.get('name') === 'long' ? 'Northwind regional customer support desk and escalation queue' : 'Support desk';
   const MANY = ['Tickets', 'Overview', 'Customers', 'Escalations', 'Reports', 'Knowledge base', 'Macros', 'Teams', 'Settings'];
-  const sceneOf = many ? (st: Parameters<typeof scene>[0]) => ({ ...scene(st), sections: MANY.map((label, i) => ({ key: label.toLowerCase().replace(/ /g, '-'), view: label.toLowerCase().replace(/ /g, '-'), label, count: null, icon: ['chat', 'star', 'users', 'warning', 'file', 'help', 'copy', 'user', 'settings'][i] ?? null, current: i === 0 })) }) : scene;
+  const grouped = params.get('sections') === 'groups';
+  const sceneOf = many
+    ? (st: Parameters<typeof scene>[0]) => ({ ...scene(st), sections: MANY.map((label, i) => ({ key: label.toLowerCase().replace(/ /g, '-'), view: label.toLowerCase().replace(/ /g, '-'), label, count: null, icon: ['chat', 'star', 'users', 'warning', 'file', 'help', 'copy', 'user', 'settings'][i] ?? null, current: i === 0 })) })
+    : grouped
+      ? (st: Parameters<typeof scene>[0]) => ({ ...scene(st), ...groupedNavigation() })
+      : scene;
+  // The person's choice of a folded sidebar, as the host keeps it for this app on this device.
+  try {
+    if (params.get('folded') === '1') localStorage.setItem('oad.navigation.folded:com.example.look', '1');
+    else localStorage.removeItem('oad.navigation.folded:com.example.look');
+  } catch {
+    // A page that may not store anything draws the sidebar open.
+  }
   // The frame knows the app's sections before the app is drawn, as a host knows them from the definition.
-  const frameSections = inShell ? new LookSession(sceneOf, resolved, null).current().sections : null;
-  const shell = inShell ? createShell(stage, { design, mode, app: { name: appName, icon: 'chat' }, ...(Array.isArray(frameSections) ? { sections: frameSections } : {}) }) : undefined;
+  const frameSections = inShell && !grouped ? new LookSession(sceneOf, resolved, null).current().sections : null;
+  const shell = inShell ? createShell(stage, { design, mode, app: { name: appName, icon: 'chat' }, appKey: 'com.example.look', ...(Array.isArray(frameSections) ? { sections: frameSections } : {}) }) : undefined;
   const root = shell?.root ?? createHostRoot(stage, { design, mode, label: 'App' });
   const session = new LookSession(sceneOf, resolved, root.mode === 'light' ? null : root.mode);
   // A renderer that always fails, to show how a control that cannot be drawn looks.
@@ -101,4 +117,32 @@ if (scene === undefined) {
   const mounted = shell === undefined ? mount(session, root, paint) : undefined;
   (window as unknown as { __look: unknown }).__look = { session, mounted, root, shell };
   document.body.dataset['ready'] = 'yes';
+}
+
+/** A navigation made from data: Activity, forty channels in a group, an empty group, two people, Archived, and four left out. */
+function groupedNavigation(): { sections: Section[]; navigation: ResolvedNavigation } {
+  const counts = [3, 0, 12, 0, 1, 120, 0, 7, 0, 0, 1500, 0];
+  const channels = Array.from({ length: 40 }, (_, i): Section => ({ key: `@1.0[c${i + 1}]`, view: 'channel', label: i === 2 ? 'Design reviews and long discussions about naming things' : `team-${String(i + 1).padStart(2, '0')}`, icon: null, count: counts[i % counts.length] ?? null, current: i === 33 }));
+  const sections: Section[] = [
+    { key: 'activity', view: 'activity', label: 'Activity', icon: 'notification', count: null, current: false },
+    ...channels,
+    { key: 'newChannel', view: 'newChannel', label: 'New channel', icon: 'add', count: null, current: false },
+    { key: '@3.0[p1]', view: 'channel', label: 'Aisha', icon: null, count: 2, current: false },
+    { key: '@3.0[p2]', view: 'channel', label: 'Dmitri', icon: null, count: null, current: false },
+    { key: 'archived', view: 'archived', label: 'Archived', icon: 'file', count: null, current: false },
+  ];
+  const at = (from: number, n: number): number[] => Array.from({ length: n }, (_, i) => from + i);
+  return {
+    sections,
+    navigation: {
+      items: [
+        { kind: 'section', sections: [0], leftOut: 0 },
+        { kind: 'group', heading: 'Channels', items: [{ kind: 'section', sections: at(1, 40), leftOut: 4 }, { kind: 'section', sections: [41], leftOut: 0 }] },
+        { kind: 'group', heading: 'Pinned', items: [] },
+        { kind: 'group', heading: 'Direct messages', items: [{ kind: 'section', sections: [42, 43], leftOut: 0 }] },
+        { kind: 'section', sections: [44], leftOut: 0 },
+      ],
+      leftOut: 4,
+    },
+  };
 }

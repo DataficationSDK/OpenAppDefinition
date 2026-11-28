@@ -54,3 +54,4 @@ export type { Said, SaidOptions } from './said.ts';
 export { createDeviceHost } from './device.ts';
 export type { DeviceAbilities, DeviceAnswer, DeviceAsker, DeviceHost, DeviceOptions, DeviceQuestion } from './device.ts';
 export { CONNECTION_LOST_WORDS, COPY_STEP_WORDS, NOT_CONFIRMED_WORDS, NOTIFICATION_WORDS, PASTE_STEP_WORDS, RETURNING_WORDS, STOPPED_LOOKING_WORDS, endedWords, quotedName, quotedText, shortTitle, sizeWords, unquoted } from './words.ts';
+export { NAVIGATION_WORDS } from './words.ts';

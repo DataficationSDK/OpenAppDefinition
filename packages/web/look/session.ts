@@ -6,7 +6,7 @@
  * sends, so the states of the controls can be seen and tried. It runs no
  * definition and loads nothing.
  */
-import type { Json, Question, ResolvedDesign, ResolvedSurface, Section, SessionResult, ShownView, ViewNode, ViewSession } from '@openappdefinition/view';
+import type { Json, Question, ResolvedDesign, ResolvedNavigation, ResolvedSurface, Section, SessionResult, ShownView, ViewNode, ViewSession } from '@openappdefinition/view';
 
 export const CORE = 'org.openappdefinition.core';
 
@@ -42,6 +42,8 @@ export interface SceneBuild {
   panel?: { title: string; root: ViewNode; close: (state: SceneState) => void };
   /** The app's main sections, as the presenter offers them. */
   sections?: Section[];
+  /** How the sections are arranged in groups, and how many were left out. */
+  navigation?: ResolvedNavigation;
   /** Confirmations waiting for an answer, and what an answer does. */
   questions?: { question: Question; answer: (state: SceneState, yes: boolean) => void }[];
 }
@@ -170,7 +172,7 @@ export class LookSession implements ViewSession {
       ended: false,
       end: null,
       sections: this.built.sections ?? null,
-      navigation: null,
+      navigation: this.built.navigation ?? null,
       views,
       depth: stack.length,
       canGoBack: stack.length > 1,

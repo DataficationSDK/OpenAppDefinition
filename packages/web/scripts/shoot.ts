@@ -646,6 +646,9 @@ async function lookShots(cdp: Protocol, base: string, failures: string[], log: s
     ['closed', 'state=closed', true],
     ['turned-off', 'state=turned-off', true],
     ['many-sections', 'sections=many', false],
+    ['groups', 'sections=groups', false],
+    ['folded', 'sections=many&folded=1', false],
+    ['groups-folded', 'sections=groups&folded=1', false],
     ['long-name', 'name=long', false],
   ];
   for (const [name, query, empty] of frames) {
@@ -654,6 +657,12 @@ async function lookShots(cdp: Protocol, base: string, failures: string[], log: s
   }
   for (const name of ['loading', 'offline', 'ended-access', 'turned-off']) runs.push({ name: `look-frame-${name}-dark`, query: `scene=record&mode=dark&${(frames.find((f) => f[0] === name) as [string, string, boolean])[1]}`, width: 1280, height: 900, mode: 'dark', empty: name === 'loading' || name === 'turned-off' });
   runs.push({ name: 'look-frame-many-sections-narrow-dark', query: 'scene=record&mode=dark&sections=many', width: 390, height: 844, mode: 'dark' });
+  // A navigation made from data: in dark, at the width of a frame in a chat product, and its panel open on a narrow window.
+  for (const name of ['groups', 'groups-folded', 'folded']) runs.push({ name: `look-frame-${name}-dark`, query: `scene=record&mode=dark&${(frames.find((f) => f[0] === name) as [string, string, boolean])[1]}`, width: 1280, height: 900, mode: 'dark' });
+  runs.push({ name: 'look-frame-groups-medium-light', query: 'scene=record&mode=light&sections=groups', width: 720, height: 900, mode: 'light' });
+  const openSections = `(() => { const b = document.querySelector('.oad-host').shadowRoot.querySelector('.oad-shell-menu'); if (!b) return false; b.click(); return true; })()`;
+  runs.push({ name: 'look-frame-groups-panel-narrow-light', query: 'scene=record&mode=light&sections=groups', width: 390, height: 844, mode: 'light', after: openSections });
+  runs.push({ name: 'look-frame-groups-panel-narrow-dark', query: 'scene=record&mode=dark&sections=groups', width: 390, height: 844, mode: 'dark', after: openSections });
   // Text at 200 percent: the page zoomed to twice its size, so a 1280 pixel window is 640 pixels wide.
   runs.push({ name: 'look-record-zoom200-light', query: 'scene=record&mode=light', width: 640, height: 450, mode: 'light', scale: 2 });
   runs.push({ name: 'look-workspace-zoom200-light', query: 'scene=workspace&mode=light', width: 640, height: 450, mode: 'light', scale: 2 });

@@ -983,6 +983,62 @@ const RULES = `
 .oad-root .oad-shell-section > svg { width: 18px; height: 18px; flex: none; }
 .oad-root .oad-shell-section:hover { background: var(--oad-ui-hover); color: var(--oad-ui-text); }
 .oad-root .oad-shell-section[aria-current="page"] { background: var(--oad-ui-tint); color: var(--oad-ui-on-tint); font-weight: 600; }
+/* A row's label is one line, cut with an ellipsis; its whole is the row's name and shows as a tip. A count stands at the row's end. */
+.oad-root .oad-shell-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oad-root .oad-shell-section > .oad-badge { margin-inline-start: auto; }
+/* A group: its heading starts where its rows' content starts, small and muted, in the app's own case, set apart from what is above by space. */
+.oad-root .oad-shell-sections > li[data-group] { display: flex; flex-direction: column; gap: 2px; }
+.oad-root .oad-shell-sections > li[data-group]:not(:first-child) { margin-top: 14px; }
+.oad-root .oad-shell-group { display: block; padding: 0 12px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oad-root .oad-shell-group:empty { display: none; }
+.oad-root .oad-shell-sections .oad-shell-sections { flex: none; overflow: visible; margin: 0; padding: 0; }
+/* Sections that were left out: one muted line at the end, not a control. */
+.oad-root .oad-shell-sections > li[data-more] { padding: 10px 12px 4px; }
+/* The navigation's tip: a section's whole label, or the name of a control drawn as its icon alone, beside the sidebar or under a row of the panel. */
+.oad-root .oad-shell-tip { position: absolute; z-index: 4; top: var(--oad-tip-top, 0); inset-inline-start: calc(100% + 8px); transform: translateY(-50%); width: max-content; max-width: 16rem; padding: 6px 10px; border-radius: 8px; background: var(--oad-ui-text); color: var(--oad-ui-surface); box-shadow: var(--oad-ui-shadow); font-size: 12px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; pointer-events: none; }
+.oad-root .oad-shell-tip[hidden] { display: none; }
+.oad-root .oad-shell-tip[data-place="below"] { transform: none; inset-inline-start: var(--oad-tip-start, 0); }
+/* The control that folds the sidebar, and the narrow form's control: shown only where their form is drawn. */
+.oad-root .oad-shell-fold, .oad-root .oad-shell-menu { display: none; }
+@container not (max-width: 760px) {
+  /* The sections scroll inside the sidebar; the app's name above and App info below stay where they are. */
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav { overflow: visible; }
+  /* While the tip shows, the sidebar is drawn over the views beside it. */
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav:has(> .oad-shell-tip:not([hidden])) { z-index: 1; }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav > .oad-shell-sections { min-height: 0; }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav > .oad-shell-sections[data-scrolls] { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 4px; margin: -4px; }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav > .oad-shell-sections[data-more-below] { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent); }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav > .oad-shell-sections[data-more-above] { -webkit-mask-image: linear-gradient(to top, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to top, #000 calc(100% - 40px), transparent); }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav > .oad-shell-sections[data-more-above][data-more-below] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
+  /* At the end of the line of the app's name, in the sidebar's margin, so that the name keeps its place and its lines. */
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-brand { position: relative; padding-inline-end: 14px; }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-fold { position: absolute; top: 50%; inset-inline-end: -10px; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 44px; padding: 0; border: 6px solid transparent; border-inline-width: 0; border-radius: 12px; background: transparent; background-clip: padding-box; color: var(--oad-ui-secondary); cursor: pointer; }
+  .oad-root .oad-shell-fold > svg { width: 18px; height: 18px; }
+  .oad-root .oad-shell-fold:hover { background-color: var(--oad-ui-hover); color: var(--oad-ui-text); }
+  /* Folded: a strip of square icons; the content takes the width that is freed. */
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-nav { flex-basis: 68px; }
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-brand { padding: 0; justify-content: center; }
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-brand > .oad-shell-icon, .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-name { display: none; }
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-fold { position: static; transform: none; width: 44px; border-width: 0; border-radius: var(--oad-ui-r-m); }
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-section { position: relative; width: 44px; height: 44px; min-height: 44px; padding: 0; gap: 0; justify-content: center; }
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-section > .oad-shell-label, .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-section > .oad-badge, .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-group, .oad-root .oad-shell[data-nav="side"][data-folded] li[data-more] > span, .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-info > span:not(.oad-shell-info-mark) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+  /* A section without an icon shows the first character of its label, as the app wrote it, in the icon's place. Here and below, the second content declaration keeps the drawn text out of what is read aloud, in engines that know that form; the first serves the others. */
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-section[data-initial]::before { content: attr(data-initial); content: attr(data-initial) / ""; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 7px; background: color-mix(in srgb, currentColor 12%, transparent); font-size: 13px; font-weight: 600; line-height: 1; }
+  /* A count above zero is a small mark on the icon; the whole count stays in the name. */
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-section[data-mark]::after { content: attr(data-mark); content: attr(data-mark) / ""; position: absolute; top: 2px; inset-inline-end: -3px; white-space: nowrap; min-width: 18px; height: 16px; padding: 0 4px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--oad-ui-accent); color: var(--oad-ui-on-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--oad-ui-surface) 45%, var(--oad-ui-ground)); font-size: 10px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-sections > li[data-group]:not(:first-child) { margin-top: 12px; }
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-sections > li[data-more] { padding: 8px 0 4px; }
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-sections > li[data-more]::before { content: attr(data-more); content: attr(data-more) / ""; display: block; width: 44px; text-align: center; color: var(--oad-ui-muted); font-size: var(--oad-ui-small); line-height: 1.4; }
+  /* App info stays reachable from the strip, as its icon. */
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-info { width: 44px; height: 44px; padding: 0; justify-content: center; }
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-info-mark { position: absolute; top: 7px; inset-inline-end: 7px; }
+}
+/* The change of width takes a moment, and nothing else moves. */
+@media (prefers-reduced-motion: no-preference) {
+  .oad-root .oad-shell[data-folding] .oad-shell-nav { transition: flex-basis 180ms ease; }
+  .oad-root .oad-shell-nav[data-open] > .oad-shell-sections { animation: oad-nav-panel 140ms ease-out; }
+}
+@keyframes oad-nav-panel { from { opacity: 0; } }
 .oad-root .oad-shell-info { position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-m); background: var(--oad-ui-surface); color: var(--oad-ui-secondary); font-weight: 500; cursor: pointer; flex: none; }
 .oad-root .oad-shell-info > svg { width: 16px; height: 16px; flex: none; }
 .oad-root .oad-shell-info:hover { color: var(--oad-ui-text); border-color: var(--oad-ui-control); }
@@ -1022,6 +1078,18 @@ const RULES = `
   .oad-root .oad-shell-sections[data-more-start][data-more-end] { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
   .oad-root .oad-shell[data-nav="side"] .oad-shell-info, .oad-root .oad-shell[data-nav="top"] .oad-shell-info { grid-column: 2; grid-row: 1; border-radius: 999px; padding: 0 12px; }
   .oad-root .oad-shell[data-nav="top"] .oad-shell-nav { padding: 12px 16px 0; }
+  /* A navigation of groups or many sections: one control shows the chosen section and opens the whole navigation as a panel under it. */
+  .oad-root .oad-shell[data-nav="side"][data-nav-form="menu"] .oad-shell-nav { position: relative; z-index: 3; overflow: visible; }
+  .oad-root .oad-shell[data-nav="side"][data-nav-form="menu"]:has(> .oad-shell-nav[data-open]) { min-height: max(100%, var(--oad-nav-open-height, 0px)); }
+  .oad-root .oad-shell[data-nav="side"][data-nav-form="menu"] .oad-shell-menu { grid-column: 1 / -1; grid-row: 2; justify-self: start; display: flex; align-items: center; gap: 10px; max-width: 100%; min-width: 0; min-height: 44px; padding: 0 12px 0 14px; border: 1px solid var(--oad-ui-border); border-radius: 999px; background: var(--oad-ui-surface); color: var(--oad-ui-text); font-weight: 600; text-align: start; cursor: pointer; }
+  .oad-root .oad-shell-menu > svg { width: 18px; height: 18px; flex: none; }
+  .oad-root .oad-shell-menu > .oad-badge { margin-inline-start: 0; flex: none; }
+  .oad-root .oad-shell-menu-mark { display: inline-flex; flex: none; color: var(--oad-ui-secondary); }
+  .oad-root .oad-shell-menu-mark > svg { width: 16px; height: 16px; }
+  .oad-root .oad-shell[data-nav="side"][data-nav-form="menu"] .oad-shell-nav > .oad-shell-sections { position: absolute; top: calc(100% + 6px); inset-inline-start: 0; grid-row: auto; width: min(22rem, 100%); max-height: var(--oad-nav-panel-max, 60vh); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; flex-direction: column; gap: 2px; padding: 8px; border: 1px solid var(--oad-ui-hairline); border-radius: 16px; background: var(--oad-ui-surface); box-shadow: 0 12px 40px rgba(16, 18, 22, 0.16); -webkit-mask-image: none; mask-image: none; scrollbar-width: thin; }
+  .oad-root .oad-shell[data-nav="side"][data-nav-form="menu"] .oad-shell-nav:not([data-open]) > .oad-shell-sections { display: none; }
+  .oad-root .oad-shell[data-nav="side"][data-nav-form="menu"] .oad-shell-section { width: 100%; border-radius: var(--oad-ui-r-m); padding: 0 12px; }
+  .oad-root .oad-shell[data-nav="side"][data-nav-form="menu"] .oad-shell-sections .oad-shell-sections { flex-direction: column; overflow: visible; padding: 0; gap: 2px; }
 }
 
 /* Views of the stack shown side by side: the view, and a panel for what was opened from it. */

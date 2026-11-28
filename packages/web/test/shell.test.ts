@@ -92,7 +92,7 @@ test('sections come from the surface; the current one is marked and choosing one
   t.shell.dispose();
 });
 
-test('sections from the app\'s data: rows in order, a group\'s heading names the group of its sections, a count after the label is part of the name, a section is chosen by its key, and a last row says how many more there are', async () => {
+test('sections from the app\'s data: rows in order, a group\'s heading names the group of its sections, a count after the label is part of the name, a section is chosen by its key, a group that offers none is left out, and a last row says how many more are not shown', async () => {
   const sections: Section[] = [
     { key: 'activity', view: 'activity', label: 'Activity', icon: 'bell', count: null, current: false },
     { key: '@1.0["c1"]', view: 'channel', label: 'General', icon: null, count: 3, current: false },
@@ -118,15 +118,15 @@ test('sections from the app\'s data: rows in order, a group\'s heading names the
   assert.deepEqual(buttons.map((b) => b.getAttribute('aria-current')), [null, null, 'page', null], 'the section the presenter marks');
   // A group: its heading is text, not a control, and names the group its sections are in.
   const groups = t.qa('.oad-shell-sections [role="group"]');
-  assert.equal(groups.length, 2);
+  assert.equal(groups.length, 1, 'a group that offers no section is left out, heading and all');
   const heading = t.root.element.querySelector(`#${groups[0]!.getAttribute('aria-labelledby')}`);
   assert.equal(heading?.textContent, 'Channels');
   assert.equal(heading?.closest('button'), null);
   assert.deepEqual(Array.from(groups[0]!.querySelectorAll('.oad-shell-section')).map((b) => b.getAttribute('data-key')), ['@1.0["c1"]', '@1.0["c2"]', 'newChannel']);
-  assert.equal(t.root.element.querySelector(`#${groups[1]!.getAttribute('aria-labelledby')}`)?.textContent, 'Archive', 'a group with no section still shows its heading');
+  assert.ok(!(t.q('.oad-shell-sections').textContent ?? '').includes('Archive'), 'the empty group\'s heading is not drawn');
   // The last row says how many more there are, and cannot be chosen.
   const rows = Array.from(t.q('.oad-shell-sections').children);
-  assert.equal(rows.at(-1)?.textContent, '4 more');
+  assert.equal(rows.at(-1)?.textContent, '4 more not shown');
   assert.equal(rows.at(-1)?.querySelector('button'), null);
   // A section is chosen by its key.
   buttons[1]?.click();

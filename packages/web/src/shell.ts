@@ -40,6 +40,7 @@ import type { FileAccess, FileRefLike, MountOptions, Mounted, SimplifiedPart } f
 import { ACTIVATION_DELAY_MS, createHostRoot } from './root.ts';
 import type { AnchorRect, HostRoot, HostRootOptions } from './root.ts';
 import { CONNECTION_LOST_WORDS, RETURNING_WORDS, STOPPED_LOOKING_WORDS, endedWords, quotedName, titleCase } from './words.ts';
+import { NAVIGATION_WORDS } from './words.ts';
 
 /** The app's own name and semantic icon, for the shell and for the page's title and icon. */
 export interface AppIdentity {
@@ -69,6 +70,13 @@ export interface ShellOptions extends Omit<HostRootOptions, 'label'> {
    */
   sections?: readonly FrameSection[];
   /**
+   * Names the app for what the frame remembers on this device: whether the
+   * person folded the sidebar to a strip of icons. Nothing of the app's data
+   * is kept with it. `mountLocalApp` passes the definition's `id`; without
+   * it the app's name stands in.
+   */
+  appKey?: string;
+  /**
    * Whether the frame has the App info button. Default true. Without it,
    * nothing of the host is in the frame: for a page with nothing behind it
    * to tell about.
@@ -97,33 +105,38 @@ export interface FrameSection {
   view: string;
   label?: string | null;
   icon?: string | null;
+  /** The heading of the group the section stands in, when the definition writes it as text. */
+  group?: string | null;
 }
 
 /**
  * The main sections a definition lists (`surfaces.visual.navigation`), for
  * the frame before the app opens: the sections that are certain without
- * running the app, those of a group in its place. A section or group shown
- * only under a condition, and a section repeated for the app's data, are
- * only known once the app runs, so the first frame leaves them out.
+ * running the app, those of a group in its place under the group's heading
+ * when it is written as text. A section or group shown only under a
+ * condition, and a section repeated for the app's data, are only known once
+ * the app runs, so the first frame leaves them out.
  */
 export function sectionsOf(definition: unknown): FrameSection[] {
   const nav = (definition as { surfaces?: { visual?: { navigation?: unknown } } } | null)?.surfaces?.visual?.navigation;
   if (!Array.isArray(nav)) return [];
   const out: FrameSection[] = [];
-  const add = (item: unknown): void => {
+  const add = (item: unknown, group?: string | null): void => {
     if (item === null || typeof item !== 'object' || typeof (item as { view?: unknown }).view !== 'string') return;
     const { view, label, icon, when, each } = item as { view: string; label?: unknown; icon?: unknown; when?: unknown; each?: unknown };
     if (when !== undefined || each !== undefined) return;
     // A label written as an expression is only known once the app runs; until then the view's name stands in.
-    out.push({ view, label: typeof label === 'string' && !label.startsWith('=') ? label : null, icon: typeof icon === 'string' ? icon : null });
+    out.push({ view, label: typeof label === 'string' && !label.startsWith('=') ? label : null, icon: typeof icon === 'string' ? icon : null, ...(group === undefined ? {} : { group }) });
   };
   for (const item of nav.slice(0, 12)) {
     if (item === null || typeof item !== 'object' || !Object.hasOwn(item, 'group')) {
       add(item);
       continue;
     }
-    const { when, sections } = item as { when?: unknown; sections?: unknown };
-    if (when === undefined && Array.isArray(sections)) for (const section of sections.slice(0, 12)) add(section);
+    const { when, sections, group } = item as { when?: unknown; sections?: unknown; group?: unknown };
+    // A heading written as an expression is only known once the app runs: until then its sections stand without one.
+    const heading = typeof group === 'string' && !group.startsWith('=') && group.trim() !== '' ? group : null;
+    if (when === undefined && Array.isArray(sections)) for (const section of sections.slice(0, 12)) add(section, heading);
   }
   return out;
 }
@@ -219,13 +232,16 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   // The app's frame: its icon and name, its sections and the one host button; then the views.
   const icon = h('span', { class: 'oad-shell-icon', attrs: { 'aria-hidden': 'true' } });
   const name = h('span', { class: 'oad-shell-name', attrs: { dir: 'auto' } });
-  const brand = h('div', { class: 'oad-shell-brand' }, icon, name);
+  // The navigation's own controls: one folds the sidebar to a strip of icons, one opens the sections as a panel on a narrow window.
+  const foldButton = h('button', { class: 'oad-shell-fold', attrs: { type: 'button', 'data-action': 'fold-navigation' } }, iconElement(e, 'menu') ?? '') as HTMLButtonElement;
+  const menuButton = h('button', { class: 'oad-shell-menu', attrs: { type: 'button', 'data-action': 'sections', 'aria-expanded': 'false' } }) as HTMLButtonElement;
+  const brand = h('div', { class: 'oad-shell-brand' }, icon, name, foldButton);
   const sections = h('ul', { class: 'oad-shell-sections', attrs: { hidden: true } });
   const infoMark = h('span', { class: 'oad-shell-info-mark', attrs: { hidden: true } }, h('span', { class: 'oad-visually-hidden' }, ', with notes about this computer'));
   const infoButton = h('button', { class: 'oad-shell-info oad-hosted', attrs: { type: 'button', 'data-action': 'app-info', 'aria-haspopup': 'dialog' } }, iconElement(e, 'shield', undefined, true) ?? '', h('span', null, 'App info'), infoMark) as HTMLButtonElement;
   const withInfo = options.appInfo !== false;
   const barOnlyForSections = options.bar === 'sections';
-  const nav = h('nav', { class: 'oad-shell-nav' }, brand, sections, withInfo ? infoButton : null);
+  const nav = h('nav', { class: 'oad-shell-nav' }, brand, menuButton, sections, withInfo ? infoButton : null);
   const main = h('div', { class: 'oad-shell-main' });
   const frame = h('div', { class: 'oad-shell', attrs: { 'data-nav': 'top', 'data-state': 'loading', 'data-bar': barOnlyForSections ? 'sections' : null } }, nav, main);
   root.app.appendChild(frame);
@@ -305,22 +321,269 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   const device = createDeviceHost(root, { appName: identity.name, ...(delay === undefined ? {} : { activationDelayMs: delay }) });
   const askInteraction: InteractionHost = { ask: (request: InteractionRequest): Promise<InteractionResult> => Promise.resolve(interactions.ask({ ...request, app: { ...request.app, name: typeof request.app?.name === 'string' ? request.app.name : identity.name } })) };
 
+  /*
+   * The app's main navigation. In a wide window it is a sidebar: the app's
+   * name and the control that folds it on top, the sections in the middle,
+   * scrolling inside themselves, App info at the foot. Folded, it is a strip
+   * of icons; the choice is the person's and is remembered for this app on
+   * this device. In a narrow window it is a sideways bar, or, for a
+   * navigation of groups or of more than `BAR_MOST` sections, one control
+   * that shows the chosen section and opens the whole navigation as a panel
+   * under it. The stylesheet draws each form; this code only marks which.
+   */
+  const win = root.document.defaultView;
+  const sectionsId = uniqueId('nav');
+  setAttr(sections, 'id', sectionsId);
+  setAttr(menuButton, 'aria-controls', sectionsId);
+  setAttr(foldButton, 'aria-controls', sectionsId);
+  // One tip for the navigation: a section's whole label, or the name of a control drawn as its icon alone.
+  const tip = h('div', { class: 'oad-shell-tip', attrs: { 'aria-hidden': 'true', hidden: true } });
+  nav.append(tip);
+
+  /** Whether the window is narrow: the stylesheet then lays the frame out as a grid with the sections under the name. */
+  const narrow = (): boolean => {
+    try {
+      return win?.getComputedStyle(nav).display === 'grid';
+    } catch {
+      return false;
+    }
+  };
+  const focusedElement = (): Element | null => (sections.getRootNode() as Document | ShadowRoot).activeElement ?? null;
+  const currentRow = (): HTMLElement | null => sections.querySelector<HTMLElement>('.oad-shell-section[aria-current="page"]');
+
+  /** Scrolls the sections, and only them, so that `row` is in view: to the middle when it was out of it. */
+  const reveal = (row: Element | null): void => {
+    if (row === null) return;
+    try {
+      if (sections.scrollHeight <= sections.clientHeight + 1) return;
+      const box = sections.getBoundingClientRect();
+      const r = row.getBoundingClientRect();
+      if (r.top >= box.top && r.bottom <= box.bottom) return;
+      sections.scrollTop += r.top + r.height / 2 - (box.top + box.height / 2);
+    } catch {
+      // Bringing it into view is best effort.
+    }
+  };
+
+  // Whether the sidebar is folded: kept on this device under the app's key, never with any of the app's data.
+  const foldKey = `oad.navigation.folded:${clean(options.appKey ?? identity.name, 200)}`;
+  const store = (): Storage | null => {
+    try {
+      return win?.localStorage ?? null;
+    } catch {
+      return null;
+    }
+  };
+  let folded = false;
+  try {
+    folded = store()?.getItem(foldKey) === '1';
+  } catch {
+    folded = false;
+  }
+  const drawFold = (): void => {
+    setAttr(frame, 'data-folded', folded);
+    foldButton.setAttribute('aria-label', folded ? NAVIGATION_WORDS.unfold : NAVIGATION_WORDS.fold);
+    foldButton.setAttribute('aria-expanded', folded ? 'false' : 'true');
+  };
+  // The first frame is already drawn in the remembered form.
+  drawFold();
+  let foldTimer: ReturnType<typeof setTimeout> | undefined;
+  foldButton.addEventListener('click', () => {
+    folded = !folded;
+    try {
+      const s = store();
+      if (folded) s?.setItem(foldKey, '1');
+      else s?.removeItem(foldKey);
+    } catch {
+      // A page that may not store anything keeps the choice for the visit.
+    }
+    hideTip();
+    // The width changes over a moment; the stylesheet animates it only while this mark is set.
+    setAttr(frame, 'data-folding', true);
+    if (foldTimer !== undefined) clearTimeout(foldTimer);
+    foldTimer = setTimeout(() => setAttr(frame, 'data-folding', false), 320);
+    drawFold();
+    reveal(currentRow());
+  });
+
+  /** The tip beside a row of the sidebar or the strip, or under a row of the narrow panel. */
+  let tipTimer: ReturnType<typeof setTimeout> | undefined;
+  function hideTip(): void {
+    if (tipTimer !== undefined) clearTimeout(tipTimer);
+    tipTimer = undefined;
+    if (!tip.hidden) {
+      tip.hidden = true;
+      tip.textContent = '';
+    }
+  }
+  const tipText = (target: Element): string | null => {
+    if (target === foldButton) return foldButton.getAttribute('aria-label');
+    const wide = !narrow();
+    if (target === infoButton) return wide && folded ? 'App info' : null;
+    const label = target.querySelector('.oad-shell-label') as HTMLElement | null;
+    if (label === null) return null;
+    // Folded, every section shows its label here; open, only a label cut short does.
+    if (wide && folded) return label.textContent;
+    return label.scrollWidth > label.clientWidth + 1 ? label.textContent : null;
+  };
+  const showTip = (target: HTMLElement): void => {
+    const text = tipText(target);
+    if (text === null || text === '' || !target.isConnected) return;
+    tip.textContent = text;
+    tip.hidden = false;
+    try {
+      const n = nav.getBoundingClientRect();
+      const r = target.getBoundingClientRect();
+      const side = !narrow();
+      setAttr(tip, 'data-place', side ? 'side' : 'below');
+      tip.style.setProperty('--oad-tip-top', `${Math.round(side ? r.top - n.top + r.height / 2 : r.bottom - n.top + 4)}px`);
+      tip.style.setProperty('--oad-tip-start', `${Math.round(side ? 0 : root.document.dir === 'rtl' ? n.right - r.right : r.left - n.left)}px`);
+    } catch {
+      // Placing it is best effort.
+    }
+  };
+  const tipTarget = (event: Event): HTMLElement | null => {
+    const t = event.target as Element | null;
+    const found = t?.closest?.('.oad-shell-section, .oad-shell-fold, .oad-shell-info') ?? null;
+    return found !== null && nav.contains(found) ? (found as HTMLElement) : null;
+  };
+  nav.addEventListener('pointerover', (event) => {
+    const target = tipTarget(event);
+    hideTip();
+    if (target === null) return;
+    // The pointer rests on it for a moment first, as for a button shown as its icon alone.
+    tipTimer = setTimeout(() => showTip(target), 400);
+  });
+  nav.addEventListener('pointerleave', hideTip);
+  nav.addEventListener('focusin', (event) => {
+    const target = tipTarget(event);
+    hideTip();
+    let visible = true;
+    try {
+      visible = target?.matches(':focus-visible') ?? false;
+    } catch {
+      visible = true;
+    }
+    if (target !== null && visible) showTip(target);
+  });
+  nav.addEventListener('focusout', hideTip);
+  sections.addEventListener('scroll', hideTip, { passive: true });
+
+  // On a narrow window, a navigation of groups or many sections is one control that opens it as a panel.
+  let panelOpen = false;
+  /** Room kept free at the foot of the window, where a message of the app may show, under the panel. */
+  const PANEL_FOOT = 96;
+  const outside = (event: Event): void => {
+    if (disposed) {
+      root.document.removeEventListener('pointerdown', outside, true);
+      return;
+    }
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    if (path.includes(sections) || path.includes(menuButton)) return;
+    closePanel(false);
+  };
+  const openPanel = (): void => {
+    if (panelOpen || disposed) return;
+    panelOpen = true;
+    setAttr(nav, 'data-open', true);
+    menuButton.setAttribute('aria-expanded', 'true');
+    try {
+      const r = menuButton.getBoundingClientRect();
+      const foot = win?.innerHeight;
+      if (typeof foot === 'number' && foot > 0) sections.style.setProperty('--oad-nav-panel-max', `${Math.max(176, Math.floor(foot - r.bottom - 6 - PANEL_FOOT))}px`);
+      // A frame as tall as its content grows while the panel is open, so that the panel is not cut off at its foot.
+      frame.style.setProperty('--oad-nav-open-height', `${Math.ceil(sections.getBoundingClientRect().bottom - frame.getBoundingClientRect().top + 16)}px`);
+    } catch {
+      // The stylesheet's own limits hold.
+    }
+    root.document.addEventListener('pointerdown', outside, true);
+    const row = currentRow() ?? sections.querySelector<HTMLElement>('.oad-shell-section');
+    reveal(row);
+    try {
+      row?.focus({ preventScroll: true });
+    } catch {
+      // Focus is best effort.
+    }
+  };
+  function closePanel(focusBack: boolean): void {
+    if (!panelOpen) return;
+    panelOpen = false;
+    hideTip();
+    setAttr(nav, 'data-open', false);
+    menuButton.setAttribute('aria-expanded', 'false');
+    root.document.removeEventListener('pointerdown', outside, true);
+    const at = focusedElement();
+    if (focusBack || (at !== null && sections.contains(at))) {
+      try {
+        menuButton.focus({ preventScroll: true });
+      } catch {
+        // Focus is best effort.
+      }
+    }
+  }
+  menuButton.addEventListener('click', () => (panelOpen ? closePanel(true) : openPanel()));
+  // Focus that leaves the panel for something else closes it.
+  sections.addEventListener('focusout', (event) => {
+    const next = (event as FocusEvent).relatedTarget as Element | null;
+    if (panelOpen && next !== null && !sections.contains(next) && next !== menuButton) closePanel(false);
+  });
+
+  // The arrow keys move between sections in the sidebar, the strip and the panel; Home and End go to the first and last.
+  nav.addEventListener('keydown', (event) => {
+    const k = event as KeyboardEvent;
+    if (k.key === 'Escape') {
+      hideTip();
+      if (panelOpen) {
+        k.preventDefault();
+        k.stopPropagation();
+        closePanel(true);
+      }
+      return;
+    }
+    if (k.key !== 'ArrowDown' && k.key !== 'ArrowUp' && k.key !== 'Home' && k.key !== 'End') return;
+    const from = (k.target as Element | null)?.closest?.('.oad-shell-section') ?? null;
+    if (from === null || !sections.contains(from)) return;
+    // The sideways bar keeps the keys as they were.
+    if (frame.getAttribute('data-nav-form') === 'bar' && narrow()) return;
+    const rows = Array.from(sections.querySelectorAll<HTMLElement>('.oad-shell-section'));
+    const at = rows.indexOf(from as HTMLElement);
+    if (at < 0) return;
+    const next = k.key === 'Home' ? 0 : k.key === 'End' ? rows.length - 1 : k.key === 'ArrowDown' ? Math.min(rows.length - 1, at + 1) : Math.max(0, at - 1);
+    k.preventDefault();
+    rows[next]?.focus();
+  });
+
+  /** The first character of a label as it is written: what the strip shows for a section without an icon. */
+  const initialOf = (label: string): string => {
+    const text = label.trim();
+    try {
+      const Segmenter = (Intl as { Segmenter?: typeof Intl.Segmenter }).Segmenter;
+      if (Segmenter !== undefined) for (const s of new Segmenter(undefined, { granularity: 'grapheme' }).segment(text)) return s.segment;
+    } catch {
+      // Fall back to the first code point.
+    }
+    return Array.from(text)[0] ?? '';
+  };
+
   /** One section's row: its icon, its label and a count above zero, chosen by its key and marked when it is current. */
   const sectionRow = (s: Section | FrameSection): Element => {
     const current = (s as { current?: unknown }).current === true;
     const key = typeof (s as { key?: unknown }).key === 'string' ? (s as Section).key : s.view;
     const count = (s as { count?: unknown }).count;
     const shownCount = typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? String(count) : null;
+    const label = clean(s.label, 256) || titleCase(s.view);
+    const glyph = iconElement(e, s.icon);
     const button = h(
       'button',
-      { class: 'oad-shell-section', attrs: { type: 'button', 'data-view': clean(s.view, 120), 'data-key': clean(key, 600), 'aria-current': current ? 'page' : null } },
-      iconElement(e, s.icon) ?? '',
-      h('span', { attrs: { dir: 'auto' } }, clean(s.label, 80) || titleCase(s.view)),
-      // The count is part of the section's name: "Random, 3".
+      { class: 'oad-shell-section', attrs: { type: 'button', 'data-view': clean(s.view, 120), 'data-key': clean(key, 600), 'aria-current': current ? 'page' : null, 'data-initial': glyph === null ? initialOf(label) : null, 'data-mark': shownCount === null ? null : (count as number) > 99 ? '99+' : shownCount } },
+      glyph ?? '',
+      h('span', { class: 'oad-shell-label', attrs: { dir: 'auto' } }, label),
+      // The count is part of the section's name: "Random, 3". Folded, the strip shows it as a mark, at most 99+.
       shownCount === null ? '' : h('span', { class: 'oad-visually-hidden' }, ', '),
       shownCount === null ? '' : h('span', { class: 'oad-badge', attrs: { 'data-count': shownCount } }, shownCount),
     );
     button.addEventListener('click', () => {
+      closePanel(true);
       if (session === undefined || ended || disposed) return;
       void session.chooseSection(key);
     });
@@ -329,10 +592,11 @@ export function createShell(container: Element, options: ShellOptions = {}): She
 
   /**
    * The rows of the navigation, in order: each offered section; a group's
-   * heading, a row of text that names the group its sections are in; and,
-   * when sections were left out, a last row that says how many more there are.
+   * heading, a line of text that names the group its sections are in, left
+   * out when the group offers none; and, when sections were left out, a last
+   * line that says how many more there are.
    */
-  const navigationRows = (list: readonly Section[], navigation: ResolvedNavigation): Element[] => {
+  const navigationRows = (list: readonly (Section | FrameSection)[], navigation: ResolvedNavigation): Element[] => {
     const rows = (items: readonly NavigationSectionItem[]): Element[] => {
       const out: Element[] = [];
       for (const item of items) {
@@ -351,42 +615,108 @@ export function createShell(container: Element, options: ShellOptions = {}): She
         out.push(...rows([item]));
         continue;
       }
+      const inside = rows(Array.isArray(item.items) ? item.items : []);
+      if (inside.length === 0) continue;
       const id = uniqueId('oad-nav-group');
-      const heading = h('span', { class: 'oad-help', attrs: { id, dir: 'auto' } }, clean(item.heading, 80));
-      out.push(h('li', { attrs: { 'data-group': '' } }, heading, h('ul', { class: 'oad-shell-sections', attrs: { role: 'group', 'aria-labelledby': id } }, ...rows(Array.isArray(item.items) ? item.items : []))));
+      const heading = h('span', { class: ['oad-help', 'oad-shell-group'], attrs: { id, dir: 'auto' } }, clean(item.heading, 80));
+      out.push(h('li', { attrs: { 'data-group': '' } }, heading, h('ul', { class: 'oad-shell-sections', attrs: { role: 'group', 'aria-labelledby': id } }, ...inside)));
     }
     const more = navigation.leftOut;
-    if (typeof more === 'number' && Number.isSafeInteger(more) && more > 0) out.push(h('li', { attrs: { 'data-more': '' } }, h('span', { class: 'oad-help' }, `${more} more`)));
+    if (typeof more === 'number' && Number.isSafeInteger(more) && more > 0) out.push(h('li', { attrs: { 'data-more': NAVIGATION_WORDS.moreShort(more) } }, h('span', { class: 'oad-help' }, NAVIGATION_WORDS.more(more))));
     return out;
   };
 
+  /** The sections of the first frame, before the app's surface arrives, arranged under the headings the definition writes as text. */
+  const frameNavigation = (offered: readonly FrameSection[]): ResolvedNavigation => {
+    const items: ResolvedNavigation['items'] = [];
+    let open: { heading: string; items: NavigationSectionItem[] } | undefined;
+    offered.forEach((s, i) => {
+      const heading = typeof s.group === 'string' ? s.group : null;
+      const item: NavigationSectionItem = { kind: 'section', sections: [i], leftOut: 0 };
+      if (heading === null) {
+        open = undefined;
+        items.push(item);
+      } else if (open !== undefined && open.heading === heading) open.items.push(item);
+      else {
+        open = { heading, items: [item] };
+        items.push({ kind: 'group', heading, items: open.items });
+      }
+    });
+    return { items, leftOut: 0 };
+  };
+
+  /** The control of the narrow form: the chosen section as its row shows it, or the app's name when none is chosen. */
+  const drawMenu = (): void => {
+    const chosen = currentRow();
+    const parts: (Node | string)[] = [h('span', { class: 'oad-visually-hidden' }, `${NAVIGATION_WORDS.sections} `)];
+    if (chosen === null) parts.push(h('span', { class: 'oad-shell-label', attrs: { dir: 'auto' } }, identity.name));
+    else for (const c of Array.from(chosen.childNodes)) parts.push(c.cloneNode(true));
+    parts.push(h('span', { class: 'oad-shell-menu-mark', attrs: { 'aria-hidden': 'true' } }, iconElement(e, 'down') ?? ''));
+    menuButton.replaceChildren(...parts);
+  };
+
+  /** At most this many sections, and no group, and a narrow window shows them as a sideways bar. */
+  const BAR_MOST = 12;
+  let currentKey: string | null = null;
   const drawSections = (list: readonly (Section | FrameSection)[] | null, navigation: ResolvedNavigation | null = null): void => {
     const offered = Array.isArray(list) ? list.filter((x) => x !== null && typeof x === 'object' && typeof x.view === 'string').slice(0, 200) : [];
-    const arranged = navigation !== null && typeof navigation === 'object' && Array.isArray(navigation.items) ? navigation : null;
+    const given = navigation !== null && typeof navigation === 'object' && Array.isArray(navigation.items) ? navigation : null;
+    // Before the app's surface arrives, the sections of a group whose heading is certain stand under it.
+    const arranged = given ?? (offered.some((s) => typeof (s as FrameSection).group === 'string') ? frameNavigation(offered as FrameSection[]) : null);
     const any = offered.length > 0 || (arranged !== null && arranged.items.length > 0);
     frame.setAttribute('data-nav', any ? 'side' : 'top');
     setAttr(sections, 'hidden', !any);
     if (barOnlyForSections) setAttr(nav, 'hidden', !any);
+    const grouped = arranged !== null && arranged.items.some((i) => i !== null && typeof i === 'object' && i.kind === 'group');
+    frame.setAttribute('data-nav-form', grouped || offered.length > BAR_MOST ? 'menu' : 'bar');
+    if (!any) closePanel(false);
     const key = JSON.stringify([offered, arranged]);
     if (key === sectionKey) return;
     sectionKey = key;
-    sections.replaceChildren(...(arranged === null ? offered.map(sectionRow) : navigationRows(list as readonly Section[], arranged)));
-    queueMicrotask(() => edges());
+    // Focus stays on the section it was on when the rows are drawn again.
+    const at = focusedElement();
+    const focusedKey = at !== null && sections.contains(at) ? at.getAttribute('data-key') : null;
+    hideTip();
+    sections.replaceChildren(...(arranged === null ? offered.map(sectionRow) : navigationRows(given !== null && Array.isArray(list) ? list : offered, arranged)));
+    if (focusedKey !== null) {
+      const again = Array.from(sections.querySelectorAll<HTMLElement>('.oad-shell-section')).find((b) => b.getAttribute('data-key') === focusedKey);
+      try {
+        again?.focus({ preventScroll: true });
+      } catch {
+        // Focus is best effort.
+      }
+    }
+    drawMenu();
+    // The chosen section is brought into view when the page opens and whenever the choice changes.
+    const chosen = currentRow()?.getAttribute('data-key') ?? null;
+    const moved = chosen !== null && chosen !== currentKey;
+    currentKey = chosen;
+    queueMicrotask(() => {
+      edges();
+      if (moved) reveal(currentRow());
+    });
   };
 
   // The frame the app will have, before its surface arrives.
   drawSections(Array.isArray(options.sections) ? options.sections : null);
 
   // A bar of sections that scrolls sideways shows at its edges that there is more.
-  const edges = (): void => {
+  function edges(): void {
     const max = sections.scrollWidth - sections.clientWidth;
     const at = Math.abs(sections.scrollLeft);
     setAttr(sections, 'data-more-end', max > 2 && at < max - 2);
     setAttr(sections, 'data-more-start', max > 2 && at > 2);
-  };
+    // A list of sections taller than its place scrolls inside the sidebar, and fades at the side that has more.
+    const down = sections.scrollHeight - sections.clientHeight;
+    setAttr(sections, 'data-scrolls', down > 1);
+    setAttr(sections, 'data-more-above', down > 2 && sections.scrollTop > 2);
+    setAttr(sections, 'data-more-below', down > 2 && sections.scrollTop < down - 2);
+  }
   sections.addEventListener('scroll', edges, { passive: true });
-  const win = root.document.defaultView;
   win?.addEventListener('resize', edges);
+  // The sidebar changes its height also without the window: when it is folded, or when the typefaces arrive.
+  const Sizes = (win as unknown as { ResizeObserver?: new (cb: () => void) => { observe(el: Element): void } } | null)?.ResizeObserver;
+  if (Sizes !== undefined) new Sizes(() => edges()).observe(nav);
 
   /**
    * A confirmation an agent of this person asks for work it does elsewhere, or one about this person's own
@@ -960,6 +1290,7 @@ export async function mountLocalApp(container: Element, options: LocalAppOptions
     ...options,
     app: { name: typeof meta?.name === 'string' ? meta.name : options.app?.name, icon: typeof meta?.icon === 'string' ? meta.icon : (options.app?.icon ?? null) },
     sections: options.sections ?? sectionsOf(options.definition),
+    appKey: options.appKey ?? (typeof (options.definition as { id?: unknown } | null)?.id === 'string' ? (options.definition as { id: string }).id : undefined),
   });
   const personId = options.load.principal.kind === 'person' ? options.load.principal.id : undefined;
   const unroute = options.router !== undefined && personId !== undefined ? options.router.add(personId, shell) : undefined;
