@@ -317,11 +317,13 @@ test('closing while work never finishes returns after the limit, says so, and ke
 /**
  * The keeper whose reminder, set an hour after a moment long past, is due at
  * once when the instance is loaded again, and sets off a module that counts
- * a long way. It offers an agent surface, so it can be served alone too.
+ * for a while. It offers an agent surface, so it can be served alone too.
  */
 async function dueReminder(t: Parameters<typeof tempDir>[0]): Promise<{ path: string; data: string }> {
   const dir = tempDir(t);
-  const def = slowKeeper(30_000_000) as { surfaces: Record<string, unknown> };
+  // About a third of a second of counting on an idle machine: still under way when the review or the agent closes at
+  // once, and well within the ten seconds the host allows a module at most, also on a machine many times busier.
+  const def = slowKeeper(6_000_000) as { surfaces: Record<string, unknown> };
   def.surfaces['agent'] = { instructions: 'Keeps notes.' };
   const path = writeApp(dir, def);
   const data = join(dir, 'data');

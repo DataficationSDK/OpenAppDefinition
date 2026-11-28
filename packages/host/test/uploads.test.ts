@@ -404,6 +404,19 @@ test("a refused upload's body is never gathered or decoded: it is thrown away as
   assert.equal(refusalText(400, named.body), 'The file could not be added: its name or media type is too long.');
 });
 
+test('a body far larger than an upload may be is refused with the refusal\'s words, not a broken connection, though the rest of it is never read', async (t) => {
+  const dir = tempDir(t);
+  const running = await start(t, { definition: writeApp(dir, folderApp()), data: join(dir, 'data'), limits: { uploadBytes: 256 * 1024 } });
+  const page = await openPage(t, running.url);
+  for (let i = 0; i < 5; i++) {
+    const huge = await bodyCost(() => post(page, `huge-${i}.txt`, Buffer.alloc(6 * 1024 * 1024)));
+    assert.equal(huge.result.status, 413, `try ${i + 1}`);
+    assert.equal(refusalText(413, huge.result.body), 'The file could not be added: it is larger than this app accepts.');
+    assert.equal(huge.gathered, 0);
+    assert.ok(huge.discarded <= 256 * 1024 + 65536, 'no more is read than an upload may be');
+  }
+});
+
 test('at most two uploads are under way at one address and a bounded number across the members; one more is refused in words that say to wait, and accepted once one ends', async (t) => {
   assert.deepEqual([DEFAULT_LIMITS.uploadsPerAddress, DEFAULT_LIMITS.uploads], [2, 4]);
   const dir = tempDir(t);

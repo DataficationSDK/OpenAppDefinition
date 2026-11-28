@@ -20,7 +20,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 
 /** Headers on every response. */
 export const SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze({
@@ -111,8 +111,9 @@ export function discardBody(req: IncomingMessage, max: number, count?: (bytes: n
       size += chunk.byteLength;
       count?.(chunk.byteLength);
       if (size > max) {
-        // Stop reading what is left; the answer closes the connection.
+        // Stop reading what is left; the answer closes the connection, after a moment for the client to read it.
         req.pause();
+        lingerAfterAnswer(req.socket);
         finish();
       }
     });
@@ -121,6 +122,25 @@ export function discardBody(req: IncomingMessage, max: number, count?: (bytes: n
     req.on('aborted', finish);
     req.on('close', finish);
   });
+}
+
+/** How long a connection whose request was left unread stays half open after its answer, at most. */
+export const LINGER_MS = 2000;
+
+/**
+ * A connection closed while its request is still arriving is reset, and a
+ * reset can take with it the answer the client was about to read. Once the
+ * answer is sent, this connection is ended from this side only (the client
+ * reads the answer, then closes its side), and is closed after `LINGER_MS`
+ * if the client has not closed it by then. Nothing more of the request is read.
+ */
+function lingerAfterAnswer(socket: Socket): void {
+  socket.destroySoon = () => {
+    socket.end();
+    const timer = setTimeout(() => socket.destroy(), LINGER_MS);
+    timer.unref();
+    socket.once('close', () => clearTimeout(timer));
+  };
 }
 
 /** Reads a request body up to `max` bytes as UTF-8 text. Calls `count` with the size of each piece kept. */
