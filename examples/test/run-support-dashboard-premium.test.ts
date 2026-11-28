@@ -358,3 +358,12 @@ test('across a restart: nothing is asked again, the filters are kept and the fal
   assert.equal(item(await report(again), 'control', 'charts:breakdownChart')?.status, 'degraded');
   assert.equal(stat(again.page, 'Oldest open ticket'), '23 days');
 });
+
+test('a year and a few days after the day of its dates, the sample still reads as current: the newest ticket is days old, and so is the oldest open one', async (t) => {
+  // 369 days later; the sample's dates move by 52 whole weeks, so each keeps its weekday and its distance from the others.
+  const app = await open(t, { clock: '2027-11-17T12:00:00Z' });
+  const page = app.page;
+  const newest = (rows(page)[0] as { cells: { value: unknown }[] }).cells.map((c) => c.value);
+  assert.ok(newest.includes('2027-11-12T11:43:00Z'), `the newest ticket's last activity was five days ago: ${JSON.stringify(newest)}`);
+  assert.equal(stat(page, 'Oldest open ticket'), '27 days', 'as on the day of the sample, 22 days, and the five days since its last whole week');
+});

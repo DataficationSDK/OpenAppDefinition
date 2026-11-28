@@ -324,7 +324,7 @@ test('a whole inspection: location asked at Start, pass, fail and not applicable
   assert.deepEqual(results(records, 'finishInspection').map((r) => r.data?.['output']), ['Sent.']);
 });
 
-test('two reports filed: each is kept by the reports service with a number of its own, and the Sent list shows both', async (t) => {
+test('two reports filed: each is kept by the reports service, and the Sent list shows each with a short number of its own, in the order they were filed', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START });
   const page = app.page;
   await inspectAndFinish(page, 'North gate');
@@ -332,18 +332,23 @@ test('two reports filed: each is kept by the reports service with a number of it
   app.advance('PT1H');
   await inspectAndFinish(page, 'South yard');
   await waitSent(page, 'South yard');
-  const rows = page.findAll(SENT).flatMap((n) => shownRows(n) ?? []).map((r) => r.cells?.map((c) => c.value) ?? []);
-  const numbers = new Map(rows.map((cells) => [String(cells[0]), cells[3]]));
-  assert.deepEqual([...numbers.keys()].sort(), ['North gate', 'South yard']);
-  const [north, south] = [numbers.get('North gate'), numbers.get('South yard')];
-  assert.ok(typeof north === 'string' && north !== '' && typeof south === 'string' && south !== '', JSON.stringify(rows));
-  assert.notEqual(north, south, 'each report has its own number');
-  // The numbers are the ids of the records the reports service keeps, as the host writes them to its data folder.
-  await app.auditAll();
-  const [folder] = readdirSync(join(app.data, 'apps')).filter((name) => name.includes('site-inspection'));
-  const kept = JSON.parse(readFileSync(join(app.data, 'apps', folder!, 'records.json'), 'utf8')) as { collections: { name: string; records: { id: string; siteName: string }[] }[] };
+  const sentRows = (p: Page) => p.findAll(SENT).flatMap((n) => shownRows(n) ?? []).map((r) => r.cells?.map((c) => c.value) ?? []);
+  const numbers = new Map(sentRows(page).map((cells) => [String(cells[0]), cells[3]]));
+  assert.deepEqual(Object.fromEntries(numbers), { 'North gate': 1, 'South yard': 2 }, 'a number a person can read aloud');
+  // Each is a report of its own in the reports service, as the host writes them to its data folder.
+  const again = await app.restart();
+  await again.page.waitFor((p) => sentRows(p).length === 2, 'the Sent list after a restart');
+  assert.deepEqual(Object.fromEntries(sentRows(again.page).map((cells) => [String(cells[0]), cells[3]])), { 'North gate': 1, 'South yard': 2 }, 'the same numbers after a restart');
+  // The count is the instance's: the next report filed takes the next number.
+  await inspectAndFinish(again.page, 'East shed');
+  await waitSent(again.page, 'East shed');
+  assert.equal(new Map(sentRows(again.page).map((cells) => [String(cells[0]), cells[3]])).get('East shed'), 3);
+  await again.auditAll();
+  const [folder] = readdirSync(join(again.data, 'apps')).filter((name) => name.includes('site-inspection'));
+  const kept = JSON.parse(readFileSync(join(again.data, 'apps', folder!, 'records.json'), 'utf8')) as { collections: { name: string; records: { id: string; siteName: string }[] }[] };
   const reports = kept.collections.find((c) => c.name === 'site-inspections')?.records ?? [];
-  assert.deepEqual(reports.map((r) => [r.siteName, r.id]), [['North gate', north], ['South yard', south]]);
+  assert.deepEqual(reports.map((r) => r.siteName), ['North gate', 'South yard', 'East shed']);
+  assert.equal(new Set(reports.map((r) => r.id)).size, 3, 'each kept under an id of its own');
 });
 
 test('answers that are not offered, and values of the wrong kind, are refused and change nothing', async (t) => {

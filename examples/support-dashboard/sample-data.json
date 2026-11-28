@@ -1,4 +1,5 @@
 {
+  "$asOf": "2026-11-13",
   "helpdesk": {
     "$records": [
       {"id":"T-48001","subject":"Order stuck at customs since October","priority":"normal","status":"pending","requester":"Zara Malik","assignee":"Sam","channel":"email","createdAt":"2026-10-22T09:40:00Z","updatedAt":"2026-11-10T16:05:00Z"},

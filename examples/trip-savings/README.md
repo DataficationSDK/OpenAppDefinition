@@ -44,6 +44,6 @@ It prints the address to open, where the agent is served and a client configurat
 
 ## Notes
 
-- `sample-data.json` gives a few months of savings deposits, one still pending, and answers every read with all of them, whatever its `since` and `direction`: deposits dated before the day saving started count too, and starting over does not set them aside. A real bank answers only what is asked.
+- `sample-data.json` gives the bank as starting data for the host's demonstration bank (`$demo`): a savings account, a few months of deposits into it, one still pending, and two more deposits that the bank books three and thirty seconds after the app first reads it. The bank answers each read by what it asks (the kind of account, the direction, `since`, `until` and `limit`), so the deposits of the months before do not count: they were booked before the day the app is installed. Three seconds later a $175 transfer is booked that day, the bank says so with `transactionPosted`, and it counts; at thirty seconds a $40 round-up follows. Starting over leaves out everything booked before the new start. The sample's dates were written for 13 November 2026 (`$asOf`); on a later day they move forward by whole weeks.
 - Notifications have no sample: the host's own notification capability sends them, and each waits in your list of notifications.
 - The target date assumes a northern-hemisphere summer. An agent building this from the request would normally call `setGoal` with an explicit date instead.

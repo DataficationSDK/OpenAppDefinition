@@ -149,12 +149,14 @@ for (const name of appNames()) {
     const doc = readJson(definitionPath(name)) as JsonObject;
     const capabilities = isObject(doc['capabilities']) ? doc['capabilities'] : {};
     const byHost = (alias: string): boolean => isObject(capabilities[alias]) && ['core:scheduler', 'core:notify'].includes(capabilities[alias]['contract'] as string);
-    // Records given under `$records` answer every operation of a records capability, and people under `$people` every
-    // operation of a directory.
+    // Records given under `$records` answer every operation of a records capability, people under `$people` every
+    // operation of a directory, and the starting data of a demonstration provider under `$demo` every operation of its contract.
     const givesRecords = (alias: string): boolean =>
       isObject(capabilities[alias]) &&
       isObject(samples[alias]) &&
-      ((capabilities[alias]['contract'] === 'core:records' && Object.hasOwn(samples[alias], '$records')) || (capabilities[alias]['contract'] === 'core:directory' && Object.hasOwn(samples[alias], '$people')));
+      ((capabilities[alias]['contract'] === 'core:records' && Object.hasOwn(samples[alias], '$records')) ||
+        (capabilities[alias]['contract'] === 'core:directory' && Object.hasOwn(samples[alias], '$people')) ||
+        Object.hasOwn(samples[alias], '$demo'));
     // Saving a file is answered by the person in the host's own sheet, never by a sample.
     const byPerson = (alias: string, operation: string): boolean => isObject(capabilities[alias]) && capabilities[alias]['contract'] === 'core:files' && operation === 'save';
     const missing = [...operationsUsed(definitionPath(name))].filter((op) => {

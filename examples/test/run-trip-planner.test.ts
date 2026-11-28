@@ -10,15 +10,33 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { causes, exampleDefinition, exampleSample, operations, start, tempFolder, withoutAnswers } from './drive.ts';
-import type { Agent, AuditRecord, CallResult, Driven, Page, Review, Selector } from './drive.ts';
+import { causes, exampleDefinition, exampleSample, operations, start as startApp, tempFolder, withoutAnswers } from './drive.ts';
+import type { Agent, AuditRecord, CallResult, Driven, Page, Review, Selector, StartOptions, TestLike } from './drive.ts';
 
+const EXAMPLE = 'trip-planner';
 const START = '2026-11-13T12:00:00Z';
 /** A minute before midnight, for tests that need the next day. */
 const LATE = '2026-11-13T23:59:00Z';
 /** Everything the sample bank reports as booked (the pending deposit is left out). */
 const BANK_SAVED = 2039.52;
 const PART = ['savings'];
+
+/**
+ * The example's bank as fixed answers: every read returns the deposits of its
+ * starting data, whatever the read asks, so these tests can check the app's
+ * figures with money already saved since the start date. The tests at the end
+ * of this file drive the example's own sample, whose demonstration bank
+ * answers each read by what it asks.
+ */
+function fixedSample(): Record<string, Record<string, unknown>> {
+  const bank = exampleSample(EXAMPLE)['bank']!['$demo'] as { transactions: unknown[] };
+  return { bank: { listTransactions: bank.transactions } };
+}
+
+/** Starts the app on the fixed answers above unless a test gives a sample of its own. */
+function start(t: TestLike, options: StartOptions): Promise<Driven> {
+  return startApp(t, { sample: fixedSample(), ...options });
+}
 
 function code(r: CallResult): string {
   return r.ok ? 'ok' : r.error.code;
@@ -570,7 +588,7 @@ test('notifications asked at the person’s own act: closed without an answer no
 });
 
 test('the bank cannot be reached: the savings card says so and the planner works', async (t) => {
-  const app = await start(t, { example: 'trip-planner', clock: START, agent: true, sample: withoutAnswers(exampleSample('trip-planner'), 'bank.listTransactions') });
+  const app = await start(t, { example: 'trip-planner', clock: START, agent: true, sample: withoutAnswers(fixedSample(), 'bank.listTransactions') });
   const agent = await app.agent();
   await call(agent, 'addCost', { label: 'Hotel', category: 'lodging', amount: 500 });
   await app.page.waitForText('Could not reach the bank; figures are from the last successful check.');
@@ -731,4 +749,42 @@ test('the embedded savings card keeps the id the planner gave it', async (t) => 
   await call(await app.agent(), 'addCost', { label: 'Hotel', category: 'lodging', amount: 3000 });
   await app.page.waitForText('Saved toward the trip');
   assert.ok(app.page.find('savingsSummary') !== undefined);
+});
+
+// The example's own sample: its demonstration bank answers each read of the savings part by what it asks.
+
+/** Waits until what is left to save reads `amount`, checking every 20 ms. */
+async function savingsLeftReaches(agent: Agent, amount: number, what: string): Promise<void> {
+  for (let i = 0; i < 250; i++) {
+    const left = await agent.read('savingsLeft');
+    if (typeof left === 'number' && Math.abs(left - amount) < 0.005) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  near(await agent.read('savingsLeft'), amount, what);
+}
+
+test("the example's own sample: the savings part starts today, so the bank's earlier deposits do not count, and the two it books three and thirty seconds later do", async (t) => {
+  const app = await startApp(t, { example: EXAMPLE, clock: START, agent: true });
+  await bankApplied(app);
+  const agent = await app.agent();
+  await call(agent, 'planTrip', { destination: 'Lisbon', departs: '2027-03-01' });
+  assert.equal(code(await agent.call('addCost', { label: 'Hotel', category: 'lodging', amount: 3000 })), 'ok');
+  assert.equal(await agent.read('savingsLeft'), 3000, 'nothing saved since the part started');
+  const reads = operations(await app.audit(), 'bank.listTransactions');
+  assert.deepEqual(reads.map((r) => (r.data?.['input'] as { since: string }).since), ['2026-11-13']);
+  app.advance('PT3S');
+  await savingsLeftReaches(agent, 2825, 'the first deposit to count');
+  app.advance('PT27S');
+  await savingsLeftReaches(agent, 2785, 'the second to count');
+  await app.page.waitFor((p) => p.find({ control: 'progress', text: 'Saved toward the trip' })?.props['value'] === 215, 'the savings card to show both');
+});
+
+test("the example's own sample a year and a few days later: the savings part counts only what the bank books from then on", async (t) => {
+  const app = await startApp(t, { example: EXAMPLE, clock: '2027-11-17T12:00:00Z', agent: true });
+  await bankApplied(app);
+  const agent = await app.agent();
+  assert.equal(code(await agent.call('addCost', { label: 'Flights', category: 'flights', amount: 800 })), 'ok');
+  assert.equal(await agent.read('savingsLeft'), 800);
+  app.advance('PT30S');
+  await savingsLeftReaches(agent, 585, 'the deposits booked within the saving period to count');
 });

@@ -5,12 +5,30 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { causes, exampleSample, operations, start, withoutAnswers } from './drive.ts';
-import type { AuditRecord, Driven, Page, Review } from './drive.ts';
+import { causes, exampleSample, operations, start as startApp, withoutAnswers } from './drive.ts';
+import type { AuditRecord, Driven, Page, Review, StartOptions, TestLike } from './drive.ts';
 
+const EXAMPLE = 'trip-savings';
 const START = '2026-11-13T12:00:00Z';
 /** Everything the sample bank reports as booked (the pending deposit is left out). */
 const BANK_SAVED = 2039.52;
+
+/**
+ * The example's bank as fixed answers: every read returns the deposits of its
+ * starting data, whatever the read asks, so these tests can check the app's
+ * figures with money already saved since the start date. The tests at the end
+ * of this file drive the example's own sample, whose demonstration bank
+ * answers each read by what it asks.
+ */
+function fixedSample(): Record<string, Record<string, unknown>> {
+  const bank = exampleSample(EXAMPLE)['bank']!['$demo'] as { transactions: unknown[] };
+  return { bank: { listTransactions: bank.transactions } };
+}
+
+/** Starts the app on the fixed answers above unless a test gives a sample of its own. */
+function start(t: TestLike, options: StartOptions): Promise<Driven> {
+  return startApp(t, { sample: fixedSample(), ...options });
+}
 
 function stat(page: Page, label: string): unknown {
   return page.get({ control: 'stat', text: label }).props['value'];
@@ -435,7 +453,7 @@ test('the start date is set once, when the app is installed, and kept across res
 });
 
 test('the bank cannot be reached: the page says so, the rest works, and a later start recovers', async (t) => {
-  const app = await start(t, { example: 'trip-savings', clock: START, sample: withoutAnswers(exampleSample('trip-savings'), 'bank.listTransactions') });
+  const app = await start(t, { example: 'trip-savings', clock: START, sample: withoutAnswers(fixedSample(), 'bank.listTransactions') });
   const page = app.page;
   await page.waitForText('Could not reach your bank');
   assert.equal(page.shows('Checking your bank'), false, 'no longer loading');
@@ -445,7 +463,7 @@ test('the bank cannot be reached: the page says so, the rest works, and a later 
   await addCash(page, 50);
   await page.waitFor((p) => stat(p, 'Saved so far') === 50, 'the cash to count');
 
-  const again = await app.restart({ sample: exampleSample('trip-savings') });
+  const again = await app.restart({ sample: fixedSample() });
   await loaded(again);
   assert.equal(again.page.shows('Could not reach your bank'), false);
   assert.equal(stat(again.page, 'Saved so far'), BANK_SAVED + 50);
@@ -454,7 +472,7 @@ test('the bank cannot be reached: the page says so, the rest works, and a later 
 test('after a restart, a failed bank read still shows the figures of the last successful check', async (t) => {
   const app = await start(t, { example: 'trip-savings', clock: START });
   await loaded(app);
-  const failing = await app.restart({ sample: withoutAnswers(exampleSample('trip-savings'), 'bank.listTransactions') });
+  const failing = await app.restart({ sample: withoutAnswers(fixedSample(), 'bank.listTransactions') });
   await failing.page.waitForText('Could not reach your bank');
   assert.equal(stat(failing.page, 'Saved so far'), BANK_SAVED);
 });
@@ -647,4 +665,63 @@ test('a week of the app being open keeps the record of its outside effects in th
   await app.page.waitFor((p) => stat(p, 'Days to go') === 213, 'a week later', 20_000);
   const reads = operations(await app.auditAll(), 'bank.listTransactions');
   assert.ok(reads.some((r) => (r.data?.['input'] as { since?: string }).since === '2026-11-13' && r.at === START), 'the first read is still recorded');
+});
+
+// The example's own sample: its demonstration bank answers each read by what it asks.
+
+/** The deposits the sample's bank books three and thirty seconds after the app first reads it, as rows of the deposits table on that day. */
+const FIRST_ROW = (day: string) => `${day} | 175 | Transfer from checking | Bank`;
+const SECOND_ROW = (day: string) => `${day} | 40 | Round-up savings | Bank`;
+
+test("the example's own sample: saving starts today, so the bank's earlier deposits do not count, and the two it books three and thirty seconds later do", async (t) => {
+  const app = await startApp(t, { example: EXAMPLE, clock: START });
+  await loaded(app);
+  const page = app.page;
+  assert.equal(stat(page, 'Saved so far'), 0, 'every deposit of the sample was booked before today');
+  assert.equal(page.shows('2026-11-10 | 250 | Payday transfer | Bank'), false);
+  assert.equal(page.shows('Bank, pending'), false);
+  const first = operations(await app.audit(), 'bank.listTransactions');
+  assert.deepEqual(first.map((r) => r.data?.['input']), [{ accountKind: 'savings', direction: 'in', since: '2026-11-13', limit: 200 }]);
+  app.advance('PT3S');
+  await page.waitFor((p) => stat(p, 'Saved so far') === 175, 'the first deposit to count');
+  assert.ok(page.shows(FIRST_ROW('2026-11-13')));
+  assert.equal(page.shows(SECOND_ROW('2026-11-13')), false, 'the second is not booked yet');
+  app.advance('PT27S');
+  await page.waitFor((p) => stat(p, 'Saved so far') === 215, 'the second deposit to count');
+  assert.ok(page.shows(SECOND_ROW('2026-11-13')));
+  const records = await app.audit();
+  assert.equal(records.filter((r) => r.kind === 'event' && r.data?.['event'] === 'transactionPosted').length, 2, 'the bank said it booked each');
+  assert.equal(operations(records, 'bank.listTransactions').length, 3, 'and the app read the bank again after each');
+});
+
+test("the example's own sample: starting over on a later day leaves out the deposits and the cash from before it", async (t) => {
+  const app = await startApp(t, { example: EXAMPLE, clock: START, agent: true });
+  await loaded(app);
+  const page = app.page;
+  app.advance('PT30S');
+  await page.waitFor((p) => stat(p, 'Saved so far') === 215, 'both deposits to count');
+  const agent = await app.agent();
+  assert.equal((await agent.call('addCashDeposit', { amount: 25 })).ok, true);
+  await page.waitFor((p) => stat(p, 'Saved so far') === 240, 'the cash to count');
+  app.advance('P1D');
+  await page.waitFor((p) => stat(p, 'Days to go') === 219, 'the next day');
+  const over = agent.call('startOver');
+  assert.deepEqual(await (await page.nextQuestion()).answer(true), { ok: true });
+  assert.equal((await over).ok, true);
+  await app.waitForAudit((r) => operations(r, 'bank.listTransactions').some((x) => (x.data?.['input'] as { since: string }).since === '2026-11-14'), 'a read from the new start date');
+  await page.waitFor((p) => stat(p, 'Saved so far') === 0, 'nothing from before the new start to count');
+  assert.equal(page.shows(FIRST_ROW('2026-11-13')) || page.shows(SECOND_ROW('2026-11-13')), false);
+  assert.deepEqual(await agent.read('cashDeposits'), []);
+});
+
+test("the example's own sample a year and a few days later: nothing old is counted, the target is the coming summer, and the deposits booked that day count", async (t) => {
+  const app = await startApp(t, { example: EXAMPLE, clock: '2027-11-17T12:00:00Z' });
+  await loaded(app);
+  const page = app.page;
+  assert.equal(stat(page, 'Saved so far'), 0);
+  assert.equal(stat(page, 'Days to go'), 217, 'to 21 June 2028');
+  assert.ok(page.shows(/by June 21, 2028\./));
+  app.advance('PT30S');
+  await page.waitFor((p) => stat(p, 'Saved so far') === 215, 'the deposits within the saving period to count');
+  assert.ok(page.shows(FIRST_ROW('2027-11-17')) && page.shows(SECOND_ROW('2027-11-17')));
 });

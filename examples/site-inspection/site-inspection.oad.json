@@ -102,7 +102,8 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "description": "The inspection's id." },
-        "reportId": { "type": "string" },
+        "reportId": { "type": "string", "description": "The reports service's own id for the report." },
+        "number": { "type": "integer", "minimum": 1, "description": "The report's number in this app: 1 for the first report filed from it, 2 for the next, short enough to read aloud." },
         "siteName": { "type": "string" },
         "finishedAt": { "type": "string", "format": "date-time" },
         "submittedAt": { "type": "string", "format": "date-time" },
@@ -200,6 +201,13 @@
       "conflict": "merge",
       "key": "id",
       "description": "Reports you have filed from any of your devices. Lists from different devices are merged."
+    },
+    "reportsFiled": {
+      "type": "integer",
+      "initial": 0,
+      "scope": "shared",
+      "conflict": "reject",
+      "description": "How many reports have been filed from this app, by anyone. Each report filed takes the next number; a filing that would take a number someone else just took fails and is tried again."
     },
     "inspections": {
       "type": "Inspection[]",
@@ -491,19 +499,22 @@
           },
           "as": "report"
         },
+        { "let": "reportNumber", "to": "=state.reportsFiled + 1" },
+        { "set": "state.reportsFiled", "to": "=reportNumber" },
         { "remove": "state.queued", "where": "item.id == input.id" },
         {
           "append": "state.sent",
           "value": {
             "id": "=input.id",
             "reportId": "=report.id",
+            "number": "=reportNumber",
             "siteName": "=waiting.siteName",
             "finishedAt": "=waiting.finishedAt",
             "submittedAt": "=env.now",
             "failures": "=waiting.failures"
           }
         },
-        { "emit": "reportFiled", "with": { "id": "=input.id", "reportId": "=report.id" } }
+        { "emit": "reportFiled", "with": { "id": "=input.id", "reportId": "=report.id", "number": "=reportNumber" } }
       ]
     },
     "discardInspection": {
@@ -713,7 +724,7 @@
                         { "field": "siteName", "label": "Site", "sortable": true },
                         { "field": "failures", "label": "Problems found", "format": "custom", "sortable": true },
                         { "field": "finishedAt", "label": "Inspected", "format": "datetime", "sortable": true },
-                        { "field": "reportId", "label": "Report" }
+                        { "field": "number", "label": "Report" }
                       ],
                       "pageSize": 20,
                       "empty": "No reports sent yet."

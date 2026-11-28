@@ -47,5 +47,5 @@ Add `--agent` to serve an agent beside you. The page first asks for the part's b
 ## Notes
 
 - The parent declares `bank` only to pass it to the part; it has no bank grant of its own, so every bank read in the app is the part's attenuated request.
-- `sample-data.json` repeats the Trip savings deposits, because the part's bank calls go through the parent's `bank`. It answers every read with all of them, whatever its `since` and `direction`, so deposits dated before the day saving started count too, and starting over does not set them aside. A real bank answers only what is asked.
+- `sample-data.json` repeats the Trip savings bank, because the part's bank calls go through the parent's `bank`: starting data for the host's demonstration bank (`$demo`), which answers each read by what it asks. The sample's earlier deposits were booked before the day the planner is installed and do not count; the two the bank books three and thirty seconds after it first reads it ($175 and $40) count toward the trip. The sample's dates were written for 13 November 2026 (`$asOf`) and move forward by whole weeks on a later day.
 - Notifications have no sample: the host's own notification capability sends the planner's, and each waits in your list of notifications.

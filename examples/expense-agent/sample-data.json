@@ -1,53 +1,96 @@
 {
+  "$asOf": "2026-11-13",
   "claims": {
-    "getPolicy": {
-      "version": "2026.10",
-      "currency": "USD",
-      "submitBy": 5,
-      "limits": [
-        { "category": "travel", "perItem": 800, "receiptOver": 25 },
-        { "category": "lodging", "perItem": 275, "receiptOver": 25 },
-        { "category": "meals", "perItem": 60, "perDay": 90, "receiptOver": 25 },
-        { "category": "groundTransport", "perItem": 120, "receiptOver": 25 },
-        { "category": "supplies", "perItem": 150, "receiptOver": 50 },
-        { "category": "software", "perItem": 100, "receiptOver": 0 },
-        { "category": "other", "perItem": 100, "receiptOver": 25 }
+    "$demo": {
+      "policy": {
+        "version": "2026.10",
+        "currency": "USD",
+        "submitBy": 5,
+        "limits": [
+          {
+            "category": "travel",
+            "perItem": 800,
+            "receiptOver": 25
+          },
+          {
+            "category": "lodging",
+            "perItem": 275,
+            "receiptOver": 25
+          },
+          {
+            "category": "meals",
+            "perItem": 60,
+            "perDay": 90,
+            "receiptOver": 25
+          },
+          {
+            "category": "groundTransport",
+            "perItem": 120,
+            "receiptOver": 25
+          },
+          {
+            "category": "supplies",
+            "perItem": 150,
+            "receiptOver": 50
+          },
+          {
+            "category": "software",
+            "perItem": 100,
+            "receiptOver": 0
+          },
+          {
+            "category": "other",
+            "perItem": 100,
+            "receiptOver": 25
+          }
+        ]
+      },
+      "claims": [
+        {
+          "id": "CLM-20431",
+          "status": "paid",
+          "submittedAt": "2026-10-03T16:12:40Z",
+          "total": 412.8,
+          "currency": "USD",
+          "references": [
+            "R-0918-uber",
+            "R-0918-hotel",
+            "R-0919-lunch"
+          ]
+        },
+        {
+          "id": "CLM-20577",
+          "status": "submitted",
+          "submittedAt": "2026-11-04T09:30:11Z",
+          "total": 186.45,
+          "currency": "USD",
+          "references": [
+            "R-1021-train",
+            "R-1022-dinner"
+          ]
+        },
+        {
+          "id": "CLM-20498",
+          "status": "rejected",
+          "submittedAt": "2026-10-20T13:02:55Z",
+          "total": 129,
+          "currency": "USD",
+          "references": [
+            "R-1015-headphones"
+          ],
+          "note": "Personal equipment is not reimbursable. Order through IT instead."
+        }
+      ],
+      "review": [
+        {
+          "after": "PT1M",
+          "status": "approved"
+        },
+        {
+          "after": "PT2M",
+          "status": "paid"
+        }
       ]
-    },
-    "listClaims": [
-      {
-        "id": "CLM-20431",
-        "status": "paid",
-        "submittedAt": "2026-10-03T16:12:40Z",
-        "total": 412.8,
-        "currency": "USD",
-        "references": ["R-0918-uber", "R-0918-hotel", "R-0919-lunch"]
-      },
-      {
-        "id": "CLM-20577",
-        "status": "submitted",
-        "submittedAt": "2026-11-04T09:30:11Z",
-        "total": 186.45,
-        "currency": "USD",
-        "references": ["R-1021-train", "R-1022-dinner"]
-      },
-      {
-        "id": "CLM-20498",
-        "status": "rejected",
-        "submittedAt": "2026-10-20T13:02:55Z",
-        "total": 129,
-        "currency": "USD",
-        "references": ["R-1015-headphones"],
-        "note": "Personal equipment is not reimbursable. Order through IT instead."
-      }
-    ],
-    "submitClaim": {
-      "id": "CLM-20612",
-      "status": "submitted",
-      "submittedAt": "2026-11-12T15:41:07Z",
-      "total": 347.18,
-      "currency": "USD",
-      "references": ["R-1105-taxi", "R-1105-dinner", "R-1106-hotel"]
     }
   }
 }

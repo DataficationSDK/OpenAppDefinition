@@ -7,10 +7,34 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { exampleSample, operations, start, withoutAnswers } from './drive.ts';
-import type { Agent, AuditRecord, CallResult, Driven, Page } from './drive.ts';
+import { exampleSample, operations, start as startApp, withoutAnswers } from './drive.ts';
+import type { Agent, AuditRecord, CallResult, Driven, Page, StartOptions, TestLike } from './drive.ts';
 
+const EXAMPLE = 'expense-agent';
 const START = '2026-11-03T12:00:00Z';
+
+/**
+ * The example's expense system as fixed answers: the policy and the claims of
+ * its starting data, and one claim that every filing answers with, so these
+ * tests can choose what a later read reports. The tests at the end of this
+ * file drive the example's own sample, whose demonstration expense system
+ * keeps each claim filed and reviews it on the clock.
+ */
+function fixedSample(): Record<string, Record<string, unknown>> {
+  const claims = exampleSample(EXAMPLE)['claims']!['$demo'] as { policy: unknown; claims: unknown[] };
+  return {
+    claims: {
+      getPolicy: claims.policy,
+      listClaims: claims.claims,
+      submitClaim: { id: 'CLM-20612', status: 'submitted', submittedAt: '2026-11-12T15:41:07Z', total: 347.18, currency: 'USD', references: ['R-1105-taxi', 'R-1105-dinner', 'R-1106-hotel'] },
+    },
+  };
+}
+
+/** Starts the app on the fixed answers above unless a test gives a sample of its own. */
+function start(t: TestLike, options: StartOptions): Promise<Driven> {
+  return startApp(t, { sample: fixedSample(), ...options });
+}
 
 interface Expense {
   reference: string;
@@ -69,7 +93,7 @@ async function typeIn(page: Page, label: string, value: unknown): Promise<void> 
 
 /** A sample whose submitClaim answers with the given claim id, so a later listClaims reports it. */
 function sampleWithClaim(id: string): Record<string, Record<string, unknown>> {
-  const s = exampleSample('expense-agent');
+  const s = fixedSample();
   (s['claims']!['submitClaim'] as { id: string }).id = id;
   return s;
 }
@@ -408,7 +432,7 @@ test('the deadline reminder: once, a few days before the monthly deadline, and a
 });
 
 test('the policy: a missing policy flags everything, a new revision re-checks open expenses both ways, and it is read daily', async (t) => {
-  const noPolicy = withoutAnswers(exampleSample('expense-agent'), 'claims.getPolicy');
+  const noPolicy = withoutAnswers(fixedSample(), 'claims.getPolicy');
   const app = await start(t, { example: 'expense-agent', clock: START, agent: true, sample: noPolicy });
   let agent = await app.agent();
   assert.equal(await agent.read('policy'), null);
@@ -420,7 +444,7 @@ test('the policy: a missing policy flags everything, a new revision re-checks op
   assert.equal(operations(await app.audit(), 'claims.getPolicy')[0]?.outcome, 'error');
 
   // The policy loads on the next start: the open expense is checked again and is now within it.
-  const second = await app.restart({ sample: exampleSample('expense-agent') });
+  const second = await app.restart({ sample: fixedSample() });
   agent = await second.agent();
   await agent.waitFor(async () => (await statuses(agent))['cab'] === 'ready', 'the re-check');
   assert.equal((await expenses(agent)).get('cab')!['policyVersion'], '2026.10');
@@ -430,7 +454,7 @@ test('the policy: a missing policy flags everything, a new revision re-checks op
   assert.equal(code(await agent.call('justifyExpense', { reference: 'dinner', justification: 'Dinner with the Acme team' })), 'ok');
 
   // A stricter revision: an unjustified ready expense is flagged again, a justified one stays ready.
-  const stricter = exampleSample('expense-agent');
+  const stricter = fixedSample();
   const policy = stricter['claims']!['getPolicy'] as { version: string; limits: { category: string; receiptOver?: number }[] };
   policy.version = '2026.11';
   policy.limits.find((l) => l.category === 'groundTransport')!.receiptOver = 10;
@@ -649,4 +673,90 @@ test('the agent hears what filing did, after the output: ready for the next clai
   assert.equal(flagged.ok && flagged.said, 'Receipt filed. It is outside the policy and needs your reason.');
   const two = await agent.call('fileExpenses', { receipts: [receipt('bus'), receipt('lunch', { category: 'meals', amount: 75, merchant: 'Cafe', date: '2026-11-02' })] });
   assert.equal(two.ok && two.said, '2 receipts filed, 1 of them outside the policy.');
+});
+
+// The example's own sample: its demonstration expense system keeps each claim filed and reviews it on the clock.
+
+/** The day the sample's dates were written for. */
+const SAMPLE_DAY = '2026-11-13T12:00:00Z';
+
+interface Claim {
+  id: string;
+  status: string;
+  submittedAt: string;
+  total: number;
+  references: string[];
+}
+
+test("the example's own sample: two claims filed with different lines are each a claim of their own, with their own totals, listed with the earlier ones", async (t) => {
+  const app = await startApp(t, { example: EXAMPLE, clock: SAMPLE_DAY, agent: true });
+  const agent = await app.agent();
+  await file(agent, [receipt('cab', { amount: 23.4 })]);
+  const first = await submit(app, agent, true, 'Airport run');
+  assert.equal(code(first), 'ok');
+  await file(agent, [receipt('dinner', { category: 'meals', amount: 21.25 }), receipt('lunch', { category: 'meals', amount: 15.5, date: '2026-11-02' })]);
+  const second = await submit(app, agent, true, 'Customer visit');
+  assert.equal(code(second), 'ok');
+  const claims = [first, second].map((r) => (r.ok ? r.value : null) as Claim);
+  assert.deepEqual(claims.map((c) => [c.id, c.status, c.total, c.references]), [
+    ['CLM-20578', 'submitted', 23.4, ['cab']],
+    ['CLM-20579', 'submitted', 36.75, ['dinner', 'lunch']],
+  ], 'each its own id, in the form of the earlier ones, and the total of its own lines');
+  assert.deepEqual([...(await expenses(agent)).values()].map((e) => [e.reference, e.status, e.claimId]), [
+    ['cab', 'submitted', 'CLM-20578'],
+    ['dinner', 'submitted', 'CLM-20579'],
+    ['lunch', 'submitted', 'CLM-20579'],
+  ]);
+  // Asked again, the expense system lists both with the claims filed before them, newest first.
+  assert.equal(code(await agent.call('refreshClaims')), 'ok');
+  const known = (await agent.read('knownClaims')) as Claim[];
+  assert.deepEqual(known.map((c) => [c.id, c.total]), [
+    ['CLM-20579', 36.75],
+    ['CLM-20578', 23.4],
+    ['CLM-20577', 186.45],
+    ['CLM-20498', 129],
+    ['CLM-20431', 412.8],
+  ]);
+  // Kept across a restart of the host.
+  const again = await app.restart();
+  const later = await again.agent();
+  assert.equal(code(await later.call('refreshClaims')), 'ok');
+  assert.deepEqual(((await later.read('knownClaims')) as Claim[]).slice(0, 2).map((c) => c.id), ['CLM-20579', 'CLM-20578']);
+});
+
+test("the example's own sample: a claim is approved a minute after filing and paid a minute later, and the person's list of notifications holds the app's notice", async (t) => {
+  const app = await startApp(t, { example: EXAMPLE, clock: SAMPLE_DAY, agent: true });
+  await turnOn(app.page, 'reminders');
+  const agent = await app.agent();
+  await file(agent, [receipt('cab', { amount: 23.4 })]);
+  assert.equal(code(await submit(app, agent, true)), 'ok');
+  app.advance('PT1M');
+  await app.waitForAudit((r) => r.some((x) => x.kind === 'event' && x.data?.['event'] === 'claimUpdated'), 'the claim approved');
+  assert.equal((await statuses(agent))['cab'], 'submitted', 'approved is not settled yet');
+  app.advance('PT1M');
+  await agent.waitForEvent('claimSettled');
+  assert.equal((await statuses(agent))['cab'], 'paid');
+  let notices = await app.page.notifications();
+  for (let i = 0; i < 100 && notices.length === 0; i++) {
+    await new Promise((r) => setTimeout(r, 20));
+    notices = await app.page.notifications();
+  }
+  assert.deepEqual(notices.map((n) => [n.title, n.body]), [['Expense claim paid', 'Your claim for 23.4 USD was paid.']]);
+  const records = await app.audit();
+  assert.deepEqual(operations(records, 'notify.send').map((r) => r.outcome), ['ok']);
+  assert.equal(operations(records, 'claims.listClaims').length, 0, 'the event told the app; nothing had to ask');
+});
+
+test("the example's own sample a year and a few days later: the claims filed before are still inside the period the app lists", async (t) => {
+  const app = await startApp(t, { example: EXAMPLE, clock: '2027-11-17T12:00:00Z', agent: true });
+  const agent = await app.agent();
+  assert.equal(code(await agent.call('refreshClaims')), 'ok');
+  const records = await app.audit();
+  assert.deepEqual(operations(records, 'claims.listClaims')[0]?.data?.['input'], { since: '2027-05-21' }, 'the last 180 days');
+  // 52 whole weeks later: each claim keeps its weekday and its distance from the others.
+  assert.deepEqual(((await agent.read('knownClaims')) as Claim[]).map((c) => [c.id, c.status, c.submittedAt]), [
+    ['CLM-20577', 'submitted', '2027-11-03T09:30:11Z'],
+    ['CLM-20498', 'rejected', '2027-10-19T13:02:55Z'],
+    ['CLM-20431', 'paid', '2027-10-02T16:12:40Z'],
+  ]);
 });

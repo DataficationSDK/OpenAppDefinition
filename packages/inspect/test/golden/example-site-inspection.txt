@@ -7,7 +7,7 @@ SUMMARY
 - “Site inspection” is an app with the id “com.example.site-inspection”, version “1.0.0”.
 - Its author describes it as: “A safety checklist for site inspections that works with no signal. Answer each item, photograph problems, attach documents, and finish; finished inspections wait on the device and are sent as soon as there is a connection.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
-- It holds 18 values and offers 14 actions.
+- It holds 19 values and offers 14 actions.
 - On its own: it follows 4 rules that act without being asked. The rule retry waiting runs only while someone has the app open, whatever permission the app holds.
 - Outside services: reports (required), location (optional), camera (optional) and scheduler (optional).
 - Permissions: it asks for 4 permissions; 2 cover information rated high sensitivity (site location and problem photos); 1 is given by use (problem photos): nobody is asked for it in advance, because nothing happens under it unless the person does it themselves each time.
@@ -16,7 +16,7 @@ SUMMARY
 - It runs no code of its own.
 - It names no web origin to contact or load content from.
 
-WHAT IT HOLDS (18)
+WHAT IT HOLDS (19)
 ------------------
 
 Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
@@ -89,6 +89,13 @@ Each value is stored (kept and changed by the app), calculated from other values
     - Each person who uses the app has their own value, which follows them across their devices.
     - When changes made at the same time clash, they are merged (list entries are matched by id).
     - It holds a list of sent reports.
+
+* Reports filed
+    Described as: “How many reports have been filed from this app, by anyone. Each report filed takes the next number; a filing that would take a number someone else just took fails and is tried again.”
+    - Stored. It starts as 0.
+    - Shared: one value for everyone who uses this copy of the app.
+    - A change based on an out-of-date copy is refused.
+    - It holds a whole number.
 
 * Inspections
     Described as: “Inspections in progress on this device. They stay on the device where they are filled in, with their photos, until they are finished.”
@@ -395,10 +402,13 @@ Actions are the only way to change what the app holds or make it act. Whoever st
                 - Answers: answers of waiting
                 - Failures: failures of waiting
             - It takes effect at most once for the key the text “inspection:[the id given]”: a repeat with the same input gives back the earlier result without acting again, and a repeat with a different input fails.
+        - Keep reports filed plus 1 as report number for the steps that follow
+        - Set reports filed to report number
         - Remove from queued every entry where its id is the id given
         - Add an entry to sent with:
             - Id: the id given
             - Report id: id of report
+            - Number: report number
             - Site name: site name of waiting
             - Finished at: finished at of waiting
             - Submitted at: the current time
@@ -406,6 +416,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Announce the event report filed, with:
             - Id: the id given
             - Report id: id of report
+            - Number: report number
 
 * Discard inspection
     Described as: “Delete an inspection in progress, with its answers and photo links, from this device.”
