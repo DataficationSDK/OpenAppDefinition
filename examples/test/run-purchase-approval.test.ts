@@ -2,14 +2,15 @@
  * Purchase approvals, driven end to end through the reference host, with the
  * people of one team sharing one instance, each at their own address: Dmitri
  * (in finance, who installs the app and answers its permission sheet), Sam,
- * who asks to buy things, Marisol, everyone's manager in the sample
- * directory, and Aisha, a second member of finance. A request moves from one
- * page to the next; what each person sees and may do follows their role and
- * their place on the request. A manual clock runs the three-day escalation.
+ * who asks to buy things, Marisol, at the top of the sample directory and
+ * the manager of Sam and Dmitri, and Aisha, a second member of finance,
+ * whom Dmitri manages. A request moves from one page to the next; what each
+ * person sees and may do follows their role and their place on the request.
+ * A manual clock runs the three-day escalation.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { causes, exampleSample, operations, start, withoutAnswers } from './drive.ts';
+import { causes, operations, start } from './drive.ts';
 import type { Agent, AuditRecord, CallResult, Driven, Page, PersonOption, StartOptions } from './drive.ts';
 
 const EXAMPLE = 'purchase-approval';
@@ -172,6 +173,10 @@ test('Sam asks, Marisol sends it back, Sam corrects it, Marisol approves, and fi
   await marisol.waitForText(/^Laptop \| 1200 \| Sam Ortiz \|/);
   assert.equal(dmitri.shows(/^Laptop \|/), false, 'not waiting for Dmitri yet');
   assert.deepEqual(sendTo(await app.audit()).map((n) => [n.to, n.title, n.by, n.outcome]), [[MARISOL.id, 'Purchase request from Sam Ortiz', SAM.id, 'ok']], 'the manager is told');
+  // The host's own notifications keep it for her, from Sam, and nobody else is sent it.
+  const told = await marisol.notifications();
+  assert.deepEqual(told.map((n) => [n.title, n.from]), [['Purchase request from Sam Ortiz', SAM.name]], 'kept in her list of notifications');
+  assert.deepEqual(await dmitri.notifications(), []);
 
   // Sam sees his request but is not offered the decision.
   await open(sam, 'Your purchase requests', 'Laptop');
@@ -374,6 +379,36 @@ test('three days without an answer escalates with nobody at a page, and the mana
   await owner.waitFor((p) => p.shows(/^Laptop \|/), 'the request with finance', 5000);
 });
 
+test('each person’s request goes to their own manager, the escalation to that manager’s manager, and the top of the directory goes straight to finance', async (t) => {
+  const app = await team(t, { agent: { for: SAM.id } });
+  const aisha = await app.pageOf(AISHA.id);
+  await ask(aisha, 'Standing desk', 800);
+  const marisol = await app.pageOf(MARISOL.id);
+  await ask(marisol, 'Conference phone', 900);
+  const agent = await app.agent();
+  const desk = await byTitle(agent, 'Standing desk');
+  assert.deepEqual([desk.managerId, desk['managerName'], desk.status], [DMITRI.id, DMITRI.name, 'managerReview'], 'Aisha’s manager is Dmitri');
+  const phone = await byTitle(agent, 'Conference phone');
+  assert.deepEqual([phone.managerId, phone.status], [null, 'financeReview'], 'nobody manages Marisol');
+  assert.equal(phone.history.at(-1)?.note, 'No manager is on file for the requester, so it goes straight to finance.');
+  await app.page.waitForText(/^Standing desk \| 800 \| Aisha Bello \|/);
+  assert.equal(marisol.shows(/^Standing desk \|/), false, 'not waiting for Marisol');
+  const marisolsNotices = await marisol.notifications();
+  assert.deepEqual(marisolsNotices.map((n) => n.title), [], 'nothing reached Marisol yet');
+
+  // Dmitri does not answer for three days: Marisol, his manager, may decide too.
+  app.advance('P3D');
+  const records = await app.waitForAudit((r) => r.some((x) => x.kind === 'flow' && x.data?.['to'] === 'escalated'), 'the escalation');
+  assert.deepEqual(sendTo(records).filter((n) => n.title.startsWith('Escalated')).map((n) => [n.to, n.outcome, n.urgency]), [[MARISOL.id, 'ok', 'high']]);
+  const escalated = await byTitle(agent, 'Standing desk');
+  assert.deepEqual([escalated.status, escalated.escalatedTo], ['escalated', MARISOL.id]);
+  assert.equal(escalated.history.at(-1)?.note, 'No answer from Dmitri Holt for three days, so Marisol Vega can decide too.');
+  assert.ok((await marisol.notifications()).some((n) => n.title === 'Escalated purchase request from Aisha Bello'), 'kept in her list of notifications');
+  await open(marisol, 'Requests waiting for your decision', 'Standing desk');
+  assert.deepEqual(await decide(marisol, 'Approve', 'Fine.', true), { ok: true });
+  assert.equal((await byTitle(agent, 'Standing desk')).status, 'financeReview');
+});
+
 test('an escalation that fell due while the host was closed happens when it starts again', async (t) => {
   const app = await team(t);
   await ask(await app.pageOf(SAM.id), 'Laptop', 1200);
@@ -423,12 +458,14 @@ test('the approval limit, set in Finance by one person and then another; a membe
 // Notices and the directory failing
 
 test('a failed notice or directory look-up never blocks a decision, and the request says so in words', async (t) => {
-  const app = await team(t, { sample: withoutAnswers(exampleSample(EXAMPLE), 'notify.sendTo', 'people.members') });
+  const app = await team(t);
+  app.answer('notify.sendTo', { error: 'The notification service is not answering.' });
+  app.answer('people.members', { error: 'The directory is not answering.' });
   const sam = await app.pageOf(SAM.id);
   await ask(sam, 'Laptop', 1200);
   const marisol = await app.pageOf(MARISOL.id);
   await open(marisol, 'Requests waiting for your decision', 'Laptop');
-  assert.ok(marisol.shows(/^Sam Ortiz could not send a notification: Could not notify Marisol Vega: /), marisol.text());
+  assert.ok(marisol.shows(/^Sam Ortiz could not send a notification: Could not notify Marisol Vega: notify\.sendTo failed: The notification service is not answering\./), marisol.text());
   assert.deepEqual(await decide(marisol, 'Approve', '', true), { ok: true });
   await app.page.chooseSection('Finance');
   await app.page.waitForText(/^Laptop \|/);
@@ -438,10 +475,8 @@ test('a failed notice or directory look-up never blocks a decision, and the requ
 });
 
 test('a directory narrowed to role look-ups sends every request straight to finance, and finance is told', async (t) => {
-  // Without the sample's notify answers, the host's own notify provider sends, and it reaches only the people of the instance.
-  const sample = exampleSample(EXAMPLE);
-  delete sample['notify'];
-  const app = await team(t, { sample, approve: { lookUpPeople: { where: 'has(input.role)' } } });
+  // The host's own notify provider sends, and it reaches only the people of the instance.
+  const app = await team(t, { approve: { lookUpPeople: { where: 'has(input.role)' } } });
   const sam = await app.pageOf(SAM.id);
   await ask(sam, 'Laptop', 1200);
   assert.equal(status(sam, 'Laptop'), 'financeReview');
@@ -457,11 +492,10 @@ test('a notice rate narrowed to one a day is shared by everyone who uses the app
   await ask(sam, 'Laptop', 1200);
   await ask(aisha, 'Standing desk', 800);
   const records = await app.waitForAudit((r) => sendTo(r).length === 2, 'both notices');
-  assert.deepEqual(sendTo(records).map((n) => [n.to, n.by, n.outcome]), [[MARISOL.id, SAM.id, 'ok'], [MARISOL.id, AISHA.id, 'grant.rateLimited']], 'Sam used the one notice of the day, so Aisha’s is refused');
-  // The request still waits for Marisol, and says in words that she was not told.
-  const marisol = await app.pageOf(MARISOL.id);
-  await open(marisol, 'Requests waiting for your decision', 'Standing desk');
-  assert.ok(marisol.shows(/^Aisha Bello could not send a notification: Could not notify Marisol Vega: /), marisol.text());
+  assert.deepEqual(sendTo(records).map((n) => [n.to, n.by, n.outcome]), [[MARISOL.id, SAM.id, 'ok'], [DMITRI.id, AISHA.id, 'grant.rateLimited']], 'Sam used the one notice of the day, so Aisha’s, to her manager Dmitri, is refused');
+  // The request still waits for Dmitri, and says in words that he was not told.
+  await open(app.page, 'Requests waiting for your decision', 'Standing desk');
+  assert.ok(app.page.shows(/^Aisha Bello could not send a notification: Could not notify Dmitri Holt: /), app.page.text());
   // A day later there is one notice again.
   app.advance('P1D');
   await ask(sam, 'Monitor', 900);

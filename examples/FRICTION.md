@@ -123,6 +123,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 - **Wrote:** counts over the 500 most recently updated open tickets, a caption admitting the chart is partial, and `total` for the headline number. `core:records` has no count or group operation and `list` caps at 500 per page.
 - **Severity:** blocks for accurate dashboards over real data.
 - **Proposal:** add `count` (with `filter`) and `aggregate` (`groupBy` field, `count`/`sum`) operations to `core:records`; separately, allow a source to follow cursors (`"pages": "all"` with a row cap) within the grant's rate.
+- **Status:** resolved in 0.2 for counting and grouping. `core:records` has `count` (with `filter`) and `aggregate` (`groupBy`, and `count`, `sum`, `min`, `max` and `avg` measures, with a group limit and a `truncated` flag), both `read` under `records.read` (`contracts.md` section 9), and `list` declares `paging`. `support-dashboard` does not use them yet: `/state/overview` still lists the 500 most recently updated open tickets and `/state/chartIsPartial` still says when the chart counts only those. A source that follows cursors is still open.
 
 ### 3.2 No step to re-read a source
 

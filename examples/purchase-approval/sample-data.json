@@ -1,37 +1,10 @@
 {
   "people": {
-    "manager": {
-      "id": "u-0412",
-      "kind": "person",
-      "name": "Marisol Vega",
-      "roles": [
-        "manager"
-      ],
-      "onBehalfOf": null
-    },
-    "members": [
-      {
-        "id": "u-0177",
-        "kind": "person",
-        "name": "Dmitri Holt",
-        "roles": [
-          "finance"
-        ],
-        "onBehalfOf": null
-      },
-      {
-        "id": "u-0219",
-        "kind": "person",
-        "name": "Aisha Bello",
-        "roles": [
-          "finance",
-          "manager"
-        ],
-        "onBehalfOf": null
-      }
+    "$people": [
+      { "id": "u-0412", "name": "Marisol Vega", "roles": ["manager"] },
+      { "id": "u-0177", "name": "Dmitri Holt", "roles": ["finance", "manager"], "manager": "u-0412" },
+      { "id": "u-0219", "name": "Aisha Bello", "roles": ["finance"], "manager": "u-0177" },
+      { "id": "u-0388", "name": "Sam Ortiz", "manager": "u-0412" }
     ]
-  },
-  "notify": {
-    "sendTo": "ntf-51d0aa3e"
   }
 }

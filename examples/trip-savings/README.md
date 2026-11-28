@@ -44,5 +44,6 @@ It prints the address to open, where the agent is served and a client configurat
 
 ## Notes
 
-- `sample-data.json` returns a few months of savings deposits, one still pending. A mock provider that ignores `since` will show deposits from before the install date.
+- `sample-data.json` gives a few months of savings deposits, one still pending, and answers every read with all of them, whatever its `since` and `direction`: deposits dated before the day saving started count too, and starting over does not set them aside. A real bank answers only what is asked.
+- Notifications have no sample: the host's own notification capability sends them, and each waits in your list of notifications.
 - The target date assumes a northern-hemisphere summer. An agent building this from the request would normally call `setGoal` with an explicit date instead.

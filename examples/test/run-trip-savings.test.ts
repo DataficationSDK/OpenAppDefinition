@@ -291,6 +291,7 @@ test('notifications are asked the first time the app has one to send: allowed at
   await page.waitFor((p) => stat(p, 'Saved so far') === BANK_SAVED + 500, 'the deposit to count');
   const records = await app.waitForAudit((r) => notices(r).includes('celebrateHalfway'), 'the halfway notice');
   assert.equal(operations(records, 'notify.send').at(-1)?.outcome, 'ok');
+  assert.deepEqual((await page.notifications()).map((n) => [n.title, n.body]), [['Halfway there', 'You have saved half of what you need for the trip.']], 'the host keeps it in the person’s list of notifications');
   assert.equal((await page.permissions()).find((p) => p.key === 'progressNotices')?.status, 'held');
   assert.equal(page.shows(/^Notifications are not reaching you/), false);
 });

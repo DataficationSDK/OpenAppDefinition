@@ -13,12 +13,11 @@ import assert from 'node:assert/strict';
 import { cpSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { causes as chainOf, exampleDefinition, exampleSample, operations, shownRows, start, tempFolder, withoutAnswers } from './drive.ts';
-import type { Approval, AuditRecord, Driven, Page, Review, Selector, ViewNode } from './drive.ts';
+import type { Approval, AuditRecord, Driven, Page, Review, Selector, StartOptions, ViewNode } from './drive.ts';
 
 const EXAMPLE = 'site-inspection';
 const START = '2026-11-13T09:00:00Z';
 const SITE = 'Riverside block C';
-const REPORT_ID = 'INSP-2026-00418';
 const PHOTO = { name: 'exit.jpg', mediaType: 'image/jpeg', content: 'a photo of the east exit' };
 
 interface CheckItem {
@@ -35,9 +34,17 @@ function prompt(id: string): string {
   return CHECKLIST.find((c) => c.id === id)!.prompt;
 }
 
-/** The sample document with no answer for filing, so every attempt to send fails. */
-function failingSample(): Record<string, Record<string, unknown>> {
-  return withoutAnswers(exampleSample(EXAMPLE), 'reports.create');
+/** What the reports service says while it refuses to file. */
+const NOT_FILED = 'The reports service is not taking reports at the moment.';
+
+/**
+ * Starts the app with a reports service that fails every filing, as a
+ * service that is down does, for this run only: a restart files again.
+ */
+async function startFailing(t: Parameters<typeof start>[0], more: Partial<StartOptions> = {}): Promise<Driven> {
+  const app = await start(t, { example: EXAMPLE, clock: START, ...more });
+  app.answer('reports.create', { error: NOT_FILED });
+  return app;
 }
 
 const code = (r: { ok: boolean; error?: { code: string } }): string => (r.ok ? 'ok' : r.error!.code);
@@ -317,6 +324,28 @@ test('a whole inspection: location asked at Start, pass, fail and not applicable
   assert.deepEqual(results(records, 'finishInspection').map((r) => r.data?.['output']), ['Sent.']);
 });
 
+test('two reports filed: each is kept by the reports service with a number of its own, and the Sent list shows both', async (t) => {
+  const app = await start(t, { example: EXAMPLE, clock: START });
+  const page = app.page;
+  await inspectAndFinish(page, 'North gate');
+  await waitSent(page, 'North gate');
+  app.advance('PT1H');
+  await inspectAndFinish(page, 'South yard');
+  await waitSent(page, 'South yard');
+  const rows = page.findAll(SENT).flatMap((n) => shownRows(n) ?? []).map((r) => r.cells?.map((c) => c.value) ?? []);
+  const numbers = new Map(rows.map((cells) => [String(cells[0]), cells[3]]));
+  assert.deepEqual([...numbers.keys()].sort(), ['North gate', 'South yard']);
+  const [north, south] = [numbers.get('North gate'), numbers.get('South yard')];
+  assert.ok(typeof north === 'string' && north !== '' && typeof south === 'string' && south !== '', JSON.stringify(rows));
+  assert.notEqual(north, south, 'each report has its own number');
+  // The numbers are the ids of the records the reports service keeps, as the host writes them to its data folder.
+  await app.auditAll();
+  const [folder] = readdirSync(join(app.data, 'apps')).filter((name) => name.includes('site-inspection'));
+  const kept = JSON.parse(readFileSync(join(app.data, 'apps', folder!, 'records.json'), 'utf8')) as { collections: { name: string; records: { id: string; siteName: string }[] }[] };
+  const reports = kept.collections.find((c) => c.name === 'site-inspections')?.records ?? [];
+  assert.deepEqual(reports.map((r) => [r.siteName, r.id]), [['North gate', north], ['South yard', south]]);
+});
+
 test('answers that are not offered, and values of the wrong kind, are refused and change nothing', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START });
   const page = app.page;
@@ -378,7 +407,7 @@ test('an inspection in progress opens from the list where it was left; discardin
 // Filing and the outbox
 
 test('filing fails: the inspection waits with its attempt count, is tried every 15 minutes and on Send now, and is filed once the service answers', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample() });
+  const app = await startFailing(t);
   const page = app.page;
   await inspectAndFinish(page);
   await page.waitForText(waiting(1));
@@ -397,7 +426,7 @@ test('filing fails: the inspection waits with its attempt count, is tried every 
   assert.equal(firings(records, 'retryWaiting'), 1);
 
   // The service answers again: the app, opened with a connection, sends it at once.
-  const again = await app.restart({ sample: exampleSample(EXAMPLE) });
+  const again = await app.restart();
   assert.deepEqual(again.reviewed, []);
   await waitSent(again.page);
   assert.equal(again.page.get({ control: 'stat', text: 'Waiting to send' }).props['value'], 0);
@@ -405,7 +434,7 @@ test('filing fails: the inspection waits with its attempt count, is tried every 
 });
 
 test('finishing says what happened: Sent. only when the report was filed, otherwise that it waits', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample() });
+  const app = await startFailing(t);
   await inspectAndFinish(app.page);
   await app.page.waitForText(waiting(1));
   app.setOnline(false);
@@ -417,10 +446,10 @@ test('finishing says what happened: Sent. only when the report was filed, otherw
 });
 
 test('a report left waiting is sent as soon as the app opens with a connection', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample() });
+  const app = await startFailing(t);
   await inspectAndFinish(app.page);
   await app.page.waitForText(waiting(1));
-  const again = await app.restart({ sample: exampleSample(EXAMPLE) });
+  const again = await app.restart();
   const records = await again.waitForAudit((r) => filedOnce(r).length > 0, 'the report to be filed on open');
   const filed = filedOnce(records)[0]!;
   assert.equal(filed.at, START, 'at once, not at the next retry');
@@ -447,7 +476,7 @@ function wakes(records: AuditRecord[]): string[] {
 }
 
 test('sending in the background is asked the first time it is needed: when Finish leaves a report waiting, and allowed, the app sets a wake for it', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample(), prompts: 'test' });
+  const app = await startFailing(t, { prompts: 'test' });
   const page = app.page;
   await addDetails(page);
   await begin(page);
@@ -461,7 +490,7 @@ test('sending in the background is asked the first time it is needed: when Finis
 });
 
 test('sending in the background closed without an answer at Finish: no wake, and the next Finish asks again; declined there, no wake and nobody is asked again', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample(), prompts: 'test' });
+  const app = await startFailing(t, { prompts: 'test' });
   const page = app.page;
   await addDetails(page);
   await begin(page, 'First');
@@ -499,12 +528,12 @@ test('sending in the background closed without an answer at Finish: no wake, and
 });
 
 test('with the background permission allowed at Finish, the wake sends a waiting report while no page is open', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample() });
+  const app = await startFailing(t);
   await inspectAndFinish(app.page);
   await app.page.waitForText(waiting(1));
   assert.equal((await app.page.permissions()).find((p) => p.key === 'sendInBackground')?.status, 'held', 'allowed when Finish asked');
 
-  const closed = await app.restart({ page: false, sample: exampleSample(EXAMPLE) });
+  const closed = await app.restart({ page: false });
   assert.ok(closed.log.some((l) => /nobody|no page/.test(l)), closed.log.join('\n'));
   closed.advance('PT15M');
   // A page opened afterwards reads, in App info, what happened while none was open; the clock has not moved since.
@@ -519,12 +548,12 @@ test('with the background permission allowed at Finish, the wake sends a waiting
 
 test('without the background permission the retry runs while a page is open, and nothing is sent while none is', async (t) => {
   // Declined when Finish first needs it.
-  const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample(), approve: { sendInBackground: false } });
+  const app = await startFailing(t, { approve: { sendInBackground: false } });
   await inspectAndFinish(app.page);
   await app.page.waitForText(waiting(1));
   app.advance('PT15M');
   await app.page.waitForText(waiting(2));
-  const closed = await app.restart({ page: false, sample: exampleSample(EXAMPLE) });
+  const closed = await app.restart({ page: false });
   closed.advance('PT1H');
   // Nothing was tried in the hour with no page open; the page opened afterwards sends it.
   const owner = await closed.pageOf(closed.running.people[0]!.id);
@@ -556,19 +585,19 @@ test('offline: finishing keeps the inspection on the device and the page says so
 });
 
 test('a report filed just before the process loses its last write is not filed a second time', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample() });
+  const app = await startFailing(t);
   await inspectAndFinish(app.page);
   await app.page.waitForText(waiting(1));
   await app.auditAll();
   const lostWrite = join(tempFolder(t), 'device');
   cpSync(app.data, lostWrite, { recursive: true });
-  const online = await app.restart({ sample: exampleSample(EXAMPLE) });
+  const online = await app.restart();
   await waitSent(online.page);
   const first = filedOnce(await online.auditAll());
   assert.equal(first.length, 1);
   // The write that recorded the report as sent is lost; the record that it was filed is kept apart from it.
   keepEffectRecords(online.data, lostWrite);
-  const restarted = await start(t, { example: EXAMPLE, clock: '2026-11-13T09:01:00Z', data: lostWrite, sample: exampleSample(EXAMPLE) });
+  const restarted = await start(t, { example: EXAMPLE, clock: '2026-11-13T09:01:00Z', data: lostWrite });
   await waitSent(restarted.page);
   const again = creates(await restarted.auditAll()).filter((r) => fieldsOf(r)['inspectionId'] === fieldsOf(first[0]!)['inspectionId'] && r.at === '2026-11-13T09:01:00Z');
   assert.deepEqual(again.map((r) => [outcome(r), r.data?.['repeated']]), [['ok', true]], 'the filing is repeated from its record, and the service is not called again');
@@ -778,7 +807,7 @@ test('one inspector on two devices: drafts stay on the device; details, waiting 
 });
 
 test('on a host shared by two people, the wake a member’s Finish set sends that member’s waiting report while nobody is present', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample(), people: [{ id: 'dana', name: 'Dana' }, { id: 'sam', name: 'Sam' }] });
+  const app = await startFailing(t, { people: [{ id: 'dana', name: 'Dana' }, { id: 'sam', name: 'Sam' }] });
   // Shared among several people, the app's optional permissions are put to the owner as it opens.
   assert.deepEqual(app.reviewed.filter((r) => r.key === 'sendInBackground').map((r) => r.required), [false]);
   const sam = await app.pageOf('sam');
@@ -788,7 +817,7 @@ test('on a host shared by two people, the wake a member’s Finish set sends tha
   const wake = operations(await app.audit(), 'scheduler.wakeAt')[0];
   assert.deepEqual([wake?.data?.['input'], wake?.principal?.id, outcome(wake!)], [{ at: '2026-11-13T09:15:00Z', key: 'waiting:sam' }, 'sam', 'ok'], 'set by Sam’s Finish, under the owner’s permission');
 
-  const closed = await app.restart({ page: false, sample: exampleSample(EXAMPLE) });
+  const closed = await app.restart({ page: false });
   closed.advance('PT15M');
   // The owner reads the whole log; pages opened afterwards, with the clock not moved since.
   const dana = await closed.pageOf('dana');
@@ -803,7 +832,7 @@ test('on a host shared by two people, the wake a member’s Finish set sends tha
 });
 
 test('every outside effect is in the log, with the grant used and the press or rule that caused it', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample() });
+  const app = await startFailing(t);
   const page = app.page;
   await addDetails(page);
   await begin(page);

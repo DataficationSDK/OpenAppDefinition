@@ -1,12 +1,6 @@
 {
   "reports": {
-    "create": {
-      "id": "INSP-2026-00418",
-      "inspectionId": "5d0c1f9e-3b7a-4f61-9d0e-2a4b8c7e1f30",
-      "siteName": "Riverside block C",
-      "failures": 2,
-      "createdAt": "2026-11-12T10:42:19Z"
-    }
+    "$records": []
   },
   "location": {
     "current": {

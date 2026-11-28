@@ -43,4 +43,5 @@ It prints the address of your page, where the agent is served and a client confi
 ## Notes
 
 - Receipts are read by the agent, not by the app. A receipt file handle is optional and is passed through to the claim.
-- `sample-data.json` gives a policy, three earlier claims and the claim a submission returns. `scheduler` has no operations to sample: the app only holds its grant.
+- `sample-data.json` gives a policy, three earlier claims and the claim a submission returns. That claim is the same whatever is filed, and the list of claims is always the three earlier ones, so a claim filed here leaves the list when it is next read. A real expense system answers with what was filed. `scheduler` has no operations to sample: the app only holds its grant.
+- Notifications have no sample: the host's own notification capability sends the reminders of deadlines and the news of claims paid or refused, and each waits in your list of notifications.

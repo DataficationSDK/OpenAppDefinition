@@ -49,8 +49,5 @@
       "currency": "USD",
       "references": ["R-1105-taxi", "R-1105-dinner", "R-1106-hotel"]
     }
-  },
-  "notify": {
-    "send": "ntf-7c19e2b4"
   }
 }

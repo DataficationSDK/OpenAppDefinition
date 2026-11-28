@@ -29,10 +29,10 @@ node packages/cli/src/bin.ts run examples/purchase-approval/purchase-approval.oa
 
 It prints one address per person. Open each in its own browser window:
 
-- **Dmitri Holt**, the owner, sets the app up: his page asks for the three permissions. He holds every role, so he also sees Finance, decides last on requests over the limit and can change the limit.
-- **Marisol Vega** is everyone's manager in the sample directory. Requests over the limit wait for her decision on her page.
+- **Dmitri Holt**, the owner, sets the app up: his page asks for the three permissions. He holds every role, so he also sees Finance, decides last on requests over the limit and can change the limit. As Aisha's manager, he decides first on hers.
+- **Marisol Vega** is at the top of the sample directory and manages Sam and Dmitri. Their requests over the limit wait for her decision on her page, and so does a request of Aisha's that Dmitri has left for three days. Nobody manages her, so her own requests over the limit go straight to finance.
 - **Sam Ortiz** asks to buy things and follows his requests. He sees only Your requests.
-- **Aisha Bello** is in finance. She sees Finance too, and decides what finance gets, including Dmitri's own requests.
+- **Aisha Bello** is in finance, and Dmitri is her manager. She sees Finance too, and decides what finance gets, including Dmitri's own requests.
 
 The others' pages wait until Dmitri has answered, and say so.
 
@@ -49,4 +49,5 @@ The others' pages wait until Dmitri has answered, and say so.
 ## Notes
 
 - Who holds the approval roles, and who the managers are, comes from the host's directory, never from the file.
-- `sample-data.json` gives the directory of the team in the run line below, Marisol Vega as everyone's manager and Dmitri Holt and Aisha Bello in finance, and a notification id.
+- `sample-data.json` gives the directory of the team in the run line above under `$people`: Marisol Vega at the top, managing Sam Ortiz and Dmitri Holt, and Dmitri managing Aisha Bello; Dmitri and Aisha are in finance. The host's directory provider answers from those people, so each person's manager is their own and Marisol has none.
+- Notifications are sent by the host's own notification capability, so each one waits in its recipient's list of notifications. It reaches only the people of the instance, so in a run with fewer people a notice to someone left out is refused, and the request's history says so.

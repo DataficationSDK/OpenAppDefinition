@@ -46,4 +46,4 @@ The checklist is the same on every inspection; it is part of the definition and 
 
 ## Notes
 
-- `sample-data.json` gives a filed report, a precise position and one captured photo. `scheduler` has no sample: the host's own scheduler keeps the wakes and delivers them.
+- `sample-data.json` gives the reports service as a collection that starts empty (`$records`), a precise position and one captured photo. The host's records provider keeps each filed report and gives it an id of its own, which the Sent list shows as the report's number. `scheduler` has no sample: the host's own scheduler keeps the wakes and delivers them.

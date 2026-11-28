@@ -144,12 +144,17 @@ for (const name of appNames()) {
   test(`${name}: sample data covers every operation the app uses`, () => {
     const samples = readJson(join(examplesDir, name, 'sample-data.json'));
     assert.ok(isObject(samples), 'sample-data.json must be an object keyed by capability alias');
-    // The scheduler is served by the host itself: a sample answer would replace it, and no wake would come.
+    // The scheduler and notifications are served by the host itself: a sample answer would replace them, so no wake would
+    // come and no notification would reach the host's own list.
     const doc = readJson(definitionPath(name)) as JsonObject;
     const capabilities = isObject(doc['capabilities']) ? doc['capabilities'] : {};
-    const byHost = (alias: string): boolean => isObject(capabilities[alias]) && capabilities[alias]['contract'] === 'core:scheduler';
-    // Records given under `$records` answer every operation of a records capability.
-    const givesRecords = (alias: string): boolean => isObject(capabilities[alias]) && capabilities[alias]['contract'] === 'core:records' && isObject(samples[alias]) && Object.hasOwn(samples[alias], '$records');
+    const byHost = (alias: string): boolean => isObject(capabilities[alias]) && ['core:scheduler', 'core:notify'].includes(capabilities[alias]['contract'] as string);
+    // Records given under `$records` answer every operation of a records capability, and people under `$people` every
+    // operation of a directory.
+    const givesRecords = (alias: string): boolean =>
+      isObject(capabilities[alias]) &&
+      isObject(samples[alias]) &&
+      ((capabilities[alias]['contract'] === 'core:records' && Object.hasOwn(samples[alias], '$records')) || (capabilities[alias]['contract'] === 'core:directory' && Object.hasOwn(samples[alias], '$people')));
     // Saving a file is answered by the person in the host's own sheet, never by a sample.
     const byPerson = (alias: string, operation: string): boolean => isObject(capabilities[alias]) && capabilities[alias]['contract'] === 'core:files' && operation === 'save';
     const missing = [...operationsUsed(definitionPath(name))].filter((op) => {
@@ -159,7 +164,7 @@ for (const name of appNames()) {
       return !isObject(byAlias) || !Object.hasOwn(byAlias, operation);
     });
     assert.deepEqual(missing, [], `no sample output for: ${missing.join(', ')}`);
-    for (const alias of Object.keys(samples)) assert.equal(byHost(alias), false, `${alias} is the host's scheduler and has no sample`);
+    for (const alias of Object.keys(samples)) assert.equal(byHost(alias), false, `${alias} is served by the host itself and has no sample`);
   });
 }
 

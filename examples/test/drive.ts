@@ -572,6 +572,13 @@ export class Page {
     return (await this.info<{ people: { id: string; name: string; roles?: string[]; owner?: boolean }[] }>('people')).people;
   }
 
+  /** The notifications the host keeps for this person, newest first, as their page lists them. */
+  async notifications(): Promise<{ id: string; at: string; title: string; body?: string; from?: string; new: boolean }[]> {
+    const r = await within(this.headless.post('notifications', JSON.stringify({ do: 'list' })), 'the list of notifications');
+    if (r.status !== 200) throw new Error(`the list of notifications answered ${r.status}: ${r.body}`);
+    return (JSON.parse(r.body) as { items: { id: string; at: string; title: string; body?: string; from?: string; new: boolean }[] }).items;
+  }
+
   /** One page of what happened, newest first, as App info gives it. */
   activityPage(after?: string): Promise<ActivityPage> {
     return this.info<ActivityPage>('activity', after === undefined ? {} : { after });
