@@ -11,7 +11,7 @@ import { createBridge, DOWNLOAD_WINDOW_MS, HANDLE_KEY } from '../src/screen/brid
 import type { Bridge } from '../src/screen/bridge.ts';
 import { SAID_MS } from '../src/screen/frame-run.ts';
 import { CAPTION_LIVE, CAPTION_SAMPLED, DOWNLOADED, NOT_DOWNLOADED } from '../src/screen/words.ts';
-import { ALL_CAPABILITIES, fakeHost, hostContext, initializeResult, manualClock, screenData, settle, TEST_KEY } from './screen-frame-fakes.ts';
+import { ALL_CAPABILITIES, fakeHost, hostContext, initializeResult, manualClock, screenData, settle, settleUntil, TEST_KEY } from './screen-frame-fakes.ts';
 import type { FakeHost, ManualClock, Sent } from './screen-frame-fakes.ts';
 import { livePage, pass, running, tree, trustedClick } from './screen-live-fakes.ts';
 import type { LivePage } from './screen-live-fakes.ts';
@@ -56,12 +56,27 @@ async function bridgeWith(t: T, caps: Record<string, unknown> = ALL_CAPABILITIES
   return { host, clock, bridge, onPost };
 }
 
-/** Answers each `app_document` call the page makes with `answer(from)`, until the page asks to save or stops asking. */
-async function feed(s: Started, answer: (from: number) => Record<string, unknown>, most = 10): Promise<void> {
-  for (let i = 0; i < most; i++) {
-    await settle();
+/**
+ * Answers each `app_document` call the page makes with `answer(from)`, until
+ * the page asks to save or `saved` (what `download` gave) has settled. After
+ * the last part the page checks the digest, which takes more than promises.
+ */
+async function feed(s: Started, saved: Promise<boolean>, answer: (from: number) => Record<string, unknown>, most = 10): Promise<void> {
+  let over = false;
+  void saved.then(
+    () => (over = true),
+    () => (over = true),
+  );
+  const answered = new Set<Sent['id']>();
+  const unanswered = (): Sent | undefined => {
     const last = s.host.sent.at(-1);
-    if (last?.method !== 'tools/call' || (last.params?.['name'] as string) !== 'app_document') return;
+    return last?.method === 'tools/call' && (last.params?.['name'] as string) === 'app_document' && !answered.has(last.id) ? last : undefined;
+  };
+  for (let i = 0; i < most; i++) {
+    await settleUntil('the page to ask for a part, ask to save, or give up', () => over || downloads(s.host).length > 0 || unanswered() !== undefined);
+    const last = unanswered();
+    if (last === undefined) return;
+    answered.add(last.id);
     s.host.deliver({ jsonrpc: '2.0', id: last.id, result: answer((last.params!['arguments'] as { from: number }).from) });
   }
   await settle();
@@ -74,7 +89,7 @@ test('a host that declares downloadFile is asked to save the file the page read 
   assert.equal(s.bridge.canDownload, true);
   assert.equal(s.bridge.allowDownload(TRUSTED), true);
   const saved = s.bridge.download();
-  await feed(s, (from) => part(DOC, from, 40));
+  await feed(s, saved, (from) => part(DOC, from, 40));
   const calls = s.host.sent.filter((m) => m.method === 'tools/call').map((m) => m.params!['arguments']);
   assert.deepEqual(calls.slice(0, 2), [{ handle: 'h-1', key: TEST_KEY, from: 0 }, { handle: 'h-1', key: TEST_KEY, from: 40 }]);
   assert.equal(calls.length, Math.ceil(DOC.length / 40));
@@ -116,7 +131,7 @@ test('one request to save per press: a second one on the same press is refused, 
   };
   s.bridge.allowDownload(TRUSTED);
   const saved = s.bridge.download();
-  await feed(s, (from) => part(DOC, from, 4096));
+  await feed(s, saved, (from) => part(DOC, from, 4096));
   s.onPost.fn = undefined;
   assert.deepEqual(copies, [false], 'the same request again, on the same press');
   s.host.answer('ui/download-file', {});
@@ -145,7 +160,7 @@ test('while the page saves, a request with other bytes, another name or another 
   };
   s.bridge.allowDownload(TRUSTED);
   const saved = s.bridge.download();
-  await feed(s, (from) => part(DOC, from, 4096));
+  await feed(s, saved, (from) => part(DOC, from, 4096));
   s.host.answer('ui/download-file', {});
   await saved;
   assert.deepEqual(tried, { 'other bytes': false, 'another name': false, 'a path in the name': false, 'another media type': false, 'a link in place of the text': false, 'two resources': false, 'a member more': false, 'the same, as a check of the test': true });
@@ -163,7 +178,7 @@ test('a name from the tools that does not match the fixed pattern, a digest that
     const s = await bridgeWith(t);
     s.bridge.allowDownload(TRUSTED);
     const saved = s.bridge.download();
-    await feed(s, answer);
+    await feed(s, saved, answer);
     assert.deepEqual(downloads(s.host), [], what);
     assert.equal(await saved, false, what);
   }
@@ -176,7 +191,7 @@ test('a file that changes between two parts is read again from the start once, a
   const saved = once.bridge.download();
   let n = 0;
   // The first part is of the file before; every later answer is of the file after.
-  await feed(once, (from) => (n++ === 0 ? part(DOC, from, 40) : part(after, from, 40)), 100);
+  await feed(once, saved, (from) => (n++ === 0 ? part(DOC, from, 40) : part(after, from, 40)), 100);
   const froms = once.host.sent.filter((m) => m.method === 'tools/call').map((m) => (m.params!['arguments'] as { from: number }).from);
   assert.deepEqual(froms.slice(0, 3), [0, 40, 0], 'read again from the start');
   assert.equal((downloads(once.host)[0]!.params!['contents'] as { resource: { text: string } }[])[0]!.resource.text, after);
@@ -187,7 +202,7 @@ test('a file that changes between two parts is read again from the start once, a
   twice.bridge.allowDownload(TRUSTED);
   const gaveUp = twice.bridge.download();
   let m = 0;
-  await feed(twice, (from) => part(m++ % 2 === 0 ? DOC : after, from, 40), 100);
+  await feed(twice, gaveUp, (from) => part(m++ % 2 === 0 ? DOC : after, from, 40), 100);
   assert.equal(await gaveUp, false);
   assert.deepEqual(downloads(twice.host), []);
 });
@@ -253,15 +268,21 @@ const strip = (p: LivePage): string[] => ([...p.screen.chrome.caption.querySelec
 const captionText = (p: LivePage): string => p.screen.chrome.caption.querySelector('.oad-screen-caption-text')!.textContent ?? '';
 const spoken = (p: LivePage): string => p.screen.chrome.caption.querySelector('[role=status]')!.textContent ?? '';
 
+/** Presses Download, answers each part the page asks for, and waits until the page has asked the host to save, after it checked the digest. */
 async function pressDownload(p: LivePage): Promise<void> {
+  const before = downloads(p.host).length;
   trustedClick(p.button('Download')!);
   await pass(p);
+  const answered = new Set<Sent['id']>();
   for (let i = 0; i < 10; i++) {
     const last = p.callsOf('app_document').at(-1);
-    if (last === undefined || p.host.sent.at(-1) !== last) break;
+    if (last === undefined || p.host.sent.at(-1) !== last || answered.has(last.id)) break;
+    answered.add(last.id);
     p.answer(last.id, part(DOC, (last.params!['arguments'] as { from: number }).from, 4096));
     await pass(p);
   }
+  await settleUntil('the page to ask the host to save', () => downloads(p.host).length > before);
+  await pass(p);
 }
 
 test('with a host that saves files: Download comes before Open in browser and Expand, is disabled while the save is under way, and the strip says it was downloaded for a while', async (t) => {

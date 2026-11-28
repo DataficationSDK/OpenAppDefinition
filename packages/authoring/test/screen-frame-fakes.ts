@@ -55,6 +55,21 @@ export async function settle(): Promise<void> {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 }
 
+/**
+ * Lets promises that are ready run, as `settle` does, until `done` is true:
+ * for work that waits on more than promises, such as a digest the platform
+ * works out on a thread of its own. Fails after `ms` of real time.
+ */
+export async function settleUntil(what: string, done: () => boolean, ms = 10_000): Promise<void> {
+  const end = Date.now() + ms;
+  for (;;) {
+    await settle();
+    if (done()) return;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
 export interface Sent {
   jsonrpc: string;
   id?: number | string;
