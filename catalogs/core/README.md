@@ -837,11 +837,11 @@ A drawing surface for casual games and custom visuals. The app describes what is
 | Slot | Required | Scope | Description |
 | --- | --- | --- | --- |
 | `actions` | no | none | What a person can do with this canvas, such as start again or pause: one node, usually a button or a horizontal stack of a few, drawn at the end of a line with its label as a title. It reads the same names as a child at the same place would. |
-| `tools` | no | none | The tools of a drawing: one node, a choice whose options carry an icon or a swatch, an icon-only button, or a vertical stack of a few of them, drawn in that order in a strip beside the surface, or above it where the canvas is narrow. A choice's own label is not shown there and stays its accessible name. It reads the same names as a child at the same place would. |
+| `tools` | no | none | The tools of a drawing and their settings: one node, or a vertical stack of a few, in order. A choice whose options carry an icon or a swatch and an icon-only button are tools; any other control, such as a slider for a pen size, is a setting of them. Both are drawn outside the surface. A tool choice's own label is not shown and stays its accessible name. It reads the same names as a child at the same place would. |
 
 **Children:** none.
 
-**Surfaces:** visual full: Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms. With actions, the label is shown as the canvas's title, in a bar on top of the surface; the tools are drawn in a strip beside the surface. Neither changes the positions a pointer event carries. voice none: A canvas has no spoken form. Expose the same moves as actions so voice and agent users can still play or act. Its actions are still offered, by their labels.
+**Surfaces:** visual full: Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms. With actions, the label is shown as the canvas's title, in a bar on top of the surface; the tools and their settings are drawn outside the surface too. None of them changes the positions a pointer event carries. voice none: A canvas has no spoken form. Expose the same moves as actions so voice and agent users can still play or act. Its actions are still offered, by their labels.
 
 **Accessibility:** role `application` (the host may use `img` for another presentation), name from `label`. Keyboard: Tab: Moves focus out of the canvas; never delivered as a key event. Keys named in the keys prop are delivered to the app as key events while the canvas has focus.
 
