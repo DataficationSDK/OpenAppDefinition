@@ -277,7 +277,7 @@ const INTERACTIONS: Record<string, Interaction> = {
   'word-game': { steps: [{ press: 'Start' }, { type: 'zzz', into: 'Type a word' }, { press: 'Try it' }], expectText: 'Pause', codeRuns: 1 },
 };
 
-const VISUAL_EXAMPLES = ['component-gallery', 'expense-agent', 'purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'support-desk', 'trip-planner', 'trip-savings', 'word-game'];
+const VISUAL_EXAMPLES = ['component-gallery', 'expense-agent', 'grid-sketch', 'purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'support-desk', 'trip-planner', 'trip-savings', 'word-game'];
 
 async function waitFor(evaluate: Evaluate, expression: string, ms: number): Promise<boolean> {
   for (let i = 0; i < ms / 100; i++) {

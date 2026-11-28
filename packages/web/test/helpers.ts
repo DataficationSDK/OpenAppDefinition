@@ -62,7 +62,7 @@ export function registry(): MemoryRegistry {
     for (const f of readdirSync(dir).sort()) if (suffixes.some((s) => f.endsWith(s))) reg.tryAdd(readJson(join(dir, f)));
   };
   add(join(repo, 'catalogs/core'), ['.oadcatalog.json', '.oaddesign.json']);
-  add(join(repo, 'examples/catalogs'), ['.oadcatalog.json']);
+  add(join(repo, 'examples/catalogs'), ['.oadcatalog.json', '.oaddesign.json']);
   for (const name of exampleNames()) add(join(repo, 'examples', name), ['.oad.json']);
   return reg;
 }

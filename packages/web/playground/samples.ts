@@ -38,6 +38,7 @@ export interface SampleEntry extends SampleWords {
 /** The order of the list: the samples that tell most about the format first. */
 export const SAMPLE_ORDER: readonly string[] = [
   'component-gallery',
+  'grid-sketch',
   'purchase-approval',
   'support-dashboard',
   'word-game',
@@ -59,6 +60,7 @@ export const DEFAULT_PEOPLE: readonly [SamplePerson, SamplePerson] = [
 
 export const SAMPLE_WORDS: Readonly<Record<string, SampleWords>> = {
   'component-gallery': { line: 'Every built-in control, page by page: words and figures, inputs, forms, lists and tables, charts, layout and a canvas.' },
+  'grid-sketch': { line: 'A pixel editor on a canvas with pointer and key events: tools, layers, undo, a design system of its own and pictures saved as files.' },
   'purchase-approval': {
     line: 'A flow with approvals: requests over the limit go to the manager, then finance, with roles, shared state and a timed escalation.',
     people: [
