@@ -72,6 +72,7 @@ Named types defined under `types` in the catalog and referenced by the contracts
 | `Spacing` | A named amount of space. The design system decides how much each name means. Values: `small`, `medium`, `large`. |
 | `Emphasis` | How much attention a part should draw relative to its neighbors. Use high for the one main thing on a view. Values: `high`, `medium`, `low`. |
 | `Tone` | The meaning a status carries. Hosts present each tone consistently so people learn to recognize it. Values: `neutral`, `info`, `success`, `warning`, `danger`. |
+| `IconName` | A symbol named by its meaning, in camelCase, such as add, delete, warning or search. The names listed as known are the icon vocabulary: every host knows them and draws each with a symbol of its own set, and a host may know more. A name the host does not know is still a valid value and shows no symbol. A string matching `^[a-z][a-zA-Z0-9]*$`. Known values: `add`, `remove`, `edit`, `delete`, `close`, `check`, `search`, `filter`, `sort`, `menu`, `more`, `back`, `forward`, `up`, `down`, `home`, `settings`, `user`, `users`, `calendar`, `clock`, `location`, `camera`, `image`, `file`, `attach`, `download`, `upload`, `share`, `copy`, `link`, `mail`, `phone`, `chat`, `notification`, `star`, `heart`, `info`, `help`, `warning`, `error`, `success`, `lock`, `play`, `pause`, `stop`, `refresh`, `chart`, `dashboard`, `list`, `table`, `folder`, `tag`, `inbox`, `money`; any other string matching the pattern is allowed. |
 | `NumberFormat` | How a number is meant to be read: a plain quantity, an amount of money, or a percentage. Percent values are fractions, so 0.25 reads as 25%. Values: `plain`, `currency`, `percent`. |
 | `SortKey` | One field to order by and the direction to order it in. Fields: `field`, `direction`. |
 | `ChoiceValue` | The value of a choice option: a string, a number or a boolean. Options are compared with ==, so 1 and "1" are different options. One of: `string`, `number`, `boolean`. |
@@ -296,7 +297,7 @@ Show a small symbol named by meaning, such as add, delete, warning or search. Ho
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `name` | string matching `^[a-z][a-zA-Z0-9]*$` | required | Meaning of the symbol in camelCase. Names every host should know: add, remove, edit, delete, close, check, search, filter, sort, menu, more, back, forward, up, down, home, settings, user, users, calendar, clock, location, camera, image, file, attach, download, upload, share, copy, link, mail, phone, chat, notification, star, heart, info, help, warning, error, success, lock, play, pause, stop, refresh. A name the host does not know shows no symbol; the label, if any, is still given to assistive technology. |
+| `name` | `IconName` | required | Meaning of the symbol, a name of the icon vocabulary. A name the host does not know shows no symbol; the label, if any, is still given to assistive technology. |
 | `label` | `string` | optional | What the symbol means in this place, for people who cannot see it. Leave it out when nearby text already says the same thing; the icon is then hidden from assistive technology. |
 
 **Children:** none.
@@ -656,7 +657,7 @@ Let a person start something: save, send, add, delete, start a game. Attach the 
 | --- | --- | --- | --- |
 | `label` | `string` | required | What pressing it does, as a short verb phrase. |
 | `emphasis` | `Emphasis` | `"medium"` | high for the main action of a view, medium for ordinary actions, low for minor ones. |
-| `icon` | string matching `^[a-z][a-zA-Z0-9]*$` | optional | Optional symbol name shown beside the label, from the icon vocabulary. |
+| `icon` | `IconName` | optional | Optional symbol shown beside the label, a name of the icon vocabulary. |
 | `destructive` | `boolean` | `false` | Whether the action removes something or cannot be undone. Hosts present such buttons with caution. |
 | `iconOnly` | `boolean` | `false` | Whether the button shows its icon without its label, for a compact place such as the actions of a chart or a table. The label stays the accessible name and is shown when the pointer rests on the button or keyboard focus is on it. Needs icon. |
 

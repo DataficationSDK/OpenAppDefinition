@@ -27,6 +27,13 @@
       "type": "string",
       "enum": ["neutral", "info", "success", "warning", "danger"]
     },
+    "IconName": {
+      "title": "Icon name",
+      "description": "A symbol named by its meaning, in camelCase, such as add, delete, warning or search. The names listed as known are the icon vocabulary: every host knows them and draws each with a symbol of its own set, and a host may know more. A name the host does not know is still a valid value and shows no symbol.",
+      "type": "string",
+      "pattern": "^[a-z][a-zA-Z0-9]*$",
+      "known": ["add", "remove", "edit", "delete", "close", "check", "search", "filter", "sort", "menu", "more", "back", "forward", "up", "down", "home", "settings", "user", "users", "calendar", "clock", "location", "camera", "image", "file", "attach", "download", "upload", "share", "copy", "link", "mail", "phone", "chat", "notification", "star", "heart", "info", "help", "warning", "error", "success", "lock", "play", "pause", "stop", "refresh", "chart", "dashboard", "list", "table", "folder", "tag", "inbox", "money"]
+    },
     "NumberFormat": {
       "title": "Number format",
       "description": "How a number is meant to be read: a plain quantity, an amount of money, or a percentage. Percent values are fractions, so 0.25 reads as 25%.",
@@ -697,8 +704,8 @@
       "interface": {
         "props": {
           "name": {
-            "type": { "type": "string", "pattern": "^[a-z][a-zA-Z0-9]*$" },
-            "description": "Meaning of the symbol in camelCase. Names every host should know: add, remove, edit, delete, close, check, search, filter, sort, menu, more, back, forward, up, down, home, settings, user, users, calendar, clock, location, camera, image, file, attach, download, upload, share, copy, link, mail, phone, chat, notification, star, heart, info, help, warning, error, success, lock, play, pause, stop, refresh. A name the host does not know shows no symbol; the label, if any, is still given to assistive technology."
+            "type": "IconName",
+            "description": "Meaning of the symbol, a name of the icon vocabulary. A name the host does not know shows no symbol; the label, if any, is still given to assistive technology."
           },
           "label": { "type": "string", "description": "What the symbol means in this place, for people who cannot see it. Leave it out when nearby text already says the same thing; the icon is then hidden from assistive technology.", "required": false }
         },
@@ -1156,8 +1163,8 @@
           "label": { "type": "string", "description": "What pressing it does, as a short verb phrase." },
           "emphasis": { "type": "Emphasis", "description": "high for the main action of a view, medium for ordinary actions, low for minor ones.", "default": "medium" },
           "icon": {
-            "type": { "type": "string", "pattern": "^[a-z][a-zA-Z0-9]*$" },
-            "description": "Optional symbol name shown beside the label, from the icon vocabulary.",
+            "type": "IconName",
+            "description": "Optional symbol shown beside the label, a name of the icon vocabulary.",
             "required": false
           },
           "destructive": { "type": "boolean", "description": "Whether the action removes something or cannot be undone. Hosts present such buttons with caution.", "default": false },
