@@ -297,15 +297,14 @@ function renderCapabilityIndex(): string {
   return out.join('\n');
 }
 
-/** The icon names every host should know, as the core catalog's icon control lists them. */
+/** The icon names every host knows: the known values of the core catalog's IconName type. */
 export function iconNames(): string[] {
-  const description = catalog().contracts['icon']?.interface.props?.['name']?.description ?? '';
-  const list = /Names every host should know: ([^.]+)\./.exec(description);
-  return list === null ? [] : list[1]!.split(',').map((n) => n.trim()).filter((n) => n !== '');
+  const known = (catalog().types['IconName'] as { known?: unknown } | undefined)?.known;
+  return Array.isArray(known) ? known.filter((n): n is string => typeof n === 'string') : [];
 }
 
 function renderIcons(): string {
-  return `Icon names every host knows (for \`icon\` props and \`meta.icon\`): ${iconNames().map((n) => `\`${n}\``).join(', ')}. A name the host does not know shows no symbol.`;
+  return `Icon names every host knows (for \`icon\` props, \`meta.icon\` and a main section's \`icon\`): ${iconNames().map((n) => `\`${n}\``).join(', ')}. A name the host does not know shows no symbol, and the check warns about it (\`value.notKnown\`).`;
 }
 
 /** The controls a first app uses, each with the props it is most often given besides those it must be. */
