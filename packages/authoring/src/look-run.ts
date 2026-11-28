@@ -8,7 +8,7 @@
 import { DEFAULT_PERSON, HostError, checkInstance, checkPeople, loadFailure, loadSource } from '@openappdefinition/host';
 import type { AppData, LoadedSource, Person, PersonSpec } from '@openappdefinition/host';
 import type { FetchLike } from '@openappdefinition/providers';
-import { CORE_CATALOG, treeBindings } from '@openappdefinition/providers';
+import { CORE_CATALOG, SAMPLE_RECORDS, treeBindings } from '@openappdefinition/providers';
 import { dirname } from 'node:path';
 import { evaluate } from '@openappdefinition/expr';
 import { MAX_CASCADE } from '@openappdefinition/runtime';
@@ -1437,6 +1437,9 @@ async function release(held: Held, ms: number): Promise<void> {
   held.host?.dispose();
 }
 
+/** The reads of a records capability whose fixed output a sample can give instead of the records. */
+const RECORD_READS: readonly string[] = ['list', 'count', 'aggregate', 'get'];
+
 /** Notes on the sample document's entries a look does not use, at most. */
 const MAX_SAMPLE_NOTES = 8;
 
@@ -1490,8 +1493,12 @@ function sampleNotes(src: LoadedSource, notes: Notes): void {
         say(key, `the sample document answers for ${name}, which the app does not use, so a look never asks it`);
         continue;
       }
+      // Reads of a records capability answered by a fixed output, which a look gives whatever they ask.
+      const fixedReads: string[] = [];
       for (const op of Object.keys(entry).slice(0, 200)) {
         const at = token(`${key}.${op}`, 240);
+        // The records a collection starts with answer every operation of a records capability.
+        if (op === SAMPLE_RECORDS && answering.some((b) => b.contractId === `${CORE_CATALOG}:records`)) continue;
         // The operation as each capability that answers from this key declares it; one that some contract asks of a look is used.
         const found = answering.map((b) => ({ b, declared: Object.hasOwn(b.contract.interface.operations ?? {}, op) ? b.contract.interface.operations![op] : undefined })).filter((x) => x.declared !== undefined);
         const used = found.find((x) => x.declared!.interactive !== true);
@@ -1503,7 +1510,14 @@ function sampleNotes(src: LoadedSource, notes: Notes): void {
           const what = INTERACTION_WORDS[`${contract}:${op}`] ?? 'complete a step';
           const files = contract === 'files' && op === 'pick' ? '; and a file the look did not issue is refused' : '';
           say(`${key}.${op}`, `the sample document answers ${at}, which a look does not use: it asks the person to ${what}, and a look answers every such step as cancelled${files}`);
-        }
+        } else if (contract === 'records' && RECORD_READS.includes(op)) fixedReads.push(at);
+      }
+      if (fixedReads.length > 0) {
+        const outputs = fixedReads.length === 1 ? 'a fixed output' : 'fixed outputs';
+        say(
+          `${key}.${SAMPLE_RECORDS}`,
+          `the sample document answers ${fixedReads.join(', ')} with ${outputs}, which come back the same whatever the filter, order or page asks, so narrowing, sorting and paging change nothing; give the records the collection holds as ${name}.${SAMPLE_RECORDS} instead, a list of records, and every read answers from them, as the guide topic "sample-data" shows`,
+        );
       }
     }
   }

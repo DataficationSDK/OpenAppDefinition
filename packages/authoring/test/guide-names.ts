@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { DIAGNOSTIC_CODES } from '@openappdefinition/core';
 import { CORE_CATALOG_DIRECTORY } from '@openappdefinition/core/node';
 import { EVAL_SUBCODES, FUNCTION_NAMES, GLOBAL_MACRO_NAMES, LIST_MACRO_NAMES, RESERVED_ROOTS, freeIdentifiers, parse, parsePath, references } from '@openappdefinition/expr';
-import { PERSON_SAMPLES } from '@openappdefinition/providers';
+import { PERSON_SAMPLES, SAMPLE_RECORDS } from '@openappdefinition/providers';
 import { ERROR_CODES } from '@openappdefinition/runtime';
 import { schemas } from '@openappdefinition/schema';
 import { guideExamples, guideTopics, iconNames } from '../src/guide.ts';
@@ -63,7 +63,7 @@ let cached: Vocabulary | undefined;
 
 export function vocabulary(): Vocabulary {
   if (cached !== undefined) return cached;
-  const words = new Set<string>([...PRIMITIVES, ...ENV_FIELDS, ...USER_FIELDS, ...RESERVED_ROOTS, ...FUNCTION_NAMES, ...LIST_MACRO_NAMES, ...GLOBAL_MACRO_NAMES, 'can', 'canSend', ...EVAL_SUBCODES, PERSON_SAMPLES]);
+  const words = new Set<string>([...PRIMITIVES, ...ENV_FIELDS, ...USER_FIELDS, ...RESERVED_ROOTS, ...FUNCTION_NAMES, ...LIST_MACRO_NAMES, ...GLOBAL_MACRO_NAMES, 'can', 'canSend', ...EVAL_SUBCODES, PERSON_SAMPLES, SAMPLE_RECORDS]);
   for (const t of guideTopics()) words.add(t.id);
 
   // The definition schema: every property name, and every enum and const string.

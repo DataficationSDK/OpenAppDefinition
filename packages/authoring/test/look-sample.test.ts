@@ -138,3 +138,52 @@ test('a part answers from its dotted entry only when that entry is an object, in
   assert.equal(r.ok, true, JSON.stringify(r.diagnostics ?? r.failure));
   assert.ok(!r.notes.some((n) => n.startsWith('the sample document answers svc.get')), r.notes.join('\n'));
 });
+
+/** An app that lists the open tickets of a help desk and shows how many it found. */
+function ticketsApp(): Record<string, unknown> {
+  return {
+    oad: '0.2',
+    id: 'com.example.look-tickets',
+    version: '1.0.0',
+    meta: { name: 'Open tickets', description: 'Lists the open tickets.' },
+    uses: { catalogs: { core: CORE } },
+    capabilities: { helpdesk: { contract: 'core:records', description: 'The help desk.', config: { collection: 'tickets' } } },
+    grants: { read: { capability: 'helpdesk', scopes: ['records.read'], reason: 'List the tickets.' } },
+    state: {
+      open: {
+        type: 'core:RecordPage',
+        description: 'The open tickets.',
+        source: { call: 'helpdesk.list', with: { filter: [{ field: 'status', op: 'eq', value: 'open' }] } },
+      },
+    },
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: { home: { title: 'Tickets', body: { control: 'core:text', props: { value: '=`open ${size(default(state.open.items, []))}`' } } } },
+      },
+    },
+  };
+}
+
+const TICKETS = [
+  { id: 'T-1', subject: 'Printer jams', status: 'open' },
+  { id: 'T-2', subject: 'Refund', status: 'solved' },
+  { id: 'T-3', subject: 'Login loops', status: 'open' },
+];
+
+const FIXED_READS =
+  'the sample document answers helpdesk.list, helpdesk.count with fixed outputs, which come back the same whatever the filter, order or page asks, so narrowing, sorting and paging change nothing; give the records the collection holds as helpdesk.$records instead, a list of records, and every read answers from them, as the guide topic "sample-data" shows';
+
+test('a fixed output for a read of a records capability is named, with how to give the records instead', async (t) => {
+  const r = await look({ definition: writeApp(t, ticketsApp(), { helpdesk: { list: { items: TICKETS, next: null }, count: { count: 3 } } }) }, { now: NOW });
+  assert.equal(r.ok, true, JSON.stringify(r.diagnostics ?? r.failure));
+  assert.ok(r.notes.includes(FIXED_READS), r.notes.join('\n'));
+  assert.match(r.screens.at(-1)!.text, /"open 3"/, 'the fixed page, whatever the filter');
+});
+
+test('records given under $records answer the reads truly, and are not named in a note', async (t) => {
+  const r = await look({ definition: writeApp(t, ticketsApp(), { helpdesk: { $records: TICKETS } }) }, { now: NOW });
+  assert.equal(r.ok, true, JSON.stringify(r.diagnostics ?? r.failure));
+  assert.ok(!r.notes.some((n) => n.includes('$records') || n.includes('helpdesk')), r.notes.join('\n'));
+  assert.match(r.screens.at(-1)!.text, /"open 2"/, 'the filter is followed');
+});

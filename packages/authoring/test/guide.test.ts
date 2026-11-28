@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { applyPatch, check } from '@openappdefinition/core';
 import type { PatchOperation } from '@openappdefinition/core';
 import { explainChange } from '@openappdefinition/inspect';
-import type { Diagnostic } from '@openappdefinition/core';
+import type { Diagnostic, Linked } from '@openappdefinition/core';
 import { CORE_CATALOG_DIRECTORY, loadRegistryFromDirectory } from '@openappdefinition/core/node';
 import { evaluate, parse } from '@openappdefinition/expr';
 import { validateSample } from '@openappdefinition/providers';
@@ -27,7 +27,7 @@ const KB = 1024;
 /** The first topic, as a reader gets it, in characters. */
 const START_LIMIT = 17800;
 /** Every topic's source together, in characters: what is written by hand, without the generated parts. */
-const GUIDE_LIMIT = 123300;
+const GUIDE_LIMIT = 124253;
 const TOPIC_LIMIT = 16 * KB;
 /** The controls and capabilities topics hold references generated from the catalog, and may be longer. */
 const CONTROLS_LIMIT = 24 * KB;
@@ -42,6 +42,21 @@ function exampleDoc(name: string, which: 'definition' | 'sample' = 'definition')
   const text = which === 'definition' ? ex.definition : ex.sample;
   assert.ok(text !== undefined, `the example ${name} has no sample document`);
   return JSON.parse(text);
+}
+
+/** An app with one `core:records` capability under this alias, for checking a sample block that gives its records. */
+function recordsApp(alias: string): Linked {
+  const definition = {
+    oad: '0.2',
+    id: 'com.example.records',
+    version: '1.0.0',
+    meta: { name: 'Records', description: 'Reads records kept elsewhere.' },
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
+    capabilities: { [alias]: { contract: 'core:records', description: 'Records kept elsewhere.', config: { collection: alias } } },
+  };
+  const result = check(definition, registry);
+  assert.ok(result.linked !== undefined, format(result.diagnostics));
+  return result.linked;
 }
 
 function format(list: Diagnostic[]): string {
@@ -160,8 +175,8 @@ test('every fenced block is marked and matches what it quotes', () => {
     for (const f of p.fences) {
       const where = `${id}.md line ${f.line}`;
       if (f.lang === 'json') {
-        const kinds = ['example', 'sample', 'wrong', 'quiet', 'patch'].filter((k) => f.attrs[k] !== undefined);
-        assert.equal(kinds.length, 1, `${where}: a JSON block says which example it is from (example=, sample=, wrong=, quiet= or patch=)`);
+        const kinds = ['example', 'sample', 'wrong', 'quiet', 'patch', 'records'].filter((k) => f.attrs[k] !== undefined);
+        assert.equal(kinds.length, 1, `${where}: a JSON block says which example it is from (example=, sample=, wrong=, quiet=, patch= or records=)`);
         const block = JSON.parse(f.body) as unknown;
         if (f.attrs['patch'] !== undefined) {
           const name = f.attrs['patch'];
@@ -180,6 +195,12 @@ test('every fenced block is marked and matches what it quotes', () => {
           const quoted = at(exampleDoc(name, which), pointer);
           assert.notEqual(quoted, undefined, `${where}: ${name} has nothing at ${pointer}`);
           assert.deepEqual(block, quoted, `${where}: the block differs from ${name}${pointer === '' ? '' : ` at ${pointer}`}`);
+        } else if (f.attrs['records'] !== undefined) {
+          const alias = f.attrs['records'];
+          const problems = validateSample(recordsApp(alias), block);
+          assert.deepEqual(problems, [], `${where}: the block is not a sample document an app with the records capability ${alias} could use`);
+          const entry = (block as Record<string, Record<string, unknown>>)[alias];
+          assert.ok(entry !== undefined && Array.isArray(entry['$records']), `${where}: the block gives the records of ${alias} under $records`);
         } else if (f.attrs['quiet'] !== undefined) {
           const { name, pointer } = target(f.attrs['quiet']);
           assert.ok(pointer !== '', `${where}: a quiet block names a pointer`);

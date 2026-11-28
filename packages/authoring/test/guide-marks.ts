@@ -7,6 +7,9 @@
  *   ```json example=reading                  the whole example file
  *   ```json example=reading#/actions/addBook the value at that JSON Pointer
  *   ```json sample=weather                   the whole sample document (or a pointer into it)
+ *   ```json records=helpdesk                 a sample document that gives the records of a
+ *                                            core:records capability of that alias, which
+ *                                            validateSample accepts
  *   ```json wrong=water#/state/today expect=expression.syntax
  *                                            put at that pointer of a copy of the example,
  *                                            the check reports that code

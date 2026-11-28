@@ -41,6 +41,23 @@ A look at the app, and `oad run` without `--sample`, read a `sample-data.json` b
 
 Write sample answers for capabilities that reach a service: `core:http` and contracts from other catalogs. A core capability the sample does not name is served by the host's own implementation: notifications, the schedule, records, files and the device capabilities work on the reference host without a sample. A `core:http` capability the sample does not name reaches the real address in its `origin`.
 
+## Records a service already holds
+
+A `core:records` capability that reads records kept elsewhere, such as tickets in a help desk, starts with an empty collection on the host. Give the records instead of answers, under `$records`:
+
+```json records=helpdesk
+{
+  "helpdesk": {
+    "$records": [
+      { "id": "T-1", "subject": "Printer jams", "priority": "high", "status": "open" },
+      { "id": "T-2", "subject": "Refund not received", "priority": "low", "status": "pending" }
+    ]
+  }
+}
+```
+
+The host's records provider then answers every operation from them: filters, sorting, paging, counts and aggregates follow what the app asks, what it writes is kept, and its first screen is not empty. A fixed answer for `list` gives the same page whatever the filter, the order or the cursor. The records are for everyone, never under `$person`, and the alias holds nothing beside them.
+
 ## Writing good answers
 
 - **Make the answer look like the real service.** The app's expressions read the answer's fields (`state.forecast.body.days` above), so name the fields as the service does.
@@ -50,7 +67,7 @@ Write sample answers for capabilities that reach a service: `core:http` and cont
 
 ## What a sample does not do
 
-It does not deliver capability events (such as a record changing), and it does not remember what the app wrote: a write operation returns its sample answer and changes nothing that a later read returns.
+Outside `$records`, it does not deliver capability events, and it does not remember what the app wrote: a write operation returns its sample answer and changes nothing that a later read returns. Records under `$records` keep each write and announce it as a record changing.
 
 ## Next
 
