@@ -354,11 +354,17 @@ interface Prepared {
   eq?: string;
   /** For in: the identities of the values. */
   set?: Set<string>;
+  /** For contains: the value in lower case. */
+  lower?: string;
 }
 
 function prepare(c: RecordCondition, work: Work): Prepared {
   if (c.op === 'eq' || c.op === 'ne') return { c, eq: identity(c.value, work) };
   if (c.op === 'in') return { c, set: new Set((c.value as unknown[]).map((x) => identity(x, work))) };
+  if (c.op === 'contains' && typeof c.value === 'string') {
+    work.spend(c.value.length);
+    return { c, lower: c.value.toLowerCase() };
+  }
   return { c };
 }
 
@@ -393,17 +399,19 @@ function passesPrepared(held: Held, p: Prepared, work: Work, ids: Map<string, st
       else return false;
       return c.op === 'lt' ? cmp < 0 : c.op === 'lte' ? cmp <= 0 : c.op === 'gt' ? cmp > 0 : cmp >= 0;
     }
-    case 'contains':
-      if (typeof v !== 'string' || typeof c.value !== 'string') return false;
-      work.spend(v.length + c.value.length);
-      return v.includes(c.value);
+    case 'contains': {
+      if (typeof v !== 'string' || p.lower === undefined) return false;
+      // Lowering the field and searching it each cost work in its length.
+      work.spend(2 * v.length + p.lower.length);
+      return v.toLowerCase().includes(p.lower);
+    }
   }
 }
 
 /**
  * Whether a record passes a condition. A missing field reads as null.
  * Ordering comparisons hold only between two numbers or two texts;
- * `contains` is a case-sensitive text search; `in` tests equality with any
+ * `contains` is a text search that ignores letter case; `in` tests equality with any
  * listed value. Equality compares JSON values exactly, with no conversion.
  */
 export function passes(record: RecordValue, c: RecordCondition): boolean {

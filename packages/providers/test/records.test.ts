@@ -35,7 +35,7 @@ test('records: filter conditions', async () => {
   assert.deepEqual(await ids(i, { filter: [{ field: 'age', op: 'lte', value: 5 }] }), ['T-1', 'T-2', 'T-5']);
   // Ordering comparisons hold only between values of the same kind: "2" is not less than 5.
   assert.deepEqual(await ids(i, { filter: [{ field: 'age', op: 'lt', value: '5' }] }), []);
-  assert.deepEqual(await ids(i, { filter: [{ field: 'subject', op: 'contains', value: 'login' }] }), ['T-4']);
+  assert.deepEqual(await ids(i, { filter: [{ field: 'subject', op: 'contains', value: 'login' }] }), ['T-1', 'T-4']);
   assert.deepEqual(await ids(i, { filter: [{ field: 'priority', op: 'in', value: ['high', 'low'] }] }), ['T-1', 'T-3', 'T-4']);
   assert.deepEqual(await ids(i, { filter: [{ field: 'age', op: 'eq', value: null }] }), ['T-4']);
   // A missing field reads as null.
@@ -51,8 +51,11 @@ test('records: filter conditions', async () => {
     ['T-1'],
   );
   assert.deepEqual(await ids(i, { filter: [{ field: 'age', op: 'eq', value: '2' }] }), []);
-  // contains holds only between two strings and matches case exactly.
-  assert.deepEqual(await ids(i, { filter: [{ field: 'subject', op: 'contains', value: 'Login' }] }), ['T-1']);
+  // contains holds only between two strings and ignores letter case.
+  assert.deepEqual(await ids(i, { filter: [{ field: 'subject', op: 'contains', value: 'lOgIN' }] }), ['T-1', 'T-4']);
+  assert.deepEqual(await ids(i, { filter: [{ field: 'subject', op: 'contains', value: 'SLOW Login' }] }), ['T-4']);
+  // A value longer than the field is never contained in it.
+  assert.deepEqual(await ids(i, { filter: [{ field: 'subject', op: 'contains', value: 'TYPOS' }] }), []);
   assert.deepEqual(await ids(i, { filter: [{ field: 'age', op: 'contains', value: '2' }] }), []);
   // in compares exactly: 2 is not "2".
   assert.deepEqual(await ids(i, { filter: [{ field: 'age', op: 'in', value: ['2', 9] }] }), ['T-3']);
@@ -63,6 +66,22 @@ test('records: filter conditions', async () => {
   await refuses(i.call('list', { filter: [{ field: '', op: 'eq', value: 1 }] }, ctx()), /empty/);
   await refuses(i.call('list', { filter: [{ field: 'a', op: 'eq', value: 1, extra: 1 }] }, ctx()), /unknown field/);
   await refuses(i.call('list', { filter: 'status=open' }, ctx()), /list/);
+});
+
+test('records: contains maps letters outside ASCII to lower case and does not fold accents', async () => {
+  const store = new RecordStore({ newId: counter('rec') });
+  store.seed('notes', [
+    { id: 'N-1', title: 'ÜBERWEISUNG offen' },
+    { id: 'N-2', title: 'Überweisung erhalten' },
+    { id: 'N-3', title: 'Uberweisung ohne Umlaut' },
+    { id: 'N-4', title: 'ΣΟΦΙΑ' },
+  ], appA);
+  const i = await connect(recordsProvider({ store }), { collection: 'notes' });
+  assert.deepEqual(await ids(i, { filter: [{ field: 'title', op: 'contains', value: 'überweisung' }] }), ['N-1', 'N-2']);
+  assert.deepEqual(await ids(i, { filter: [{ field: 'title', op: 'contains', value: 'ÜBERWEISUNG E' }] }), ['N-2']);
+  assert.deepEqual(await ids(i, { filter: [{ field: 'title', op: 'contains', value: 'σοφ' }] }), ['N-4']);
+  // eq still compares exactly.
+  assert.deepEqual(await ids(i, { filter: [{ field: 'title', op: 'eq', value: 'überweisung erhalten' }] }), []);
 });
 
 test('records: sort keys, natural order and ties', async () => {
