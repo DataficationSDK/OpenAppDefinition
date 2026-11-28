@@ -57,6 +57,56 @@ export interface DirectoryProvider extends CapabilityProvider {
 
 const ID = { min: 1, max: 256, singleLine: true };
 
+/** Most people a sample document may list for one directory, the characters of a name and the roles of a person. */
+export const SAMPLE_PEOPLE_LIMITS = Object.freeze({ maxPeople: 1000, maxName: 200, maxRoles: 50 });
+
+/** Text of 1 to `max` characters with no line breaks or other control characters. */
+function isText(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value.length >= 1 && [...value].length <= max && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value);
+}
+
+/**
+ * The problems of a list of people as a sample document gives them for a
+ * directory, each with the place in the list it concerns (`3.manager`, or
+ * empty for the list): plain objects with an `id` (1 to 256 characters), a
+ * `name` (1 to 200), optional `roles` (at most 50 names) and an optional
+ * `manager`, the id of another person of the list. Every id is listed once,
+ * and the list holds at most 1000 people.
+ */
+export function peopleProblems(list: unknown): { at: string; message: string }[] {
+  const { maxPeople, maxName, maxRoles } = SAMPLE_PEOPLE_LIMITS;
+  if (!Array.isArray(list)) return [{ at: '', message: 'the people must be a list, each { "id", "name", "roles", "manager" }, such as [{ "id": "u-1", "name": "Ana Silva", "manager": "u-2" }]' }];
+  if (list.length > maxPeople) return [{ at: '', message: `a directory lists at most ${maxPeople} people, and this list has ${list.length}; give fewer` }];
+  const problems: { at: string; message: string }[] = [];
+  const first = new Map<string, number>();
+  list.forEach((p, i) => {
+    if (p === null || typeof p !== 'object' || Array.isArray(p)) {
+      problems.push({ at: `${i}`, message: 'each person must be an object with an id and a name' });
+      return;
+    }
+    const entry = p as Record<string, unknown>;
+    for (const key of Object.keys(entry)) {
+      if (!['id', 'name', 'roles', 'manager'].includes(key)) problems.push({ at: `${i}.${key}`, message: 'a person has an id, a name, roles and a manager, and nothing else; remove this field' });
+    }
+    if (!isText(entry['id'], 256)) problems.push({ at: `${i}.id`, message: 'a person id must be text of 1 to 256 characters with no line breaks or other control characters' });
+    else if (first.has(entry['id'])) problems.push({ at: `${i}.id`, message: `the id ${JSON.stringify(entry['id'].slice(0, 64))} is the id of person ${first.get(entry['id'])} already; each person is listed once` });
+    else first.set(entry['id'], i);
+    if (!isText(entry['name'], maxName)) problems.push({ at: `${i}.name`, message: `a name must be text of 1 to ${maxName} characters with no line breaks` });
+    const roles = entry['roles'];
+    if (roles !== undefined && (!Array.isArray(roles) || roles.length > maxRoles || roles.some((r) => !isText(r, 256)))) {
+      problems.push({ at: `${i}.roles`, message: `the roles must be a list of at most ${maxRoles} names, each text of 1 to 256 characters` });
+    }
+  });
+  list.forEach((p, i) => {
+    if (p === null || typeof p !== 'object' || Array.isArray(p)) return;
+    const { id, manager } = p as Record<string, unknown>;
+    if (manager === undefined) return;
+    if (!isText(manager, 256) || !first.has(manager)) problems.push({ at: `${i}.manager`, message: 'the manager must be the id of a person in this list; leave it out for a person nobody manages' });
+    else if (manager === id) problems.push({ at: `${i}.manager`, message: 'a person cannot be their own manager; leave it out for a person nobody manages' });
+  });
+  return problems;
+}
+
 function principalOf(p: Person): Principal {
   return { id: p.id, kind: 'person', name: p.name, roles: [...(p.roles ?? [])], onBehalfOf: null };
 }

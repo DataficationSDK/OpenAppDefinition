@@ -17,6 +17,11 @@
  * those records, so reads follow what is asked and writes are kept. These
  * providers on their own do not answer it.
  *
+ * A capability of `core:directory` may likewise give the people of its
+ * directory: `{ "<alias>": { "$people": [ { "id", "name", "roles", "manager" } ] } }`.
+ * `providersFor` answers it with the reference directory provider over
+ * those people, so `manager` names each person's own manager.
+ *
  * Interactive operations are put to the person first, through the
  * `interactions` option, as the reference providers do: the sample (or
  * handler) answers only when the person completes the interaction, a
@@ -46,6 +51,7 @@ import { FILE_KINDS, FileStore, checkFileName, checkMediaType } from './files.ts
 import type { FileContent, FileKind, FileRef } from './files.ts';
 import { mentionsFileRef, placeholderSvg, replaceFileRefs } from './filerefs.ts';
 import { RECORD_STORE_DEFAULTS, isRecordId } from './records.ts';
+import { peopleProblems } from './directory.ts';
 import { askPerson } from './interactions.ts';
 import type { Interaction, InteractionHost } from './interactions.ts';
 import { guarded, BoundedLog, CORE_CATALOG, Connection, DEFAULT_PROVIDER_NAMES, ProviderError, jsonSize, durationMs, fail, hasOwn, isObject, limitOption, plainJson, providerName, readConnect, readOnce, readPerson, readSignal, throwIfAborted, untilAborted } from './util.ts';
@@ -64,6 +70,12 @@ export const PERSON_SAMPLES = '$person';
 
 /** The key under the alias of a `core:records` capability that holds the records its collection starts with. */
 export const SAMPLE_RECORDS = '$records';
+
+/** The directory contract, whose capabilities a sample may give people for. */
+const DIRECTORY_CONTRACT = `${CORE_CATALOG}:directory`;
+
+/** The key under the alias of a `core:directory` capability that holds the people of its directory. */
+export const SAMPLE_PEOPLE = '$people';
 
 /** One capability binding a definition tree makes the host connect. */
 export interface TreeBinding {
@@ -193,6 +205,11 @@ export interface Scripted {
    * store to refuse.
    */
   records(alias: string, part?: string[]): unknown;
+  /**
+   * The people of the directory under this alias (in this part), as a fresh
+   * copy, when the sample gives them under `$people`; otherwise undefined.
+   */
+  people(alias: string, part?: string[]): unknown;
 }
 
 interface Live {
@@ -274,6 +291,8 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
   const hasHandlers = (key: string): boolean => [...handlers.keys()].some((k) => k.startsWith(`${key}.`) && !k.slice(key.length + 1).includes('.'));
   /** Whether the sample gives the records the collection under this key starts with; they are for everyone, never for one person. */
   const givesRecords = (key: string): boolean => hasOwn(samples, key) && isObject(samples[key]) && hasOwn(samples[key], SAMPLE_RECORDS);
+  /** Whether the sample gives the people of the directory under this key; they are for everyone, never for one person. */
+  const givesPeople = (key: string): boolean => hasOwn(samples, key) && isObject(samples[key]) && hasOwn(samples[key], SAMPLE_PEOPLE);
 
   /** The key a connection answers from: its dotted part key when the document has one, else its alias. */
   const keyFor = (alias: string, part: string[]): string => {
@@ -370,6 +389,7 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
           }
           const s = sampleFor(samples, perPerson, person, key, operation);
           if (!s.found && givesRecords(key)) fail(`${key} gives the records its collection starts with, which only a records provider answers from`);
+          if (!s.found && givesPeople(key)) fail(`${key} gives the people of its directory, which only a directory provider answers from`);
           if (!s.found) fail(`no sample output for ${key}.${operation}`);
           out = s.value === undefined ? null : structuredClone(s.value);
           const declared = operations[operation]!.output;
@@ -451,6 +471,10 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
     records(alias, part = []) {
       const key = keyFor(alias, part);
       return givesRecords(key) ? structuredClone(samples[key]![SAMPLE_RECORDS]) : undefined;
+    },
+    people(alias, part = []) {
+      const key = keyFor(alias, part);
+      return givesPeople(key) ? structuredClone(samples[key]![SAMPLE_PEOPLE]) : undefined;
     },
   };
 }
@@ -572,6 +596,26 @@ export function validateSample(linked: Linked, sample: unknown, work?: { steps: 
     });
     if (bytes > limits.maxCollectionBytes) problems.push({ path: at, message: `a collection holds at most ${limits.maxCollectionBytes} bytes of records as JSON, and these take ${bytes}; give fewer or smaller records` });
   };
+  /** The people of a directory: for a directory capability only, for everyone, with nothing beside them, and within the limits of a sample directory. */
+  const checkPeople = (entry: Record<string, unknown>, path: string, alias: string, matches: TreeBinding[], personal: boolean): void => {
+    const at = `${path}.${SAMPLE_PEOPLE}`;
+    if (personal) {
+      problems.push({ path: at, message: `a directory is the organization's: every person of the app reads the same people, so give them under ${alias}.${SAMPLE_PEOPLE} at the top level of the document` });
+      return;
+    }
+    const other = matches.find((b) => b.contractId !== DIRECTORY_CONTRACT);
+    if (other !== undefined) {
+      const where = other.path.length === 0 ? '' : ` (in part ${other.path.join('.')})`;
+      problems.push({ path: at, message: `only a capability of ${DIRECTORY_CONTRACT} lists people under ${SAMPLE_PEOPLE}; ${path} is a capability of ${other.contractId}${where}, so give the outputs of its operations instead` });
+      return;
+    }
+    for (const op of Object.keys(entry)) {
+      if (op !== SAMPLE_PEOPLE) problems.push({ path: `${path}.${op}`, message: `${path} gives its people under ${SAMPLE_PEOPLE}, and those people answer every operation, ${op} too; remove this output` });
+    }
+    const list = entry[SAMPLE_PEOPLE];
+    if (work !== undefined && Array.isArray(list)) work.steps += list.length;
+    for (const p of peopleProblems(list)) problems.push({ path: p.at === '' ? at : `${at}.${p.at}`, message: p.message });
+  };
   const checkDocument = (doc: Record<string, unknown>, prefix: string): void => {
     for (const alias of Object.keys(doc)) {
       const path = `${prefix}${alias}`;
@@ -596,9 +640,18 @@ export function validateSample(linked: Linked, sample: unknown, work?: { steps: 
         checkRecords(entry, path, alias, matches, prefix !== '');
         continue;
       }
+      if (hasOwn(entry, SAMPLE_PEOPLE)) {
+        checkPeople(entry, path, alias, matches, prefix !== '');
+        continue;
+      }
       // Outputs for one person of a capability whose records the document gives are never used: the records answer everyone.
       if (prefix !== '' && isObject(doc0[alias]) && hasOwn(doc0[alias], SAMPLE_RECORDS)) {
         for (const op of Object.keys(entry)) problems.push({ path: `${path}.${op}`, message: `${alias} gives its records under ${SAMPLE_RECORDS} for everyone, so the records answer every operation and answers for one person are never used; remove them` });
+        continue;
+      }
+      // The same for a directory whose people the document gives.
+      if (prefix !== '' && isObject(doc0[alias]) && hasOwn(doc0[alias], SAMPLE_PEOPLE)) {
+        for (const op of Object.keys(entry)) problems.push({ path: `${path}.${op}`, message: `${alias} gives its people under ${SAMPLE_PEOPLE} for everyone, so the people answer every operation and answers for one person are never used; remove them` });
         continue;
       }
       for (const op of Object.keys(entry)) {
@@ -606,7 +659,12 @@ export function validateSample(linked: Linked, sample: unknown, work?: { steps: 
           const where = b.path.length === 0 ? '' : ` (in part ${b.path.join('.')})`;
           const operation = b.contract.interface.operations?.[op];
           if (!isObject(operation) || !hasOwn(b.contract.interface.operations ?? {}, op)) {
-            const hint = op.startsWith('$') && b.contractId === RECORDS_CONTRACT ? `; the records a collection starts with go under ${SAMPLE_RECORDS}` : '';
+            const hint =
+              op.startsWith('$') && b.contractId === RECORDS_CONTRACT
+                ? `; the records a collection starts with go under ${SAMPLE_RECORDS}`
+                : op.startsWith('$') && b.contractId === DIRECTORY_CONTRACT
+                  ? `; the people of a directory go under ${SAMPLE_PEOPLE}`
+                  : '';
             problems.push({ path: `${path}.${op}`, message: `the contract ${b.contractId}${where} has no operation ${op}${hint}` });
             continue;
           }

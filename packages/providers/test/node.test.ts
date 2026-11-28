@@ -29,7 +29,7 @@ test('node: a record store saved to a file loads back the same', () => {
 });
 
 test('node: sample documents are read from disk, a missing one as empty', () => {
-  assert.deepEqual(Object.keys(readSampleBeside(join(repo, 'examples/purchase-approval/purchase-approval.oad.json'))), ['people', 'notify']);
+  assert.deepEqual(Object.keys(readSampleBeside(join(repo, 'examples/purchase-approval/purchase-approval.oad.json'))), ['people']);
   assert.deepEqual(readSample(join(repo, 'examples/does-not-exist.json')), {});
 });
 

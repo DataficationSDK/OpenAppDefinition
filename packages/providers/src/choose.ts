@@ -12,7 +12,9 @@
  *
  * A records capability whose sample gives `$records` counts as covered by
  * the sample, for the provider's name, but is answered by the reference
- * records provider from a collection filled with those records.
+ * records provider from a collection filled with those records. A directory
+ * capability whose sample gives `$people` is answered the same way, by a
+ * reference directory provider over those people.
  *
  * Interactive operations, scripted or not, are put to the person through
  * the `interactions` option; without it they fail with
@@ -23,8 +25,8 @@ import { SystemClock } from '@openappdefinition/runtime';
 import type { AppRef, CapabilityProvider, Clock } from '@openappdefinition/runtime';
 import { clipboardProvider, shareProvider } from './share.ts';
 import type { ClipboardOptions, ClipboardProvider, ShareOptions, ShareProvider } from './share.ts';
-import { directoryProvider } from './directory.ts';
-import type { DirectoryOptions, DirectoryProvider } from './directory.ts';
+import { directoryProvider, peopleProblems } from './directory.ts';
+import type { DirectoryOptions, DirectoryProvider, Person } from './directory.ts';
 import { FileStore, filesProvider } from './files.ts';
 import type { FilesOptions, FilesProvider } from './files.ts';
 import { httpProvider } from './http.ts';
@@ -42,7 +44,7 @@ import { schedulerProvider } from './scheduler.ts';
 import type { SchedulerOptions, SchedulerProvider } from './scheduler.ts';
 import { scriptedProviders, treeBindings } from './scripted.ts';
 import type { Scripted, ScriptedOptions } from './scripted.ts';
-import { CORE_CATALOG, CORE_VERSION, DEFAULT_PROVIDER_NAMES, MAX_PROVIDER_NAME, randomIds, readConnect } from './util.ts';
+import { CORE_CATALOG, CORE_VERSION, DEFAULT_PROVIDER_NAMES, MAX_PROVIDER_NAME, fail, randomIds, readConnect } from './util.ts';
 import type { IdSource } from './util.ts';
 
 export interface ProvidersForOptions {
@@ -53,7 +55,9 @@ export interface ProvidersForOptions {
    * `sample-data.json`. A `core:records` capability whose alias holds
    * `$records` is answered by the reference records provider instead, from
    * its collection filled with those records the first time the app instance
-   * connects to it, when the store does not hold that collection yet.
+   * connects to it, when the store does not hold that collection yet. A
+   * `core:directory` capability whose alias holds `$people` is answered by
+   * the reference directory provider over those people.
    */
   sample?: unknown;
   /**
@@ -144,6 +148,21 @@ export function providersFor(linked: Linked, options: ProvidersForOptions = {}):
   /** The records the sample gives for a capability's collection to start with, if any. */
   const sampleRecords = (alias: string, part: string[]): Record<string, unknown>[] | undefined => scripted.records(alias, part) as Record<string, unknown>[] | undefined;
 
+  /** The directories of the people a sample gives, by the key the sample gives them under; each made when first connected. */
+  const sampleDirectories = new Map<string, DirectoryProvider>();
+  const sampleDirectory = (alias: string, part: string[], people: unknown): DirectoryProvider => {
+    // A part's own dotted key when the sample gives the people there, else the alias, as the scripted providers choose.
+    const dottedKey = [...part, alias].join('.');
+    const key = part.length > 0 && scripted.people(dottedKey) !== undefined ? dottedKey : alias;
+    const known = sampleDirectories.get(key);
+    if (known !== undefined) return known;
+    const problem = peopleProblems(people)[0];
+    if (problem !== undefined) fail(`the people the sample gives for ${key} cannot make a directory: ${problem.at === '' ? '' : `person ${problem.at}: `}${problem.message}`);
+    const made = directoryProvider({ people: people as Person[] });
+    sampleDirectories.set(key, made);
+    return made;
+  };
+
   /** With a directory, `sendTo` may reach its people (and the sender); without one, only the sender. */
   const directoryRecipients = (): { canNotify?: NonNullable<NotifyOptions['canNotify']> } => {
     const people = options.directory?.people;
@@ -213,6 +232,9 @@ export function providersFor(linked: Linked, options: ProvidersForOptions = {}):
         const { alias, part } = readConnect(ctx);
         // Records the sample gives are answered by the reference provider, from the collection they fill.
         if (scripted.records(alias, part) !== undefined) return ref.connect(config, ctx);
+        // People the sample gives are answered by a reference directory over them.
+        const people = scripted.people(alias, part);
+        if (people !== undefined) return sampleDirectory(alias, part, people).connect(config, ctx);
         return scripted.covers(alias, part) ? sp.connect(config, ctx) : ref.connect(config, ctx);
       },
     });

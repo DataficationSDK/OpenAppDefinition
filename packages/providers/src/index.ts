@@ -17,7 +17,7 @@ export { mediaProvider, placeholderPhoto, placeholderRecording } from './media.t
 export type { MediaOptions, MediaProvider } from './media.ts';
 export { APPROXIMATE_ACCURACY_METERS, APPROXIMATE_CELL_DEGREES, coarsen, locationProvider } from './location.ts';
 export type { GeoPoint, LocationOptions, LocationProvider, PositionRequest } from './location.ts';
-export { directoryProvider } from './directory.ts';
+export { SAMPLE_PEOPLE_LIMITS, directoryProvider, peopleProblems } from './directory.ts';
 export type { DirectoryOptions, DirectoryProvider, Person } from './directory.ts';
 export { RecordStore, compareCodePoints, compareValues, passes, recordsProvider } from './records.ts';
 export type { CollectionOwner, MeasureOp, RecordAggregate, RecordChange, RecordCondition, RecordMeasure, RecordPage, RecordSnapshot, RecordStoreOptions, RecordValue, RecordsOptions, RecordsProvider, SortKey } from './records.ts';
@@ -25,7 +25,7 @@ export { clipboardProvider, shareProvider } from './share.ts';
 export type { Clipboard, ClipboardContext, ClipboardOptions, ClipboardProvider, ShareOptions, ShareProvider } from './share.ts';
 export { INTERACTION_KINDS, scriptedInteractions } from './interactions.ts';
 export type { AskedInteraction, Interaction, InteractionHost, InteractionKind, InteractionRequest, InteractionResult, ScriptedAnswer, ScriptedInteractions, ScriptedInteractionsOptions } from './interactions.ts';
-export { PERSON_SAMPLES, SAMPLE_RECORDS, scriptedProviders, treeBindings, validateSample } from './scripted.ts';
+export { PERSON_SAMPLES, SAMPLE_PEOPLE, SAMPLE_RECORDS, scriptedProviders, treeBindings, validateSample } from './scripted.ts';
 export type { SampleDocument, SampleProblem, Scripted, ScriptedCall, ScriptedContext, ScriptedHandler, ScriptedOptions, TreeBinding } from './scripted.ts';
 export { CORE_CONTRACTS, providersFor } from './choose.ts';
 export type { CoreContract, ProviderSet, ProvidersForOptions, ReferenceProviders } from './choose.ts';
