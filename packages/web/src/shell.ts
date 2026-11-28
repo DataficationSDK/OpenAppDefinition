@@ -21,7 +21,7 @@ import { connectSession, createSession } from '@openappdefinition/view';
 import type { LocalSession, NavigationSectionItem, Question, ResolvedNavigation, ResolvedSurface, Section, SessionOptions, ViewSession, ViewTransport } from '@openappdefinition/view';
 import type { Registry } from '@openappdefinition/core';
 import { clean, elements, setAttr, uniqueId } from './dom.ts';
-import { applyTokens } from './theme.ts';
+import { applyAppDesign } from './theme.ts';
 import { createApprover } from './approver.ts';
 import type { WebApprover } from './approver.ts';
 import { createConfirm } from './confirm.ts';
@@ -715,8 +715,9 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   sections.addEventListener('scroll', edges, { passive: true });
   win?.addEventListener('resize', edges);
   // The sidebar changes its height also without the window: when it is folded, or when the typefaces arrive.
-  const Sizes = (win as unknown as { ResizeObserver?: new (cb: () => void) => { observe(el: Element): void } } | null)?.ResizeObserver;
-  if (Sizes !== undefined) new Sizes(() => edges()).observe(nav);
+  const Sizes = (win as unknown as { ResizeObserver?: new (cb: () => void) => { observe(el: Element): void; disconnect(): void } } | null)?.ResizeObserver;
+  const navSizes = Sizes === undefined ? undefined : new Sizes(() => edges());
+  navSizes?.observe(nav);
 
   /**
    * A confirmation an agent of this person asks for work it does elsewhere, or one about this person's own
@@ -800,18 +801,20 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     notice.hidden = false;
   };
 
+  // The app's own design styles its frame too: its navigation is the app's. It is drawn in this page's mode, the
+  // root's, and follows the root at once when that changes, as the app's drawing does.
   let designText = '';
+  let design: unknown;
+  const drawDesign = (): void => {
+    designText = applyAppDesign(frame, design, root.mode, designText);
+  };
+  const Changes = win?.MutationObserver;
+  const modeChanges = Changes === undefined ? undefined : new Changes(() => !disposed && design !== undefined && drawDesign());
+  modeChanges?.observe(root.element, { attributes: true, attributeFilter: ['data-mode'] });
   const onSurface = (s: ResolvedSurface): void => {
     if (disposed) return;
-    // The app's own design styles its frame too: its navigation is the app's.
-    const design = s.design !== null && typeof s.design === 'object' ? s.design : undefined;
-    const text = JSON.stringify(design ?? null);
-    if (text !== designText) {
-      designText = text;
-      applyTokens(frame, design?.tokens !== undefined && design.tokens !== null ? (design.tokens as never) : {});
-      const mode = typeof design?.mode === 'string' ? design.mode : 'light';
-      frame.setAttribute('data-mode', mode === 'dark' ? 'dark' : mode === 'light' ? 'light' : 'other');
-    }
+    design = s.design;
+    drawDesign();
     drawSections(s.sections, s.navigation ?? null);
     drawAgentQuestions(Array.isArray(s.questions) ? s.questions : []);
     // While a question of this person's own event waits, choosing a section is refused anyway.
@@ -1043,6 +1046,8 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       main.removeEventListener('pointerdown', onPress, true);
       main.removeEventListener('keydown', onPress, true);
       win?.removeEventListener('resize', edges);
+      navSizes?.disconnect();
+      modeChanges?.disconnect();
       root.dispose();
     },
   };

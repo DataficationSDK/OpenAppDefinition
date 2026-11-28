@@ -20,7 +20,7 @@
  * it sent has been answered, the field shows the tree's value again, so an
  * app that clears or rewrites a field is seen.
  */
-import { applyTokens, familyValue, tokenProperty } from '../theme.ts';
+import { applyAppDesign, familyValue, tokenProperty } from '../theme.ts';
 import { clean, elements, setAttr, uniqueId } from '../dom.ts';
 import { ACTIVATION_DELAY_MS } from '../root.ts';
 import type { Activation, HostRoot } from '../root.ts';
@@ -1044,15 +1044,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     const active = deepActive(root);
     const selection = active !== null && 'selectionStart' in active ? { start: (active as HTMLInputElement).selectionStart, end: (active as HTMLInputElement).selectionEnd, dir: (active as HTMLInputElement).selectionDirection } : undefined;
 
-    // Design tokens of the app's own design system, applied to the surface only.
-    const design = isPlain(s.design) ? s.design : undefined;
-    const text = JSON.stringify(design ?? null);
-    if (text !== designText) {
-      designText = text;
-      applyTokens(surface, isPlain(design?.tokens) ? design!.tokens : {});
-      const mode = typeof design?.mode === 'string' ? design.mode : 'light';
-      surface.setAttribute('data-mode', mode === 'dark' ? 'dark' : mode === 'light' ? 'light' : 'other');
-    }
+    // Design tokens of the app's own design system, in this page's mode, applied to the surface only.
+    designText = applyAppDesign(surface, s.design, root.mode, designText);
 
     // A session that ended draws nothing more and sends nothing more.
     if (s.ended === true && !ended) {
@@ -1233,17 +1226,26 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   void fonts?.ready?.then(() => placeSummaries(), () => undefined);
   resizer?.observe(surface);
 
-  // The host's mode decides the app's mode.
+  // The host's mode decides the app's mode. A surface that carries every mode of its design (`design.modes`) is
+  // drawn in this page's mode at once, without asking the session, so what one page of a session asks never
+  // reaches another page of it. A session whose surface carries no modes is asked for this page's mode.
+  const drawsOwnMode = (): boolean => current !== undefined && isPlain(current.design) && isPlain(current.design.modes);
   let modeAsked: string | null | undefined;
   const syncMode = (): void => {
-    if (disposed) return;
+    if (disposed || drawsOwnMode()) return;
     const m = root.mode === 'light' ? null : root.mode;
     if (m === modeAsked) return;
     modeAsked = m;
     void track(undefined, () => session.setMode(m), { report: false });
   };
   const Observer = doc.defaultView?.MutationObserver;
-  const observer = Observer === undefined ? undefined : new Observer(() => syncMode());
+  const observer =
+    Observer === undefined
+      ? undefined
+      : new Observer(() => {
+          if (!disposed && current !== undefined) designText = applyAppDesign(surface, current.design, root.mode, designText);
+          syncMode();
+        });
   observer?.observe(root.element, { attributes: true, attributeFilter: ['data-mode'] });
 
   let initial: ResolvedSurface | undefined;

@@ -7,6 +7,8 @@
  * that does not match its group's form is skipped and reported, so a token
  * can never inject CSS or load a resource.
  */
+import { designInMode } from '@openappdefinition/view';
+import type { ResolvedDesign } from '@openappdefinition/view';
 
 export type TokenGroup = 'color' | 'space' | 'type' | 'radius' | 'motion';
 
@@ -237,6 +239,25 @@ export function applyTokens(root: HTMLElement, tokens: unknown): TokenResult {
   for (const name of previous) if (!now.has(name)) root.style.removeProperty(name);
   applied.set(root, now);
   return { applied: [...now], problems };
+}
+
+/**
+ * Styles an element of the app's own (its frame, its drawing) with the app's
+ * resolved design (a surface's `design`) in the mode of this page, `mode`
+ * (`light` for the base tokens), and sets its `data-mode`, so every part of
+ * one page is drawn in that page's mode. A design that carries no `modes`
+ * is drawn in its own mode. Returns the text of what is applied, and does
+ * nothing when it equals `last`.
+ */
+export function applyAppDesign(el: HTMLElement, design: unknown, mode: string, last: string): string {
+  const inMode = isPlainObject(design) ? designInMode(design as unknown as ResolvedDesign, mode === 'light' ? null : mode) : undefined;
+  const tokens = isPlainObject(inMode?.tokens) ? inMode.tokens : {};
+  const drawn = typeof inMode?.mode === 'string' ? inMode.mode : 'light';
+  const text = JSON.stringify([drawn, tokens]);
+  if (text === last) return last;
+  applyTokens(el, tokens);
+  el.setAttribute('data-mode', drawn === 'dark' ? 'dark' : drawn === 'light' ? 'light' : 'other');
+  return text;
 }
 
 /**

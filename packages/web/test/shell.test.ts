@@ -884,3 +884,38 @@ test('fileAccessFor gives data: addresses when asked, for the same files it woul
   assert.equal(access.url!('oad-file:big'), `data:image/jpeg;base64,${Buffer.from(big).toString('base64')}`);
   access.dispose();
 });
+
+test('disposing the shell disconnects every ResizeObserver it started, the navigation\'s among them', async () => {
+  const w = new Window({ url: 'http://localhost/' });
+  windows.push(w);
+  // Counts what each observer watches until it is disconnected.
+  const watching = new Set<{ watched: Element[] }>();
+  class CountingObserver {
+    watched: Element[] = [];
+    observe(el: Element): void {
+      this.watched.push(el);
+      watching.add(this);
+    }
+    unobserve(el: Element): void {
+      this.watched = this.watched.filter((x) => x !== el);
+      if (this.watched.length === 0) watching.delete(this);
+    }
+    disconnect(): void {
+      this.watched = [];
+      watching.delete(this);
+    }
+  }
+  Object.defineProperty(w, 'ResizeObserver', { configurable: true, value: CountingObserver });
+  const doc = w.document as unknown as Document;
+  const container = doc.createElement('div');
+  doc.body.appendChild(container);
+  const shell = createShell(container, { mode: 'light', app: { name: 'Support desk', icon: 'chat' }, activationDelayMs: 0 });
+  const sections = [{ view: 'inbox', title: 'Inbox', icon: null, current: true }, { view: 'reports', title: 'Reports', icon: null, current: false }] as unknown as Section[];
+  shell.connect(new ScriptedSession(view(node('text', { value: 'x' }, { key: '1:/' }), { sections })), undefined, { onRenderError: () => {} });
+  await settle();
+  const nav = (shell.root.shadow as ShadowRoot).querySelector('.oad-shell-nav');
+  assert.ok(nav, 'the shell has its navigation');
+  assert.ok([...watching].some((o) => o.watched.includes(nav)), 'the navigation is watched while the shell is open');
+  shell.dispose();
+  assert.deepEqual([...watching].flatMap((o) => o.watched.map((el) => el.className)), [], 'nothing is watched once the shell is gone');
+});
