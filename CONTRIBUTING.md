@@ -10,6 +10,18 @@
 | `examples/` | Example app definitions that pressure-test the spec. |
 | `packages/` | The TypeScript reference implementation. |
 
+## Getting started
+
+You need git and Node 24.3 or later. From the root of a clone:
+
+```sh
+npm ci
+npm run typecheck
+npm test
+```
+
+There is no build step. Both checks pass on a fresh clone; `npm test` takes several minutes (see [Running the tests](#running-the-tests)).
+
 ## Code conventions
 
 - Node 24.3 or later. Packages are ES modules written in TypeScript and run directly from source with Node's built-in type stripping. There is no build step during development.
@@ -24,6 +36,14 @@
 - `npm test` at the root runs every package's tests, one package after another, then the tests of `examples/`. `npm test` in a package's folder runs that package's tests alone, and `node --test test/<file>.test.ts` there runs one file.
 - Tests that drive a real browser are skipped unless `OAD_CHROME` holds the path of a Chrome or Chromium binary. Each starts its own browser with a profile of its own in the system's temporary folder, and ends it when the test ends.
 - Tests write only to the system's temporary folder (`TMPDIR` where it is set), never into the checkout.
+
+## A good change
+
+- It does one thing, and says what in its commit messages. The first line of a commit names the part it changes and says what changed, as a sentence: for example `Web: the picture script searches for a word as a person would type it`.
+- It comes with tests. A fix comes with a test that fails without it; new behaviour comes with tests that show it working and refusing what it should refuse.
+- `npm run typecheck` and `npm test` pass at the root. A pull request runs both, as well as the sign-off check below.
+- The README of each package it changes still describes what the package does. Documentation follows the writing conventions below.
+- Every commit is signed off (see [Sign your work](#sign-your-work)).
 
 ## Writing conventions
 

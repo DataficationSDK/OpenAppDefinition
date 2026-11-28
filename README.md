@@ -4,12 +4,59 @@ Open App Definition is a standard for **app definitions**: small, portable, insp
 
 The format is at version 0.2, a draft that may change before 1.0. The packages here are its reference implementation and are not published to a package registry yet.
 
+## See an app running
+
+You need Node 24.3 or later (`node --version` shows yours) and a clone of this repository. From the root of the clone:
+
+```sh
+npm ci
+node packages/cli/src/bin.ts run examples/component-gallery/component-gallery.oad.json --open
+```
+
+The first command installs the dependencies; there is nothing to build. The second starts the component gallery, an example app that shows every built-in control, and opens it in your default browser. The gallery asks for no permissions, so the app itself is the first thing you see. If no browser opens, open the address the command prints. Press Ctrl+C in the terminal to stop the app. It keeps its data in a `.oad` folder in the folder you ran the command from, which git ignores.
+
+Nothing checks the Node version for you: an older Node may stop with an error that does not mention the version.
+
+## What a definition holds
+
 A definition describes what an app does, never how a platform draws or runs it:
 
 - **State, actions, rules and flows** are the app itself, with no user interface in them.
 - **Capabilities** are typed access to the outside world, referenced by contract so any host can bind an equivalent provider.
 - **Grants** are the permissions the app asks for. Nothing has an outside effect without one.
 - **Surfaces** project the app for a kind of user: visual controls for people, tools and resources for agents, intents for voice. Every surface is optional.
+
+The smallest complete app is at the start of the guide for writing apps, [`packages/authoring/guide/start.md`](packages/authoring/guide/start.md). The definitions of the example apps are in [`examples/`](examples), each with a README that says what it shows.
+
+## More to try
+
+Run an example that asks for permissions, with an agent endpoint on the same running app:
+
+```sh
+node packages/cli/src/bin.ts run examples/trip-savings/trip-savings.oad.json --agent --open
+```
+
+The command prints the address to open and a client configuration for the agent. The page first asks which of the app's permissions to allow. Without live services behind them, the examples answer from the `sample-data.json` beside each definition. What an agent does shows up in the page as it happens, and an action marked as needing confirmation is put to the person in the page, never to the agent.
+
+Have a model write an app for you, in a chat product that starts tool servers itself, such as the Claude desktop app:
+
+```sh
+node packages/cli/src/bin.ts author --print-config
+```
+
+The command prints the entry to add to the client's configuration. Then describe the app you want in your own words: the model writes the definition, and the chat shows the app itself, running on this computer. Where the chat product does not draw pages, the model gives you the app's address to open in a browser. What the app may reach outside itself is allowed by you, by a press of your own, and by nobody else.
+
+Write an app yourself: `node packages/cli/src/bin.ts guide start` prints the first topic of the guide, and `node packages/cli/src/bin.ts guide` lists the others.
+
+Other things the command does:
+
+```sh
+node packages/cli/src/bin.ts explain examples/trip-savings/trip-savings.oad.json
+node packages/cli/src/bin.ts validate examples/trip-savings/trip-savings.oad.json
+node packages/cli/src/bin.ts help
+```
+
+The [`cli` README](packages/cli/README.md) describes every command and option.
 
 ## Repository
 
@@ -23,7 +70,7 @@ A definition describes what an app does, never how a platform draws or runs it:
 | `examples/` | Example definitions. |
 | `packages/` | TypeScript reference implementation. |
 
-The specification also has chapters on [expressions](spec/0.2/expressions.md) and [validation](spec/0.2/validation.md).
+The specification also has chapters on [expressions](spec/0.2/expressions.md) and [validation](spec/0.2/validation.md). A host in another language can be built from the specification and checked against the fixtures in [`conformance/0.2/`](conformance/0.2), whose README says what each folder holds.
 
 ## Reference implementation
 
@@ -44,41 +91,14 @@ The specification also has chapters on [expressions](spec/0.2/expressions.md) an
 | [`cli`](packages/cli) | The `oad` command: validate, explain, diff, patch with history and undo, run, serve to an agent, and serve the tools a model writes apps with. |
 | [`authoring`](packages/authoring) | What a model needs to write an app for a person: a guide in short topics, a look at an app's screens as text, and the tool server behind `oad author`. |
 
-The packages need Node 24.3 or later and run TypeScript sources directly.
+The packages need Node 24.3 or later and run TypeScript sources directly. After `npm ci`, from the root of the clone:
 
 ```sh
-npm install
 npm test
 npm run typecheck
 ```
 
 `npm test` runs every package's tests, one package after another, then those of the examples; the whole run takes about eight to ten minutes on an eight-core machine. Tests that drive a real browser are skipped unless `OAD_CHROME` holds the path of a Chrome binary, such as `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` on macOS. [CONTRIBUTING.md](CONTRIBUTING.md#running-the-tests) says how to run one package's tests or one file.
-
-## Try it
-
-Run an example in a browser, with an agent endpoint on the same running app:
-
-```sh
-node packages/cli/src/bin.ts run examples/trip-savings/trip-savings.oad.json --agent --open
-```
-
-The command prints the address to open and a client configuration for the agent. The page first asks which of the app's permissions to allow. Without live services behind them, the examples answer from the `sample-data.json` beside each definition. What an agent does shows up in the page as it happens, and an action marked as needing confirmation is put to the person in the page, never to the agent. The app's data is kept in a `.oad` folder in the folder the command is run from.
-
-Have a model write an app for you, in a chat product that starts tool servers itself, such as the Claude desktop app:
-
-```sh
-node packages/cli/src/bin.ts author --print-config
-```
-
-The command prints the entry to add to the client's configuration. Then describe the app you want in your own words: the model writes the definition, and the chat shows the app itself, running on this computer. Where the chat product does not draw pages, the model gives you the app's address to open in a browser. What the app may reach outside itself is allowed by you, by a press of your own, and by nobody else.
-
-Other things the command does:
-
-```sh
-node packages/cli/src/bin.ts explain examples/trip-savings/trip-savings.oad.json
-node packages/cli/src/bin.ts validate examples/trip-savings/trip-savings.oad.json
-node packages/cli/src/bin.ts help
-```
 
 ## Status
 
