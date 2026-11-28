@@ -26,6 +26,21 @@ import { slot } from '../paint/tree.ts';
 /** The name of the slot, the same for every control that has one. */
 export const ACTIONS_SLOT = 'actions';
 
+/**
+ * Options drawn in a row that need more than one line share the lines
+ * evenly, in columns, so that none is left alone on the last line: four
+ * that would wrap as three and one are drawn as two and two.
+ */
+export function balance(box: HTMLElement): void {
+  box.style.removeProperty('display');
+  box.style.removeProperty('grid-template-columns');
+  const items = Array.from(box.children).filter((c) => c.getClientRects().length > 0);
+  const lines = new Set(items.map((c) => Math.round(c.getBoundingClientRect().top))).size;
+  if (lines < 2) return;
+  box.style.setProperty('display', 'grid');
+  box.style.setProperty('grid-template-columns', `repeat(${Math.ceil(items.length / lines)}, minmax(0, max-content))`);
+}
+
 /** The nodes of a node's actions slot, as the presenter filled it (once). */
 export function actionNodes(node: ViewNode): ViewNode[] {
   return slot(node, ACTIONS_SLOT).flatMap((i) => (Array.isArray(i.nodes) ? i.nodes : []));
@@ -56,8 +71,10 @@ export function headerActions(ctx: RenderContext, title: () => Element | null): 
   let watched: Element | null = null;
 
   const measure = (): void => {
+    if (!element.isConnected || element.hidden) return;
+    for (const box of Array.from(element.querySelectorAll<HTMLElement>('.oad-c-options'))) balance(box);
     const t = title();
-    if (t === null || !element.isConnected || element.hidden) return;
+    if (t === null) return;
     // On one line the actions sit beside the title; wrapped, they sit under it and share its columns. Their own
     // style while wrapped changes only their height and spacing, so the answer does not depend on it.
     const a = element.getBoundingClientRect();

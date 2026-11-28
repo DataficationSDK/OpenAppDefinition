@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Json } from '@openappdefinition/view';
 import { CHART_HORIZONTAL_BARS } from '@openappdefinition/view';
+import { BASE_CSS } from '../src/index.ts';
 import { node, paint, press, settle, view } from './paint-helpers.ts';
 
 const WEEKS: Json = [{ week: 'Week 1', hours: 36, extra: 2 }, { week: 'Week 2', hours: 44, extra: 6 }, { week: 'Week 3', hours: 38, extra: 1 }];
@@ -211,6 +212,13 @@ test('a goal is a dashed line across the plot at its value, which the axis alway
   assert.equal(num(label, 'x'), num(line, 'x2'), 'at the trailing end');
   assert.ok(num(label, 'y') < num(line, 'y1'), 'above the line, where no bar reaches');
   assert.ok(num(label, 'y') > 0, 'inside the drawing, clear of the legend and the actions above it');
+  // Over bars the dashes lie on a thin band of the surface, so the line reads over a mark of any colour; a label clear of the marks needs no plate.
+  const [casing, dashes] = Array.from(goal.querySelectorAll('line'));
+  assert.ok(casing?.classList.contains('oad-c-chart-goal-casing') && dashes !== undefined && !dashes.classList.contains('oad-c-chart-goal-casing'));
+  assert.deepEqual(['x1', 'x2', 'y1', 'y2'].map((a) => casing?.getAttribute(a)), ['x1', 'x2', 'y1', 'y2'].map((a) => dashes?.getAttribute(a)));
+  assert.equal(goal.querySelector('.oad-c-chart-goal-plate'), null);
+  assert.match(BASE_CSS, /\.oad-c-chart-goal line\.oad-c-chart-goal-casing \{ stroke: var\(--oad-ui-surface\); stroke-width: 2\.5; stroke-dasharray: none; \}/);
+  assert.match(BASE_CSS, /\.oad-c-chart-goal-plate \{ fill: var\(--oad-ui-surface\); \}/);
   assert.equal(fig.querySelector('.oad-c-chart-table-caption')?.textContent, 'Goal, Stretch goal: 60 hours. 0 of 3 are at or above it.');
   assert.equal(fig.querySelector('p.oad-visually-hidden[id]')?.textContent, 'Values in hours. Goal, Stretch goal: 60 hours. 0 of 3 are at or above it.');
   // A goal far above the values still lies on the plot: the axis is stretched to reach it.
@@ -228,7 +236,21 @@ test('a goal is a dashed line across the plot at its value, which the axis alway
   const crossed = fig.querySelector('.oad-c-chart-goal text') as SVGElement;
   assert.equal(crossed.textContent, 'Goal: 20');
   assert.ok(crossed.classList.contains('oad-c-chart-goal-label--over'));
+  // Where it crosses the marks the label stands on a plate of the surface, drawn under it and over the marks, as wide as its words and clear of the line.
+  const plate = crossed.previousElementSibling as SVGElement;
+  assert.ok(plate.classList.contains('oad-c-chart-goal-plate'));
+  assert.ok(num(plate, 'x') + num(plate, 'width') >= num(crossed, 'x') && num(plate, 'width') >= 'Goal: 20'.length * 5);
+  assert.ok(num(plate, 'y') + num(plate, 'height') < num(fig.querySelector('.oad-c-chart-goal line') as SVGElement, 'y1'));
+  assert.ok(fig.querySelector('.oad-c-chart-marks')?.compareDocumentPosition(plate)! & 4, 'the plate comes after the marks');
   assert.equal(fig.querySelector('.oad-c-chart-table-caption')?.textContent, 'Goal: 20. 3 of 3 are at or above it.');
+  // Over lines and points the goal hides nothing of the data: no band and no plate, the dashes alone and the label, outlined in the surface where it crosses them.
+  p.session.push(chartView({ kind: 'line', goal: { value: 40 }, items: [{ week: 'Week 1', hours: 50, extra: 30 }, { week: 'Week 2', hours: 52, extra: 28 }], series: [{ field: 'hours', label: 'Hours' }, { field: 'extra', label: 'Extra' }] }));
+  await settle();
+  fig = p.el('/c');
+  assert.ok(fig.querySelector('.oad-c-chart-marks .oad-c-line') !== null);
+  assert.equal(fig.querySelectorAll('.oad-c-chart-goal line').length, 1);
+  assert.equal(fig.querySelector('.oad-c-chart-goal-casing, .oad-c-chart-goal-plate'), null);
+  assert.ok((fig.querySelector('.oad-c-chart-goal text') as SVGElement).classList.contains('oad-c-chart-goal-label--over'));
   // In a stacked chart the goal is compared with the whole stack.
   p.session.push(chartView({ stacked: true, goal: { value: 45 }, series: [{ field: 'hours', label: 'Hours' }, { field: 'extra', label: 'Extra' }] }));
   await settle();

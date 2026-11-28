@@ -64,19 +64,35 @@ export function baseStyles(): CSSStyleSheet {
   return baseSheet;
 }
 
+/**
+ * The contents of a font file, read once for the page: the page and every
+ * app's window use them, so each file is asked for once, whatever the
+ * server says about keeping it.
+ */
+const fontFiles = new Map<string, Promise<ArrayBuffer | undefined>>();
+export function fontData(url: string): Promise<ArrayBuffer | undefined> {
+  let data = fontFiles.get(url);
+  if (data === undefined) {
+    data = fetch(url).then((r) => (r.ok ? r.arrayBuffer() : undefined)).catch(() => undefined);
+    fontFiles.set(url, data);
+  }
+  return data;
+}
+
 let fontsAdded = false;
 /** The typefaces of the host's design, under names of the playground's own so the page's fonts are not touched; added once for the page. */
 export function addFonts(): void {
   if (fontsAdded) return;
   fontsAdded = true;
   for (const [family, file, weight] of [['OADPG Inter', 'InterVariable.woff2', '100 900'], ['OADPG Space Grotesk', 'SpaceGrotesk-Variable.woff2', '300 700']] as const) {
-    try {
-      const face = new FontFace(family, `url("${here(`fonts/${file}`).href}") format("woff2")`, { weight, display: 'swap' });
-      document.fonts.add(face);
-      void face.load().catch(() => undefined);
-    } catch {
-      // The system's fonts stand in.
-    }
+    void fontData(here(`fonts/${file}`).href).then((data) => {
+      if (data === undefined) return;
+      try {
+        document.fonts.add(new FontFace(family, data, { weight, display: 'swap' }));
+      } catch {
+        // The system's fonts stand in.
+      }
+    });
   }
 }
 

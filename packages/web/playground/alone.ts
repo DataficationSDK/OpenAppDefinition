@@ -16,7 +16,10 @@
  * - The colour mode follows `data-theme` on the page's `<html>`, the
  *   system's without it.
  * - The element is named for the app it shows, and focus moves into the
- *   app's window and out of it in the page's order.
+ *   app's window and out of it in the page's order. A permission sheet
+ *   that appears while the person is elsewhere in the page takes neither
+ *   the focus nor the keys (the page does not scroll to it); it holds them
+ *   from when the focus comes into the app's window, by Tab or a press.
  */
 import { SAMPLES, SAMPLE_NAME, applyRootMode, baseStyles, e, heldWords, here, onPageMode, pageMode, windowDocument, windowStyles } from './common.ts';
 import type { Mode, WindowFrame } from './common.ts';
@@ -221,6 +224,7 @@ export function aloneApp(element: HTMLElement): AloneApp {
           onHeld: (what, detail) => say(heldWords(what, detail)),
           onSurface: (s) => root.setAttribute('data-view', s.views[s.views.length - 1]?.view ?? ''),
           onCodeRun: () => root.setAttribute('data-code-runs', String(++codeRuns)),
+          embedded: true,
           signal: leave.signal,
         });
       } catch (err) {

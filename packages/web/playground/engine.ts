@@ -22,9 +22,9 @@ import { Host } from '@openappdefinition/runtime';
 import type { CodeRunner } from '@openappdefinition/runtime';
 import { renderText } from '@openappdefinition/view';
 import type { ResolvedSurface } from '@openappdefinition/view';
-import { createShellRouter, createWorkerCodeRunner, mountLocalApp, webControls } from '../src/index.ts';
+import { createShellRouter, createWorkerCodeRunner, installFontData, mountLocalApp, webControls } from '../src/index.ts';
 import type { LocalApp, WorkerCodeRunner } from '../src/index.ts';
-import { HELD_DOCUMENTS, OWN } from './common.ts';
+import { HELD_DOCUMENTS, OWN, fontData } from './common.ts';
 import type { SamplePerson } from './samples.ts';
 
 /** What the build writes for one sample: `examples/<name>.json`. */
@@ -141,6 +141,8 @@ export interface RunOptions {
   onSurface(surface: ResolvedSurface): void;
   /** Whether App info has its developer part. */
   developer?: boolean;
+  /** The app is one element of a longer page: a sheet that arrives while the focus is elsewhere in the page waits for it. */
+  embedded?: boolean;
   /** Told each time code runs through the worker. */
   onCodeRun(): void;
   /**
@@ -294,6 +296,8 @@ export async function run(o: RunOptions): Promise<Running> {
   const assets = here('./').href;
   const opened: LocalApp[] = [];
   const open = async (frame: Frame, start: string | undefined): Promise<LocalApp> => {
+    // The window's typefaces from the files the page has read already: each file is asked for once.
+    installFontData(frame.document, assets, fontData);
     const mounted = await mountLocalApp(frame.document.body, {
       host,
       router,
@@ -304,6 +308,11 @@ export async function run(o: RunOptions): Promise<Running> {
       nameOf,
       developer: o.developer === true,
       mode: o.mode,
+      // Each window is a frame of the page around it, and gains the focus at the press made in it: a press in a
+      // window without the focus (another person's window beside it, or the page around) counts from when the
+      // mouse came into the window, so it answers a sheet at once; in a window with the focus nothing changes.
+      countFromPointerEntry: 'unfocused',
+      ...(o.embedded === true ? { waitForFocus: true } : {}),
       paint: { assets, holdLinks: () => o.onHeld('link'), holdPictures: () => o.onHeld('picture') },
       ...(start === undefined ? {} : { session: { start: { view: start } } }),
     });

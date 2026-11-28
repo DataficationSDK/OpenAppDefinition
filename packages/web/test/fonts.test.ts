@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Window } from 'happy-dom';
-import { BASE_CSS, FONT_FILES, assetsBase, fontFaceRules, installFonts } from '../src/index.ts';
+import { BASE_CSS, FONT_FILES, assetsBase, fontFaceRules, installFontData, installFonts } from '../src/index.ts';
 import { node, paint, view } from './paint-helpers.ts';
 
 function page(url = 'https://host.example/app/index.html'): { window: Window; document: Document } {
@@ -65,4 +65,33 @@ test('mount takes the assets option; without it, or with another origin, nothing
     assert.equal((p.document as unknown as { adoptedStyleSheets: CSSStyleSheet[] }).adoptedStyleSheets.length, expected, String(assets));
     await p.close();
   }
+});
+
+test('a document given the files’ contents, read once for the page, has the faces from them and declares no rules that would ask for the files again', async () => {
+  const { window, document } = page();
+  const added: { family: string; size: number; weight: string }[] = [];
+  class Face {
+    constructor(family: string, source: ArrayBuffer, descriptors: Record<string, string>) {
+      added.push({ family, size: source.byteLength, weight: descriptors['weight'] ?? '' });
+    }
+  }
+  (window as unknown as { FontFace: unknown }).FontFace = Face;
+  Object.defineProperty(document, 'fonts', { value: { add: () => undefined }, configurable: true });
+  const sheets = () => (document as unknown as { adoptedStyleSheets: CSSStyleSheet[] }).adoptedStyleSheets;
+  const asked: string[] = [];
+  const read = async (url: string): Promise<ArrayBuffer | undefined> => {
+    asked.push(url);
+    return url.includes('Inter') ? new ArrayBuffer(8) : undefined;
+  };
+  assert.equal(installFontData(document, 'https://fonts.example.com/oad/', read), false, 'another origin is refused');
+  assert.equal(installFontData(document, '/oad/', read), true);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(asked, ['https://host.example/oad/fonts/InterVariable.woff2', 'https://host.example/oad/fonts/SpaceGrotesk-Variable.woff2']);
+  assert.deepEqual(added, [{ family: 'Inter', size: 8, weight: '100 900' }], 'a file that could not be read leaves the system’s font');
+  // The host's own declaration for the same address adds nothing more, and a second call reads nothing again.
+  assert.equal(installFonts(document, '/oad/'), true);
+  assert.equal(sheets().length, 0);
+  assert.equal(installFontData(document, '/oad/', read), true);
+  assert.equal(asked.length, 2);
+  await window.happyDOM.close();
 });

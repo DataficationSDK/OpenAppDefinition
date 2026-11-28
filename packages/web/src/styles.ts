@@ -243,6 +243,9 @@ const RULES = `
 }
 .oad-root .oad-dialog:not([open]) { display: none; }
 .oad-root .oad-dialog::backdrop { background: rgba(10, 14, 20, 0.45); }
+/* A dialog waiting for the focus to come into the window: placed and shaded as a modal one is, without the top layer. */
+.oad-root .oad-layer:has(> .oad-dialog[data-waiting]) { position: fixed; inset: 0; background: rgba(10, 14, 20, 0.45); }
+.oad-root .oad-dialog[data-waiting] { position: fixed; inset: 0; max-width: calc(100% - 6px - 2em); height: fit-content; }
 .oad-root .oad-dialog-head { display: flex; align-items: flex-start; gap: var(--oad-ui-s); padding: var(--oad-ui-l) var(--oad-ui-l) var(--oad-ui-s); }
 .oad-root .oad-dialog-head > .oad-grow { padding-top: 6px; }
 .oad-root .oad-dialog-body { flex: 1 1 auto; overflow: auto; padding: var(--oad-ui-s) var(--oad-ui-l) var(--oad-ui-l); overscroll-behavior: contain; }
@@ -322,7 +325,7 @@ const RULES = `
 .oad-root .oad-link-btn { min-height: 44px; padding: 0 4px; border: 0; background: transparent; color: var(--oad-ui-on-tint); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .oad-root .oad-segmented { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 10px; background: color-mix(in srgb, var(--oad-ui-text) 5%, var(--oad-ui-surface)); }
 .oad-root .oad-segment { flex: 1 1 auto; min-height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--oad-ui-secondary); font-weight: 600; font-size: 13px; cursor: pointer; white-space: nowrap; }
-.oad-root .oad-segment[aria-pressed="true"] { background: var(--oad-ui-surface); color: var(--oad-ui-text); box-shadow: 0 1px 2px rgba(16, 18, 22, 0.08); }
+.oad-root .oad-segment[aria-pressed="true"] { background: var(--oad-ui-surface); color: var(--oad-ui-text); box-shadow: 0 1px 2px rgba(16, 18, 22, 0.08), 0 0 0 1px color-mix(in srgb, var(--oad-ui-outline) 75%, var(--oad-ui-text)); }
 .oad-root .oad-request-switch { position: relative; flex: none; display: inline-flex; align-items: center; min-height: 44px; cursor: pointer; }
 .oad-root .oad-switch-input { position: absolute; opacity: 0; width: 44px; height: 26px; margin: 0; cursor: pointer; }
 .oad-root .oad-switch-track { width: 44px; height: 26px; border-radius: 13px; background: var(--oad-ui-control); position: relative; transition: background var(--oad-ui-quick); }
@@ -589,7 +592,10 @@ const RULES = `
 .oad-root .oad-c-progress-bar::-webkit-progress-bar { background: var(--oad-ui-track); border-radius: 999px; }
 .oad-root .oad-c-progress-bar::-webkit-progress-value { background: var(--oad-ui-accent); border-radius: 999px; }
 .oad-root .oad-c-progress-bar::-moz-progress-bar { background: var(--oad-ui-accent); border-radius: 999px; }
-.oad-root .oad-c-progress-bar:indeterminate { background: repeating-linear-gradient(-45deg, var(--oad-ui-track) 0 8px, var(--oad-ui-tint-strong) 8px 16px); }
+/* No known amount: stripes on the track, in a square tile that repeats exactly; they drift one tile along the bar at a steady pace where motion is welcome, and stand still otherwise. */
+.oad-root .oad-c-progress-bar:indeterminate { --oad-progress-stripe: color-mix(in srgb, var(--oad-ui-accent) 22%, var(--oad-ui-track)); background: linear-gradient(-45deg, var(--oad-progress-stripe) 25%, transparent 25% 50%, var(--oad-progress-stripe) 50% 75%, transparent 75%) 0 0 / 22px 22px repeat, var(--oad-ui-track); }
+@media (prefers-reduced-motion: no-preference) { .oad-root .oad-c-progress-bar:indeterminate { animation: oad-progress-drift 1.4s linear infinite; } }
+@keyframes oad-progress-drift { to { background-position: 22px 0; } }
 .oad-root .oad-c-progress-bar:indeterminate::-webkit-progress-bar { background: transparent; }
 .oad-root .oad-c-alert { align-items: flex-start; }
 .oad-root .oad-c-alert-icon { display: inline-flex; padding-top: 1px; color: var(--oad-tone); }
@@ -664,6 +670,8 @@ const RULES = `
 .oad-root .oad-c-form-summary { align-self: stretch; }
 .oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-form { flex-direction: row; flex-wrap: nowrap; align-items: flex-start; gap: var(--oad-ui-s); }
 .oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-form > .oad-c-form-body { min-width: 6rem; }
+/* A form in a row keeps room for a field of 12rem beside its button: where the row cannot give it that, the form goes onto a line of its own. */
+.oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-form { min-width: min(100%, 19rem); }
 .oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-form > .oad-c-form-actions { margin-top: var(--oad-ui-label-offset); }
 .oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-form > .oad-c-form-body { flex: 1 1 12rem; }
 .oad-root .oad-c-button .oad-c-button-icon { display: inline-flex; }
@@ -839,9 +847,11 @@ const RULES = `
 .oad-root .oad-c-chart-tick { fill: var(--oad-ui-muted); font-size: 11px; font-family: var(--oad-ui-family); font-variant-numeric: tabular-nums; }
 /* What the axes show: quiet titles in the colour of the figures, level with the text they name. */
 .oad-root .oad-c-chart-axis-title { fill: var(--oad-ui-muted); font-size: 11px; font-weight: 500; font-family: var(--oad-ui-family); }
-/* A goal: a dashed line over the marks, and its label beside the line, outlined in the surface where it would cross the marks. */
+/* A goal: a dashed line over the marks, and its label beside the line, outlined in the surface where it would cross the marks. Over bars and areas the dashes lie on a band of the surface half a pixel wider on each side, and a label crossing them stands on a plate of the surface; over lines and points there is neither, so no data is hidden. */
 .oad-root .oad-c-chart-goal { pointer-events: none; }
 .oad-root .oad-c-chart-goal line { stroke: var(--oad-ui-muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.oad-root .oad-c-chart-goal line.oad-c-chart-goal-casing { stroke: var(--oad-ui-surface); stroke-width: 2.5; stroke-dasharray: none; }
+.oad-root .oad-c-chart-goal-plate { fill: var(--oad-ui-surface); }
 .oad-root .oad-c-chart-goal-label { fill: var(--oad-ui-secondary); font-size: 11px; font-weight: 500; font-family: var(--oad-ui-family); font-variant-numeric: tabular-nums; }
 .oad-root .oad-c-chart-goal-label--over { paint-order: stroke; stroke: var(--oad-ui-surface); stroke-width: 3px; stroke-linejoin: round; }
 .oad-root .oad-c-chart-note { margin: 0; }
@@ -1011,8 +1021,8 @@ const RULES = `
   .oad-root .oad-shell[data-nav="side"] .oad-shell-nav > .oad-shell-sections[data-more-above] { -webkit-mask-image: linear-gradient(to top, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to top, #000 calc(100% - 40px), transparent); }
   .oad-root .oad-shell[data-nav="side"] .oad-shell-nav > .oad-shell-sections[data-more-above][data-more-below] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
   /* At the end of the line of the app's name, in the sidebar's margin, so that the name keeps its place and its lines. */
-  .oad-root .oad-shell[data-nav="side"] .oad-shell-brand { position: relative; padding-inline-end: 14px; }
-  .oad-root .oad-shell[data-nav="side"] .oad-shell-fold { position: absolute; top: 50%; inset-inline-end: -10px; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 44px; padding: 0; border: 6px solid transparent; border-inline-width: 0; border-radius: 12px; background: transparent; background-clip: padding-box; color: var(--oad-ui-secondary); cursor: pointer; }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-brand { position: relative; padding-inline-end: 24px; }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-fold { position: absolute; top: 50%; inset-inline-end: 0; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 44px; padding: 0; border: 6px solid transparent; border-inline-width: 0; border-radius: 12px; background: transparent; background-clip: padding-box; color: var(--oad-ui-secondary); cursor: pointer; }
   .oad-root .oad-shell-fold > svg { width: 18px; height: 18px; }
   .oad-root .oad-shell-fold:hover { background-color: var(--oad-ui-hover); color: var(--oad-ui-text); }
   /* Folded: a strip of square icons; the content takes the width that is freed. */
@@ -1026,6 +1036,8 @@ const RULES = `
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-section[data-initial]::before { content: attr(data-initial); content: attr(data-initial) / ""; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 7px; background: color-mix(in srgb, currentColor 12%, transparent); font-size: 13px; font-weight: 600; line-height: 1; }
   /* A count above zero is a small mark on the icon; the whole count stays in the name. */
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-section[data-mark]::after { content: attr(data-mark); content: attr(data-mark) / ""; position: absolute; top: 2px; inset-inline-end: -3px; white-space: nowrap; min-width: 18px; height: 16px; padding: 0 4px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--oad-ui-accent); color: var(--oad-ui-on-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--oad-ui-surface) 45%, var(--oad-ui-ground)); font-size: 10px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  /* The widest mark stays inside its square. */
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-section[data-mark="99+"]::after { inset-inline-end: 2px; padding: 0 3px; }
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-sections > li[data-group]:not(:first-child) { margin-top: 12px; }
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-sections > li[data-more] { padding: 8px 0 4px; }
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-sections > li[data-more]::before { content: attr(data-more); content: attr(data-more) / ""; display: block; width: 44px; text-align: center; color: var(--oad-ui-muted); font-size: var(--oad-ui-small); line-height: 1.4; }
@@ -1087,6 +1099,8 @@ const RULES = `
   .oad-root .oad-shell-menu-mark { display: inline-flex; flex: none; color: var(--oad-ui-secondary); }
   .oad-root .oad-shell-menu-mark > svg { width: 16px; height: 16px; }
   .oad-root .oad-shell[data-nav="side"][data-nav-form="menu"] .oad-shell-nav > .oad-shell-sections { position: absolute; top: calc(100% + 6px); inset-inline-start: 0; grid-row: auto; width: min(22rem, 100%); max-height: var(--oad-nav-panel-max, 60vh); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; flex-direction: column; gap: 2px; padding: 8px; border: 1px solid var(--oad-ui-hairline); border-radius: 16px; background: var(--oad-ui-surface); box-shadow: 0 12px 40px rgba(16, 18, 22, 0.16); -webkit-mask-image: none; mask-image: none; scrollbar-width: thin; }
+  /* In dark mode a shadow does not show on the dark ground: the panel has an edge that does. */
+  .oad-root[data-mode="dark"] .oad-shell[data-nav="side"][data-nav-form="menu"] .oad-shell-nav > .oad-shell-sections, .oad-root .oad-shell[data-mode="dark"][data-nav="side"][data-nav-form="menu"] .oad-shell-nav > .oad-shell-sections { border-color: var(--oad-ui-control); }
   .oad-root .oad-shell[data-nav="side"][data-nav-form="menu"] .oad-shell-nav:not([data-open]) > .oad-shell-sections { display: none; }
   .oad-root .oad-shell[data-nav="side"][data-nav-form="menu"] .oad-shell-section { width: 100%; border-radius: var(--oad-ui-r-m); padding: 0 12px; }
   .oad-root .oad-shell[data-nav="side"][data-nav-form="menu"] .oad-shell-sections .oad-shell-sections { flex-direction: column; overflow: visible; padding: 0; gap: 2px; }

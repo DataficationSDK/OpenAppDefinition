@@ -456,7 +456,7 @@ export const chart: ControlRenderer = (ctx) => {
         if (lowV < goal) reachBelow = true;
       });
       const below = reachAbove && !reachBelow;
-      svg.append(goalMark({ x1: left, x2: W - 12, y1: gy, y2: gy }, W - 12, below ? gy + 15 : gy - 6, 'end', room, words, reachAbove && reachBelow));
+      svg.append(goalMark({ x1: left, x2: W - 12, y1: gy, y2: gy }, W - 12, below ? gy + 15 : gy - 6, 'end', room, words, reachAbove && reachBelow, d.kind !== 'line'));
     }
     plot.append(svg, tip);
     highlight();
@@ -465,11 +465,41 @@ export const chart: ControlRenderer = (ctx) => {
   /** The words of a goal's label: its name and its value. */
   const goalWords = (d: Data, compact: boolean): string => (d.goal === undefined ? '' : `${d.goal.label || 'Goal'}: ${goalText(d, compact)}`);
 
-  /** A goal: a dashed line, and its label, outlined in the surface where it would cross the marks. */
-  const goalMark = (line: Record<string, number>, x: number, yy: number, anchor: 'start' | 'end', room: number, words: string, crossing = false): SVGElement => {
+  /** The width of a goal's label in the stylesheet's font for it, or an estimate a little wider where text cannot be measured. */
+  let pen: CanvasRenderingContext2D | null | undefined;
+  const labelWidth = (text: string): number => {
+    if (pen === undefined) {
+      try {
+        pen = h('canvas', null).getContext('2d');
+      } catch {
+        pen = null;
+      }
+    }
+    if (pen !== null && pen !== undefined) {
+      pen.font = `500 11px ${ctx.fontFamily('body')}`;
+      const m = pen.measureText(text).width;
+      if (Number.isFinite(m) && m > 0) return m;
+    }
+    return [...text].length * CH;
+  };
+
+  /**
+   * A goal: a dashed line over the marks, and its label beside it, outlined
+   * in the surface where it would cross them. Over filled marks (bars and
+   * areas) the dashes lie on a thin band of the surface, so they read over a
+   * mark of any colour, and a label that crosses the marks stands on a plate
+   * of the surface. Over lines and points there is neither: the goal never
+   * hides a line or a point of the data.
+   */
+  const goalMark = (line: Record<string, number>, x: number, yy: number, anchor: 'start' | 'end', room: number, words: string, crossing: boolean, filled: boolean): SVGElement => {
     const g = s('g', { class: 'oad-c-chart-goal', attrs: { 'aria-hidden': 'true' } });
+    if (filled) g.append(s('line', { class: 'oad-c-chart-goal-casing', attrs: line }));
     g.append(s('line', { attrs: line }));
     const shown = fit(words, room);
+    if (crossing && filled) {
+      const w = labelWidth(shown) + 6;
+      g.append(s('rect', { class: 'oad-c-chart-goal-plate', attrs: { x: r1(anchor === 'end' ? x - w + 3 : x - 3), y: r1(yy - 11), width: r1(w), height: 15, rx: 3 } }));
+    }
     const label = s('text', { class: ['oad-c-chart-goal-label', ...(crossing ? ['oad-c-chart-goal-label--over'] : [])], attrs: { x: r1(x), y: r1(yy), 'text-anchor': anchor } }, shown);
     if (shown !== words) label.append(s('title', null, words));
     g.append(label);
@@ -581,7 +611,7 @@ export const chart: ControlRenderer = (ctx) => {
     if (d.goal !== undefined) {
       const gx = r1(x(d.goal.value));
       const toLeft = gx > left + plotW / 2;
-      svg.append(goalMark({ x1: gx, x2: gx, y1: top - 4, y2: r1(top + plotH) }, toLeft ? gx - 4 : gx + 4, top - 8, toLeft ? 'end' : 'start', toLeft ? gx - 8 : W - gx - 8, goalWords(d, Math.abs(dom.max) >= 10000 || Math.abs(dom.min) >= 10000)));
+      svg.append(goalMark({ x1: gx, x2: gx, y1: top - 4, y2: r1(top + plotH) }, toLeft ? gx - 4 : gx + 4, top - 8, toLeft ? 'end' : 'start', toLeft ? gx - 8 : W - gx - 8, goalWords(d, Math.abs(dom.max) >= 10000 || Math.abs(dom.min) >= 10000), false, true));
     }
     plot.append(svg, tip);
     highlight();

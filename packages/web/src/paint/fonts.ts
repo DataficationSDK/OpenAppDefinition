@@ -87,3 +87,35 @@ export function installFonts(doc: Document, assets: unknown): boolean {
   installed.set(doc, done);
   return true;
 }
+
+/**
+ * Declares the typefaces for the document from the contents of their files,
+ * which `read` gives for each file's address under the accepted base. For a
+ * page that draws apps in documents of its own (frames): each document
+ * would otherwise ask for every file again, and a server that sends no
+ * cache headers sends them again. The document counts as having the
+ * typefaces of that address at once, so `installFonts` declares nothing
+ * more for it; a face shows when its file has been read, and a file that
+ * cannot be read leaves the system's font in its place. Returns whether the
+ * address was accepted.
+ */
+export function installFontData(doc: Document, assets: unknown, read: (url: string) => Promise<ArrayBuffer | undefined>): boolean {
+  const base = assetsBase(doc, assets);
+  if (base === undefined) return false;
+  const done = installed.get(doc) ?? new Set<string>();
+  if (done.has(base)) return true;
+  const Face = (doc.defaultView as unknown as { FontFace?: new (family: string, source: ArrayBuffer, descriptors: Record<string, string>) => FontFace } | null)?.FontFace;
+  const fonts = (doc as unknown as { fonts?: { add(face: FontFace): unknown } }).fonts;
+  if (Face === undefined || fonts === undefined) return installFonts(doc, assets);
+  done.add(base);
+  installed.set(doc, done);
+  for (const f of FONT_FILES) {
+    void read(`${base}${f.file}`).then(
+      (data) => {
+        if (data !== undefined) fonts.add(new Face(f.family, data, { weight: f.weight, style: 'normal', display: 'swap' }));
+      },
+      () => undefined,
+    );
+  }
+  return true;
+}

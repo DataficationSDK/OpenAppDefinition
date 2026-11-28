@@ -34,7 +34,7 @@
 .oadpg-seg { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: color-mix(in srgb, var(--pg-text) 6%, var(--pg-ground)); }
 .oadpg-seg > button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent; color: var(--pg-muted); font-size: 13px; font-weight: 500; white-space: nowrap; }
 .oadpg-seg > button:hover:not(:disabled) { color: var(--pg-text); }
-.oadpg-seg > button[aria-pressed="true"] { background: var(--pg-panel); color: var(--pg-text); box-shadow: 0 1px 2px color-mix(in srgb, #000 14%, transparent), 0 0 0 1px color-mix(in srgb, var(--pg-text) 6%, transparent); }
+.oadpg-seg > button[aria-pressed="true"] { background: var(--pg-panel); color: var(--pg-text); box-shadow: 0 1px 2px color-mix(in srgb, #000 14%, transparent), 0 0 0 1px color-mix(in srgb, var(--oad-color-outline) 75%, var(--oad-color-text)); }
 /* In dark mode a raised panel barely differs from its track: the chosen option is drawn light, with dark text (about 10 to 1 against the track and for its text). */
 .oadpg[data-mode="dark"] .oadpg-seg > button[aria-pressed="true"] { background: color-mix(in srgb, var(--pg-text) 85%, var(--pg-panel)); color: var(--pg-panel); box-shadow: none; }
 .oadpg-seg > button:disabled { opacity: 0.4; cursor: default; }

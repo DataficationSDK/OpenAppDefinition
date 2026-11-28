@@ -49,8 +49,20 @@ export interface HostRootOptions {
    * had the focus, and focus gained by that press does not start activation
    * delays again. Any other way of gaining the focus starts them again, as
    * without it, and so does a change of the window's size. Default false.
+   * `unfocused`: the same for a press in a window that does not hold the
+   * focus (a frame beside another one in the same page); a press in a window
+   * that holds it counts as without the option.
    */
-  countFromPointerEntry?: boolean;
+  countFromPointerEntry?: boolean | 'unfocused';
+  /**
+   * For an app that is one element of a longer page: a dialog that appears
+   * while the focus is elsewhere in the page (no press of the person in the
+   * app led to it) is drawn as usual, with the app behind it inert, but takes
+   * no focus and holds no keys, so the page neither scrolls to it nor keeps
+   * the person's Tab; it becomes modal, as without this, when the focus comes
+   * into the app's window. Default false.
+   */
+  waitForFocus?: boolean;
 }
 
 /** What a dialog builder returns. */
@@ -377,7 +389,8 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
   // - focus never makes the delays count from earlier than they already did.
   // What the page cannot see: a move of the page around that sends this page no event at all and leaves it where
   // it was before (moved away and back while the mouse rests), so a press after it counts as if nothing moved.
-  const fromEntry = options.countFromPointerEntry === true && win !== null;
+  const fromEntry = (options.countFromPointerEntry === true || options.countFromPointerEntry === 'unfocused') && win !== null;
+  const onlyUnfocused = options.countFromPointerEntry === 'unfocused';
   // When the mouse came into the page; undefined while it is not inside.
   let mouseSince: number | undefined;
   // Where and when the mouse was last seen, in the page's coordinates and on the screen.
@@ -417,7 +430,7 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
     if (mouseSince === undefined || unseen) mouseSince = t;
     mouseAt = at;
     mouseSeenAt = t;
-    if (press) {
+    if (press && !(onlyUnfocused && typeof doc.hasFocus === 'function' && doc.hasFocus())) {
       // A press of a mouse never counts from earlier than when that mouse came in, whether or not the window had the
       // focus: a press of a mouse first seen at that press, or seen somewhere else than it pressed, starts the delays
       // again from the press.
@@ -596,6 +609,7 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
       dialog.removeEventListener('keydown', onKey);
       dialog.removeEventListener('cancel', onCancel);
       dialog.removeEventListener('close', onClose);
+      win?.removeEventListener('focus', enter);
       try {
         if ((dialog as HTMLDialogElement).open && typeof (dialog as HTMLDialogElement).close === 'function') (dialog as HTMLDialogElement).close();
       } catch {
@@ -650,6 +664,25 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
     };
     // Any other way the browser closes the dialog counts as dismissing it.
     const onClose = (): void => finish(p.spec.dismissValue);
+    // The focus came into the window: the dialog waiting for it becomes modal where it stands and takes the focus.
+    const enter = (event: Event): void => {
+      if (event.target !== win && event.target !== doc) return;
+      win?.removeEventListener('focus', enter);
+      if (finished || !dialog.hasAttribute('data-waiting')) return;
+      dialog.removeAttribute('data-waiting');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.removeAttribute('open');
+      try {
+        (dialog as HTMLDialogElement).showModal();
+      } catch {
+        dialog.setAttribute('open', '');
+      }
+      try {
+        content.initialFocus.focus();
+      } catch {
+        // Focus is best effort in environments without it.
+      }
+    };
     let shown: Activation | undefined;
     // Set when the content changed: the next time an anchored dialog is placed for its new size, it is measured again.
     let remeasure = false;
@@ -683,7 +716,15 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
     updateLayer();
     const d = dialog as HTMLDialogElement;
     let modal = false;
-    if (!contained && typeof d.showModal === 'function') {
+    // Waiting for the focus: open, and nothing more, until the focus comes into this window (`waitForFocus`).
+    const waiting = options.waitForFocus === true && !contained && win !== null && typeof doc.hasFocus === 'function' && !doc.hasFocus();
+    if (waiting) {
+      // The page around stays reachable while it waits: it is not said to be modal until it is.
+      dialog.setAttribute('data-waiting', '');
+      dialog.removeAttribute('aria-modal');
+      dialog.setAttribute('open', '');
+      win?.addEventListener('focus', enter);
+    } else if (!contained && typeof d.showModal === 'function') {
       try {
         d.showModal();
         modal = true;
@@ -691,7 +732,7 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
         modal = false;
       }
     }
-    if (!modal) {
+    if (!modal && !waiting) {
       if (typeof d.show === 'function') {
         try {
           d.show();
@@ -724,6 +765,7 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
     // Measured once it is in place: a dialog that moves or changes size afterwards starts its delay again.
     const measured = content.activationBox;
     shown = activation(measured === undefined ? () => dialog : () => measured() ?? dialog);
+    if (waiting) return;
     try {
       content.initialFocus.focus();
     } catch {

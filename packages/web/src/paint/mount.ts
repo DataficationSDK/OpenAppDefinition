@@ -948,15 +948,26 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     let height = 0;
     try {
       width = view.getBoundingClientRect().width;
+      // The title at its own width, not as narrow as figures placed beside it before left it; and room for the longest word of a caption under it.
+      view.style.removeProperty('--oad-summary-w');
       const range = doc.createRange();
       range.selectNodeContents(col.title);
       title = range.getBoundingClientRect().width + (col.back.hidden ? 0 : col.back.getBoundingClientRect().width + 8);
+      const under = el.nextElementSibling as HTMLElement | null;
+      if (under !== null && under.getAttribute('data-style') === 'caption' && !under.hidden) {
+        under.style.setProperty('width', 'min-content');
+        under.style.setProperty('overflow-wrap', 'normal');
+        title = Math.max(title, under.getBoundingClientRect().width);
+        under.style.removeProperty('width');
+        under.style.removeProperty('overflow-wrap');
+      }
       widths = figures.map((f) => f.getBoundingClientRect().width);
       height = el.getBoundingClientRect().height;
     } catch {
       width = 0;
     }
-    const layout = summaryLayout({ width, title }, widths);
+    // Whole pixels, as the band's width is set: a title a fraction wider than its box would wrap.
+    const layout = summaryLayout({ width, title: Math.ceil(title) + 1 }, widths);
     el.setAttribute('data-oad-summary', layout.place);
     view.setAttribute('data-summary', layout.place);
     el.style.setProperty('--oad-summary-cols', String(layout.columns));
