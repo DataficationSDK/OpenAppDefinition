@@ -806,6 +806,15 @@ const RULES = `
 .oad-root .oad-c-chart-grid line { stroke: var(--oad-ui-hairline); stroke-width: 1; }
 .oad-root .oad-c-chart-axis line { stroke: var(--oad-ui-border); stroke-width: 1; }
 .oad-root .oad-c-chart-tick { fill: var(--oad-ui-muted); font-size: 11px; font-family: var(--oad-ui-family); font-variant-numeric: tabular-nums; }
+/* What the axes show: quiet titles in the colour of the figures, level with the text they name. */
+.oad-root .oad-c-chart-axis-title { fill: var(--oad-ui-muted); font-size: 11px; font-weight: 500; font-family: var(--oad-ui-family); }
+/* A goal: a dashed line over the marks, and its label beside the line, outlined in the surface where it would cross the marks. */
+.oad-root .oad-c-chart-goal { pointer-events: none; }
+.oad-root .oad-c-chart-goal line { stroke: var(--oad-ui-muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.oad-root .oad-c-chart-goal-label { fill: var(--oad-ui-secondary); font-size: 11px; font-weight: 500; font-family: var(--oad-ui-family); font-variant-numeric: tabular-nums; }
+.oad-root .oad-c-chart-goal-label--over { paint-order: stroke; stroke: var(--oad-ui-surface); stroke-width: 3px; stroke-linejoin: round; }
+.oad-root .oad-c-chart-note { margin: 0; }
+.oad-root .oad-c-chart-table-caption { padding: 10px 12px; text-align: start; font-size: var(--oad-ui-small); color: var(--oad-ui-secondary); }
 .oad-root .oad-c-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .oad-root .oad-c-area { opacity: 0.16; stroke: none; }
 /* Several areas over each other stay readable: faint fills, and the lines carry each series. */

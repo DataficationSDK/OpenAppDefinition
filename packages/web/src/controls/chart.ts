@@ -16,6 +16,7 @@ import { bool, isPlain, list, oneOf, records, str } from '../paint/tree.ts';
 import { isIsoDate, isIsoStamp } from '../paint/format.ts';
 import { labelOf, setText } from './common.ts';
 import { actionNodes, headerActions, place } from './header.ts';
+import { CHART_HORIZONTAL_BARS } from '@openappdefinition/view';
 
 type Kind = 'bar' | 'line' | 'area' | 'pie' | 'scatter';
 const KINDS: readonly Kind[] = ['bar', 'line', 'area', 'pie', 'scatter'];
@@ -26,6 +27,8 @@ interface Series {
   token: string;
   format: string | undefined;
   currency: string | undefined;
+  /** What the series' numbers count, said after each of them; absent for money and shares. */
+  unit: string | undefined;
 }
 
 interface Data {
@@ -37,10 +40,54 @@ interface Data {
   stacked: boolean;
   format: unknown;
   currency: unknown;
+  /** What the categories and the values are, or empty. */
+  categoryLabel: string;
+  valueLabel: string;
+  /** Bars on their side: categories down the side, values along the bottom. */
+  horizontal: boolean;
+  /** A value to measure against; its label is empty when the app gave none. */
+  goal: { value: number; label: string } | undefined;
 }
 
 const SHAPES = ['circle', 'square', 'triangle', 'diamond'] as const;
 const MAX_POINTS = 2000;
+/** The width the drawing allows for one character of its 11 pixel text. */
+const CH = 6.6;
+
+/** Text of at most `most` characters, cut with an ellipsis. */
+function cut(text: string, most: number): string {
+  const chars = [...text];
+  const n = Math.max(2, most);
+  return chars.length <= n ? text : `${chars.slice(0, n - 1).join('').trimEnd()}…`;
+}
+
+/** Text cut to about `px` pixels of the drawing's text. */
+const fit = (text: string, px: number): string => cut(text, Math.floor(px / CH));
+
+/** A name in at most two lines of at most `most` characters, broken between words where it can be; the second line is cut with an ellipsis. */
+function wrapName(name: string, most: number): string[] {
+  const chars = [...name];
+  if (chars.length <= most) return [name];
+  const words = name.split(/\s+/).filter((w) => w !== '');
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const next = line === '' ? word : `${line} ${word}`;
+    if ([...next].length <= most || line === '') {
+      line = next;
+      continue;
+    }
+    lines.push(line);
+    line = word;
+  }
+  if (line !== '') lines.push(line);
+  const first = [...(lines[0] ?? '')];
+  // A first word longer than the line is broken where the line ends.
+  if (first.length > most) return [first.slice(0, most).join(''), cut(first.slice(most).join('') + (lines.length > 1 ? ` ${lines.slice(1).join(' ')}` : ''), most)];
+  if (lines.length <= 1) return [lines[0] ?? ''];
+  const rest = lines.slice(1).join(' ');
+  return [lines[0] as string, cut(rest, most)];
+}
 
 function categoryText(ctx: RenderContext, v: unknown): string {
   if (typeof v === 'string') return isIsoDate(v) ? ctx.format.date(v, 'date') : isIsoStamp(v) ? ctx.format.date(v, 'datetime') : clean(v, 120);
@@ -53,10 +100,19 @@ function dataOf(ctx: RenderContext, node: ViewNode): Data {
   const kind = oneOf(node.props['kind'], KINDS, 'bar');
   const items = list(node.props, 'items').slice(0, MAX_POINTS);
   const category = str(node.props, 'category');
+  const chartUnit = node.props['unit'];
+  // A series' own unit overrides the chart's (an empty one says it has none); money and shares are shown without one.
+  const unitOf = (s: Record<string, unknown>): string | undefined => {
+    const format = s['format'] ?? node.props['format'];
+    if (format === 'currency' || format === 'percent') return undefined;
+    const u = typeof s['unit'] === 'string' ? s['unit'] : chartUnit;
+    const text = typeof u === 'string' ? clean(u, 24).trim() : '';
+    return text === '' ? undefined : text;
+  };
   const series = records(list(node.props, 'series'))
     .filter((s) => typeof s['field'] === 'string')
     .slice(0, 24)
-    .map((s, i) => ({ field: s['field'] as string, label: clean(typeof s['label'] === 'string' ? s['label'] : (s['field'] as string), 120), token: typeof s['color'] === 'string' ? s['color'] : `category${(i % 8) + 1}`, format: typeof s['format'] === 'string' ? s['format'] : undefined, currency: typeof s['currency'] === 'string' ? s['currency'] : undefined }));
+    .map((s, i) => ({ field: s['field'] as string, label: clean(typeof s['label'] === 'string' ? s['label'] : (s['field'] as string), 120), token: typeof s['color'] === 'string' ? s['color'] : `category${(i % 8) + 1}`, format: typeof s['format'] === 'string' ? s['format'] : undefined, currency: typeof s['currency'] === 'string' ? s['currency'] : undefined, unit: unitOf(s) }));
   const used = kind === 'pie' ? series.slice(0, 1) : series;
   const categories = items.map((it, i) => (category !== undefined && isPlain(it) ? categoryText(ctx, it[category]) : '') || `Item ${i + 1}`);
   const xs = items.map((it) => {
@@ -67,7 +123,41 @@ function dataOf(ctx: RenderContext, node: ViewNode): Data {
     const v = isPlain(it) ? it[s.field] : undefined;
     return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
   }));
-  return { kind, categories, xs, series: used, values, stacked: bool(node.props, 'stacked') && (kind === 'bar' || kind === 'area'), format: node.props['format'], currency: node.props['currency'] };
+  const words = (name: string): string => {
+    const v = node.props[name];
+    return typeof v === 'string' ? clean(v, 80).trim() : '';
+  };
+  const g = node.props['goal'];
+  const goalValue = isPlain(g) ? g['value'] : undefined;
+  const goalLabel = isPlain(g) && typeof g['label'] === 'string' ? clean(g['label'], 40).trim() : '';
+  const goal = (kind === 'bar' || kind === 'line' || kind === 'area') && typeof goalValue === 'number' && Number.isFinite(goalValue) ? { value: goalValue, label: goalLabel } : undefined;
+  return { kind, categories, xs, series: used, values, stacked: bool(node.props, 'stacked') && (kind === 'bar' || kind === 'area'), format: node.props['format'], currency: node.props['currency'], categoryLabel: words('categoryLabel'), valueLabel: words('valueLabel'), horizontal: kind === 'bar' && node.props['orientation'] === 'horizontal', goal };
+}
+
+/** The unit every series shares, said once on the value axis; none when they differ. */
+function sharedUnit(d: Data): string | undefined {
+  const first = d.series[0]?.unit;
+  return first !== undefined && d.series.every((s) => s.unit === first) ? first : undefined;
+}
+
+/** The lowest and highest values plotted, with stacks summed, and the goal, which the axis always reaches. */
+function valueRange(d: Data, count: number): { lo: number; hi: number } {
+  let lo = 0;
+  let hi = 0;
+  for (const row of d.values.slice(0, count)) {
+    if (d.stacked) {
+      let pos = 0;
+      let neg = 0;
+      for (const v of row) if (v !== undefined) (v >= 0 ? (pos += v) : (neg += v));
+      hi = Math.max(hi, pos);
+      lo = Math.min(lo, neg);
+    } else for (const v of row) if (v !== undefined) ((hi = Math.max(hi, v)), (lo = Math.min(lo, v)));
+  }
+  if (d.goal !== undefined) {
+    hi = Math.max(hi, d.goal.value);
+    lo = Math.min(lo, d.goal.value);
+  }
+  return { lo, hi };
 }
 
 /** A round step for about `count` ticks across a range. */
@@ -102,12 +192,19 @@ export const chart: ControlRenderer = (ctx) => {
   const hint = h('p', { class: 'oad-help oad-small oad-c-chart-hint', attrs: { id: hintId } });
   const tableBody = h('tbody', null);
   const tableHead = h('tr', null);
-  const dataTable = h('table', { class: 'oad-c-table-grid oad-c-chart-table' }, h('thead', null, tableHead), tableBody);
+  // The goal, when there is one, is the table's caption.
+  const tableCaption = h('caption', { class: 'oad-c-chart-table-caption', attrs: { hidden: true } });
+  const dataTable = h('table', { class: 'oad-c-table-grid oad-c-chart-table' }, tableCaption, h('thead', null, tableHead), tableBody);
   const details = h('details', { class: 'oad-c-chart-data' }, h('summary', null, 'Show the data as a table'), h('div', { class: 'oad-c-table-wrap' }, dataTable));
   const empty = h('p', { class: 'oad-c-empty oad-muted', attrs: { hidden: true } }, 'There is no data to show.');
+  // What the axes show, the unit and the goal, read with the plot.
+  const descId = ctx.id('chart-desc');
+  const desc = h('p', { class: 'oad-visually-hidden', attrs: { id: descId, hidden: true } });
+  // Said under the plot when a horizontal chart draws only its first categories.
+  const note = h('p', { class: 'oad-help oad-small oad-c-chart-note', attrs: { hidden: true } });
   // The value under the pointer, or at the keyboard's place, next to its mark. Assistive technology hears it through the live region.
   const tip = h('div', { class: 'oad-c-chart-tip', attrs: { 'aria-hidden': 'true', hidden: true } });
-  const element = h('figure', { class: 'oad-c-chart' }, caption, legend, plot, empty, live, hint, details);
+  const element = h('figure', { class: 'oad-c-chart' }, caption, legend, plot, note, empty, live, desc, hint, details);
   // With actions the caption holds the title and the actions on one line; the chart and its plot are named by the title alone.
   const titleId = ctx.id('chart-title');
   const titleText = h('span', { class: 'oad-c-chart-name', attrs: { id: titleId, dir: 'auto' } });
@@ -120,10 +217,25 @@ export const chart: ControlRenderer = (ctx) => {
 
   const markId = (i: number, si: number): string => `${captionId}-m${i}-${si}`;
   // A series' own format comes first, then the chart's.
-  const valueText = (v: number | undefined, si?: number): string => {
+  const numberText = (v: number | undefined, si?: number): string => {
     if (v === undefined) return 'no value';
     const series = si === undefined ? undefined : data?.series[si];
     return ctx.format.number(v, series?.format ?? data?.format, series?.currency ?? data?.currency ?? ctx.currency, { maximumFractionDigits: 2 });
+  };
+  // A value is read with its series' unit, exactly as the app wrote it.
+  const valueText = (v: number | undefined, si?: number): string => {
+    const unit = si === undefined || v === undefined ? undefined : data?.series[si]?.unit;
+    return unit === undefined ? numberText(v, si) : `${numberText(v, si)} ${unit}`;
+  };
+  // The goal in the format the series share (else the chart's), with the unit they share; on the drawing, as short as the axis when it is.
+  const goalText = (d: Data, compact = false): string => {
+    if (d.goal === undefined) return '';
+    const formatOf = (s: Series | undefined): unknown => s?.format ?? d.format;
+    const same = d.series.every((s) => formatOf(s) === formatOf(d.series[0]) && s.currency === d.series[0]?.currency);
+    const s0 = same ? d.series[0] : undefined;
+    const n = ctx.format.number(d.goal.value, s0?.format ?? d.format, s0?.currency ?? d.currency ?? ctx.currency, { maximumFractionDigits: 2, compact });
+    const unit = sharedUnit(d);
+    return unit === undefined ? n : `${n} ${unit}`;
   };
   const pointWords = (i: number, si: number): string => {
     if (data === undefined) return '';
@@ -177,20 +289,18 @@ export const chart: ControlRenderer = (ctx) => {
       drawPie(W, d);
       return;
     }
-    const H = Math.round(Math.min(360, Math.max(220, W * 0.45)));
+    if (d.horizontal) {
+      drawHorizontal(W, d);
+      return;
+    }
+    // Axis titles and the goal's label take rows of their own, so the plot keeps its size.
+    const valueTitle = axisTitle(d);
+    const extraTop = (valueTitle === '' ? 0 : 18) + (d.goal === undefined ? 0 : 14);
+    const extraBottom = d.categoryLabel === '' ? 0 : 18;
+    const H = Math.round(Math.min(360, Math.max(220, W * 0.45))) + extraTop + extraBottom;
     const n = d.categories.length;
     // The value range, with stacks summed.
-    let lo = 0;
-    let hi = 0;
-    for (const row of d.values) {
-      if (d.stacked) {
-        let pos = 0;
-        let neg = 0;
-        for (const v of row) if (v !== undefined) (v >= 0 ? (pos += v) : (neg += v));
-        hi = Math.max(hi, pos);
-        lo = Math.min(lo, neg);
-      } else for (const v of row) if (v !== undefined) ((hi = Math.max(hi, v)), (lo = Math.min(lo, v)));
-    }
+    const { lo, hi } = valueRange(d, n);
     const dom = niceDomain(lo, hi);
     const ticks: number[] = [];
     for (let t = dom.min; t <= dom.max + dom.step / 2; t += dom.step) ticks.push(Number(t.toPrecision(12)));
@@ -200,8 +310,8 @@ export const chart: ControlRenderer = (ctx) => {
     // Category names are turned only when the longest would not fit under its own bar.
     const longest = Math.max(0, ...d.categories.map((c) => [...c].length));
     const rotate = d.kind !== 'scatter' && Math.min(longest, 16) * 7 > band0 - 6;
-    const bottom = rotate ? 70 : 34;
-    const top = 12;
+    const bottom = (rotate ? 70 : 34) + extraBottom;
+    const top = 12 + extraTop;
     const plotW = W - left - 12;
     const plotH = H - top - bottom;
     const y = (v: number): number => top + plotH - ((v - dom.min) / (dom.max - dom.min || 1)) * plotH;
@@ -245,6 +355,11 @@ export const chart: ControlRenderer = (ctx) => {
         axis.append(s('text', { class: 'oad-c-chart-tick', attrs: rotate ? { x: xx, y: yy - 6, 'text-anchor': 'end', transform: `rotate(-40 ${xx} ${yy - 6})` } : { x: xx, y: yy, 'text-anchor': 'middle' } }, label));
       });
     }
+    // The value axis is named above it, level with its numbers, and the category axis under its names: never turned on its side.
+    if (valueTitle !== '') axis.append(axisLabel(valueTitle, 0, 10, 'start', W - 12));
+    // Under turned names the title follows the longest of them, not the room kept for the longest possible.
+    const turned = Math.min(H - 6, H - bottom + 12 + Math.min(longest, 14) * CH * 0.64 + 16);
+    if (d.categoryLabel !== '') axis.append(axisLabel(d.categoryLabel, left + plotW / 2, rotate ? turned : H - 6, 'middle', plotW));
     svg.append(axis);
     const marksG = s('g', { class: 'oad-c-chart-marks' });
     const m = d.series.length;
@@ -314,6 +429,160 @@ export const chart: ControlRenderer = (ctx) => {
       });
     }
     svg.append(marksG);
+    // The goal runs across the plot over the marks, its label at the trailing end: above the line where
+    // the marks under the label stay below it, else below the line where they stay above it, else above, outlined in the surface.
+    if (d.goal !== undefined) {
+      const goal = d.goal.value;
+      const gy = r1(y(goal));
+      const room = plotW * 0.7;
+      const words = goalWords(d, Math.abs(dom.max) >= 10000 || Math.abs(dom.min) >= 10000);
+      const labelW = Math.min(room, [...words].length * CH) + 8;
+      let reachAbove = false;
+      let reachBelow = false;
+      d.values.forEach((row, i) => {
+        const cx = xCat(i);
+        if (cx + band / 2 < W - 12 - labelW || cx - band / 2 > W - 12) return;
+        let lowV = d.kind === 'line' ? Infinity : 0;
+        let highV = d.kind === 'line' ? -Infinity : 0;
+        let pos = 0;
+        let neg = 0;
+        for (const v of row) {
+          if (v === undefined) continue;
+          const top_ = d.stacked ? (v >= 0 ? (pos += v) : (neg += v)) : v;
+          lowV = Math.min(lowV, top_);
+          highV = Math.max(highV, top_);
+        }
+        if (highV > goal) reachAbove = true;
+        if (lowV < goal) reachBelow = true;
+      });
+      const below = reachAbove && !reachBelow;
+      svg.append(goalMark({ x1: left, x2: W - 12, y1: gy, y2: gy }, W - 12, below ? gy + 15 : gy - 6, 'end', room, words, reachAbove && reachBelow));
+    }
+    plot.append(svg, tip);
+    highlight();
+  };
+
+  /** The words of a goal's label: its name and its value. */
+  const goalWords = (d: Data, compact: boolean): string => (d.goal === undefined ? '' : `${d.goal.label || 'Goal'}: ${goalText(d, compact)}`);
+
+  /** A goal: a dashed line, and its label, outlined in the surface where it would cross the marks. */
+  const goalMark = (line: Record<string, number>, x: number, yy: number, anchor: 'start' | 'end', room: number, words: string, crossing = false): SVGElement => {
+    const g = s('g', { class: 'oad-c-chart-goal', attrs: { 'aria-hidden': 'true' } });
+    g.append(s('line', { attrs: line }));
+    const shown = fit(words, room);
+    const label = s('text', { class: ['oad-c-chart-goal-label', ...(crossing ? ['oad-c-chart-goal-label--over'] : [])], attrs: { x: r1(x), y: r1(yy), 'text-anchor': anchor } }, shown);
+    if (shown !== words) label.append(s('title', null, words));
+    g.append(label);
+    return g;
+  };
+
+  /** An axis title: quiet text, cut to its room, with the whole of it as its title when cut. */
+  const axisLabel = (text: string, x: number, yy: number, anchor: 'start' | 'middle' | 'end', room: number): SVGElement => {
+    const shown = fit(text, room);
+    const el = s('text', { class: 'oad-c-chart-axis-title', attrs: { x: r1(x), y: r1(yy), 'text-anchor': anchor } }, shown);
+    if (shown !== text) el.append(s('title', null, text));
+    return el;
+  };
+
+  /** What the value axis is called: the value label, the unit the series share, or both. */
+  const axisTitle = (d: Data): string => {
+    const unit = sharedUnit(d);
+    if (d.valueLabel !== '' && unit !== undefined) return `${d.valueLabel} (${unit})`;
+    return d.valueLabel !== '' ? d.valueLabel : (unit ?? '');
+  };
+
+  /**
+   * Bars on their side: the categories down the side, the first at the top,
+   * with their names in full where they fit and on two lines, then cut,
+   * where they do not; values along the bottom. The chart grows with its
+   * categories and draws at most `CHART_HORIZONTAL_BARS` of them, saying so
+   * under the plot; the table holds them all.
+   */
+  const drawHorizontal = (W: number, d: Data): void => {
+    const n = Math.min(d.categories.length, CHART_HORIZONTAL_BARS);
+    const m = d.series.length;
+    const { lo, hi } = valueRange(d, n);
+    const dom = niceDomain(lo, hi);
+    const ticks: number[] = [];
+    for (let t = dom.min; t <= dom.max + dom.step / 2; t += dom.step) ticks.push(Number(t.toPrecision(12)));
+    const tickText = (t: number): string => ctx.format.number(t, d.format, d.currency ?? ctx.currency, { maximumFractionDigits: 2, compact: Math.abs(dom.max) >= 10000 || Math.abs(dom.min) >= 10000 });
+    // Names take up to half the width when the longest then fits on one line, else two fifths; a phone keeps at least 72 pixels for them.
+    const longest = Math.max(...d.categories.slice(0, n).map((c) => [...c].length)) * CH;
+    const most = Math.max(8, Math.floor(Math.min(260, Math.max(72, W * (longest <= Math.min(260, W * 0.5) ? 0.5 : 0.4))) / CH));
+    const names = d.categories.slice(0, n).map((c) => wrapName(c, most));
+    const lines = Math.max(1, ...names.map((l) => l.length));
+    const nameW = Math.max(...names.flat().map((l) => [...l].length)) * CH;
+    const left = Math.round(Math.min(most * CH, nameW) + 12);
+    const lastTick = tickText(ticks[ticks.length - 1] ?? 0);
+    const right = Math.max(12, Math.round(([...lastTick].length * CH) / 2 + 4));
+    const plotW = W - left - right;
+    const valueTitle = axisTitle(d);
+    const top = 8 + (d.categoryLabel === '' ? 0 : 18) + (d.goal === undefined ? 0 : 18);
+    const bottom = 26 + (valueTitle === '' ? 0 : 18);
+    const rowMin = Math.max(lines === 2 ? 38 : 30, (d.stacked ? 1 : m) * 10 + 14);
+    const band = Math.max(rowMin, Math.min(56, 168 / Math.max(1, n)));
+    const plotH = band * n;
+    const H = Math.round(top + plotH + bottom);
+    const x = (v: number): number => left + ((v - dom.min) / (dom.max - dom.min || 1)) * plotW;
+    const zero = x(Math.max(dom.min, Math.min(0, dom.max)));
+    const svg = s('svg', { class: 'oad-c-chart-svg', attrs: { viewBox: `0 0 ${W} ${H}`, width: W, height: H, focusable: 'false' } });
+    const grid = s('g', { class: 'oad-c-chart-grid' });
+    for (const t of ticks) {
+      const xx = r1(x(t));
+      grid.append(s('line', { attrs: { x1: xx, x2: xx, y1: top, y2: r1(top + plotH) } }));
+      grid.append(s('text', { class: 'oad-c-chart-tick', attrs: { x: xx, y: r1(top + plotH + 18), 'text-anchor': 'middle' } }, tickText(t)));
+    }
+    svg.append(grid);
+    const axis = s('g', { class: 'oad-c-chart-axis' });
+    axis.append(s('line', { attrs: { x1: r1(zero), x2: r1(zero), y1: top, y2: r1(top + plotH) } }));
+    names.forEach((nameLines, i) => {
+      const cy = top + band * (i + 0.5);
+      const text = s('text', { class: 'oad-c-chart-tick oad-c-chart-name-tick', attrs: { x: left - 8, y: r1(cy - ((nameLines.length - 1) * 14) / 2), 'text-anchor': 'end', 'dominant-baseline': 'middle' } });
+      nameLines.forEach((line, li) => text.append(s('tspan', { attrs: { x: left - 8, ...(li > 0 ? { dy: 14 } : {}) } }, line)));
+      const whole = d.categories[i] ?? '';
+      if (nameLines.join(' ') !== whole) text.append(s('title', null, whole));
+      axis.append(text);
+    });
+    if (d.categoryLabel !== '') axis.append(axisLabel(d.categoryLabel, 0, 11, 'start', W - 12));
+    if (valueTitle !== '') axis.append(axisLabel(valueTitle, left + plotW / 2, H - 6, 'middle', plotW));
+    svg.append(axis);
+    const marksG = s('g', { class: 'oad-c-chart-marks' });
+    const inner = Math.min(band * 0.66, 28 * (d.stacked ? 1 : m));
+    const barH = d.stacked ? inner : inner / m;
+    d.values.slice(0, n).forEach((row, i) => {
+      let pos = 0;
+      let neg = 0;
+      row.forEach((v, si) => {
+        if (v === undefined) return;
+        let x0: number;
+        let x1: number;
+        if (d.stacked) {
+          const base = v >= 0 ? pos : neg;
+          x0 = x(base);
+          x1 = x(base + v);
+          if (v >= 0) pos += v;
+          else neg += v;
+        } else {
+          x0 = zero;
+          x1 = x(v);
+        }
+        const yy = top + band * i + (band - inner) / 2 + (d.stacked ? 0 : barH * si);
+        const id = markId(i, si);
+        const hh = Math.max(1, barH - (d.stacked || m === 1 ? 0 : Math.min(2, barH * 0.25)));
+        const words = pointWords(i, si);
+        const rect = s('rect', { class: 'oad-c-mark oad-c-bar', styles: { fill: colorOf(si) }, attrs: { id, role: 'img', 'aria-label': words, x: r1(Math.min(x0, x1)), y: r1(yy), width: r1(Math.max(1, Math.abs(x1 - x0))), height: r1(hh), rx: d.stacked ? 0 : r1(Math.min(4, hh / 4)), 'data-index': i, 'data-series': si } });
+        rect.append(s('title', null, words));
+        marks.set(id, rect);
+        marksG.append(rect);
+      });
+    });
+    svg.append(marksG);
+    // The goal runs down the plot; its label sits above the plot, on the side of the line with more room.
+    if (d.goal !== undefined) {
+      const gx = r1(x(d.goal.value));
+      const toLeft = gx > left + plotW / 2;
+      svg.append(goalMark({ x1: gx, x2: gx, y1: top - 4, y2: r1(top + plotH) }, toLeft ? gx - 4 : gx + 4, top - 8, toLeft ? 'end' : 'start', toLeft ? gx - 8 : W - gx - 8, goalWords(d, Math.abs(dom.max) >= 10000 || Math.abs(dom.min) >= 10000)));
+    }
     plot.append(svg, tip);
     highlight();
   };
@@ -436,25 +705,28 @@ export const chart: ControlRenderer = (ctx) => {
       const at = inSeries.findIndex((p) => active !== undefined && p.i === active.i);
       return inSeries[Math.min(inSeries.length - 1, Math.max(0, at < 0 ? 0 : at + dir))];
     };
+    const sameCategory = (dir: 1 | -1): { i: number; s: number } | undefined => {
+      if (active === undefined) return list_[0];
+      const others = list_.filter((p) => p.i === active!.i);
+      const at = others.findIndex((p) => p.s === active!.s);
+      return others[Math.min(others.length - 1, Math.max(0, at + dir))];
+    };
+    // The keys follow what is seen: along the categories, and across the series of one category.
+    const horizontal = data?.horizontal === true;
     let next: { i: number; s: number } | undefined;
     switch (event.key) {
       case 'ArrowRight':
-        next = cur < 0 ? list_[0] : sameSeries(1);
+        next = horizontal ? sameCategory(1) : cur < 0 ? list_[0] : sameSeries(1);
         break;
       case 'ArrowLeft':
-        next = cur < 0 ? list_[0] : sameSeries(-1);
+        next = horizontal ? sameCategory(-1) : cur < 0 ? list_[0] : sameSeries(-1);
         break;
       case 'ArrowDown':
-      case 'ArrowUp': {
-        if (active === undefined) next = list_[0];
-        else {
-          const dir = event.key === 'ArrowDown' ? 1 : -1;
-          const others = list_.filter((p) => p.i === active!.i);
-          const at = others.findIndex((p) => p.s === active!.s);
-          next = others[Math.min(others.length - 1, Math.max(0, at + dir))];
-        }
+        next = horizontal ? (cur < 0 ? list_[0] : sameSeries(1)) : sameCategory(1);
         break;
-      }
+      case 'ArrowUp':
+        next = horizontal ? (cur < 0 ? list_[0] : sameSeries(-1)) : sameCategory(-1);
+        break;
       case 'Home':
         next = list_[0];
         break;
@@ -524,13 +796,43 @@ export const chart: ControlRenderer = (ctx) => {
     tableBody.replaceChildren();
     if (data === undefined) return;
     const d = data;
-    tableHead.append(h('th', { attrs: { scope: 'col' } }, d.kind === 'scatter' ? 'Horizontal value' : 'Category'));
-    for (const series of d.series) tableHead.append(h('th', { attrs: { scope: 'col', 'data-numeric': true } }, series.label));
+    // What the categories are heads their column; a series' unit is said once, in its heading.
+    tableHead.append(h('th', { attrs: { scope: 'col', dir: 'auto' } }, d.categoryLabel !== '' ? d.categoryLabel : d.kind === 'scatter' ? 'Horizontal value' : 'Category'));
+    for (const series of d.series) tableHead.append(h('th', { attrs: { scope: 'col', 'data-numeric': true, dir: 'auto' } }, series.unit === undefined ? series.label : `${series.label} (${series.unit})`));
     d.categories.forEach((c, i) => {
-      const tr = h('tr', null, h('th', { attrs: { scope: 'row', dir: 'auto' } }, d.kind === 'scatter' ? valueText(d.xs[i]) : c));
-      d.series.forEach((_, si) => tr.append(h('td', { attrs: { 'data-numeric': true } }, valueText(d.values[i]?.[si]))));
+      const tr = h('tr', null, h('th', { attrs: { scope: 'row', dir: 'auto' } }, d.kind === 'scatter' ? numberText(d.xs[i]) : c));
+      d.series.forEach((_, si) => tr.append(h('td', { attrs: { 'data-numeric': true } }, numberText(d.values[i]?.[si], si))));
       tableBody.append(tr);
     });
+    setText(tableCaption, goalSentence(d));
+    setAttr(tableCaption, 'hidden', d.goal === undefined);
+  };
+
+  /** The goal in words, with how many categories are at or above it when that can be counted: for one series, or for stacks. */
+  const goalSentence = (d: Data): string => {
+    if (d.goal === undefined) return '';
+    const goal = d.goal.value;
+    const shown = d.horizontal ? Math.min(d.categories.length, CHART_HORIZONTAL_BARS) : d.categories.length;
+    let count = '';
+    if (d.series.length === 1 || d.stacked) {
+      const totals = d.values.slice(0, shown).map((row) => (row.every((v) => v === undefined) ? undefined : row.reduce<number>((a, v) => a + (v ?? 0), 0)));
+      const known = totals.filter((t): t is number => t !== undefined);
+      const reached = known.filter((t) => t >= goal).length;
+      count = ` ${reached} of ${known.length} ${known.length === 1 ? 'is' : 'are'} at or above it.`;
+    }
+    return `${d.goal.label === '' ? 'Goal' : `Goal, ${d.goal.label}`}: ${goalText(d)}.${count}`;
+  };
+
+  /** What assistive technology is told with the plot: what the axes show, the unit, and the goal. */
+  const describe = (d: Data): string => {
+    const out: string[] = [];
+    const unit = sharedUnit(d);
+    if (d.categoryLabel !== '') out.push(`${d.kind === 'scatter' ? 'Horizontal axis' : d.kind === 'pie' ? 'Slices' : 'Categories'}: ${d.categoryLabel}.`);
+    const values = d.kind === 'scatter' ? 'Vertical axis' : 'Values';
+    if (d.valueLabel !== '') out.push(`${values}: ${d.valueLabel}${unit === undefined ? '' : `, in ${unit}`}.`);
+    else if (unit !== undefined) out.push(`${values} in ${unit}.`);
+    if (d.goal !== undefined) out.push(goalSentence(d));
+    return out.join(' ');
   };
 
   return {
@@ -554,7 +856,13 @@ export const chart: ControlRenderer = (ctx) => {
       if (active !== undefined && (data.values[active.i]?.[active.s] === undefined)) active = undefined;
       setText(hint, data.categories.length > 0 ? (selectable ? 'Use the arrow keys to move between values and Enter to pick one.' : 'Use the arrow keys to move between values.') : '');
       setAttr(hint, 'hidden', data.categories.length === 0);
-      setAttr(plot, 'aria-describedby', data.categories.length === 0 ? null : hintId);
+      const described = data.categories.length === 0 ? '' : describe(data);
+      setText(desc, described);
+      setAttr(desc, 'hidden', described === '');
+      setAttr(plot, 'aria-describedby', data.categories.length === 0 ? null : described === '' ? hintId : `${descId} ${hintId}`);
+      const left = data.horizontal ? data.categories.length - CHART_HORIZONTAL_BARS : 0;
+      setText(note, left > 0 ? `The first ${CHART_HORIZONTAL_BARS} of ${data.categories.length} categories are drawn; the table of the data lists them all.` : '');
+      setAttr(note, 'hidden', left <= 0);
       setAttr(plot, 'data-selectable', selectable);
       setAttr(plot, 'data-stacked', data.stacked);
       setAttr(plot, 'data-several', data.series.length > 1);
