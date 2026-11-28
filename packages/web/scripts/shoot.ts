@@ -513,7 +513,8 @@ async function scenarioShots(cdp: Protocol, base: string, failures: string[], lo
 }
 
 const DIAGRAM_SCENES = ['diagram', 'diagramStory', 'diagramFlow', 'diagramCycle', 'diagramKinds', 'diagramLong', 'diagramLargest', 'diagramEdges'];
-const LOOK_SCENES = ['workspace', 'record', 'cards', 'form', 'nested', 'controls', 'charts', 'tables', ...DIAGRAM_SCENES];
+const TEXT_SCENES = ['formattedText', 'formattedEdges'];
+const LOOK_SCENES = ['workspace', 'record', 'cards', 'form', 'nested', 'controls', 'charts', 'tables', ...DIAGRAM_SCENES, ...TEXT_SCENES];
 
 /**
  * Checks of a look page in the real browser, run in the page: what was
@@ -597,12 +598,12 @@ async function lookShots(cdp: Protocol, base: string, failures: string[], log: s
     runs.push({ name: `look-${scene}-dark`, query: `scene=${scene}&mode=dark`, width: 1280, height: 900, mode: 'dark' });
     runs.push({ name: `look-${scene}-narrow-light`, query: `scene=${scene}&mode=light`, width: 390, height: 844, mode: 'light' });
   }
-  for (const scene of ['workspace', 'cards', 'controls', 'form', 'diagram']) {
+  for (const scene of ['workspace', 'cards', 'controls', 'form', 'diagram', 'formattedText']) {
     runs.push({ name: `look-${scene}-brand-light`, query: `scene=${scene}&mode=light&design=brand`, width: 1280, height: 900, mode: 'light' });
     runs.push({ name: `look-${scene}-brand-dark`, query: `scene=${scene}&mode=dark&design=brand`, width: 1280, height: 900, mode: 'dark' });
   }
   // A diagram is laid out again for each width: the middle width and the narrow one in dark as well.
-  for (const scene of DIAGRAM_SCENES) {
+  for (const scene of [...DIAGRAM_SCENES, ...TEXT_SCENES]) {
     runs.push({ name: `look-${scene}-medium-light`, query: `scene=${scene}&mode=light`, width: 720, height: 900, mode: 'light' });
     runs.push({ name: `look-${scene}-medium-dark`, query: `scene=${scene}&mode=dark`, width: 720, height: 900, mode: 'dark' });
     runs.push({ name: `look-${scene}-narrow-dark`, query: `scene=${scene}&mode=dark`, width: 390, height: 844, mode: 'dark' });

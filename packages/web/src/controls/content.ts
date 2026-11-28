@@ -5,9 +5,10 @@
  * symbol as well, never shown by colour alone.
  */
 import { clean, safeUrl, setAttr } from '../dom.ts';
-import type { ControlRenderer } from '../paint/types.ts';
-import { bool, fieldStr, int, num, obj, oneOf, str } from '../paint/tree.ts';
+import type { ControlRenderer, RenderContext } from '../paint/types.ts';
+import { bool, fieldStr, int, isPlain, num, obj, oneOf, str } from '../paint/tree.ts';
 import { isIsoDate, isIsoStamp } from '../paint/format.ts';
+import { addressLink } from './actions.ts';
 import { TONES, TONE_ICON, TONE_WORDS, labelOf, setText, text } from './common.ts';
 import type { Tone } from './common.ts';
 import { actionNodes, headerActions, place } from './header.ts';
@@ -21,13 +22,198 @@ function held(fn: () => void): void {
   }
 }
 
+type Rec = Record<string, unknown>;
+
+function recs(v: unknown): Rec[] {
+  return Array.isArray(v) ? v.filter((x): x is Rec => isPlain(x)) : [];
+}
+
+/**
+ * The heading levels of a formatted text. A view's own headings reach `h4`
+ * (its title is `h1`, `core:heading` is drawn one level below its level,
+ * a group's title is `h2` to `h4`), so a heading inside a text is always
+ * below them: level 1 is `h5`, levels 2 and 3 are `h6`.
+ */
+const TEXT_HEADINGS = { 1: 'h5', 2: 'h6', 3: 'h6' } as const;
+
+/** The addresses a block's links lead to, so that a block whose words are unchanged but whose link changed is drawn again. */
+function addressesOf(b: unknown, links: readonly unknown[], out: unknown[]): unknown[] {
+  if (Array.isArray(b)) for (const x of b) addressesOf(x, links, out);
+  else if (isPlain(b)) {
+    if (typeof b['link'] === 'number') out.push(links[b['link']]);
+    for (const k of ['runs', 'items', 'blocks', 'header', 'rows']) if (k in b) addressesOf(b[k], links, out);
+  }
+  return out;
+}
+
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u;
+const LETTER = /\p{L}/u;
+
+/**
+ * The direction of a block that holds other blocks (a list, a quotation, a
+ * table), from the first letter of its words, as `dir="auto"` finds it for
+ * a paragraph. The blocks inside keep `dir="auto"` each; this places the
+ * list's markers, the quotation's rule and the table's first column.
+ */
+function directionOf(block: unknown): 'ltr' | 'rtl' | 'auto' {
+  const stack: unknown[] = [block];
+  let seen = 0;
+  while (stack.length > 0 && seen < 2000) {
+    const x = stack.pop();
+    seen++;
+    if (Array.isArray(x)) for (let i = x.length - 1; i >= 0; i--) stack.push(x[i]);
+    else if (isPlain(x)) {
+      if (typeof x['text'] === 'string' && x['code'] !== true) {
+        const m = LETTER.exec(x['text'].slice(0, 400));
+        if (m !== null) return RTL.test(m[0]) ? 'rtl' : 'ltr';
+      }
+      for (const k of ['rows', 'header', 'blocks', 'items', 'runs']) if (k in x) stack.push(x[k]);
+    }
+  }
+  return 'auto';
+}
+
+/**
+ * Draws a formatted text from the blocks and runs the presenter read; the
+ * value itself is never read here. Everything is built as elements and
+ * text nodes, and a link is drawn by the code that draws a `core:link` with
+ * a `url`, so it is held, refused and shown leading where it leads as that
+ * link is.
+ */
+function drawFormatted(ctx: RenderContext, block: Rec, links: readonly unknown[], disabled: boolean): HTMLElement {
+  const { h } = ctx.e;
+  const runs = (list: unknown, into: HTMLElement): HTMLElement => {
+    let anchor: { at: number; label: HTMLElement } | undefined;
+    for (const r of recs(list)) {
+      const words = clean(typeof r['text'] === 'string' ? r['text'] : '', 20000);
+      let piece: Node = ctx.e.text(words);
+      if (r['code'] === true) piece = h('code', { class: 'oad-c-text-code' }, piece);
+      if (r['emphasis'] === true) piece = h('em', null, piece);
+      if (r['strong'] === true) piece = h('strong', null, piece);
+      const at = typeof r['link'] === 'number' && Number.isInteger(r['link']) ? r['link'] : undefined;
+      if (at === undefined) {
+        anchor = undefined;
+        into.append(piece);
+        continue;
+      }
+      if (anchor?.at !== at) {
+        const address = links[at];
+        const a = addressLink(ctx, disabled || typeof address !== 'string' ? undefined : address);
+        into.append(a);
+        anchor = { at, label: a.querySelector('.oad-c-link-label') as HTMLElement };
+      }
+      anchor.label.append(piece);
+    }
+    return into;
+  };
+  const blocks = (list: unknown, into: HTMLElement): HTMLElement => {
+    for (const b of recs(list)) into.append(drawFormatted(ctx, b, links, disabled));
+    return into;
+  };
+  switch (block['kind']) {
+    case 'heading': {
+      const level = block['level'] === 2 || block['level'] === 3 ? block['level'] : 1;
+      return runs(block['runs'], h(TEXT_HEADINGS[level], { class: `oad-c-text-h oad-c-text-h${level}`, attrs: { dir: 'auto' } }));
+    }
+    case 'list': {
+      const ordered = block['ordered'] === true;
+      const start = typeof block['start'] === 'number' && Number.isInteger(block['start']) ? block['start'] : 1;
+      const list = h(ordered ? 'ol' : 'ul', { class: 'oad-c-text-list', attrs: { dir: directionOf(block), ...(ordered && start !== 1 ? { start } : {}) } });
+      for (const item of Array.isArray(block['items']) ? block['items'] : []) list.append(blocks(item, h('li', null)));
+      return list;
+    }
+    case 'code':
+      // Code reads left to right whatever the text around it, and scrolls sideways inside itself.
+      return h('pre', { class: 'oad-c-text-block', attrs: { dir: 'ltr' } }, h('code', null, clean(typeof block['text'] === 'string' ? block['text'] : '', 20000)));
+    case 'quote':
+      return blocks(block['blocks'], h('blockquote', { class: 'oad-c-text-quote', attrs: { dir: directionOf(block) } }));
+    case 'rule':
+      return h('hr', { class: 'oad-c-text-rule' });
+    case 'table': {
+      const align = Array.isArray(block['align']) ? block['align'] : [];
+      const cell = (tag: 'th' | 'td', c: unknown, i: number): HTMLElement => {
+        const a = align[i];
+        return runs(c, h(tag, { attrs: { dir: 'auto', ...(tag === 'th' ? { scope: 'col' } : {}), ...(a === 'center' || a === 'end' ? { 'data-align': a } : {}) } }));
+      };
+      const header = Array.isArray(block['header']) ? block['header'] : [];
+      const rows = Array.isArray(block['rows']) ? block['rows'] : [];
+      const table = h(
+        'table',
+        { class: 'oad-c-table-grid', attrs: { dir: directionOf(block) } },
+        h('thead', null, h('tr', null, header.map((c, i) => cell('th', c, i)))),
+        h('tbody', null, rows.map((row) => h('tr', null, (Array.isArray(row) ? row : []).map((c, i) => cell('td', c, i))))),
+      );
+      return h('div', { class: 'oad-c-table-box oad-c-text-table' }, h('div', { class: 'oad-c-table-wrap' }, table));
+    }
+    default:
+      return runs(block['runs'], h('p', { class: 'oad-c-text-p', attrs: { dir: 'auto' } }));
+  }
+}
+
+/**
+ * A text. A plain one is one paragraph of its value. A formatted one draws
+ * the blocks the presenter read, and when the value grows (a reply that
+ * arrives in parts) draws again only the blocks that changed: each block is
+ * kept with what it was drawn from, and one drawn from the same is kept.
+ * The two are different elements, so a text whose format changes puts the
+ * one in the other's place.
+ */
 export const textControl: ControlRenderer = (ctx) => {
-  const element = ctx.e.h('p', { class: 'oad-c-text', attrs: { dir: 'auto' } });
+  const { h } = ctx.e;
+  const plain = h('p', { class: 'oad-c-text', attrs: { dir: 'auto' } });
+  let formatted: HTMLElement | undefined;
+  let more: HTMLElement | undefined;
+  let current: HTMLElement = plain;
+  let drawn: { sig: string; el: HTMLElement }[] = [];
+  // The painter reads the element anew after each update and marks it again (its key, its control, whether it is hidden).
+  const swap = (next: HTMLElement): void => {
+    if (current.parentNode !== null) current.replaceWith(next);
+    current = next;
+  };
   return {
-    element,
+    get element(): HTMLElement {
+      return current;
+    },
     update(node) {
-      setText(element, text(node, 'value', 20000));
-      setAttr(element, 'data-style', oneOf(node.props['style'], ['body', 'caption', 'emphasis'], 'body'));
+      const style = oneOf(node.props['style'], ['body', 'caption', 'emphasis'], 'body');
+      const d = node.display;
+      if (!(isPlain(d) && d['format'] === 'markdown' && Array.isArray(d['blocks']))) {
+        if (current !== plain) {
+          swap(plain);
+          drawn = [];
+          formatted?.replaceChildren();
+        }
+        setText(plain, text(node, 'value', 20000));
+        setAttr(plain, 'data-style', style);
+        return;
+      }
+      if (formatted === undefined) formatted = h('div', { class: 'oad-c-text oad-c-text--formatted' });
+      if (current !== formatted) swap(formatted);
+      setAttr(formatted, 'data-style', style);
+      const links = Array.isArray(d['links']) ? d['links'] : [];
+      const blocks = recs(d['blocks']);
+      const next: { sig: string; el: HTMLElement }[] = [];
+      blocks.forEach((b, i) => {
+        const sig = `${node.disabled ? 1 : 0}${JSON.stringify(b)}${JSON.stringify(addressesOf(b, links, []))}`;
+        const old = drawn[i];
+        if (old !== undefined && old.sig === sig) {
+          next.push(old);
+          return;
+        }
+        const el = drawFormatted(ctx, b, links, node.disabled);
+        if (old !== undefined) old.el.replaceWith(el);
+        else if (more !== undefined && more.parentNode === formatted) formatted!.insertBefore(el, more);
+        else formatted!.append(el);
+        next.push({ sig, el });
+      });
+      for (const old of drawn.slice(blocks.length)) old.el.remove();
+      drawn = next;
+      // A text cut by the bounds says so where it ends.
+      const left = isPlain(d['leftOut']) ? d['leftOut'] : {};
+      const cut = (typeof left['characters'] === 'number' && left['characters'] > 0) || (typeof left['blocks'] === 'number' && left['blocks'] > 0);
+      if (cut && more === undefined) more = h('p', { class: 'oad-c-text-more' }, 'The rest of this text is not shown.');
+      if (cut) formatted.append(more!);
+      else more?.remove();
     },
   };
 };

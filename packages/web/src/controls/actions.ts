@@ -224,6 +224,65 @@ export const button: ControlRenderer = (ctx) => {
 const LINK_SCHEMES = ['https', 'http', 'mailto', 'tel'] as const;
 
 /**
+ * A link to an address outside the app, as `core:link` draws one with a
+ * `url`: a real link opened in a new browsing context with no handle on
+ * this page, which shows where it leads before the person follows it; on a
+ * page that holds such links, one that holds no address and whose every
+ * press only calls the page; and for an address the link rules refuse, its
+ * words alone, marked as not available. Its words go in its
+ * `.oad-c-link-label`. A formatted text draws its links with this as well.
+ */
+export function addressLink(ctx: RenderContext, href: string | undefined): HTMLAnchorElement {
+  const { h } = ctx.e;
+  const safe = href === undefined ? undefined : safeUrl(href, LINK_SCHEMES);
+  if (safe === undefined) return h('a', { class: 'oad-link oad-link--none', attrs: { 'aria-disabled': 'true' } }, h('span', { class: 'oad-c-link-label', attrs: { dir: 'auto' } }), h('span', { class: 'oad-small oad-muted' }, ' (not available)'));
+  const url = new URL(safe);
+  const where =
+    url.protocol === 'mailto:'
+      ? `email ${clean(decodeSafe(url.pathname), 120)}`
+      : url.protocol === 'tel:'
+        ? `phone ${clean(decodeSafe(url.pathname), 40)}`
+        : url.host;
+  const held = ctx.holdLinks;
+  if (typeof held === 'function') {
+    // Shown as it would be, but with no address to follow: every way of pressing it comes here and nowhere else.
+    const a = h(
+      'a',
+      { class: 'oad-link oad-link--external oad-link--held', attrs: { role: 'link', tabindex: 0 } },
+      h('span', { class: 'oad-c-link-label', attrs: { dir: 'auto' } }),
+      ' ',
+      h('span', { class: 'oad-c-link-host', attrs: { dir: 'ltr' } }, `(${where})`),
+      iconElement(ctx.e, 'external', undefined, true),
+      h('span', { class: 'oad-visually-hidden' }, ', not opened here'),
+    );
+    const press = (event: Event): void => {
+      event.preventDefault();
+      event.stopPropagation();
+      try {
+        held();
+      } catch {
+        // What the page does with the press is its own; the link stays where it is.
+      }
+    };
+    a.addEventListener('click', press);
+    a.addEventListener('auxclick', press);
+    a.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') press(event);
+    });
+    return a;
+  }
+  return h(
+    'a',
+    { class: 'oad-link oad-link--external', href: safe },
+    h('span', { class: 'oad-c-link-label', attrs: { dir: 'auto' } }),
+    ' ',
+    h('span', { class: 'oad-c-link-host', attrs: { dir: 'ltr' } }, `(${where})`),
+    iconElement(ctx.e, 'external', undefined, true),
+    h('span', { class: 'oad-visually-hidden' }, url.protocol === 'mailto:' || url.protocol === 'tel:' ? ', leaves the app' : ', opens in a new tab and leaves the app'),
+  );
+}
+
+/**
  * A link. One to a view of the app asks the session to open it. One to an
  * address is a real link, opened in a new browsing context with no handle
  * on this page, and shows where it leads (its host, or the address of an
@@ -255,52 +314,7 @@ export const link: ControlRenderer = (ctx) => {
       });
       return a;
     }
-    const safe = href === undefined ? undefined : safeUrl(href, LINK_SCHEMES);
-    if (safe === undefined) return h('a', { class: 'oad-link oad-link--none', attrs: { 'aria-disabled': 'true' } }, h('span', { class: 'oad-c-link-label', attrs: { dir: 'auto' } }), h('span', { class: 'oad-small oad-muted' }, ' (not available)'));
-    const url = new URL(safe);
-    const where =
-      url.protocol === 'mailto:'
-        ? `email ${clean(decodeSafe(url.pathname), 120)}`
-        : url.protocol === 'tel:'
-          ? `phone ${clean(decodeSafe(url.pathname), 40)}`
-          : url.host;
-    const held = ctx.holdLinks;
-    if (typeof held === 'function') {
-      // Shown as it would be, but with no address to follow: every way of pressing it comes here and nowhere else.
-      const a = h(
-        'a',
-        { class: 'oad-link oad-link--external oad-link--held', attrs: { role: 'link', tabindex: 0 } },
-        h('span', { class: 'oad-c-link-label', attrs: { dir: 'auto' } }),
-        ' ',
-        h('span', { class: 'oad-c-link-host', attrs: { dir: 'ltr' } }, `(${where})`),
-        iconElement(ctx.e, 'external', undefined, true),
-        h('span', { class: 'oad-visually-hidden' }, ', not opened here'),
-      );
-      const press = (event: Event): void => {
-        event.preventDefault();
-        event.stopPropagation();
-        try {
-          held();
-        } catch {
-          // What the page does with the press is its own; the link stays where it is.
-        }
-      };
-      a.addEventListener('click', press);
-      a.addEventListener('auxclick', press);
-      a.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') press(event);
-      });
-      return a;
-    }
-    return h(
-      'a',
-      { class: 'oad-link oad-link--external', href: safe },
-      h('span', { class: 'oad-c-link-label', attrs: { dir: 'auto' } }),
-      ' ',
-      h('span', { class: 'oad-c-link-host', attrs: { dir: 'ltr' } }, `(${where})`),
-      iconElement(ctx.e, 'external', undefined, true),
-      h('span', { class: 'oad-visually-hidden' }, url.protocol === 'mailto:' || url.protocol === 'tel:' ? ', leaves the app' : ', opens in a new tab and leaves the app'),
-    );
+    return addressLink(ctx, href);
   };
 
   return {

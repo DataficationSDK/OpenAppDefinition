@@ -8,6 +8,7 @@ import { n, tableNode } from './session.ts';
 import type { Scene, SceneState, TableModel } from './session.ts';
 import { DIAGRAM_SCENES } from './diagram-scenes.ts';
 import { CHART_SCENES } from './chart-scenes.ts';
+import { TEXT_SCENES } from './text-scenes.ts';
 
 const SUBJECTS = [
   'Charged twice this month',
@@ -601,4 +602,4 @@ export const tables: Scene = (state) => {
   return { title: 'Tables', root, tables: models };
 };
 
-export const SCENES: Record<string, Scene> = { workspace, record, cards, form, nested, controls, charts, ...CHART_SCENES, tables, ...DIAGRAM_SCENES };
+export const SCENES: Record<string, Scene> = { workspace, record, cards, form, nested, controls, charts, ...CHART_SCENES, tables, ...DIAGRAM_SCENES, ...TEXT_SCENES };

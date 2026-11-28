@@ -506,6 +506,37 @@ const RULES = `
 .oad-root .oad-c-text { white-space: pre-line; min-width: 0; text-wrap: pretty; }
 .oad-root .oad-c-text[data-style="caption"] { color: var(--oad-ui-muted); font-size: var(--oad-ui-small); line-height: var(--oad-type-caption-line-height, 1.4); }
 .oad-root .oad-c-text[data-style="emphasis"] { font-weight: var(--oad-ui-strong); }
+/* A formatted text: blocks one after another in the body's rhythm; small headings that stay below the view's own; lists with hanging indents; code in the monospaced face on the quiet ground, a block of it scrolling sideways inside itself; a quotation with a quiet rule at its start; a table drawn as a table's plain form, scrolling sideways inside itself; links as a link control draws them, flowing with the words. */
+.oad-root .oad-c-text--formatted { white-space: normal; display: flex; flex-direction: column; gap: 0.75em; }
+.oad-root .oad-c-text--formatted :is(p, li, th, td, h5, h6) { white-space: pre-line; }
+.oad-root .oad-c-text-quote { display: flex; flex-direction: column; gap: 0.5em; }
+.oad-root .oad-c-text--formatted li > * + * { margin-top: 0.25em; }
+.oad-root .oad-c-text-h { font-family: var(--oad-ui-display); font-weight: var(--oad-ui-strong); line-height: 1.35; text-wrap: balance; }
+.oad-root .oad-c-text-h1 { font-size: calc(var(--oad-ui-size) + 2px); }
+.oad-root .oad-c-text-h2 { font-size: var(--oad-ui-size); }
+.oad-root .oad-c-text-h3 { font-size: var(--oad-ui-size); color: var(--oad-ui-secondary); }
+.oad-root .oad-c-text--formatted > .oad-c-text-h:not(:first-child) { margin-top: 0.5em; }
+.oad-root .oad-c-text-list { padding-inline-start: 1.5em; }
+.oad-root .oad-c-text-list > li + li { margin-top: 0.3em; }
+.oad-root .oad-c-text-list > li::marker { color: var(--oad-ui-muted); }
+.oad-root .oad-c-text-code { padding: 0.1em 0.3em; border-radius: var(--oad-ui-r-s); background: color-mix(in srgb, var(--oad-ui-text) 7%, transparent); overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.oad-root .oad-c-text-block { min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; padding: 12px 14px; border: 1px solid var(--oad-ui-hairline); border-radius: var(--oad-ui-r-m); background: color-mix(in srgb, var(--oad-ui-text) 4%, transparent); white-space: pre; overflow-wrap: normal; line-height: 1.5; tab-size: 4; }
+.oad-root .oad-c-text-block > code { font-size: inherit; }
+.oad-root .oad-c-text-quote { padding-inline-start: 14px; border-inline-start: 3px solid var(--oad-ui-border); color: var(--oad-ui-secondary); }
+.oad-root .oad-c-text-rule { width: 100%; border: 0; border-top: 1px solid var(--oad-ui-border); margin: 0.25em 0; }
+.oad-root .oad-c-text-table { max-width: 100%; }
+/* A cell breaks between words, never inside one, so a table too wide for its place scrolls inside itself rather than breaking its words apart. */
+.oad-root .oad-c-text-table :is(th, td) { overflow-wrap: normal; min-width: 8em; }
+.oad-root .oad-c-text-table :is(th, td)[data-align="center"] { text-align: center; }
+.oad-root .oad-c-text-table :is(th, td)[data-align="end"] { text-align: end; }
+.oad-root .oad-c-text--formatted .oad-link { display: inline; text-decoration: none; }
+.oad-root .oad-c-text--formatted .oad-link .oad-c-link-label { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+.oad-root .oad-c-text--formatted .oad-link:hover .oad-c-link-label { text-decoration-thickness: 2px; }
+.oad-root .oad-c-text--formatted .oad-link--none .oad-c-link-label { text-decoration: none; }
+/* The host a link leads to is set apart from its underlined words, as a link control shows it. */
+.oad-root .oad-c-text--formatted .oad-link .oad-c-link-host { display: inline-block; }
+.oad-root .oad-c-text--formatted .oad-link .oad-icon { display: inline-block; vertical-align: -0.15em; margin-inline-start: 0.2em; }
+.oad-root .oad-c-text-more { color: var(--oad-ui-muted); font-size: var(--oad-ui-small); }
 /* A line and the caption under it read as one pair. */
 .oad-root .oad-c-stack[data-direction="vertical"] > .oad-c-text:not([data-style="caption"]) + .oad-c-text[data-style="caption"] { margin-top: calc(-0.5 * var(--oad-ui-s)); }
 /* A label and its value (a caption over one value) read as a pair: the label close to its own value, and pairs side by side where there is room. */
