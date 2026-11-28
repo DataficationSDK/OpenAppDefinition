@@ -296,15 +296,31 @@ export class Browser {
     } catch {
       // Closed already.
     }
-    if (this.chrome.exitCode === null && this.chrome.signalCode === null) {
-      const ended = new Promise<void>((r) => this.chrome.once('exit', () => r()));
-      this.chrome.kill('SIGTERM');
-      const timer = setTimeout(() => this.chrome.kill('SIGKILL'), 3000);
-      await ended;
-      clearTimeout(timer);
-    }
+    await endChrome(this.chrome, () => this.chrome.kill('SIGTERM'));
+    // The browser's helper processes can still write into the profile for a moment after it ends.
     rmSync(this.profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
+}
+
+/**
+ * Ends a Chrome: asks it to close (`ask`), waits for it to end, and kills it
+ * if it has not ended within `ms`. It has ended when this returns, so that
+ * its profile can be removed; a busy machine can take seconds to close it.
+ */
+export async function endChrome(chrome: ChildProcess, ask: () => unknown, ms = 10_000): Promise<void> {
+  if (chrome.exitCode !== null || chrome.signalCode !== null) return;
+  const ended = new Promise<void>((r) => chrome.once('exit', () => r()));
+  // Its answer is not waited for: a browser that is closing may end before it answers. If it does not end, it is killed below.
+  void Promise.resolve()
+    .then(ask)
+    .catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<'late'>((r) => (timer = setTimeout(() => r('late'), ms)));
+  if ((await Promise.race([ended, late])) === 'late') {
+    chrome.kill('SIGKILL');
+    await ended;
+  }
+  clearTimeout(timer);
 }
 
 /** The requests that went to another origin than the server's: there must be none. */

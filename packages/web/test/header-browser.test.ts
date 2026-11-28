@@ -1,6 +1,6 @@
 /**
- * A control's actions, a button that shows its icon alone and a long button
- * label, measured in a real browser: the painter is bundled with the page,
+ * A control's actions, a button that shows its icon alone, a long button
+ * label and a view's leading figures, measured in a real browser: the painter is bundled with the page,
  * hand-built trees are drawn in headless Chrome and their boxes are read
  * back. Runs only when OAD_CHROME holds the path of a Chrome binary.
  */
@@ -18,6 +18,7 @@ import type { Readable, Writable } from 'node:stream';
 import { build } from 'esbuild';
 import type { Json, ViewNode } from '@openappdefinition/view';
 import { pkg } from './helpers.ts';
+import { endChrome } from './playground-browser.ts';
 import { node } from './paint-helpers.ts';
 
 const CHROME = process.env['OAD_CHROME'];
@@ -106,11 +107,10 @@ before(async () => {
 
 after(async () => {
   if (chrome !== undefined) {
-    await cdp.send('Browser.close').catch(() => undefined);
-    await new Promise((r) => setTimeout(r, 300));
-    if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill('SIGKILL');
+    await endChrome(chrome, () => cdp.send('Browser.close'));
   }
   await new Promise<void>((r) => (server === undefined ? r() : server.close(() => r())));
+  // The browser's helper processes can still write into the profile for a moment after it ends.
   if (dir !== '') rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
@@ -139,6 +139,21 @@ const iconButton = (key: string): ViewNode => node('button', { label: 'Export', 
 const withActions = (n: ViewNode, ...actions: ViewNode[]): ViewNode => ({ ...n, slots: { ...n.slots, actions: [{ id: '', nodes: actions }] } });
 const chart = (key: string, label = 'Sales'): ViewNode => node('chart', { kind: 'bar', label, items: [{ m: 'Jan', v: 3 }, { m: 'Feb', v: 5 }], category: 'm', series: [{ field: 'v', label: 'Value' }, { field: 'v', label: 'Again' }] }, { key });
 const group = (key: string, emphasis: string): ViewNode => node('group', { title: 'Figures', emphasis }, { key, children: [node('text', { value: 'Inside' }, { key: `${key}/t` })] });
+
+test('a view drawn again while the page is scrolled to its end stays where it was: its leading figures are measured without moving the page', { skip: SKIP, timeout: 60_000 }, async () => {
+  const figures = node('grid', { columns: 4 }, { key: '/figures', children: ['Saved so far', 'Still to save', 'Put aside each week', 'Days to go'].map((label, i) => node('stat', { label, value: 4825 * (i + 1), format: { style: 'currency', currency: 'USD' } }, { key: `/figures/${i}` })) });
+  const below = Array.from({ length: 30 }, (_, i) => node('text', { value: `Line ${i + 1} of what follows the figures.` }, { key: `/below/${i}` }));
+  // At this width the four figures do not fit beside the title: they are drawn in a row under it.
+  await show(420, figures, ...below);
+  assert.equal(await evaluate<string | null>(`window.__q('/figures').getAttribute('data-oad-summary')`), 'row');
+  const end = await evaluate<number>('(document.scrollingElement.scrollTop = document.scrollingElement.scrollHeight, document.scrollingElement.scrollTop)');
+  assert.ok(end > 0, 'the page scrolls');
+  const last = await box('/below/29');
+  // The same view again, as an update of the app draws it.
+  await show(420, figures, ...below);
+  assert.equal(await evaluate<number>('document.scrollingElement.scrollTop'), end, 'the page has not scrolled');
+  assert.deepEqual(await box('/below/29'), last, 'what is under the pointer has not moved');
+});
 
 test('a header with one icon button is no taller than without it, the content below does not move, and the button is centred on the title line', { skip: SKIP, timeout: 60_000 }, async () => {
   await show(1280, chart('/a'), withActions(chart('/b'), iconButton('/b/x')), group('/g1', 'high'), withActions(group('/g2', 'high'), iconButton('/g2/x')), group('/g3', 'medium'), withActions(group('/g4', 'medium'), iconButton('/g4/x')), group('/g5', 'low'), withActions(group('/g6', 'low'), iconButton('/g6/x')));

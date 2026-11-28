@@ -19,6 +19,7 @@ import type { Readable, Writable } from 'node:stream';
 import { build } from 'esbuild';
 import type { Json, ViewNode } from '@openappdefinition/view';
 import { pkg } from './helpers.ts';
+import { endChrome } from './playground-browser.ts';
 import { node } from './paint-helpers.ts';
 
 const CHROME = process.env['OAD_CHROME'];
@@ -107,9 +108,7 @@ before(async () => {
 
 after(async () => {
   if (chrome !== undefined) {
-    await cdp.send('Browser.close').catch(() => undefined);
-    await new Promise((r) => setTimeout(r, 300));
-    if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill('SIGKILL');
+    await endChrome(chrome, () => cdp.send('Browser.close'));
   }
   await new Promise<void>((r) => (server === undefined ? r() : server.close(() => r())));
   // The browser's helper processes can still write into the profile for a moment after it ends.

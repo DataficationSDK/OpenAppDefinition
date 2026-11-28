@@ -66,9 +66,14 @@ async function openPage(b: Browser, path: string): Promise<void> {
   await b.value(HELPERS);
 }
 
-/** Presses what the finder finds in an element's window with the mouse; `settle` waits that long after the mouse came to it, as a person's hand does. */
+/**
+ * Presses what the finder finds in an element's window with the mouse, once
+ * it is what lies under the middle of its box, as a person aims at what they
+ * see; `settle` waits that long after the mouse came to it, as a person's
+ * hand does.
+ */
 async function pressIn(b: Browser, what: string, finder: string, i = 0, settle = 0): Promise<void> {
-  const at = await until(`${what} to be there`, async () => (await b.value(`(() => { const n = ${finder}; if (!n) return null; n.scrollIntoView({ block: 'center' }); return window.__one.offset(n, ${i}); })()`)) as { x: number; y: number } | null);
+  const at = await until(`${what} to be there`, async () => (await b.value(`(() => { const n = ${finder}; if (!n) return null; n.scrollIntoView({ block: 'center' }); const r = n.getBoundingClientRect(); const under = n.getRootNode().elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (under === null || !n.contains(under)) return null; return window.__one.offset(n, ${i}); })()`)) as { x: number; y: number } | null);
   await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
   if (settle > 0) await new Promise((r) => setTimeout(r, settle));
   for (const type of ['mousePressed', 'mouseReleased']) await b.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });

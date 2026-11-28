@@ -939,6 +939,13 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       return;
     }
     const figures = shownChildren(el) as HTMLElement[];
+    // Measured as a band the figures leave the flow, and the content would be shorter while they are measured: the
+    // browser would then scroll a page that was at its end back by their height. The content keeps its height meanwhile.
+    try {
+      col.content.style.setProperty('min-height', `${col.content.getBoundingClientRect().height}px`);
+    } catch {
+      // Measured without it.
+    }
     // Measured as a band: each figure at its own width, side by side.
     el.setAttribute('data-oad-summary', 'band');
     view.setAttribute('data-summary', 'band');
@@ -966,6 +973,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     } catch {
       width = 0;
     }
+    col.content.style.removeProperty('min-height');
     // Whole pixels, as the band's width is set: a title a fraction wider than its box would wrap.
     const layout = summaryLayout({ width, title: Math.ceil(title) + 1 }, widths);
     el.setAttribute('data-oad-summary', layout.place);
