@@ -11,6 +11,7 @@ import { Host, ManualClock, SeededRandom } from '@openappdefinition/runtime';
 import type { ApprovalRequest, Approver, CapabilityProvider, Decision } from '@openappdefinition/runtime';
 import {
   DEFAULT_PROVIDER_NAMES,
+  DEMO_PROVIDER_NAME,
   MAX_PROVIDER_NAME,
   clipboardProvider,
   controlProviders,
@@ -126,10 +127,10 @@ test('names: a provider that mixes sample data with a reference provider says it
   assert.deepEqual(named(['a'], {}), [DEFAULT_PROVIDER_NAMES.records]);
 });
 
-test('names: a permission request built by a real runtime for a sample provider carries its name', async () => {
+async function askedFor(sample: unknown): Promise<ApprovalRequest[]> {
   const { registry, definition, linked } = linkedExample();
   const clock = new ManualClock('2026-11-12T09:00:00Z');
-  const set = providersFor(linked, { clock, sample: readSampleBeside(examplePath) });
+  const set = providersFor(linked, { clock, sample });
   const asked: ApprovalRequest[] = [];
   const approver: Approver = {
     async decide(requests: ApprovalRequest[]) {
@@ -142,10 +143,21 @@ test('names: a permission request built by a real runtime for a sample provider 
   const host = new Host({ registry, providers: set.providers, approver, clock, random: new SeededRandom(1), isHostReference: set.isHostReference });
   const r = await host.load(definition, { principal: alice });
   assert.ok(r.ok);
+  await r.app.dispose();
+  return asked;
+}
+
+test('names: a permission request built by a real runtime for a sample provider carries its name', async () => {
+  const asked = await askedFor({ bank: { listTransactions: [] } });
   const sample = asked.filter((q) => q.provider?.id.includes('.scripted.') === true);
   assert.ok(sample.length > 0, JSON.stringify(asked.map((q) => q.provider)));
   for (const q of sample) assert.equal(q.provider?.name, 'Sample data, not a real service');
   const reference = asked.filter((q) => q.provider?.id === 'org.openappdefinition.providers.notify');
   for (const q of reference) assert.equal(q.provider?.name, DEFAULT_PROVIDER_NAMES.notify);
-  await r.app.dispose();
+});
+
+test('names: the example\'s own sample is answered by the demonstration bank, and the request says it is not a real one', async () => {
+  const asked = await askedFor(readSampleBeside(examplePath));
+  const bank = asked.filter((q) => q.name === 'readSavingsDeposits');
+  assert.deepEqual(bank.map((q) => [q.provider?.id, q.provider?.name]), [['org.openappdefinition.providers.demo.finance', DEMO_PROVIDER_NAME]]);
 });

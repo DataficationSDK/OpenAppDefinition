@@ -16,6 +16,15 @@
  * capability whose sample gives `$people` is answered the same way, by a
  * reference directory provider over those people.
  *
+ * A capability of a contract that has a demonstration provider (the two
+ * contracts the examples define) whose sample gives `$demo` is answered by
+ * that provider, from the starting data given, kept for the app instance in
+ * the record store.
+ *
+ * When the sample gives `$asOf`, the records of `$records` and the starting
+ * data of `$demo` are moved to today once, when they are first kept, and
+ * every other answer each time it is given.
+ *
  * Interactive operations, scripted or not, are put to the person through
  * the `interactions` option; without it they fail with
  * `capability.unavailable`.
@@ -44,7 +53,11 @@ import { schedulerProvider } from './scheduler.ts';
 import type { SchedulerOptions, SchedulerProvider } from './scheduler.ts';
 import { scriptedProviders, treeBindings } from './scripted.ts';
 import type { Scripted, ScriptedOptions } from './scripted.ts';
-import { CORE_CATALOG, CORE_VERSION, DEFAULT_PROVIDER_NAMES, MAX_PROVIDER_NAME, fail, randomIds, readConnect } from './util.ts';
+import { CORE_CATALOG, CORE_VERSION, DEFAULT_PROVIDER_NAMES, MAX_PROVIDER_NAME, fail, isObject, randomIds, readConnect } from './util.ts';
+import { daysToMove, moveRecords, recordTypeOf } from './dates.ts';
+import { DEMO_COLLECTION_PREFIX } from './demo.ts';
+import type { DemoProvider } from './demo.ts';
+import { demoKindFor } from './demos.ts';
 import type { IdSource } from './util.ts';
 
 export interface ProvidersForOptions {
@@ -57,7 +70,9 @@ export interface ProvidersForOptions {
    * its collection filled with those records the first time the app instance
    * connects to it, when the store does not hold that collection yet. A
    * `core:directory` capability whose alias holds `$people` is answered by
-   * the reference directory provider over those people.
+   * the reference directory provider over those people. A capability of a
+   * contract with a demonstration provider whose alias holds `$demo` is
+   * answered by that provider.
    */
   sample?: unknown;
   /**
@@ -69,7 +84,7 @@ export interface ProvidersForOptions {
    */
   interactions?: InteractionHost;
   /** Handlers, limits and file content for the scripted providers. They issue file references from `files`. */
-  scripted?: Omit<ScriptedOptions, 'store' | 'interactions'>;
+  scripted?: Omit<ScriptedOptions, 'store' | 'interactions' | 'clock'>;
   /** The file store the files, media and share providers use. Default: a new one. */
   files?: FileStore;
   /** The record store the records provider uses. Default: a new one. */
@@ -107,6 +122,8 @@ export interface ProviderSet {
   scripted: Scripted;
   /** The reference providers in use. */
   reference: ReferenceProviders;
+  /** The demonstration providers in use, one for each contract a sample gives `$demo` for. They keep their data in `records`. */
+  demo: DemoProvider[];
   files: FileStore;
   records: RecordStore;
   /** For `HostConfig.isHostReference`: whether a value is a `uri` the file store issued to the app instance asking. */
@@ -131,6 +148,25 @@ function mixedName(reference: string | undefined): string {
   return [...both].length <= MAX_PROVIDER_NAME ? both : 'Sample data or another provider of this host';
 }
 
+/**
+ * The records provider, refusing every collection whose name starts with
+ * the demonstration providers' prefix: their data is kept in the same store,
+ * and no app may name it. Every other name goes to the provider, which still
+ * asks the host's `allowCollection`.
+ */
+function reservingDemo(provider: RecordsProvider): RecordsProvider {
+  return {
+    ...provider,
+    connect(config, ctx) {
+      const collection = isObject(config) ? config['collection'] : undefined;
+      if (typeof collection === 'string' && collection.startsWith(DEMO_COLLECTION_PREFIX)) {
+        fail(`collection names that start with ${JSON.stringify(DEMO_COLLECTION_PREFIX)} are kept for the data of the demonstration providers; choose another name`);
+      }
+      return provider.connect(config, ctx);
+    },
+  };
+}
+
 export function providersFor(linked: Linked, options: ProvidersForOptions = {}): ProviderSet {
   const clock = options.clock ?? new SystemClock();
   const newId = options.newId ?? randomIds();
@@ -140,13 +176,22 @@ export function providersFor(linked: Linked, options: ProvidersForOptions = {}):
   const records = options.records ?? new RecordStore({ newId });
   const interactions = options.interactions;
   const withInteractions = interactions === undefined ? {} : { interactions };
-  const scripted = scriptedProviders(linked, options.sample ?? {}, { ...options.scripted, store: files, ...withInteractions });
+  const scripted = scriptedProviders(linked, options.sample ?? {}, { ...options.scripted, store: files, clock, ...withInteractions });
+  const demo: DemoProvider[] = [];
   const reference: ReferenceProviders = {};
   // The name a person is shown when asked: the root definition's, as every connection is made for an instance of it.
   const rootName = typeof linked.definition.meta?.name === 'string' ? linked.definition.meta.name : undefined;
   const appName = (): string | undefined => rootName;
-  /** The records the sample gives for a capability's collection to start with, if any. */
-  const sampleRecords = (alias: string, part: string[]): Record<string, unknown>[] | undefined => scripted.records(alias, part) as Record<string, unknown>[] | undefined;
+  /** The definition of a part path. */
+  const nodeAt = (path: string[]): Linked | undefined => path.reduce<Linked | undefined>((node, name) => node?.parts?.[name], linked);
+  /** The records the sample gives for a capability's collection to start with, if any, moved to today by their record type. */
+  const sampleRecords = (alias: string, part: string[]): Record<string, unknown>[] | undefined => {
+    const given = scripted.records(alias, part) as Record<string, unknown>[] | undefined;
+    const days = given === undefined ? 0 : daysToMove(scripted.asOf, clock.now());
+    if (days === 0) return given;
+    const node = nodeAt(part);
+    return moveRecords(node === undefined ? undefined : recordTypeOf(node, alias), given, days) as Record<string, unknown>[];
+  };
 
   /** The directories of the people a sample gives, by the key the sample gives them under; each made when first connected. */
   const sampleDirectories = new Map<string, DirectoryProvider>();
@@ -189,7 +234,7 @@ export function providersFor(linked: Linked, options: ProvidersForOptions = {}):
         return (reference.directory ??= directoryProvider({ ...options.directory }));
       case 'records':
         // A capability the sample gives records for starts from a collection filled with them, the first time it is connected.
-        return (reference.records ??= recordsProvider({ ...options.recordOptions, store: records, clock, fill: (collection, ctx) => sampleRecords(ctx.alias, ctx.part) ?? options.recordOptions?.fill?.(collection, ctx) }));
+        return (reference.records ??= reservingDemo(recordsProvider({ ...options.recordOptions, store: records, clock, fill: (collection, ctx) => sampleRecords(ctx.alias, ctx.part) ?? options.recordOptions?.fill?.(collection, ctx) })));
       case 'share':
         return (reference.share ??= shareProvider({ appName, ...options.share, store: files, clock, ...withInteractions }));
       case 'clipboard':
@@ -210,7 +255,38 @@ export function providersFor(linked: Linked, options: ProvidersForOptions = {}):
     const name = b.contractId.startsWith(`${CORE_CATALOG}:`) ? b.contractId.slice(CORE_CATALOG.length + 1) : undefined;
     const isCore = name !== undefined && (CORE_CONTRACTS as readonly string[]).includes(name);
     if (!isCore) {
-      if (covered.length > 0 && scriptedProvider !== undefined) providers.push(scriptedProvider);
+      const kind = demoKindFor(b.contractId, b.catalog.version);
+      const demoed = kind === undefined ? [] : group.filter((x) => scripted.givesDemo(x.alias, x.path));
+      if (kind === undefined || demoed.length === 0) {
+        if (covered.length > 0 && scriptedProvider !== undefined) providers.push(scriptedProvider);
+        continue;
+      }
+      // The starting data under `$demo` is answered by the contract's demonstration provider, kept in the record store.
+      const made = kind.provider({
+        catalog: b.catalog,
+        store: records,
+        clock,
+        keyFor: (alias, part) => scripted.keyFor(alias, part),
+        seedFor: (key, person) => scripted.demo(key, person),
+        ...(scripted.asOf === undefined ? {} : { asOf: scripted.asOf }),
+      });
+      demo.push(made);
+      if (demoed.length === group.length || scriptedProvider === undefined) {
+        providers.push(made);
+        continue;
+      }
+      const sp = scriptedProvider;
+      providers.push({
+        id: `${made.id}.mixed`,
+        name: mixedName(made.name),
+        contract: b.contractId,
+        version: b.catalog.version,
+        pricing: { model: 'free' },
+        connect(config, ctx) {
+          const { alias, part } = readConnect(ctx);
+          return scripted.givesDemo(alias, part) ? made.connect(config, ctx) : sp.connect(config, ctx);
+        },
+      });
       continue;
     }
     if (providers.some((p) => p.contract === b.contractId)) continue;
@@ -240,5 +316,5 @@ export function providersFor(linked: Linked, options: ProvidersForOptions = {}):
     });
   }
 
-  return { providers, scripted, reference, files, records, isHostReference: files.isHostReference };
+  return { providers, scripted, reference, demo, files, records, isHostReference: files.isHostReference };
 }

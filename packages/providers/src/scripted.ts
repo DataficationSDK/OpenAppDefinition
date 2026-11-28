@@ -22,6 +22,18 @@
  * `providersFor` answers it with the reference directory provider over
  * those people, so `manager` names each person's own manager.
  *
+ * A capability of a contract that has a demonstration provider (see
+ * `demo.ts`) may instead give that provider's starting data:
+ * `{ "<alias>": { "$demo": { ... } } }`, for everyone or, under
+ * `$person`, for one person. `providersFor` answers such an alias with the
+ * demonstration provider; these providers on their own do not.
+ *
+ * Dates: a document may give, at its top level, `"$asOf": "<date>"`, the
+ * day its dates were written for. Each answer given here is then moved, as
+ * it is given, by the whole weeks from that day to today on the clock: every
+ * value its declared output type reads as a date or a date-time (see
+ * `dates.ts`).
+ *
  * Interactive operations are put to the person first, through the
  * `interactions` option, as the reference providers do: the sample (or
  * handler) answers only when the person completes the interaction, a
@@ -46,7 +58,14 @@
  */
 import { capabilityContract, catalogTypeContext, validateValue } from '@openappdefinition/core';
 import type { CapabilityContract, Catalog, Linked } from '@openappdefinition/core';
-import type { AppRef, CapabilityProvider, EventContext, PersonRef, Principal, ProviderInstance } from '@openappdefinition/runtime';
+import { SystemClock } from '@openappdefinition/runtime';
+import type { AppRef, CapabilityProvider, Clock, EventContext, PersonRef, Principal, ProviderInstance } from '@openappdefinition/runtime';
+import { SAMPLE_AS_OF, asOfProblem, daysToMove, moveDates } from './dates.ts';
+import { SAMPLE_DEMO } from './demo.ts';
+import { DEMO_KINDS, demoKindFor } from './demos.ts';
+
+/** The contracts that have a demonstration provider. */
+const DEMO_CONTRACTS = DEMO_KINDS.map((k) => k.contract);
 import { FILE_KINDS, FileStore, checkFileName, checkMediaType } from './files.ts';
 import type { FileContent, FileKind, FileRef } from './files.ts';
 import { mentionsFileRef, placeholderSvg, replaceFileRefs } from './filerefs.ts';
@@ -174,6 +193,8 @@ export interface ScriptedOptions {
    * `capability.unavailable`.
    */
   interactions?: InteractionHost;
+  /** The clock a sample's dates are moved to today by, when the document gives `$asOf`. Default: real time. */
+  clock?: Clock;
 }
 
 export interface Scripted {
@@ -210,6 +231,18 @@ export interface Scripted {
    * copy, when the sample gives them under `$people`; otherwise undefined.
    */
   people(alias: string, part?: string[]): unknown;
+  /** The key a connection under this alias (in this part) answers from: its dotted part key when the document has one, else the alias. */
+  keyFor(alias: string, part?: string[]): string;
+  /** Whether the document gives starting data under `$demo` for the key of this alias (in this part), for anyone or for some person. */
+  givesDemo(alias: string, part?: string[]): boolean;
+  /**
+   * The starting data under `$demo` for a key (as `keyFor` gives it) and a
+   * person: the person's own (`own`) when the document has it under
+   * `$person`, else everyone's; undefined when there is none.
+   */
+  demo(key: string, person: string | null): { seed: unknown; own: boolean } | undefined;
+  /** The document's `$asOf`, when it gives one. */
+  readonly asOf: string | undefined;
 }
 
 interface Live {
@@ -278,6 +311,8 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
   if (isObject(byPerson)) for (const [id, d] of Object.entries(byPerson)) if (isObject(d)) perPerson.set(id, d as SampleDocument);
   const appName = typeof linked.definition.meta?.name === 'string' ? linked.definition.meta.name : undefined;
   const handlers = new Map<string, ScriptedHandler>(Object.entries(options.handlers ?? {}));
+  const asOf = typeof doc[SAMPLE_AS_OF] === 'string' && asOfProblem(doc[SAMPLE_AS_OF]) === undefined ? (doc[SAMPLE_AS_OF] as unknown as string) : undefined;
+  const clock = options.clock ?? new SystemClock();
   const record = new BoundedLog<ScriptedCall>(limitOption(options.maxCalls, 'maxCalls', 1000), limitOption(options.maxCallBytes, 'maxCallBytes', 8 * 1024 * 1024));
   const prefix = options.idPrefix ?? 'org.openappdefinition.providers.scripted';
   const name = providerName(options.name, DEFAULT_PROVIDER_NAMES.sample);
@@ -293,6 +328,8 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
   const givesRecords = (key: string): boolean => hasOwn(samples, key) && isObject(samples[key]) && hasOwn(samples[key], SAMPLE_RECORDS);
   /** Whether the sample gives the people of the directory under this key; they are for everyone, never for one person. */
   const givesPeople = (key: string): boolean => hasOwn(samples, key) && isObject(samples[key]) && hasOwn(samples[key], SAMPLE_PEOPLE);
+  /** Whether the document gives starting data under `$demo` for this key, for anyone or for some person. */
+  const givesDemo = (key: string): boolean => [samples, ...perPerson.values()].some((d) => hasOwn(d, key) && isObject(d[key]) && hasOwn(d[key], SAMPLE_DEMO));
 
   /** The key a connection answers from: its dotted part key when the document has one, else its alias. */
   const keyFor = (alias: string, part: string[]): string => {
@@ -390,9 +427,12 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
           const s = sampleFor(samples, perPerson, person, key, operation);
           if (!s.found && givesRecords(key)) fail(`${key} gives the records its collection starts with, which only a records provider answers from`);
           if (!s.found && givesPeople(key)) fail(`${key} gives the people of its directory, which only a directory provider answers from`);
+          if (!s.found && givesDemo(key)) fail(`${key} gives starting data under ${SAMPLE_DEMO}, which only a demonstration provider answers from`);
           if (!s.found) fail(`no sample output for ${key}.${operation}`);
           out = s.value === undefined ? null : structuredClone(s.value);
           const declared = operations[operation]!.output;
+          // A sample written for an earlier day is moved to today each time it is given.
+          if (declared !== undefined && asOf !== undefined) out = moveDates(catalogTypeContext(catalog), declared, out, daysToMove(asOf, clock.now()));
           if (declared !== undefined && mentionsFileRef(catalog, declared)) out = replaceFileRefs(catalog, declared, out, (ref) => issueFiles(app, person, ref));
           entry.ok = true;
           return out;
@@ -476,6 +516,15 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
       const key = keyFor(alias, part);
       return givesPeople(key) ? structuredClone(samples[key]![SAMPLE_PEOPLE]) : undefined;
     },
+    keyFor: (alias, part = []) => keyFor(alias, part),
+    givesDemo: (alias, part = []) => givesDemo(keyFor(alias, part)),
+    demo(key, person) {
+      const own = person === null ? undefined : perPerson.get(person)?.[key];
+      if (isObject(own) && hasOwn(own, SAMPLE_DEMO)) return { seed: structuredClone(own[SAMPLE_DEMO]), own: true };
+      const all = samples[key];
+      return isObject(all) && hasOwn(all, SAMPLE_DEMO) ? { seed: structuredClone(all[SAMPLE_DEMO]), own: false } : undefined;
+    },
+    asOf,
   };
 }
 
@@ -517,8 +566,9 @@ export interface SampleProblem {
  * dotted key (`savings.bank`) of an unmapped part capability; every
  * operation must be in that capability's contract; and every output must
  * conform to the operation's output type. Answers for one person, under
- * `$person`, are checked the same way, and the document may hold no other
- * key that starts with `$`. A key is matched by its name in a map built once
+ * `$person`, are checked the same way. `$records`, `$people` and `$demo`
+ * are checked as their providers describe them, `$asOf` must be a date, and
+ * the document may hold no other key that starts with `$`. A key is matched by its name in a map built once
  * from the bindings, so the work grows with the keys plus the bindings, not
  * with their product; `work.steps` counts the bindings put in the map and
  * the keys looked up in it.
@@ -616,11 +666,37 @@ export function validateSample(linked: Linked, sample: unknown, work?: { steps: 
     if (work !== undefined && Array.isArray(list)) work.steps += list.length;
     for (const p of peopleProblems(list)) problems.push({ path: p.at === '' ? at : `${at}.${p.at}`, message: p.message });
   };
+  /** The starting data of a demonstration provider: for a contract that has one, with nothing beside it, as that provider describes it. */
+  const checkDemo = (entry: Record<string, unknown>, path: string, matches: TreeBinding[]): void => {
+    const at = `${path}.${SAMPLE_DEMO}`;
+    for (const op of Object.keys(entry)) {
+      if (op !== SAMPLE_DEMO) problems.push({ path: `${path}.${op}`, message: `${path} gives its starting data under ${SAMPLE_DEMO}, and the demonstration provider answers every operation, ${op} too; remove this output` });
+    }
+    const done = new Set<string>();
+    for (const b of matches) {
+      const key = `${b.contractId}@${b.catalog.version}`;
+      if (done.has(key)) continue;
+      done.add(key);
+      const kind = demoKindFor(b.contractId, b.catalog.version);
+      if (kind === undefined) {
+        const where = b.path.length === 0 ? '' : ` (in part ${b.path.join('.')})`;
+        problems.push({ path: at, message: `${SAMPLE_DEMO} exists only for the contracts the examples define (${DEMO_CONTRACTS.join(' and ')}), which have demonstration providers; ${path} is a capability of ${b.contractId}${where}, so give the outputs of its operations instead` });
+        continue;
+      }
+      if (work !== undefined) work.steps++;
+      for (const p of kind.seedProblems(entry[SAMPLE_DEMO], b.catalog)) problems.push({ path: p.at === '' ? at : `${at}.${p.at}`, message: p.message });
+    }
+  };
   const checkDocument = (doc: Record<string, unknown>, prefix: string): void => {
     for (const alias of Object.keys(doc)) {
       const path = `${prefix}${alias}`;
       if (alias.startsWith('$')) {
         if (prefix === '' && alias === PERSON_SAMPLES) continue;
+        if (alias === SAMPLE_AS_OF) {
+          const problem = prefix === '' ? asOfProblem(doc[alias]) : `the day a sample's dates were written for is the whole document's: give ${SAMPLE_AS_OF} at its top level`;
+          if (problem !== undefined) problems.push({ path, message: problem });
+          continue;
+        }
         problems.push({ path, message: prefix === '' ? `a sample document has no section ${alias}; answers for one person go under ${PERSON_SAMPLES}` : 'answers for one person cannot hold another section' });
         continue;
       }
@@ -644,6 +720,15 @@ export function validateSample(linked: Linked, sample: unknown, work?: { steps: 
         checkPeople(entry, path, alias, matches, prefix !== '');
         continue;
       }
+      if (hasOwn(entry, SAMPLE_DEMO)) {
+        checkDemo(entry, path, matches);
+        continue;
+      }
+      // Outputs for one person of a capability whose starting data the document gives for everyone are never used: the demonstration provider answers.
+      if (prefix !== '' && isObject(doc0[alias]) && hasOwn(doc0[alias], SAMPLE_DEMO)) {
+        for (const op of Object.keys(entry)) problems.push({ path: `${path}.${op}`, message: `${alias} gives its starting data under ${SAMPLE_DEMO}, so the demonstration provider answers every operation and these answers are never used; give this person their own starting data under ${SAMPLE_DEMO} instead` });
+        continue;
+      }
       // Outputs for one person of a capability whose records the document gives are never used: the records answer everyone.
       if (prefix !== '' && isObject(doc0[alias]) && hasOwn(doc0[alias], SAMPLE_RECORDS)) {
         for (const op of Object.keys(entry)) problems.push({ path: `${path}.${op}`, message: `${alias} gives its records under ${SAMPLE_RECORDS} for everyone, so the records answer every operation and answers for one person are never used; remove them` });
@@ -664,7 +749,9 @@ export function validateSample(linked: Linked, sample: unknown, work?: { steps: 
                 ? `; the records a collection starts with go under ${SAMPLE_RECORDS}`
                 : op.startsWith('$') && b.contractId === DIRECTORY_CONTRACT
                   ? `; the people of a directory go under ${SAMPLE_PEOPLE}`
-                  : '';
+                  : op.startsWith('$') && demoKindFor(b.contractId, b.catalog.version) !== undefined
+                    ? `; the starting data of its demonstration provider goes under ${SAMPLE_DEMO}`
+                    : '';
             problems.push({ path: `${path}.${op}`, message: `the contract ${b.contractId}${where} has no operation ${op}${hint}` });
             continue;
           }
