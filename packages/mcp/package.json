@@ -29,5 +29,8 @@
     "@openappdefinition/grants": "0.2.0",
     "@openappdefinition/inspect": "0.2.0",
     "@openappdefinition/runtime": "0.2.0"
+  },
+  "devDependencies": {
+    "@openappdefinition/providers": "0.2.0"
   }
 }

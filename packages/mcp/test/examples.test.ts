@@ -1,53 +1,42 @@
 /**
- * The example apps with agent surfaces, loaded with scripted providers from
- * their sample data and used by an agent over MCP.
+ * The example apps with agent surfaces, loaded with the providers of the
+ * providers package answering from their sample data, and used by an agent
+ * over MCP.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { capabilityContract, check } from '@openappdefinition/core';
+import { check } from '@openappdefinition/core';
 import type { Definition } from '@openappdefinition/core';
 import { agentManifest } from '@openappdefinition/inspect';
+import { providersFor } from '@openappdefinition/providers';
+import { ManualClock } from '@openappdefinition/runtime';
 import type { App, ConfirmRequest, HostConfig, Host, Principal } from '@openappdefinition/runtime';
 import { toolNameOf } from '../src/index.ts';
-import { FakeProvider, agentFor, agentSession, alice, connect, errorOf, guardedApp, makeHost, needles, readJson, readText, registry, repo, ticks } from './helpers.ts';
+import { agentFor, agentSession, alice, connect, errorOf, guardedApp, makeHost, needles, readJson, readText, registry, repo, ticks } from './helpers.ts';
 import type { Session } from './helpers.ts';
 
 const EXAMPLES = ['expense-agent', 'trip-savings', 'purchase-approval', 'support-dashboard'];
 
-async function loadExample(name: string, config: Partial<HostConfig> = {}): Promise<{ host: Host; app: App; definition: Definition }> {
+async function loadExample(name: string, config: Partial<HostConfig> = {}): Promise<{ host: Host; app: App; definition: Definition; clock: ManualClock }> {
   const definition = readJson(join(repo, 'examples', name, `${name}.oad.json`)) as Definition;
   const samplePath = join(repo, 'examples', name, 'sample-data.json');
   const sample = (existsSync(samplePath) ? readJson(samplePath) : {}) as Record<string, Record<string, unknown>>;
   const checked = check(definition, registry());
   assert.ok(checked.ok && checked.linked !== undefined, `${name} passes check`);
-  const providers: FakeProvider[] = [];
-  for (const alias of Object.keys(definition.capabilities ?? {})) {
-    const m = capabilityContract(checked.linked!, alias);
-    if (m === undefined) continue;
-    const handlers: Record<string, () => unknown> = {};
-    // Records a sample gives under `$records` stand in for one unfiltered page of a list; the providers package answers them truly.
-    const records = sample[alias]?.['$records'];
-    // Starting data under `$demo` stands in the same way: its transactions, policy and claims as fixed answers.
-    const demo = (sample[alias]?.['$demo'] ?? {}) as Record<string, unknown>;
-    const fromDemo: Record<string, unknown> = { listTransactions: demo['transactions'], getPolicy: demo['policy'], listClaims: demo['claims'] };
-    for (const op of Object.keys(m.contract.interface.operations ?? {})) {
-      const data = Array.isArray(records) && op === 'list' ? { items: records, next: null, total: records.length } : (sample[alias]?.[op] ?? fromDemo[op]);
-      handlers[op] = () => {
-        if (data === undefined) throw new Error(`no sample output for ${alias}.${op}`);
-        return structuredClone(data);
-      };
-    }
-    providers.push(new FakeProvider(`example.${alias}`, `${m.catalog.id}:${m.name}`, handlers, m.catalog.version));
-  }
-  const { host } = makeHost({ providers, ...config });
+  // The providers of the providers package answer from the sample as a host answers from it, on a clock of their own at the
+  // moment the host's clock starts at, which a test moves to let what the sample's services do later happen.
+  const clock = new ManualClock('2026-03-02T09:00:00Z');
+  let n = 0;
+  const set = providersFor(checked.linked!, { sample: sample as never, clock, newId: () => `id-${++n}` });
+  const { host } = makeHost({ providers: set.providers, isHostReference: set.isHostReference, ...config });
   const r = await host.load(definition, { principal: alice });
   assert.ok(r.ok, `${name} loads`);
   if (!r.ok) throw new Error('unreachable');
   await r.app.open('agent');
   await r.app.settled();
-  return { host, app: r.app, definition };
+  return { host, app: r.app, definition, clock };
 }
 
 /** Values of the app's sensitive entries that are not constants written in the definition. */
@@ -135,7 +124,7 @@ for (const name of EXAMPLES) {
 }
 
 test('trip-savings: the sensitive bank deposits are never exposed, and startOver needs a person', async () => {
-  const { host, app, definition } = await loadExample('trip-savings');
+  const { host, app, definition, clock } = await loadExample('trip-savings');
   const s = await connect({ host, app: await agentSession(host, app, agentFor(alice)) });
   const base = `oad://${app.ref.id}/${app.ref.instance}`;
   await assert.rejects(s.client.readResource({ uri: `${base}/state/deposits` }));
@@ -146,6 +135,10 @@ test('trip-savings: the sensitive bank deposits are never exposed, and startOver
   assert.equal(JSON.parse(await readText(s.client, `${base}/state/goal`)), 1200);
   const cash = await s.call('addCashDeposit', { amount: 50, on: '2026-03-02' });
   assert.notEqual(cash.isError, true, JSON.stringify(cash));
+  // The sample's bank posts a deposit a few seconds in, which the app reads as it arrives.
+  clock.advance(4000);
+  await app.settled();
+  await ticks();
   const needlesFound = sensitiveNeedles(app, definition);
   assert.ok(needlesFound.length > 0, 'the sample bank data gives the sensitive entry values to look for');
   assertNoNeedles(s, needlesFound, 'trip-savings');
