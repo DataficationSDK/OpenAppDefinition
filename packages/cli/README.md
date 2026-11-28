@@ -626,7 +626,7 @@ Serves the tools a model uses to write apps for a person and run them, over
 standard input and output, for an MCP client that starts the command itself,
 such as the Claude desktop app. The tools are those of the authoring
 package (`guide`, `create_app`, `change_app`, `look_at_app`, `read_app`,
-`open_app`, `list_apps` and `undo_change`). Each app is a folder in the drafts
+`open_app`, `list_apps`, `undo_change` and `read_use_report`). Each app is a folder in the drafts
 folder (`--drafts <dir>`; by default `oad-drafts` in your home folder, made
 readable by you only when it does not exist), and nothing outside that folder
 is read but the core catalog. Standard output carries only the protocol;

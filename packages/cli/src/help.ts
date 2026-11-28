@@ -475,13 +475,13 @@ Shows help for oad or for one command.
   author: `Usage: oad author [options]
 
 Serves the tools a model uses to write apps for a person and run them (the
-guide, create_app, change_app, look_at_app, read_app, open_app, list_apps and
-undo_change) over standard input and output, for an MCP client that starts
-the command itself, such as a desktop chat app. Each app is a folder in the
-drafts folder, and nothing outside that folder is read but the core catalog.
-Standard output carries only the protocol; everything the command says goes
-to standard error. It stops when its input ends or on an interruption, and
-closes every app it runs.
+guide, create_app, change_app, look_at_app, read_app, open_app, list_apps,
+undo_change and read_use_report) over standard input and output, for an MCP
+client that starts the command itself, such as a desktop chat app. Each app is
+a folder in the drafts folder, and nothing outside that folder is read but the
+core catalog. Standard output carries only the protocol; everything the
+command says goes to standard error. It stops when its input ends or on an
+interruption, and closes every app it runs.
 
 What an app may reach outside itself is allowed by the person, in the app's
 page, and by nobody else: no tool answers a permission.
