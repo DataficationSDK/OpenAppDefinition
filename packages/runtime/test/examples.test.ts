@@ -64,8 +64,10 @@ export function scriptedProviders(root: Linked, sample: Record<string, Record<st
       // A part's capability answers from a dotted sample key when there is one, else from its alias.
       const samples = sample[key] ?? sample[alias];
       const handlers: Record<string, () => unknown> = {};
+      // Records a sample gives under `$records` stand in for one unfiltered page of a list; the providers package answers them truly.
+      const records = samples?.['$records'];
       for (const op of Object.keys(m.contract.interface.operations ?? {})) {
-        const data = samples?.[op];
+        const data = Array.isArray(records) && op === 'list' ? { items: records, next: null, total: records.length } : samples?.[op];
         handlers[op] = () => {
           if (data === undefined) throw new Error(`no sample output for ${key}.${op}`);
           return structuredClone(data);
