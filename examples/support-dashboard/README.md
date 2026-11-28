@@ -20,7 +20,7 @@ One permission, asked when the app first opens: reading the help desk's tickets,
 From the repository's root:
 
 ```sh
-node packages/cli/src/bin.ts run examples/support-dashboard/support-dashboard.oad.json
+node packages/cli/bin/oad.js run examples/support-dashboard/support-dashboard.oad.json
 ```
 
 Open the address it prints and allow reading the tickets; they come from `sample-data.json`. Add `--agent` to serve an agent with `findTickets`.

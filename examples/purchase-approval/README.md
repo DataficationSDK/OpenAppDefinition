@@ -22,7 +22,7 @@ Three permissions, all when the app first opens, answered once by the person who
 From the repository's root, for a team of four, each at an address of their own:
 
 ```sh
-node packages/cli/src/bin.ts run examples/purchase-approval/purchase-approval.oad.json \
+node packages/cli/bin/oad.js run examples/purchase-approval/purchase-approval.oad.json \
   --person 'u-0177:Dmitri Holt' --person 'u-0412:Marisol Vega' \
   --person 'u-0388:Sam Ortiz' --person 'u-0219:Aisha Bello:finance'
 ```

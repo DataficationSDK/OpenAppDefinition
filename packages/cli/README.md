@@ -431,9 +431,9 @@ start off, since no member can answer them. A person who closes the sheet
 without answering has decided nothing and is asked again.
 
 The purchase approval example, shared by three people. Dmitri Holt is the
-owner: he sets the app up and holds every role, `finance` among them. The
-sample directory beside the definition makes Marisol Vega everyone's
-manager (manager is not a role). Sam Ortiz asks to buy something.
+owner: he sets the app up and holds every role, `finance` among them. In the
+sample directory beside the definition Marisol Vega manages both Dmitri
+and Sam Ortiz. Sam Ortiz asks to buy something.
 
 ```console
 $ oad run examples/purchase-approval/purchase-approval.oad.json --person 'u-0177:Dmitri Holt' --person 'u-0412:Marisol Vega' --person 'u-0388:Sam Ortiz'

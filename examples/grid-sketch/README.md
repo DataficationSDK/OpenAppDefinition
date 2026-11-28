@@ -27,7 +27,7 @@ Nothing when it opens. Saving a file is given by use: pressing Save as SVG and n
 From the repository's root:
 
 ```sh
-node packages/cli/src/bin.ts run examples/grid-sketch/grid-sketch.oad.json
+node packages/cli/bin/oad.js run examples/grid-sketch/grid-sketch.oad.json
 ```
 
 Open the address it prints. In the playground of `packages/web`, it is the second sample.

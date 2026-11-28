@@ -28,7 +28,7 @@ Notifications are optional. They are asked of you when something you do first ne
 From the repository's root:
 
 ```sh
-node packages/cli/src/bin.ts run examples/trip-savings/trip-savings.oad.json --agent
+node packages/cli/bin/oad.js run examples/trip-savings/trip-savings.oad.json --agent
 ```
 
 It prints the address to open, where the agent is served and a client configuration for it. Leave out `--agent` to use the app alone. The page first asks for the bank permission; the figures come from `sample-data.json`.

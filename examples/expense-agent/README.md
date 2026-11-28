@@ -25,7 +25,7 @@ Two more are optional. Reminders are asked of you when something you do first ne
 From the repository's root, with an agent beside you:
 
 ```sh
-node packages/cli/src/bin.ts run examples/expense-agent/expense-agent.oad.json --agent
+node packages/cli/bin/oad.js run examples/expense-agent/expense-agent.oad.json --agent
 ```
 
 It prints the address of your page, where the agent is served and a client configuration for it. Give the agent receipts to read; the policy and the claims come from `sample-data.json`. When the agent files a claim, you are asked on your page.

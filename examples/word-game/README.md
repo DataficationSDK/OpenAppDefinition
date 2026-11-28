@@ -17,7 +17,7 @@ One permission when the game first opens: running its own word-list code in a sa
 From the repository's root:
 
 ```sh
-node packages/cli/src/bin.ts run examples/word-game/word-game.oad.json
+node packages/cli/bin/oad.js run examples/word-game/word-game.oad.json
 ```
 
 Open the address it prints and allow the word-list code. The reference host serves no voice surface, so words are tapped or typed there.

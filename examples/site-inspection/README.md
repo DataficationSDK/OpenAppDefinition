@@ -26,7 +26,7 @@ On a host that several people share, the owner answers this permission when the 
 From the repository's root:
 
 ```sh
-node packages/cli/src/bin.ts run examples/site-inspection/site-inspection.oad.json
+node packages/cli/bin/oad.js run examples/site-inspection/site-inspection.oad.json
 ```
 
 Open the address it prints, allow filing reports, add your details and start an inspection. Add `--offline` to start with no connection and see a finished report wait, or `--without camera` to attach photos from files instead.

@@ -10,7 +10,7 @@ You need Node 24.3 or later (`node --version` shows yours) and a clone of this r
 
 ```sh
 npm ci
-node packages/cli/src/bin.ts run examples/component-gallery/component-gallery.oad.json --open
+node packages/cli/bin/oad.js run examples/component-gallery/component-gallery.oad.json --open
 ```
 
 The first command installs the dependencies; there is nothing to build. The second starts the component gallery, an example app that shows every built-in control, and opens it in your default browser. The gallery asks for no permissions, so the app itself is the first thing you see. If no browser opens, open the address the command prints. Press Ctrl+C in the terminal to stop the app. It keeps its data in a `.oad` folder in the folder you ran the command from, which git ignores.
@@ -33,7 +33,7 @@ The smallest complete app is at the start of the guide for writing apps, [`packa
 Run an example that asks for permissions, with an agent endpoint on the same running app:
 
 ```sh
-node packages/cli/src/bin.ts run examples/trip-savings/trip-savings.oad.json --agent --open
+node packages/cli/bin/oad.js run examples/trip-savings/trip-savings.oad.json --agent --open
 ```
 
 The command prints the address to open and a client configuration for the agent. The page first asks which of the app's permissions to allow. Without live services behind them, the examples answer from the `sample-data.json` beside each definition. What an agent does shows up in the page as it happens, and an action marked as needing confirmation is put to the person in the page, never to the agent.
@@ -41,19 +41,19 @@ The command prints the address to open and a client configuration for the agent.
 Have a model write an app for you, in a chat product that starts tool servers itself, such as the Claude desktop app:
 
 ```sh
-node packages/cli/src/bin.ts author --print-config
+node packages/cli/bin/oad.js author --print-config
 ```
 
 The command prints the entry to add to the client's configuration. Then describe the app you want in your own words: the model writes the definition, and the chat shows the app itself, running on this computer. Where the chat product does not draw pages, the model gives you the app's address to open in a browser. What the app may reach outside itself is allowed by you, by a press of your own, and by nobody else.
 
-Write an app yourself: `node packages/cli/src/bin.ts guide start` prints the first topic of the guide, and `node packages/cli/src/bin.ts guide` lists the others.
+Write an app yourself: `node packages/cli/bin/oad.js guide start` prints the first topic of the guide, and `node packages/cli/bin/oad.js guide` lists the others.
 
 Other things the command does:
 
 ```sh
-node packages/cli/src/bin.ts explain examples/trip-savings/trip-savings.oad.json
-node packages/cli/src/bin.ts validate examples/trip-savings/trip-savings.oad.json
-node packages/cli/src/bin.ts help
+node packages/cli/bin/oad.js explain examples/trip-savings/trip-savings.oad.json
+node packages/cli/bin/oad.js validate examples/trip-savings/trip-savings.oad.json
+node packages/cli/bin/oad.js help
 ```
 
 The [`cli` README](packages/cli/README.md) describes every command and option.
@@ -90,6 +90,8 @@ The specification also has chapters on [expressions](spec/0.2/expressions.md) an
 | [`host`](packages/host) | The reference host for Node: one process that serves one running app to a person in a browser and to an agent at the same time, and keeps its state, grants and audit log. |
 | [`cli`](packages/cli) | The `oad` command: validate, explain, diff, patch with history and undo, run, serve to an agent, and serve the tools a model writes apps with. |
 | [`authoring`](packages/authoring) | What a model needs to write an app for a person: a guide in short topics, a look at an app's screens as text, and the tool server behind `oad author`. |
+
+Every package is marked `private` in its `package.json`, so none can be published to a registry by accident; a release will lift that.
 
 The packages need Node 24.3 or later and run TypeScript sources directly. After `npm ci`, from the root of the clone:
 

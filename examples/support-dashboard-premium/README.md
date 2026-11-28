@@ -15,7 +15,7 @@ One permission, asked when the app first opens: reading the help desk's tickets,
 From the repository's root, with the plain dashboard's folder as a registry, so the host can check the dashboard this one derives from:
 
 ```sh
-node packages/cli/src/bin.ts run examples/support-dashboard-premium/support-dashboard-premium.oad.json --registry examples/support-dashboard
+node packages/cli/bin/oad.js run examples/support-dashboard-premium/support-dashboard-premium.oad.json --registry examples/support-dashboard
 ```
 
 Open the address it prints and allow reading the tickets. The vendor chart's module cannot be fetched (see the notes), so Overview shows the fallback chart.

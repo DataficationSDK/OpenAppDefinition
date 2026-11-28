@@ -28,7 +28,7 @@ Notifications are optional. They are asked of you when something you do first ne
 From the repository's root, with the folder that holds Trip savings as a registry, so the included part is found:
 
 ```sh
-node packages/cli/src/bin.ts run examples/trip-planner/trip-planner.oad.json --registry examples/trip-savings
+node packages/cli/bin/oad.js run examples/trip-planner/trip-planner.oad.json --registry examples/trip-savings
 ```
 
 Add `--agent` to serve an agent beside you. The page first asks for the part's bank permission; the figures come from `sample-data.json`.

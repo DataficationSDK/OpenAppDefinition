@@ -25,7 +25,7 @@ Nothing. The app calls no capability and runs no code of its own, so it opens wi
 From the repository's root:
 
 ```sh
-node packages/cli/src/bin.ts run examples/component-gallery/component-gallery.oad.json
+node packages/cli/bin/oad.js run examples/component-gallery/component-gallery.oad.json
 ```
 
 Or open it in the web package's playground (`packages/web`, after `node scripts/build.ts`): `dist/playground.html?example=component-gallery`.
