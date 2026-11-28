@@ -12,7 +12,7 @@
     "derivedFrom": {
       "id": "com.example.support-dashboard",
       "version": "1.0.0",
-      "digest": "sha256-s6zCNArB_IjZj6Y6udUv9Mj_GFDpTNEnEm3E3pE41tY"
+      "digest": "sha256-a2Nc_QOEekZl-l-p7rB-tcLC5zVTeqBCPgUp1RrADS0"
     }
   },
   "uses": {
@@ -299,7 +299,7 @@
       "start": "home",
       "navigation": [
         { "view": "home", "label": "Tickets", "icon": "chat" },
-        { "view": "overview", "label": "Overview", "icon": "star" }
+        { "view": "overview", "label": "Overview", "icon": "chart" }
       ],
       "views": {
         "home": {

@@ -267,7 +267,7 @@
       "start": "home",
       "navigation": [
         { "view": "home", "label": "Tickets", "icon": "chat" },
-        { "view": "overview", "label": "Overview", "icon": "star" }
+        { "view": "overview", "label": "Overview", "icon": "chart" }
       ],
       "views": {
         "home": {
