@@ -186,6 +186,12 @@ A chart's names are its own: what the values are is `valueLabel`, not `"yLabel"`
 
 Fix: `"valueLabel": "Glasses", "unit": "glasses", "goal": { "value": 8, "label": "Daily goal" }`.
 
+**`value.notKnown`** (warning) on an icon: a name the hosts do not know, such as `"graph"`. It is still a valid value, so nothing fails, but the web host draws no symbol: the button shows its label alone, even with `"iconOnly": true`. The message gives the nearest known names. Fix: a known name, such as `"chart"`; `controls` lists them, and so does `oad catalog` under `IconName`.
+
+```json wrong=water#/surfaces/visual/views/home/body/children/2/props expect=value.notKnown
+{ "label": "I drank a glass", "icon": "graph" }
+```
+
 **`view.headingRepeatsTitle`** (warning): the view begins with a heading that says its `title` again. The host already draws the title as the page's heading, so the words show twice. Fix: remove the heading.
 
 ```json wrong=water#/surfaces/visual/views/home/body/children/0 expect=view.headingRepeatsTitle
