@@ -218,8 +218,8 @@ async function walk(s: ViewSession, settle: () => Promise<void>, log: string[], 
 
 const examples = visualExamples();
 
-test('there are nine examples with a visual surface', () => {
-  assert.equal(examples.length, 9, examples.join(', '));
+test('there are ten examples with a visual surface', () => {
+  assert.equal(examples.length, 10, examples.join(', '));
 });
 
 for (const name of examples) {

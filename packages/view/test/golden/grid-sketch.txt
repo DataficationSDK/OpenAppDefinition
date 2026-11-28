@@ -1,0 +1,41 @@
+view home
+design com.example.gridsketch.colours 1.0.0
+- generic (grid) 2 columns
+  - generic (stack)
+    - application (canvas) "Picture, 16 by 16" 115 shape(s) "Picture of 16 by 16 squares, 91 painted in Pink, Yellow, Mint, Leaf, Forest, Lime, Tan, Rust and more. Pencil, colour Pink, on layer Details. Cursor at column 1, row 1: empty." [on pointer, key]
+      actions: listbox (choice) "Tool" value "Pencil" options "Pencil", "Eraser", "Fill", "Pick colour" [bound value]
+    - generic (stack) horizontal
+      - button (button) "Undo" icon back [disabled] [on press]
+      - button (button) "Redo" icon forward [disabled] [on press]
+      - button (button) "Save as SVG" low emphasis icon download [on press]
+    - paragraph (text) "Pencil in Pink on Details: press or drag to paint. On the keyboard, the arrow keys move a cursor and Space paints; hold Space and move to draw a line." caption
+  - generic (grid) 2 columns
+    - generic (stack)
+      - group (group) "Colour" "Painting in Pink. On the palette, the arrow keys move through the colours."
+        - application (canvas) "Palette" 33 shape(s) "Pink is chosen, colour 30 of 32." [on pointer, key]
+      - group (group) "Layers" "Press a layer to paint on it; its switch shows or hides it. The top layer is drawn over the others."
+        actions: button (button) "Add layer" low emphasis icon add icon only [on press]
+        - list (list) "Layers" 3 item(s) [on select]
+          item "l3":
+            - generic (stack) horizontal
+              - switch (toggle) "Details" on [on change]
+              - paragraph (text) "Painting here" emphasis
+          item "l2":
+            - generic (stack) horizontal
+              - switch (toggle) "Cactus" on [on change]
+              - paragraph (text) "51 squares" caption
+          item "l1":
+            - generic (stack) horizontal
+              - switch (toggle) "Pot" on [on change]
+              - paragraph (text) "32 squares" caption
+        - generic (stack) horizontal
+          - button (button) "Move up" low emphasis icon up icon only [disabled] [on press]
+          - button (button) "Move down" low emphasis icon down icon only [on press]
+          - button (button) "Remove layer" low emphasis destructive icon delete icon only [on press]
+          - button (button) "Clear layer" low emphasis destructive [on press]
+        - form (form) not valid submit "Rename" [on submit]
+          - textbox (textInput) "New name for Details" value null required [problem: "Enter a value."] [bound value]
+    - group (group) "Picture"
+      - switch (toggle) "Lines between squares" on [bound value]
+      - listbox (choice) "Size of a new picture" value "16 by 16" options "16 by 16", "24 by 24", "32 by 32" [bound value]
+      - button (button) "New picture" destructive icon add [on press]
