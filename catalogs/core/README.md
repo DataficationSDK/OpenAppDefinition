@@ -241,11 +241,12 @@ Show a piece of text, such as a sentence, a value or a note.
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
 | `value` | `string` | required | The text to show. |
-| `style` | `"body" \| "caption" \| "emphasis"` | `"body"` | body for ordinary text, caption for secondary detail, emphasis for text that should stand out. |
+| `style` | `"body" \| "caption" \| "emphasis"` | `"body"` | body for ordinary text, caption for secondary detail, emphasis for text that should stand out. It sets the size and weight of ordinary text in both formats. |
+| `format` | `"plain" \| "markdown"` | `"plain"` | plain shows the value as it is. markdown reads a small subset of Markdown, the same on every host: paragraphs and line breaks, strong, emphasis and code in a line, headings, lists, blocks of code, quotations, rules, links and pipe tables; anything else, HTML and images included, is shown as its characters. Use markdown for text that arrives formatted, such as a model's reply, notes people write or a description from a service; keep the app's own words plain. A link in it follows the rules of a link with a url, and the text never opens a view, runs an action or loads anything. |
 
 **Children:** none.
 
-**Surfaces:** visual full: Style is realized by the design system. voice full: The text is spoken; captions may be skipped in brief replies.
+**Surfaces:** visual full: Style is realized by the design system. A markdown text is drawn with its headings, lists, code, quotations, rules, tables and links; a surface that cannot format shows the text without its markup. voice full: The text is spoken; captions may be skipped in brief replies. A markdown text is spoken without its markup, whose symbols are never read aloud: a heading starts a part, list items are read in turn, and a table is summarized by its columns and the number of its rows.
 
 **Accessibility:** role `paragraph`, name from content or none.
 

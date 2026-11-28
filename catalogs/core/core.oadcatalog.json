@@ -613,8 +613,13 @@
           "value": { "type": "string", "description": "The text to show." },
           "style": {
             "type": { "type": "string", "enum": ["body", "caption", "emphasis"] },
-            "description": "body for ordinary text, caption for secondary detail, emphasis for text that should stand out.",
+            "description": "body for ordinary text, caption for secondary detail, emphasis for text that should stand out. It sets the size and weight of ordinary text in both formats.",
             "default": "body"
+          },
+          "format": {
+            "type": { "type": "string", "enum": ["plain", "markdown"] },
+            "description": "plain shows the value as it is. markdown reads a small subset of Markdown, the same on every host: paragraphs and line breaks, strong, emphasis and code in a line, headings, lists, blocks of code, quotations, rules, links and pipe tables; anything else, HTML and images included, is shown as its characters. Use markdown for text that arrives formatted, such as a model's reply, notes people write or a description from a service; keep the app's own words plain. A link in it follows the rules of a link with a url, and the text never opens a view, runs an action or loads anything.",
+            "default": "plain"
           }
         },
         "events": {},
@@ -622,8 +627,8 @@
         "children": "none"
       },
       "surfaces": {
-        "visual": { "support": "full", "note": "Style is realized by the design system." },
-        "voice": { "support": "full", "note": "The text is spoken; captions may be skipped in brief replies." }
+        "visual": { "support": "full", "note": "Style is realized by the design system. A markdown text is drawn with its headings, lists, code, quotations, rules, tables and links; a surface that cannot format shows the text without its markup." },
+        "voice": { "support": "full", "note": "The text is spoken; captions may be skipped in brief replies. A markdown text is spoken without its markup, whose symbols are never read aloud: a heading starts a part, list items are read in turn, and a table is summarized by its columns and the number of its rows." }
       },
       "accessibility": { "role": "paragraph" },
       "implementations": [],
