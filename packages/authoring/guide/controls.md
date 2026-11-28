@@ -41,7 +41,7 @@ Things to know:
 { "control": "core:choice", "props": { "label": "Item", "options": "=state.items.map(i, {value: i.id, label: i.name})" } }
 ```
 
-- **Colors and tools.** A choice of colors or of tools is a `core:choice` whose options all carry `swatch` (a color name, as a canvas shape's `fill` takes) or `icon`: the host draws up to 12 as small color dots or tool buttons, one picked. A look says "color palette" or "symbol palette" with each option's color or symbol in parentheses, or "not a palette" and why. Never draw a picker on a canvas (see `mistakes`). A canvas's own tools go in its `tools` slot: such choices and icon-only buttons, in a vertical stack, drawn beside the surface.
+- **Colors and tools.** A choice of colors or of tools is a `core:choice` whose options all carry `swatch` (a color name, as a canvas shape's `fill` takes) or `icon`: the host draws up to 12 as small color dots or tool buttons, one picked. A look says "color palette" or "symbol palette" with each option's color or symbol in parentheses, or "not a palette" and why. Never draw a picker on a canvas (see `mistakes`). A canvas's own tools go in its `tools` slot, in a vertical stack: such choices and icon-only buttons are drawn in a strip beside the surface, and a slider or another input placed there (a pen size) in a bar under it.
 
 ```json quiet=groceries#/surfaces/visual/views/home/body/children/3
 { "control": "core:choice", "props": { "label": "Pen", "options": [ { "value": "black", "label": "Black", "swatch": "text" }, { "value": "teal", "label": "Teal", "swatch": "accent" } ] } }
