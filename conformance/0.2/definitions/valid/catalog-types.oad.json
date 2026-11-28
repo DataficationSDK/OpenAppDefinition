@@ -5,7 +5,7 @@
   "meta": {
     "name": "Catalog types",
     "description": "Type references that name catalog types as alias:TypeName, in shorthand, in $ref and inside oneOf, with egress through an http grant.",
-    "icon": "receipt"
+    "icon": "money"
   },
   "uses": {
     "catalogs": {

@@ -24,7 +24,7 @@
     "visual": {
       "start": "activity",
       "navigation": [
-        { "view": "activity", "label": "Activity", "icon": "bell" },
+        { "view": "activity", "label": "Activity", "icon": "notification" },
         { "group": "Channels", "sections": [
           { "each": { "in": "state.channels", "as": "c", "key": "c.id" }, "view": "channel", "with": { "id": "=c.id" }, "label": "=c.name", "count": "=state.messages.count(m, m.channelId == c.id && !m.read)" },
           { "view": "newChannel", "label": "New channel", "icon": "add" }

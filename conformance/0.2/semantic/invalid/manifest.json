@@ -588,6 +588,12 @@
     "violates": "A plain text holds a value written in Markdown."
   },
   {
+    "file": "icon-name-not-known.oad.json",
+    "code": "value.notKnown",
+    "pointer": "/surfaces/visual/views/home/body/children/1/props/name",
+    "violates": "An icon names a symbol outside the icon vocabulary, beside one that names a symbol in it; the definition is valid and the check warns."
+  },
+  {
     "file": "navigation-each-not-list.oad.json",
     "code": "expression.typeMismatch",
     "pointer": "/surfaces/visual/navigation/1/each/in",

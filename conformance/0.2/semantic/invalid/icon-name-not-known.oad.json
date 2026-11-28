@@ -1,0 +1,48 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "An icon names a symbol outside the icon vocabulary, beside one that names a symbol in it; the definition is valid and the check warns."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "core:stack",
+            "props": {
+              "direction": "horizontal"
+            },
+            "children": [
+              {
+                "control": "core:icon",
+                "props": {
+                  "name": "chart",
+                  "label": "Figures"
+                }
+              },
+              {
+                "control": "core:icon",
+                "props": {
+                  "name": "bell",
+                  "label": "Alerts"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
