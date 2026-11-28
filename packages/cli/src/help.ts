@@ -537,7 +537,10 @@ ${SOURCE_OPTIONS}
   --decline <key>         decline this permission request (repeatable)
   --acts <file>           a JSON list of acts to do in order, such as
                           [{ "press": "Add" }, { "set": "Amount", "value": 5 }];
-                          - reads it from standard input
+                          - reads it from standard input. An act is one of
+                          { section }, { press }, { set, value },
+                          { select, row }, { paint, grid, cells }, { back },
+                          { answer }, { as } or { wait }
   --press <name>          press the control with this name (repeatable; added
                           after --acts, in the order given)
   --section <name>        go to this main section (repeatable, as --press)

@@ -695,7 +695,9 @@ answers for services; by default `sample-data.json` beside the definition),
 `--person <id>[:<name>[:<role,role>]]` (repeatable, as `run` takes it; the
 owner first), `--decline <key>` (repeatable), `--acts <file>` (a JSON list of
 acts, such as `[{ "press": "Add" }, { "set": "Amount", "value": 5 }]`; `-`
-reads it from standard input), `--press <name>` and `--section <name>`
+reads it from standard input; the acts are `section`, `press`, `set`,
+`select`, `paint`, `back`, `answer`, `as` and `wait`, each described in the
+README of the authoring package), `--press <name>` and `--section <name>`
 (shorthands that add one act each, after those of `--acts`, in the order
 given), `--now <time>`, `--show <all|last>` (every screen printed whole, the
 default, or only the last, each one before it as a line) and `--json`. The

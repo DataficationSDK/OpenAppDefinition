@@ -29,8 +29,48 @@ function firstSentence(text: unknown): string {
   return (m === null ? s : m[1]!).trim();
 }
 
-/** A type as words: a named type as written, a schema described. Bounded in depth. */
+/** Known values the words of a type name, at most, the longest of each, and the most characters they take together; the rest are counted. */
+export const MAX_KNOWN_LISTED = 100;
+const MAX_KNOWN_VALUE = 60;
+const MAX_KNOWN_CHARS = 1500;
+
+/** The values a text type says every host knows (its `known`), the texts only, as the checks read them. */
+function knownOf(type: unknown): string[] {
+  const known = own(type, 'known');
+  return Array.isArray(known) ? known.filter((v): v is string => typeof v === 'string') : [];
+}
+
+/**
+ * The known values of a type in words, or undefined when it has none: all
+ * of them while they fit the bounds, else the first ones and how many more,
+ * and that another value is accepted with a warning. A value that is not a
+ * plain word is quoted as JSON, so a comma, a line end or an escape in it
+ * shows as written; the whole is cleaned again for the terminal as it is
+ * printed.
+ */
+export function knownWords(type: unknown): string | undefined {
+  const known = knownOf(type);
+  if (known.length === 0) return undefined;
+  const shown: string[] = [];
+  let used = 0;
+  for (const v of known.slice(0, MAX_KNOWN_LISTED)) {
+    const word = inline(/^[A-Za-z0-9_.:+-]+$/.test(v) ? v : JSON.stringify(v), MAX_KNOWN_VALUE);
+    if (used + word.length + 2 > MAX_KNOWN_CHARS) break;
+    shown.push(word);
+    used += word.length + 2;
+  }
+  const more = known.length - shown.length;
+  return `known values (${known.length}): ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}; another value is accepted, and the checks warn with value.notKnown`;
+}
+
+/** A type as words: a named type as written, a schema described, with its known values. Bounded in depth. */
 export function typeWords(type: unknown, depth = 0): string {
+  const base = schemaWords(type, depth);
+  const known = isObj(type) && depth <= 3 ? knownWords(type) : undefined;
+  return known === undefined ? base : `${base}; ${known}`;
+}
+
+function schemaWords(type: unknown, depth: number): string {
   if (typeof type === 'string') return type;
   if (!isObj(type)) return 'any';
   if (depth > 3) return 'a nested type';
@@ -92,7 +132,8 @@ export interface CatalogSummary {
   uses: { alias: string; id?: string; version?: string }[];
   capabilities: Line1[];
   controls: Line1[];
-  types: Line1[];
+  /** Each type, and the words of its known values when it has some. */
+  types: (Line1 & { known?: string[] })[];
 }
 
 export function summarizeCatalog(doc: unknown): CatalogSummary {
@@ -109,7 +150,10 @@ export function summarizeCatalog(doc: unknown): CatalogSummary {
     }),
     capabilities: one('capability'),
     controls: one('control'),
-    types: sorted(entries(own(doc, 'types'))).map(([name, t]) => ({ name, summary: firstSentence(own(t, 'description')) || typeWords(t) })),
+    types: sorted(entries(own(doc, 'types'))).map(([name, t]) => {
+      const known = knownOf(t);
+      return { name, summary: firstSentence(own(t, 'description')) || schemaWords(t, 0), ...(known.length > 0 ? { known } : {}) };
+    }),
   };
   for (const key of ['id', 'version'] as const) {
     const v = str(own(doc, key));
@@ -167,7 +211,8 @@ export function describeContract(name: string, contract: unknown, catalogId?: st
 const EFFECT: Readonly<Record<string, string>> = { read: 'only reads', write: 'changes data the service holds', external: 'acts outside the app' };
 
 function fieldLine(f: FieldSummary, indent: string): string {
-  const facts = [inline(f.type, 300), f.required ? 'required' : 'optional'];
+  // A type's known values take up to `MAX_KNOWN_CHARS` of its words.
+  const facts = [inline(f.type, 300 + MAX_KNOWN_CHARS + 200), f.required ? 'required' : 'optional'];
   if (f.default !== undefined) facts.push(`default ${inline(JSON.stringify(f.default), 200)}`);
   if (f.bindable === true) facts.push('bindable');
   if (f.remote === true) facts.push('loads content from the web');
@@ -246,7 +291,11 @@ function renderCatalog(s: CatalogSummary): string[] {
   lines.push(s.uses.length === 0 ? 'Uses no other catalog.' : `Uses: ${s.uses.map((u) => `${inline(u.alias, 100)} = ${inline(u.id ?? '?', 200)} ${inline(u.version ?? '?', 60)}`).join('; ')}`);
   for (const [title, list] of [['Capability contracts', s.capabilities], ['Control contracts', s.controls], ['Types', s.types]] as const) {
     lines.push('', `${title} (${list.length}):`);
-    for (const l of list) lines.push(`  ${inline(l.name, 200)}: ${inline(l.summary, 500)}`);
+    for (const l of list) {
+      lines.push(`  ${inline(l.name, 200)}: ${inline(l.summary, 500)}`);
+      const known = 'known' in l ? knownWords(l) : undefined;
+      if (known !== undefined) lines.push(`    ${inline(known, MAX_KNOWN_CHARS + 200)}`);
+    }
   }
   return lines;
 }
