@@ -1,6 +1,6 @@
 /**
  * A real process of `oad author`, started as a chat product starts it from
- * its configuration (`node packages/cli/src/bin.ts author --drafts <folder>`),
+ * its configuration (`node packages/cli/bin/oad.js author --drafts <folder>`),
  * and spoken to over its standard input and output only, as a client that
  * draws pages under tool calls. Every process started here is ended when
  * `endAll` runs, and when the test process exits.
@@ -12,8 +12,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** The command line of the tools, as a chat product's configuration names it. */
-export const CLI = fileURLToPath(new URL('../../cli/src/bin.ts', import.meta.url));
+/** The command line of the tools, as a chat product's configuration names it: the launcher people are told to configure. */
+export const CLI = fileURLToPath(new URL('../../cli/bin/oad.js', import.meta.url));
 
 /** What a client that draws pages under tool calls declares. */
 export const DRAWS_PAGES = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } };
