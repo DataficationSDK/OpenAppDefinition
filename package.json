@@ -8,7 +8,7 @@
   "workspaces": ["packages/*"],
   "scripts": {
     "test": "npm run test --workspaces --if-present && node --test --test-timeout=60000 \"examples/test/*.test.ts\"",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc --noEmit -p examples"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

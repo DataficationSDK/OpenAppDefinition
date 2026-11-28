@@ -36,7 +36,7 @@ test('every control of the core catalog is drawn on one page or another, the ima
     await app.page.chooseSection(section);
     assert.equal(app.page.section, section);
     assert.equal(app.page.titles()[0], section === 'Overview' ? 'Component gallery' : section);
-    for (const n of visibleNodes(app.page.tree())) seen.add(n.control);
+    for (const n of visibleNodes(app.page.tree())) if (n.control !== null) seen.add(n.control);
   }
   assert.equal(CORE_CONTROLS.length, 30);
   // The image shows the pictures a person chooses in the file input, one for each.

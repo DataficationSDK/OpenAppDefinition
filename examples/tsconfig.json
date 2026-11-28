@@ -1,0 +1,8 @@
+{
+  "extends": "../tsconfig.base.json",
+  // The examples' tests drive the apps through the host and reach the web package's page sources, which use the browser's types.
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
+  "include": ["test"]
+}
