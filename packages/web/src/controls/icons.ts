@@ -1,8 +1,8 @@
 /**
- * The fixed icon set: the names the core catalog's `icon` contract says
- * every host should know, drawn as strokes on a 24 by 24 grid. Path data is
- * static text in this file; a name from a definition only ever selects an
- * entry, so nothing from a definition reaches an SVG attribute.
+ * The fixed icon set: the icon vocabulary, the names the core catalog's
+ * `IconName` type lists as known, drawn as strokes on a 24 by 24 grid. Path
+ * data is static text in this file; a name from a definition only ever
+ * selects an entry, so nothing from a definition reaches an SVG attribute.
  */
 import type { Elements } from '../dom.ts';
 
@@ -54,6 +54,14 @@ const ICONS: Readonly<Record<string, string>> = Object.freeze({
   pause: 'M8 5v14M16 5v14',
   stop: 'M6 6h12v12H6z',
   refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
+  chart: 'M4 20h16M6 17v-4M12 17V8M18 17V4',
+  dashboard: 'M4 4h6v8H4zM14 4h6v4h-6zM14 12h6v8h-6zM4 16h6v4H4z',
+  list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
+  table: 'M4 5h16v14H4zM4 10h16M10 5v14',
+  folder: 'M4 5h5l2 3h9v11H4z',
+  tag: 'M5 5h7l7.5 7.5-7 7L5 12zM8.5 8.5h.01',
+  inbox: 'M4 13h4.5l1.5 3h4l1.5-3H20M4 13v6h16v-6l-2.5-8h-11z',
+  money: 'M3 6h18v12H3zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM6 12h.01M18 12h.01',
 });
 
 /** Icons the host itself uses that are not in the contract's vocabulary. */
@@ -66,7 +74,7 @@ const HOST_ICONS: Readonly<Record<string, string>> = Object.freeze({
 /** Icons that point along the reading direction and are mirrored in right-to-left text. */
 const DIRECTIONAL = new Set(['back', 'forward', 'external']);
 
-/** The icon names every host should know. */
+/** The icon names every host should know: the icon vocabulary. */
 export const ICON_NAMES: readonly string[] = Object.freeze(Object.keys(ICONS));
 
 export function hasIcon(name: unknown): boolean {
