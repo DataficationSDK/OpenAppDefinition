@@ -467,6 +467,14 @@ export const canvas: ControlRenderer = (ctx) => {
     void ctx.event('key', { key: name, phase: 'up', repeat: false });
   });
 
+  // A strip that scrolls marks the side that has more tools out of view, which shows a soft shadow there.
+  const edges = (): void => {
+    const down = tools.hasAttribute('data-scrolls') ? tools.scrollHeight - tools.clientHeight : 0;
+    setAttr(tools, 'data-more-above', down > 2 && tools.scrollTop > 2);
+    setAttr(tools, 'data-more-below', down > 2 && tools.scrollTop < down - 2);
+  };
+  tools.addEventListener('scroll', edges, { passive: true });
+
   // The strip is a column beside a wide surface and a bar above a narrow one; in the bar, a control that begins a line has no rule before it.
   const lines = (): void => {
     if (tools.parentNode === null || !element.isConnected) return;
@@ -477,6 +485,7 @@ export const canvas: ControlRenderer = (ctx) => {
     if (narrow || height <= 0) tools.style.removeProperty('max-height');
     else setStyle(tools, 'max-height', `${height}px`);
     setAttr(tools, 'data-scrolls', !narrow && height > 0 && tools.scrollHeight > height + 1);
+    edges();
     let top: number | undefined;
     // The controls in the strip: the slot's nodes, and the children of a stack among them.
     const items = (Array.from(tools.children) as HTMLElement[]).flatMap((c) => (c.classList.contains('oad-c-stack') ? (Array.from(c.children) as HTMLElement[]) : [c]));

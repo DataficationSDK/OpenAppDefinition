@@ -17,10 +17,10 @@ function labelOf(scope: Element, control: Element): string {
 test('textInput: a labelled field, typing is sent at a pace, empty text is null, problems are tied to the field', async () => {
   const p = paint(view(input('textInput', { label: 'Destination', hint: 'A city', required: true, maxLength: 40 }, { problems: [{ code: 'required', message: 'Enter a value.' }] })));
   const field = p.el('/i').querySelector('input') as HTMLInputElement;
-  // Not inside a form, so the label does not say it is required; aria-required still does (palette.test.ts holds the words inside a form).
+  // Not inside a form, so neither the label nor aria-required says it is required (palette.test.ts holds both inside a form).
   assert.equal(labelOf(p.el('/i'), field), 'Destination');
   assert.equal(field.getAttribute('maxlength'), '40');
-  assert.equal(field.getAttribute('aria-required'), 'true');
+  assert.equal(field.getAttribute('aria-required'), null);
   const hint = p.el('/i').querySelector('.oad-help') as HTMLElement;
   assert.equal(field.getAttribute('aria-describedby'), hint.id);
   // Not shown before the person has touched the field.

@@ -693,6 +693,15 @@ function lookRuns(): LookRun[] {
   runs.push({ name: 'look-controls-focus-button-dark', query: 'scene=controls&mode=dark', width: 1280, height: 900, mode: 'dark', focus: focusOn('[data-oad-key="/k/b2"]') });
   runs.push({ name: 'look-controls-focus-row-dark', query: 'scene=controls&mode=dark', width: 1280, height: 900, mode: 'dark', focus: focusOn('[data-oad-key="/k/table-small"] tbody tr') });
   runs.push({ name: 'look-charts-focus-plot-light', query: 'scene=charts&mode=light', width: 1280, height: 900, mode: 'light', focus: focusOn('[data-oad-key="/ch/bar3"] .oad-c-chart-plot') });
+  // A palette of symbols with keyboard focus on a symbol, and a strip of tools taller than its surface scrolled to its middle and to its end (after the checks, which scroll each control into view).
+  for (const mode of ['light', 'dark'] as const) {
+    runs.push({ name: `look-palettes-focus-symbol-${mode}`, query: `scene=palettes&mode=${mode}`, width: 1280, height: 900, mode, focus: focusOn('[data-oad-key="/p/tool"] .oad-c-palette-input:checked') });
+    for (const [at, share] of [['middle', 0.5], ['end', 1]] as const) {
+      const scroll = `(() => { const t = document.querySelector('.oad-host').shadowRoot.querySelector('[data-oad-key="/ct/board"] .oad-c-canvas-tools'); if (!t || !t.hasAttribute('data-scrolls')) return false; t.scrollTop = (t.scrollHeight - t.clientHeight) * ${share}; return true; })()`;
+      runs.push({ name: `look-canvasTools-strip-${at}-${mode}`, query: `scene=canvasTools&mode=${mode}`, width: 1280, height: 900, mode, focus: scroll });
+    }
+  }
+  runs.push({ name: 'look-canvasTools-medium-light', query: 'scene=canvasTools&mode=light', width: 720, height: 900, mode: 'light' });
 
   // The frame's states nobody reaches on purpose: before the app is drawn, the connection lost, each way a session ends,
   // an app that did not open, something it needs turned off, many sections, a long name.

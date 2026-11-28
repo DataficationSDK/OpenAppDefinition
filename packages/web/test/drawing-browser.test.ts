@@ -275,3 +275,68 @@ test('the tool strip: one column up to eight tools, two above that and the color
     assert.equal(await evaluate(`window.__q('/c/tool').querySelector('fieldset').getAttribute('aria-labelledby') === window.__q('/c/tool').querySelector('legend').id`), true);
   }
 });
+
+test('in a row, a palette of symbols is as tall as a text field and a button beside it, and lines up with them, each symbol still a whole press target', { skip: SKIP, timeout: 60_000 }, async () => {
+  const field = node('textInput', { label: 'Name', value: 'Front garden' }, { key: '/name', events: ['change'], writable: { value: 'bound' } });
+  const save = node('button', { label: 'Save', emphasis: 'high' }, { key: '/save', events: ['press'], handled: ['press'] });
+  for (const align of ['end', 'stretch']) {
+    const row = node('stack', { direction: 'horizontal', align }, { key: '/row', children: [field, choice('/tools', 'Tool', TOOL_OPTIONS.slice(0, 4) as Json[], 'edit'), choice('/colors', 'Ink', COLOR_OPTIONS.slice(0, 4) as Json[], 'accent'), save] });
+    await show(1280, [row]);
+    const input = await box('/name', 'input');
+    const tools = await box('/tools', '.oad-c-palette-row');
+    const button = await evaluate<Box>(`window.__box(window.__q('/save').matches('button') ? window.__q('/save') : window.__q('/save').querySelector('button'))`);
+    assert.deepEqual([tools.top, tools.bottom], [input.top, input.bottom], `${align}: the symbols line up with the text field`);
+    assert.equal(tools.height, button.height, `${align}: as tall as the button`);
+    const items = await evaluate<Box[]>(`[...window.__q('/tools').querySelectorAll('.oad-c-palette-item')].map(window.__box)`);
+    for (const it of items) assert.ok(it.width >= 44 && it.height >= 44, `${align}: a symbol is ${it.width} by ${it.height}`);
+    // The picked symbol is drawn raised inside its press target.
+    const raised = await evaluate<{ inset: string; shadow: string }>(`(() => { const s = getComputedStyle(window.__q('/tools').querySelector('.oad-c-palette-item[data-checked]'), '::before'); return { inset: s.inset, shadow: s.boxShadow }; })()`);
+    assert.equal(raised.inset, '2px');
+    assert.notEqual(raised.shadow, 'none');
+  }
+});
+
+test('a strip of tools taller than its surface shows a cue only at the side that hides more, and the arrow keys bring the chosen tool into view', { skip: SKIP, timeout: 60_000 }, async () => {
+  const strip = (aspect: number): ViewNode => {
+    const n = node('canvas', { label: 'Board', aspect, scene: [] }, { key: '/c', events: ['pointer'], handled: ['pointer'] });
+    const tools = node('stack', {}, { key: '/c/t', children: [choice('/c/tool', 'Tool', TOOL_OPTIONS as Json[], 'pointer'), choice('/c/color', 'Pen color', COLOR_OPTIONS as Json[], 'accent')] });
+    return { ...n, slots: { tools: [{ id: '', nodes: [tools] }] } };
+  };
+  const edges = (): Promise<{ scrolls: boolean; above: boolean; below: boolean; top: number; image: string }> =>
+    evaluate(`(() => { const t = window.__q('/c').querySelector('.oad-c-canvas-tools'); return { scrolls: t.hasAttribute('data-scrolls'), above: t.hasAttribute('data-more-above'), below: t.hasAttribute('data-more-below'), top: t.scrollTop, image: getComputedStyle(t).backgroundImage }; })()`);
+  // A strip that fits beside its surface scrolls not and shows no cue.
+  await show(1280, [strip(1.5)]);
+  let e = await edges();
+  assert.deepEqual([e.scrolls, e.above, e.below, e.image], [false, false, false, 'none']);
+  // A low surface: the strip scrolls, and at its top only the end below is marked.
+  await show(1280, [strip(4)]);
+  e = await edges();
+  assert.deepEqual([e.scrolls, e.above, e.below], [true, false, true]);
+  assert.match(e.image, /linear-gradient/);
+  // The arrow keys move through the tools; each one chosen is in view, inside the strip.
+  await evaluate(`window.__q('/c/tool').querySelector('input:checked').focus()`);
+  for (let i = 1; i < TOOL_OPTIONS.length; i++) {
+    await key('ArrowDown');
+    const inView = await evaluate<{ value: string; item: Box; strip: Box }>(`(() => { const a = window.__q('/c').getRootNode().activeElement; return { value: a.value, item: window.__box(a.closest('label')), strip: window.__box(window.__q('/c').querySelector('.oad-c-canvas-tools')) }; })()`);
+    assert.equal(inView.value, (TOOL_OPTIONS[i] as { value: string }).value);
+    assert.ok(inView.item.top >= inView.strip.top - 0.5 && inView.item.bottom <= inView.strip.bottom + 0.5, `${inView.value} is in view: ${JSON.stringify(inView)}`);
+  }
+  assert.equal((await sent()).filter((s) => s.kind === 'input' && s.key === '/c/tool').at(-1)?.value, (TOOL_OPTIONS.at(-1) as { value: string }).value);
+  // Scrolled to its end, only the side above is marked; in the middle, both.
+  await evaluate(`(() => { const t = window.__q('/c').querySelector('.oad-c-canvas-tools'); t.scrollTop = t.scrollHeight; })()`);
+  await new Promise((r) => setTimeout(r, 100));
+  e = await edges();
+  assert.deepEqual([e.above, e.below], [true, false]);
+  await evaluate(`(() => { const t = window.__q('/c').querySelector('.oad-c-canvas-tools'); t.scrollTop = (t.scrollHeight - t.clientHeight) / 2; })()`);
+  await new Promise((r) => setTimeout(r, 100));
+  e = await edges();
+  assert.deepEqual([e.above, e.below], [true, true]);
+  // The cue is drawn behind the tools: a press at the edge reaches the tool there.
+  const last = await evaluate<Box>(`(() => { const t = window.__q('/c').querySelector('.oad-c-canvas-tools'); const items = [...t.querySelectorAll('.oad-c-palette-item')]; const r = t.getBoundingClientRect(); const edge = items.find((i) => { const b = i.getBoundingClientRect(); return b.top < r.bottom - 4 && b.bottom > r.bottom - 4; }); return edge ? window.__box(edge) : null; })()`);
+  if (last !== null) {
+    await clear();
+    const stripBox = await box('/c', '.oad-c-canvas-tools');
+    await click(last.left + last.width / 2, stripBox.bottom - 4);
+    assert.equal((await sent()).filter((s) => s.kind === 'input').length, 1, 'the tool under the cue takes the press');
+  }
+});

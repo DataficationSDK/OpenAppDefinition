@@ -664,10 +664,12 @@ const RULES = `
 .oad-root .oad-c-palette-row[data-kind="swatch"] > .oad-c-palette-item { border-radius: 50%; }
 .oad-root .oad-c-dot { display: block; flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--oad-c-dot-color, var(--oad-ui-accent)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--oad-ui-text) 24%, transparent); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .oad-root .oad-c-palette-item[data-checked] .oad-c-dot { outline: 2px solid var(--oad-ui-text); outline-offset: 2px; }
-/* Tools: square buttons sitting together, the picked one raised as a pressed segment is. */
-.oad-root .oad-c-palette-row[data-kind="icon"] { gap: 2px; padding: 2px; border-radius: 10px; background: color-mix(in srgb, var(--oad-ui-text) 5%, var(--oad-ui-surface)); }
+/* Tools: square buttons sitting together, the picked one raised as a pressed segment is. The row is as tall as an input, its buttons each a whole press target, the raised segment drawn 2px inside its button. */
+.oad-root .oad-c-palette-row[data-kind="icon"] { border-radius: 10px; background: color-mix(in srgb, var(--oad-ui-text) 5%, var(--oad-ui-surface)); }
 .oad-root .oad-c-palette-row[data-kind="icon"] > .oad-c-palette-item:hover { color: var(--oad-ui-text); }
-.oad-root .oad-c-palette-row[data-kind="icon"] > .oad-c-palette-item[data-checked] { background: var(--oad-ui-surface); color: var(--oad-ui-text); box-shadow: 0 1px 2px rgba(16, 18, 22, 0.08), 0 0 0 1px color-mix(in srgb, var(--oad-ui-outline) 75%, var(--oad-ui-text)); }
+.oad-root .oad-c-palette-row[data-kind="icon"] > .oad-c-palette-item[data-checked] { color: var(--oad-ui-text); }
+.oad-root .oad-c-palette-row[data-kind="icon"] > .oad-c-palette-item[data-checked]::before { content: ""; position: absolute; inset: 2px; border-radius: 8px; background: var(--oad-ui-surface); box-shadow: 0 1px 2px rgba(16, 18, 22, 0.08), 0 0 0 1px color-mix(in srgb, var(--oad-ui-outline) 75%, var(--oad-ui-text)); pointer-events: none; }
+.oad-root .oad-c-palette-row[data-kind="icon"] .oad-c-palette-mark { position: relative; }
 .oad-root .oad-c-palette:disabled .oad-c-palette-item { cursor: not-allowed; color: var(--oad-ui-muted); }
 .oad-root .oad-c-palette:disabled .oad-c-dot { opacity: 0.45; }
 .oad-root .oad-c-palette[aria-invalid="true"] .oad-c-palette-box { border-inline-start: 2px solid var(--oad-ui-danger); padding-inline-start: 12px; }
@@ -928,6 +930,14 @@ const RULES = `
 .oad-root .oad-c-canvas-card[data-tools] .oad-c-canvas-frame { flex: 0 1 auto; align-self: flex-start; width: 48rem; min-width: 0; }
 .oad-root .oad-c-canvas-tools { flex: none; display: flex; flex-direction: column; align-items: center; gap: 13px; padding: 6px; border-inline-end: 1px solid var(--oad-ui-hairline); }
 .oad-root .oad-c-canvas-tools[data-scrolls] { overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+/* A strip that scrolls shows a soft shadow at the side that has more, as a grid that scrolls sideways does: drawn behind the tools at the strip's edge, which stays in place as the tools scroll. A tool brought into view keeps the strip's padding around it. */
+.oad-root .oad-c-canvas-tools[data-scrolls] { scroll-padding-block: 6px; }
+.oad-root .oad-c-canvas-tools[data-more-above] { background: linear-gradient(to bottom, rgba(16, 18, 22, 0.12), rgba(16, 18, 22, 0)) top / 100% 28px no-repeat; }
+.oad-root .oad-c-canvas-tools[data-more-below] { background: linear-gradient(to top, rgba(16, 18, 22, 0.12), rgba(16, 18, 22, 0)) bottom / 100% 28px no-repeat; }
+.oad-root .oad-c-canvas-tools[data-more-above][data-more-below] { background: linear-gradient(to bottom, rgba(16, 18, 22, 0.12), rgba(16, 18, 22, 0)) top / 100% 28px no-repeat, linear-gradient(to top, rgba(16, 18, 22, 0.12), rgba(16, 18, 22, 0)) bottom / 100% 28px no-repeat; }
+.oad-root[data-mode="dark"] .oad-c-canvas-tools[data-more-above] { background: linear-gradient(to bottom, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0)) top / 100% 28px no-repeat; }
+.oad-root[data-mode="dark"] .oad-c-canvas-tools[data-more-below] { background: linear-gradient(to top, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0)) bottom / 100% 28px no-repeat; }
+.oad-root[data-mode="dark"] .oad-c-canvas-tools[data-more-above][data-more-below] { background: linear-gradient(to bottom, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0)) top / 100% 28px no-repeat, linear-gradient(to top, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0)) bottom / 100% 28px no-repeat; }
 .oad-root .oad-c-canvas-card .oad-c-canvas-tools > .oad-c-stack { display: flex; flex-direction: column; align-items: center; gap: 13px; margin: 0; }
 .oad-root :is(.oad-c-canvas-tools > :not(.oad-c-stack), .oad-c-canvas-tools > .oad-c-stack > *) { position: relative; flex: none; align-self: stretch; margin: 0; }
 .oad-root :is(.oad-c-canvas-tools > .oad-c-button, .oad-c-canvas-tools > .oad-c-stack > .oad-c-button) { align-self: center; }
@@ -939,6 +949,7 @@ const RULES = `
 .oad-root .oad-c-canvas-tools:has(.oad-c-palette-row > :nth-child(9)) .oad-c-palette-row { grid-template-columns: repeat(2, 44px); }
 .oad-root .oad-c-canvas-tools .oad-c-palette-row[data-kind="swatch"] { gap: 0; }
 .oad-root .oad-c-canvas-tools .oad-c-palette-row[data-kind="icon"] > .oad-c-palette-item[data-checked] { background: var(--oad-ui-tint); color: var(--oad-ui-on-tint); box-shadow: none; }
+.oad-root .oad-c-canvas-tools .oad-c-palette-row[data-kind="icon"] > .oad-c-palette-item[data-checked]::before { content: none; }
 .oad-root .oad-c-canvas-tools .oad-btn--quiet:not(.oad-btn--caution) { color: var(--oad-ui-secondary); }
 .oad-root .oad-c-canvas-tools .oad-btn--quiet:not(.oad-btn--caution):hover { color: var(--oad-ui-text); }
 .oad-root .oad-c-canvas-card:not([data-narrow]) .oad-c-canvas-tools .oad-c-button-tip { top: 50%; left: calc(100% + 6px); inset-inline-end: auto; transform: translateY(-50%); }

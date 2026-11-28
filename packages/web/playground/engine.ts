@@ -22,7 +22,7 @@ import { Host } from '@openappdefinition/runtime';
 import type { CodeRunner } from '@openappdefinition/runtime';
 import { renderText } from '@openappdefinition/view';
 import type { ResolvedSurface } from '@openappdefinition/view';
-import { createShellRouter, createWorkerCodeRunner, installFontData, mountLocalApp, webControls } from '../src/index.ts';
+import { createShellRouter, createWorkerCodeRunner, hasIcon, installFontData, mountLocalApp, webControls } from '../src/index.ts';
 import type { LocalApp, WorkerCodeRunner } from '../src/index.ts';
 import { HELD_DOCUMENTS, OWN, fontData } from './common.ts';
 import type { SamplePerson } from './samples.ts';
@@ -112,7 +112,7 @@ export function agentFace(linked: Linked): AgentManifest {
 
 /** What `oad look` and other text hosts print for a screen: the presenter's text form of the surface shown. */
 export function textFace(surface: ResolvedSurface): string {
-  return renderText(surface);
+  return renderText(surface, { drawsIcon: hasIcon });
 }
 
 /** One window an app is drawn in: a frame of the page, the device a person would use. */

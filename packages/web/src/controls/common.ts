@@ -59,6 +59,16 @@ export function showProblems(ctx: RenderContext, node: ViewNode, touched: boolea
   return form !== undefined && field(form.display, 'attempted') === true;
 }
 
+/**
+ * Whether an input is shown as required: `required` means a value must be
+ * given before an enclosing form can submit, so an input says it only inside
+ * a form. The words beside the label and `aria-required` both follow this,
+ * so a screen reader announces what the page shows.
+ */
+export function requiredShown(ctx: RenderContext, required: boolean): boolean {
+  return required && ctx.ancestor(FORM) !== undefined;
+}
+
 export interface FieldShell {
   readonly wrapper: HTMLElement;
   readonly label: HTMLElement;
@@ -102,8 +112,7 @@ export function fieldShell(ctx: RenderContext, controlId: string, labelTag: 'lab
     describedBy: () => [hasHint ? hintId : null, hasError ? errorId : null].filter((x) => x !== null).join(' ') || null,
     update(node, o) {
       setText(labelText, o.label);
-      // `required` means an option must be given before an enclosing form can submit, so the words show only inside a form.
-      setText(requiredMark, o.required === true && ctx.ancestor(FORM) !== undefined ? ' (required)' : '');
+      setText(requiredMark, requiredShown(ctx, o.required === true) ? ' (required)' : '');
       const hintText = o.hint ?? '';
       hasHint = hintText !== '';
       setText(hint, hintText);

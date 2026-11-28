@@ -7,11 +7,12 @@
  * value again.
  */
 import { clean, setAttr, setStyle } from '../dom.ts';
-import type { Json, SessionResult, ViewNode } from '@openappdefinition/view';
+import { PALETTE_LIMIT, choiceForm, choiceKey, choiceOptions, optionMark as markOf } from '@openappdefinition/view';
+import type { ChoiceForm, ChoiceValue, Json, SessionResult, ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer, RenderContext } from '../paint/types.ts';
 import { bool, field, fieldNum, fieldStr, int, isPlain, list, num, oneOf, str } from '../paint/tree.ts';
 import { fromZoned, isIsoDate, isIsoStamp, isIsoTime, pad2, zonedParts } from '../paint/format.ts';
-import { Touched, describe, fieldShell, inHeadedCell, keyed, labelOf, sendValue, setText } from './common.ts';
+import { Touched, describe, fieldShell, inHeadedCell, keyed, labelOf, requiredShown, sendValue, setText } from './common.ts';
 import { hasIcon } from './icons.ts';
 
 /** The words for the person a failed `files.add` carries in its `words`, cleaned and bounded, or undefined when it carries none. */
@@ -131,7 +132,7 @@ export const textInput: ControlRenderer = (ctx) => {
       setAttr(c, 'spellcheck', kind === 'text' ? null : 'false');
       const maxLength = int(node.props, 'maxLength');
       setAttr(c, 'maxlength', maxLength !== undefined && maxLength > 0 ? maxLength : null);
-      setAttr(c, 'aria-required', bool(node.props, 'required') ? 'true' : null);
+      setAttr(c, 'aria-required', requiredShown(ctx, bool(node.props, 'required')) ? 'true' : null);
       c.disabled = node.disabled;
       sync(node);
     },
@@ -323,7 +324,7 @@ export const numberInput: ControlRenderer = (ctx) => {
       const max = num(node.props, 'max');
       setAttr(input, 'aria-valuemin', min === undefined ? null : min * k);
       setAttr(input, 'aria-valuemax', max === undefined ? null : max * k);
-      setAttr(input, 'aria-required', bool(node.props, 'required') ? 'true' : null);
+      setAttr(input, 'aria-required', requiredShown(ctx, bool(node.props, 'required')) ? 'true' : null);
       setAttr(input, 'enterkeyhint', ctx.ancestor('org.openappdefinition.core:form') !== undefined ? 'send' : null);
       input.disabled = node.disabled;
       sync(node);
@@ -412,7 +413,7 @@ export const dateInput: ControlRenderer = (ctx) => {
       const max = str(node.props, 'max');
       setAttr(input, 'min', min === undefined ? null : fieldValue(min) || null);
       setAttr(input, 'max', max === undefined ? null : fieldValue(max) || null);
-      setAttr(input, 'aria-required', bool(node.props, 'required') ? 'true' : null);
+      setAttr(input, 'aria-required', requiredShown(ctx, bool(node.props, 'required')) ? 'true' : null);
       input.disabled = node.disabled;
       sync(node);
     },
@@ -465,8 +466,6 @@ export const toggle: ControlRenderer = (ctx) => {
 };
 
 /** A choice option's value: text, a number or a boolean. */
-type ChoiceValue = string | number | boolean;
-
 interface Option {
   /** How the page names the option: text is its own name; a number or a boolean is marked, so that 3 and "3" stay two options. */
   key: string;
@@ -479,59 +478,23 @@ interface Option {
   swatch: string | undefined;
 }
 
-function keyOf(v: unknown): string | undefined {
-  if (typeof v === 'string') return v;
-  if (typeof v === 'number' && Number.isFinite(v)) return `\u0000n${v}`;
-  if (typeof v === 'boolean') return `\u0000b${v}`;
-  return undefined;
-}
+const keyOf = choiceKey;
 
+/** The options the page offers, as the text of a view names them too, with their texts cleaned. */
 function optionsOf(node: ViewNode): Option[] {
-  const out: Option[] = [];
-  const seen = new Set<string>();
-  for (const o of list(node.props, 'options')) {
-    const value = field(o, 'value');
-    const key = keyOf(value);
-    const label = fieldStr(o, 'label');
-    if (key === undefined || seen.has(key)) continue;
-    seen.add(key);
-    const icon = fieldStr(o, 'icon');
-    out.push({ key, value: value as ChoiceValue, label: clean(label ?? String(value), 300), description: clean(fieldStr(o, 'description') ?? '', 500), icon: hasIcon(icon) ? icon : undefined, swatch: fieldStr(o, 'swatch') });
-  }
-  return out;
+  return choiceOptions(list(node.props, 'options'), hasIcon).map((o) => ({ key: o.key, value: o.value, label: clean(o.label ?? String(o.value), 300), description: clean(o.description ?? '', 500), icon: o.icon, swatch: o.swatch }));
 }
 
-/** Up to this many options are offered as radio buttons; more as a drop-down. */
-const RADIO_LIMIT = 4;
-
-/** Up to this many options that all have a color, or all a symbol, are offered as a palette. */
-export const PALETTE_LIMIT = 12;
-
-/**
- * How a choice is drawn: a palette of colors when every option has a
- * `swatch`, a palette of tools when every option has a symbol this host
- * draws (an option without one would be an empty button), both at most
- * `PALETTE_LIMIT` options; otherwise radio buttons up to `RADIO_LIMIT`
- * options and a drop-down beyond.
- */
-export function choiceForm(options: readonly { icon?: string | undefined; swatch?: string | undefined }[]): 'swatch' | 'icon' | 'radio' | 'select' {
-  if (options.length > 0 && options.length <= PALETTE_LIMIT) {
-    if (options.every((o) => o.swatch !== undefined)) return 'swatch';
-    if (options.every((o) => o.icon !== undefined)) return 'icon';
-  }
-  return options.length <= RADIO_LIMIT && options.length > 0 ? 'radio' : 'select';
-}
+export { PALETTE_LIMIT, choiceForm };
 
 /** The mark an option shows before its label in the radio form, or in a palette in place of it: its color or its symbol. */
-function optionMark(ctx: RenderContext, o: Option, prefer: 'swatch' | 'icon'): Element | null {
-  const dot = (): Element => {
-    const el = ctx.e.h('span', { class: 'oad-c-dot', attrs: { 'aria-hidden': 'true' } });
-    setStyle(el, '--oad-c-dot-color', ctx.colorValue(o.swatch, 'accent'));
-    return el;
-  };
-  if (prefer === 'swatch' && o.swatch !== undefined) return dot();
-  if (o.icon !== undefined) return ctx.icon(o.icon);
-  return o.swatch !== undefined ? dot() : null;
+function optionMark(ctx: RenderContext, o: Option, form: ChoiceForm): Element | null {
+  const mark = markOf(o, form);
+  if (mark === undefined) return null;
+  if (mark.kind === 'icon') return ctx.icon(mark.name);
+  const el = ctx.e.h('span', { class: 'oad-c-dot', attrs: { 'aria-hidden': 'true' } });
+  setStyle(el, '--oad-c-dot-color', ctx.colorValue(mark.name, 'accent'));
+  return el;
 }
 
 export const choice: ControlRenderer = (ctx) => {
@@ -601,7 +564,7 @@ export const choice: ControlRenderer = (ctx) => {
       );
       if (!isFocused(select) || select.value !== (value ?? '')) select.value = value !== null && options.some((o) => o.key === value) ? value : '';
       select.disabled = node.disabled;
-      setAttr(select, 'aria-required', required ? 'true' : null);
+      setAttr(select, 'aria-required', requiredShown(ctx, required) ? 'true' : null);
       const invalid = shell.update(node, { label: labelOf(node), hint: clean(str(node.props, 'hint') ?? '', 500), touched: touch.value, required });
       describe(select, shell, invalid);
     } else if (fieldset !== undefined && (mode === 'swatch' || mode === 'icon')) {
@@ -649,7 +612,7 @@ export const choice: ControlRenderer = (ctx) => {
       const invalid = shell.update(node, { label: labelOf(node), hint: clean(str(node.props, 'hint') ?? '', 500), touched: touch.value, required });
       setAttr(fieldset, 'aria-describedby', shell.describedBy());
       setAttr(fieldset, 'aria-invalid', invalid ? 'true' : null);
-      setAttr(fieldset, 'aria-required', required ? 'true' : null);
+      setAttr(fieldset, 'aria-required', requiredShown(ctx, required) ? 'true' : null);
       setAttr(fieldset, 'aria-labelledby', shell.label.id);
       fieldset.disabled = node.disabled;
     } else if (fieldset !== undefined) {
@@ -681,7 +644,7 @@ export const choice: ControlRenderer = (ctx) => {
           const labelEl = el.querySelector('.oad-c-option-label') as HTMLElement;
           const desc = el.querySelector('.oad-help') as HTMLElement;
           // An option with a color or a symbol shows it before its label; one without is drawn as before.
-          const mark = optionMark(ctx, o, 'swatch');
+          const mark = optionMark(ctx, o, 'radio');
           const had = el.querySelector(':scope > .oad-c-option-mark');
           if (mark === null) had?.remove();
           else if (had !== null) had.replaceChildren(mark);
@@ -698,7 +661,7 @@ export const choice: ControlRenderer = (ctx) => {
       const invalid = shell.update(node, { label: labelOf(node), hint: clean(str(node.props, 'hint') ?? '', 500), touched: touch.value, required });
       setAttr(fieldset, 'aria-describedby', shell.describedBy());
       setAttr(fieldset, 'aria-invalid', invalid ? 'true' : null);
-      setAttr(fieldset, 'aria-required', required ? 'true' : null);
+      setAttr(fieldset, 'aria-required', requiredShown(ctx, required) ? 'true' : null);
       setAttr(fieldset, 'aria-labelledby', shell.label.id);
       fieldset.disabled = node.disabled;
     }

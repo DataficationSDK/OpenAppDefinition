@@ -1,10 +1,12 @@
 /** A choice drawn as a palette of colors or tools, its fallbacks, the words for `required`, and the tools of a canvas, against hand-built nodes. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { renderText } from '@openappdefinition/view';
 import type { Json, ViewNode } from '@openappdefinition/view';
 import { fire, node, paint, settle, view } from './paint-helpers.ts';
 import { PALETTE_LIMIT, choiceForm } from '../src/controls/inputs.ts';
 import { toolNodes } from '../src/controls/canvas.ts';
+import { hasIcon } from '../src/controls/icons.ts';
 
 const writable = { value: 'bound' as const };
 const choice = (props: Record<string, unknown>, key = '/i'): ViewNode => node('choice', props as never, { key, events: ['change'], writable });
@@ -33,6 +35,44 @@ test('which form a choice takes: a palette when every option has a color, or eve
   assert.equal(choiceForm([...i(3), ...s(3)]), 'select');
   assert.equal(choiceForm([{ icon: 'edit', swatch: 'text' }, { icon: 'line', swatch: 'accent' }]), 'swatch', 'colors are drawn when every option has one');
   assert.equal(choiceForm([]), 'select');
+});
+
+test('the outline of a view names the form the page draws a choice in, with its role, in every case', async () => {
+  const sw = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ value: `s${from + i}`, label: `Color ${from + i}`, swatch: 'accent' }));
+  const ic = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ value: `i${from + i}`, label: `Tool ${from + i}`, icon: 'edit' }));
+  const plain = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ value: `p${from + i}`, label: `Plain ${from + i}` }));
+  const cases: [string, Json[]][] = [
+    ['no options', []],
+    ...[1, 4, 5, 12, 13].map((n): [string, Json[]] => [`${n} colors`, sw(n)]),
+    ...[1, 4, 5, 12, 13].map((n): [string, Json[]] => [`${n} symbols`, ic(n)]),
+    ['3 plain', plain(3)],
+    ['6 plain', plain(6)],
+    ['colors and symbols', [...sw(2), ...ic(2)]],
+    ['colors and symbols beyond four', [...sw(3), ...ic(3)]],
+    ['one without a color', [...sw(3), ...plain(1)]],
+    ['one without a symbol', [...ic(5), ...plain(1)]],
+    ['a symbol the host does not draw', [...ic(2), { value: 'x', label: 'Lasso', icon: 'lasso' }]],
+    ['both on every option', [{ value: 'a', icon: 'edit', swatch: 'text' }, { value: 'b', icon: 'line', swatch: 'accent' }]],
+    ['twelve and a repeated value', [...sw(12), { value: 's3', label: 'Again', swatch: 'danger' }]],
+    ['an option without a usable value', [...ic(3), { value: { no: 1 }, label: 'Odd' } as Json]],
+    ['numbers and booleans', [{ value: 1, label: 'One', swatch: 'text' }, { value: true, label: 'Yes', swatch: 'accent' }, { value: '1', label: 'Text one', swatch: 'danger' }]],
+  ];
+  for (const [name, options] of cases) {
+    const tree = view(choice({ label: 'Pick', options: options as Json, value: null }));
+    const p = paint(tree);
+    const el = p.el('/i');
+    const palette = el.querySelector('fieldset.oad-c-palette');
+    const drawn = palette !== null ? palette.getAttribute('data-kind') : el.querySelector('select') !== null ? 'select' : el.querySelector('fieldset[role="radiogroup"]') !== null ? 'radio' : 'none';
+    await p.close();
+    const text = renderText(tree, { drawsIcon: hasIcon });
+    const line = text.split('\n').find((l) => l.includes('(choice)'))!;
+    const named = line.includes('(choice) "Pick" color palette ') ? 'swatch' : line.includes('(choice) "Pick" symbol palette ') ? 'icon' : line.startsWith('- combobox (choice)') ? 'select' : line.startsWith('- radiogroup (choice)') ? 'radio' : 'none';
+    assert.equal(named, drawn, `${name}: ${line}`);
+    assert.ok(line.startsWith(drawn === 'select' ? '- combobox (choice)' : '- radiogroup (choice)'), `${name}: the role the page gives it`);
+    // Where options name colors or symbols and no palette is drawn, the line says why.
+    const pictured = (options as Record<string, unknown>[]).some((o) => typeof o['swatch'] === 'string' || typeof o['icon'] === 'string');
+    assert.equal(/\[not a palette: /.test(line), pictured && drawn !== 'swatch' && drawn !== 'icon', `${name}: ${line}`);
+  }
 });
 
 test('a palette of colors is one radio group named by its label: each option a radio named by its label, with its description, the picked one marked', async () => {
@@ -82,7 +122,7 @@ test('a palette of tools draws each symbol, keeps disabled and invalid as the ra
   group = p.el('/i').querySelector('fieldset') as HTMLFieldSetElement;
   assert.equal(group.disabled, true);
   assert.equal(group.getAttribute('aria-invalid'), 'true');
-  assert.equal(group.getAttribute('aria-required'), 'true');
+  assert.equal(group.getAttribute('aria-required'), null, 'outside a form nothing requires a pick, so nothing announces it');
   assert.match(p.el('/i').querySelector('.oad-error')?.textContent ?? '', /Pick a tool\./);
   // One option names a symbol this host does not draw: the choice is drawn with its labels, not with an empty button.
   p.session.push(view(choice({ label: 'Tool', options: [...TOOLS, { value: 'lasso', label: 'Lasso', icon: 'lasso' }], value: 'pen' })));
@@ -112,7 +152,7 @@ test('thirteen options are a drop-down; a mix of options with and without a colo
   await p.close();
 });
 
-test('the words "(required)" show beside the label of a required input inside a form, and not outside one', async () => {
+test('a required input says so inside a form, in the words beside its label and to a screen reader, and neither outside one', async () => {
   const inputs: [string, Record<string, Json>][] = [
     ['textInput', { label: 'Name' }],
     ['numberInput', { label: 'Seats' }],
@@ -120,6 +160,7 @@ test('the words "(required)" show beside the label of a required input inside a 
     ['choice', { label: 'Size', options: [{ value: 's', label: 'Small' }, { value: 'l', label: 'Large' }] }],
     ['choice', { label: 'Country', options: ['A', 'B', 'C', 'D', 'E', 'F'].map((c) => ({ value: c, label: c })) }],
     ['choice', { label: 'Pen color', options: COLORS as Json }],
+    ['choice', { label: 'Tool', options: TOOLS as Json }],
     ['multiChoice', { label: 'Days', options: [{ value: 'mo', label: 'Monday' }] }],
     ['fileInput', { label: 'Receipt' }],
   ];
@@ -130,7 +171,13 @@ test('the words "(required)" show beside the label of a required input inside a 
     const name = String(inputs[i]![1]['label']);
     assert.equal(label(`/out${i}`), name, `${inputs[i]![0]} outside a form`);
     assert.equal(label(`/in${i}`), `${name} (required)`, `${inputs[i]![0]} inside a form`);
+    // Outside a form nothing is announced as required; inside one the control that takes aria-required carries it.
+    assert.equal(p.el(`/out${i}`).querySelector('[aria-required]'), null, `${inputs[i]![0]} outside a form is not announced as required`);
+    const announced = Array.from(p.el(`/in${i}`).querySelectorAll('[aria-required]'));
+    if (['multiChoice', 'fileInput'].includes(inputs[i]![0])) assert.equal(announced.length, 0, `${inputs[i]![0]} is named with the words alone`);
+    else assert.deepEqual(announced.map((el) => el.getAttribute('aria-required')), ['true'], `${inputs[i]![0]} inside a form is announced as required`);
   }
+
   await p.close();
 });
 
