@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { MemoryRegistry, check } from '@openappdefinition/core';
 import type { Catalog, Linked } from '@openappdefinition/core';
@@ -162,17 +163,19 @@ test('providersFor: scripted where the sample covers an alias, reference elsewhe
   await ticks(1);
 });
 
-test('validateSample: the eight examples', (t) => {
+test('validateSample: the sample of every example has no problems', (t) => {
   const reg = exampleRegistry();
   let total = 0;
-  for (const name of EXAMPLES) {
+  const names = readdirSync(join(repo, 'examples')).filter((n) => existsSync(join(repo, `examples/${n}/${n}.oad.json`)));
+  assert.equal(names.length, 9);
+  for (const name of names) {
     const r = check(readJson(join(repo, `examples/${name}/${name}.oad.json`)), reg);
     assert.ok(r.linked !== undefined, `${name} does not link`);
     const problems = validateSample(r.linked, readJson(join(repo, `examples/${name}/sample-data.json`)));
     total += problems.length;
     t.diagnostic(`${name}: ${problems.length === 0 ? 'no problems' : problems.map((p) => `${p.path}: ${p.message}`).join('; ')}`);
   }
-  t.diagnostic(`sample problems in all examples: ${total}`);
+  assert.equal(total, 0);
 });
 
 test('scripted: an unmapped part capability answers from its dotted key when the host gives the part path', async () => {

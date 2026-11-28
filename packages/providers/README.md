@@ -63,7 +63,7 @@ Every provider has a `name`, the host's own label for it in plain text, which th
 | clipboard | A clipboard kept by this host |
 | scripted (`scriptedProviders`, `name` in its options) | Sample data, not a real service |
 
-Providers that answer from sample data say so, because a person deciding about a permission must know that the service behind it is not the real one. In `providersFor`, a core contract whose capabilities the sample covers only in part is served by one provider that says both, `Sample data or <the reference provider's name>` (a default name in lower case; `Sample data or another provider of this host` when that would pass 80 characters); one whose capabilities the sample covers entirely takes the scripted providers' name. `controlProviders` keeps the names of the providers it wraps.
+Providers that answer from sample data say so, because a person deciding about a permission must know that the service behind it is not the real one. In `providersFor`, a core contract whose capabilities the sample covers only in part is served by one provider that says both, `Sample data or <the reference provider's name>` (a default name in lower case; `Sample data or another provider of this host` when that would pass 80 characters); one whose capabilities the sample covers entirely takes the scripted providers' name. A records capability whose sample gives `$records` counts as covered, though the reference records provider answers it: what answers is still not the service the capability stands for. `controlProviders` keeps the names of the providers it wraps.
 
 ## What every provider is told
 
@@ -294,6 +294,16 @@ A sample document maps a capability alias to outputs by operation, as in `exampl
 }
 ```
 
+A capability of `core:records` may instead give the records its collection starts with, under `$records`:
+
+```json
+{
+  "helpdesk": { "$records": [{ "id": "T-1", "subject": "Printer jams", "status": "open" }] }
+}
+```
+
+Such an alias holds nothing else, and nothing for it goes under `$person`, as records are not personal. `providersFor` answers every operation of it (`list` with its filter, sort, limit and cursor, `count`, `aggregate`, `get`, the writes and the `changed` event) with the reference records provider, from the app instance's own collection named by `config.collection` (or the host's, with `hostCollection`). The collection is filled with a copy of the records the first time a capability connects to it while the store does not hold it: a store restored from a snapshot, or one in which every record was deleted, is never filled again, and two instances each start from the sample's records. A record without an `id` is given one. Records the store refuses (more than it holds, an id given twice) fail the connection, and nothing is kept. `scriptedProviders` on its own does not answer from `$records`; `records(alias, part?)` gives the list.
+
 `scriptedProviders(linked, sample, { handlers?, maxCalls?, maxCallBytes?, idPrefix?, name?, store?, files?, interactions? })` returns one provider per capability contract (and catalog version) that the definition and its included parts use, and a handle:
 
 - Each call answers with a fresh deep copy of its sample output: the person's own (under `$person.<id>`) when there is one, and otherwise the one for everyone. An operation with no sample fails with `no sample output for <alias>.<operation>`; an operation the contract lacks fails too. Calls are refused once aborted, and a handler that ignores its signal stops being waited for.
@@ -306,7 +316,7 @@ A sample document maps a capability alias to outputs by operation, as in `exampl
 
 **File references.** When an operation's declared output is, or contains anywhere in its declared type, the core `FileRef` type, each file reference in the sample output is replaced by one the file store issued to the calling instance, handed over for the call's person (`via: "sample"`), so `isHostReference` accepts its `uri` for that instance and `resolve(uri, app)` shows it to that instance only. Its content comes from the `files` option, a map from the sample reference's `uri` (or its `id` when it has none) to `{ bytes, mediaType }`. Without an entry, an image gets a small SVG that shows the file name (escaped, as the name is untrusted) with media type `image/svg+xml`, and any other file is empty with the sample's media type. The returned reference keeps the sample's name when it is a valid file name and otherwise is named `file`; its `id`, `uri`, `size` and `mediaType` describe the stored content. Each call issues a fresh file. Handler results are returned as they are. `scripted.store` is the store in use; `providersFor` passes its own `files` store.
 
-`validateSample(linked, sample)` returns `{ path, message }` problems: a key that is neither an alias of a connected capability nor the dotted key of an unmapped part capability, an operation the alias's contract lacks, an output that does not conform to the operation's output type (checked against the contract's catalog), the same within each person's answers under `$person` (paths such as `$person.bob.bank.listTransactions`), a `$person` that is not an object of person ids, and any other key starting with `$`. All eight examples' sample documents currently have no problems.
+`validateSample(linked, sample)` returns `{ path, message }` problems: a key that is neither an alias of a connected capability nor the dotted key of an unmapped part capability, an operation the alias's contract lacks, an output that does not conform to the operation's output type (checked against the contract's catalog), the same within each person's answers under `$person` (paths such as `$person.bob.bank.listTransactions`), a `$person` that is not an object of person ids, and any other key starting with `$`. For `$records`: an alias of another contract, outputs beside the records, records under `$person` (and answers for one person of an alias whose records are given), a value that is not a list of objects, an `id` that is not a record id (text of 1 to 256 characters with no control characters) or that repeats, and more records, or larger ones, than a store with the default limits holds. The sample documents of all nine examples have no problems.
 
 ## Steering providers: controlProviders
 
@@ -321,7 +331,7 @@ A sample document maps a capability alias to outputs by operation, as in `exampl
 
 `providersFor(linked, options)` returns `{ providers, scripted, reference, files, records, isHostReference }`:
 
-- a scripted provider for each contract whose aliases the sample document (for anyone or for some person) or a scripted handler covers,
+- a scripted provider for each contract whose aliases the sample document (for anyone or for some person) or a scripted handler covers, except that a records capability given `$records` is answered by the reference records provider, from its collection filled with those records,
 - the reference provider for each other capability of a core contract,
 - nothing for a contract this package does not implement that the sample does not cover; the runtime reports it as missing.
 
@@ -366,4 +376,4 @@ Options (`ProvidersForOptions`):
 
 ## Tests
 
-From this folder: `node --test` and `../../node_modules/.bin/tsc --noEmit -p .`. Every test runs on a `ManualClock` and a counter id source, with an injected `fetch` and no network, and interactive operations are answered by `scriptedInteractions`. Tests that concern a person use three people (Alice, Bob, Carol) on one instance and an agent acting for one of them. `test/examples.test.ts` loads all eight examples on a `Host` with `providersFor` and their own `sample-data.json`, opens their surfaces and reports sourced entries that end in error; `test/host.test.ts` runs the reference HTTP and records providers behind the runtime's gate; `test/control.test.ts` covers steering providers.
+From this folder: `node --test` and `../../node_modules/.bin/tsc --noEmit -p .`. Every test runs on a `ManualClock` and a counter id source, with an injected `fetch` and no network, and interactive operations are answered by `scriptedInteractions`. Tests that concern a person use three people (Alice, Bob, Carol) on one instance and an agent acting for one of them. `test/examples.test.ts` loads all eight examples on a `Host` with `providersFor` and their own `sample-data.json`, opens their surfaces and reports sourced entries that end in error; `test/host.test.ts` runs the reference HTTP and records providers behind the runtime's gate; `test/control.test.ts` covers steering providers; `test/sample-records.test.ts` covers records a sample gives under `$records`.

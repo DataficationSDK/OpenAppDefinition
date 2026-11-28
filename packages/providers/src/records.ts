@@ -106,6 +106,14 @@ export interface RecordSnapshot {
   collections: { owner: CollectionOwner; name: string; next: number; records: RecordValue[] }[];
 }
 
+/** The limits of a record store that its options leave unset, which a sample's records are checked against. */
+export const RECORD_STORE_DEFAULTS = Object.freeze({ maxRecords: 10_000, maxRecordBytes: 256 * 1024, maxCollectionBytes: 16 * 1024 * 1024 });
+
+/** Whether a value is a valid record id: text of 1 to 256 characters with no control characters. */
+export function isRecordId(value: unknown): value is string {
+  return typeof value === 'string' && value.length >= ID.min && value.length <= ID.max && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
 export interface RecordStoreOptions {
   newId?: IdSource;
   /** Initial records of the host's own collections, by name. A seed record without an `id` is given one. */
@@ -568,10 +576,10 @@ export class RecordStore {
 
   constructor(options: RecordStoreOptions = {}) {
     this.ids = options.newId ?? randomIds();
-    this.maxRecords = limitOption(options.maxRecords, 'maxRecords', 10_000);
-    this.maxRecordBytes = limitOption(options.maxRecordBytes, 'maxRecordBytes', 256 * 1024);
+    this.maxRecords = limitOption(options.maxRecords, 'maxRecords', RECORD_STORE_DEFAULTS.maxRecords);
+    this.maxRecordBytes = limitOption(options.maxRecordBytes, 'maxRecordBytes', RECORD_STORE_DEFAULTS.maxRecordBytes);
     this.maxCollections = limitOption(options.maxCollections, 'maxCollections', 1000);
-    this.maxCollectionBytes = limitOption(options.maxCollectionBytes, 'maxCollectionBytes', 16 * 1024 * 1024);
+    this.maxCollectionBytes = limitOption(options.maxCollectionBytes, 'maxCollectionBytes', RECORD_STORE_DEFAULTS.maxCollectionBytes);
     this.maxInstanceBytes = limitOption(options.maxInstanceBytes, 'maxInstanceBytes', 64 * 1024 * 1024);
     this.maxWork = limitOption(options.maxWork, 'maxWork', 50_000_000);
     this.maxPageBytes = limitOption(options.maxPageBytes, 'maxPageBytes', 4 * 1024 * 1024);
@@ -659,12 +667,19 @@ export class RecordStore {
   /**
    * Adds records to a collection, keeping given ids and assigning missing
    * ones. The collection is the instance `owner`'s, or the host's own when
-   * `owner` is null or left out. Raises no events.
+   * `owner` is null or left out. Every record is checked before any is
+   * added: when one is refused, the store is left as it was. Raises no
+   * events.
    */
   seed(collection: string, records: Record<string, unknown>[], owner: CollectionOwner = null): void {
     const name = readString(collection, 'the collection name', COLLECTION);
     if (!Array.isArray(records)) throw new TypeError('seed records must be a list');
-    const c = this.collection(readOwner(owner), name, true)!;
+    const who = readOwner(owner);
+    const existing = this.collection(who, name, false);
+    // Checked against a copy of the collection, which takes the place of the original only once every record fits.
+    const c: Collection = existing === undefined ? { owner: who === null ? null : { ...who }, name, entries: new Map(), next: 0, bytes: 0 } : { ...existing, entries: new Map(existing.entries) };
+    if (existing === undefined && this.collections.size >= this.maxCollections) fail('the record store has no room for another collection');
+    let added = 0;
     for (const raw of records) {
       const fields = plainJson(raw, 'a seed record');
       if (!isObject(fields)) throw new TypeError('every seed record must be an object');
@@ -674,10 +689,23 @@ export class RecordStore {
       for (const [k, v] of Object.entries(fields)) if (k !== 'id') define(record, k, v);
       const bytes = this.sizeOf(record);
       if (c.entries.size >= this.maxRecords) fail(`the collection holds the most records allowed (${this.maxRecords})`);
-      this.room(c, bytes);
+      if (c.bytes + bytes > this.maxCollectionBytes) fail(`the collection holds the most data allowed (${this.maxCollectionBytes} bytes)`);
       c.entries.set(id, { seq: c.next++, record, bytes, texts: textsOf(record) });
-      this.account(c, bytes);
+      c.bytes += bytes;
+      added += bytes;
     }
+    if (who !== null && (this.instanceBytes.get(instanceKey(who)) ?? 0) + added > this.maxInstanceBytes) fail(`this app's collections hold the most data allowed (${this.maxInstanceBytes} bytes)`);
+    const kept = existing ?? c;
+    if (existing !== undefined) Object.assign(existing, { entries: c.entries, next: c.next });
+    else this.collections.set(ownerKey(who, name), kept);
+    // `account` adds to the collection's bytes as well; the copy already counted them.
+    kept.bytes = c.bytes - added;
+    this.account(kept, added);
+  }
+
+  /** Whether the store holds a collection of `owner` by this name: one seeded, restored or written to, even when every record was deleted since. */
+  has(collection: string, owner: CollectionOwner = null): boolean {
+    return this.collections.has(ownerKey(readOwner(owner), collection));
   }
 
   private matching(owner: CollectionOwner, collection: string, filter: RecordCondition[], work: Work): Entry[] {
@@ -948,6 +976,15 @@ export interface RecordsOptions {
    * names it, rather than the instance's. Default: none is.
    */
   hostCollection?: (collection: string, app: AppRef) => boolean;
+  /**
+   * The records a collection starts with, asked when a capability connects
+   * to a collection the store does not hold yet (one never seeded, restored
+   * or written to): a list fills it, as `seed` does, before the first call;
+   * undefined leaves it empty. A collection is filled at most once, so one
+   * restored from a snapshot, or emptied by deleting every record, is never
+   * filled again. A list the store refuses fails the connection.
+   */
+  fill?: (collection: string, ctx: { app: AppRef; alias: string; part: string[] }) => Record<string, unknown>[] | undefined;
 }
 
 export interface RecordsProvider extends CapabilityProvider {
@@ -997,6 +1034,16 @@ export function recordsProvider(options: RecordsOptions = {}): RecordsProvider {
       const collection = readString(cfg['collection'], 'collection', COLLECTION);
       if (asks(options.allowCollection, collection, app) === false) fail('this app may not use that collection');
       const owner: CollectionOwner = asks(options.hostCollection, collection, app) === true ? null : { id: app.id, instance: app.instance };
+      if (options.fill !== undefined && !store.has(collection, owner)) {
+        const records = options.fill(collection, { app: { ...app }, alias, part: [...part] });
+        if (records !== undefined) {
+          try {
+            store.seed(collection, records, owner);
+          } catch (e) {
+            fail(`the records ${alias} starts with could not fill its collection: ${e instanceof Error ? e.message.slice(0, 500) : 'they were refused'}`);
+          }
+        }
+      }
       const conn = new Connection();
       return guarded({
         async call(operation, input, callCtx) {

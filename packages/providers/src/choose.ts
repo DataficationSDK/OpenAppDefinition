@@ -10,6 +10,10 @@
  * part path when the host gives one. The scripted providers issue file
  * references from the same file store the reference providers use.
  *
+ * A records capability whose sample gives `$records` counts as covered by
+ * the sample, for the provider's name, but is answered by the reference
+ * records provider from a collection filled with those records.
+ *
  * Interactive operations, scripted or not, are put to the person through
  * the `interactions` option; without it they fail with
  * `capability.unavailable`.
@@ -44,7 +48,13 @@ import type { IdSource } from './util.ts';
 export interface ProvidersForOptions {
   clock?: Clock;
   newId?: IdSource;
-  /** Sample outputs by alias and operation, as in an example's `sample-data.json`. */
+  /**
+   * Sample outputs by alias and operation, as in an example's
+   * `sample-data.json`. A `core:records` capability whose alias holds
+   * `$records` is answered by the reference records provider instead, from
+   * its collection filled with those records the first time the app instance
+   * connects to it, when the store does not hold that collection yet.
+   */
   sample?: unknown;
   /**
    * The host's interface in which a person completes an interactive
@@ -131,6 +141,8 @@ export function providersFor(linked: Linked, options: ProvidersForOptions = {}):
   // The name a person is shown when asked: the root definition's, as every connection is made for an instance of it.
   const rootName = typeof linked.definition.meta?.name === 'string' ? linked.definition.meta.name : undefined;
   const appName = (): string | undefined => rootName;
+  /** The records the sample gives for a capability's collection to start with, if any. */
+  const sampleRecords = (alias: string, part: string[]): Record<string, unknown>[] | undefined => scripted.records(alias, part) as Record<string, unknown>[] | undefined;
 
   /** With a directory, `sendTo` may reach its people (and the sender); without one, only the sender. */
   const directoryRecipients = (): { canNotify?: NonNullable<NotifyOptions['canNotify']> } => {
@@ -157,7 +169,8 @@ export function providersFor(linked: Linked, options: ProvidersForOptions = {}):
       case 'directory':
         return (reference.directory ??= directoryProvider({ ...options.directory }));
       case 'records':
-        return (reference.records ??= recordsProvider({ ...options.recordOptions, store: records, clock }));
+        // A capability the sample gives records for starts from a collection filled with them, the first time it is connected.
+        return (reference.records ??= recordsProvider({ ...options.recordOptions, store: records, clock, fill: (collection, ctx) => sampleRecords(ctx.alias, ctx.part) ?? options.recordOptions?.fill?.(collection, ctx) }));
       case 'share':
         return (reference.share ??= shareProvider({ appName, ...options.share, store: files, clock, ...withInteractions }));
       case 'clipboard':
@@ -198,6 +211,8 @@ export function providersFor(linked: Linked, options: ProvidersForOptions = {}):
       connect(config, ctx) {
         // The host's part path, when it gives one, lets a dotted sample key cover one part's capability.
         const { alias, part } = readConnect(ctx);
+        // Records the sample gives are answered by the reference provider, from the collection they fill.
+        if (scripted.records(alias, part) !== undefined) return ref.connect(config, ctx);
         return scripted.covers(alias, part) ? sp.connect(config, ctx) : ref.connect(config, ctx);
       },
     });

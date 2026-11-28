@@ -10,6 +10,13 @@
  * A call made for that person answers from there first; an answer given
  * outside `$person` applies to everyone.
  *
+ * A capability of `core:records` may instead give the records its
+ * collection starts with: `{ "<alias>": { "$records": [ { ... }, ... ] } }`.
+ * Such an alias holds no outputs: `providersFor` answers every operation of
+ * it with the reference records provider, from a collection filled with
+ * those records, so reads follow what is asked and writes are kept. These
+ * providers on their own do not answer it.
+ *
  * Interactive operations are put to the person first, through the
  * `interactions` option, as the reference providers do: the sample (or
  * handler) answers only when the person completes the interaction, a
@@ -38,6 +45,7 @@ import type { AppRef, CapabilityProvider, EventContext, PersonRef, Principal, Pr
 import { FILE_KINDS, FileStore, checkFileName, checkMediaType } from './files.ts';
 import type { FileContent, FileKind, FileRef } from './files.ts';
 import { mentionsFileRef, placeholderSvg, replaceFileRefs } from './filerefs.ts';
+import { RECORD_STORE_DEFAULTS, isRecordId } from './records.ts';
 import { askPerson } from './interactions.ts';
 import type { Interaction, InteractionHost } from './interactions.ts';
 import { guarded, BoundedLog, CORE_CATALOG, Connection, DEFAULT_PROVIDER_NAMES, ProviderError, jsonSize, durationMs, fail, hasOwn, isObject, limitOption, plainJson, providerName, readConnect, readOnce, readPerson, readSignal, throwIfAborted, untilAborted } from './util.ts';
@@ -48,8 +56,14 @@ import { guarded, BoundedLog, CORE_CATALOG, Connection, DEFAULT_PROVIDER_NAMES, 
  */
 export type SampleDocument = Record<string, Record<string, unknown>>;
 
+/** The records contract, whose capabilities a sample may give records for. */
+const RECORDS_CONTRACT = `${CORE_CATALOG}:records`;
+
 /** The key of a sample document that holds answers for one person. */
 export const PERSON_SAMPLES = '$person';
+
+/** The key under the alias of a `core:records` capability that holds the records its collection starts with. */
+export const SAMPLE_RECORDS = '$records';
 
 /** One capability binding a definition tree makes the host connect. */
 export interface TreeBinding {
@@ -172,6 +186,13 @@ export interface Scripted {
   providerFor(contractId: string, version?: string): CapabilityProvider | undefined;
   /** Whether calls under this alias (in this part) are answered by a sample or a handler, for anyone or for some person. */
   covers(alias: string, part?: string[]): boolean;
+  /**
+   * The records the collection under this alias (in this part) starts with,
+   * as a fresh copy, when the sample gives them under `$records`; otherwise
+   * undefined. A value that is not a list is given as it is, for the record
+   * store to refuse.
+   */
+  records(alias: string, part?: string[]): unknown;
 }
 
 interface Live {
@@ -251,6 +272,8 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
 
   const hasSamples = (key: string): boolean => (hasOwn(samples, key) && isObject(samples[key])) || [...perPerson.values()].some((d) => hasOwn(d, key) && isObject(d[key]));
   const hasHandlers = (key: string): boolean => [...handlers.keys()].some((k) => k.startsWith(`${key}.`) && !k.slice(key.length + 1).includes('.'));
+  /** Whether the sample gives the records the collection under this key starts with; they are for everyone, never for one person. */
+  const givesRecords = (key: string): boolean => hasOwn(samples, key) && isObject(samples[key]) && hasOwn(samples[key], SAMPLE_RECORDS);
 
   /** The key a connection answers from: its dotted part key when the document has one, else its alias. */
   const keyFor = (alias: string, part: string[]): string => {
@@ -346,6 +369,7 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
             return out === undefined ? null : structuredClone(out);
           }
           const s = sampleFor(samples, perPerson, person, key, operation);
+          if (!s.found && givesRecords(key)) fail(`${key} gives the records its collection starts with, which only a records provider answers from`);
           if (!s.found) fail(`no sample output for ${key}.${operation}`);
           out = s.value === undefined ? null : structuredClone(s.value);
           const declared = operations[operation]!.output;
@@ -424,6 +448,10 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
       const key = keyFor(alias, part);
       return hasSamples(key) || hasHandlers(key);
     },
+    records(alias, part = []) {
+      const key = keyFor(alias, part);
+      return givesRecords(key) ? structuredClone(samples[key]![SAMPLE_RECORDS]) : undefined;
+    },
   };
 }
 
@@ -494,6 +522,56 @@ export function validateSample(linked: Linked, sample: unknown, work?: { steps: 
     put(byAlias, b.alias, b);
     if (b.path.length > 0) put(byDotted, dotted(b.path, b.alias), b);
   }
+  const doc0 = doc;
+  /** The records an alias's collection starts with: for a records capability only, for everyone, with nothing beside them, and within what a store holds. */
+  const checkRecords = (entry: Record<string, unknown>, path: string, alias: string, matches: TreeBinding[], personal: boolean): void => {
+    const at = `${path}.${SAMPLE_RECORDS}`;
+    if (personal) {
+      problems.push({ path: at, message: `records are not personal: every person of the app reads the same collection, so give them under ${alias}.${SAMPLE_RECORDS} at the top level of the document` });
+      return;
+    }
+    const other = matches.find((b) => b.contractId !== RECORDS_CONTRACT);
+    if (other !== undefined) {
+      const where = other.path.length === 0 ? '' : ` (in part ${other.path.join('.')})`;
+      problems.push({ path: at, message: `only a capability of ${RECORDS_CONTRACT} holds records under ${SAMPLE_RECORDS}; ${path} is a capability of ${other.contractId}${where}, so give the outputs of its operations instead` });
+      return;
+    }
+    for (const op of Object.keys(entry)) {
+      if (op !== SAMPLE_RECORDS) problems.push({ path: `${path}.${op}`, message: `${path} gives its records under ${SAMPLE_RECORDS}, and those records answer every operation, ${op} too; remove this output` });
+    }
+    const list = entry[SAMPLE_RECORDS];
+    if (!Array.isArray(list)) {
+      problems.push({ path: at, message: `${SAMPLE_RECORDS} must be a list of records, each an object of its fields, such as [{ "id": "T-1", "subject": "..." }]` });
+      return;
+    }
+    const limits = RECORD_STORE_DEFAULTS;
+    if (list.length > limits.maxRecords) {
+      problems.push({ path: at, message: `a collection holds at most ${limits.maxRecords} records, and this list has ${list.length}; give fewer` });
+      return;
+    }
+    const seen = new Map<string, number>();
+    let bytes = 0;
+    list.forEach((r, i) => {
+      if (work !== undefined) work.steps++;
+      if (!isObject(r)) {
+        problems.push({ path: `${at}.${i}`, message: 'each record must be an object of its fields' });
+        return;
+      }
+      const size = jsonSize(r);
+      bytes += size;
+      if (size > limits.maxRecordBytes) problems.push({ path: `${at}.${i}`, message: `a record may take at most ${limits.maxRecordBytes} bytes as JSON, and this one takes ${size}` });
+      if (!hasOwn(r, 'id')) return;
+      const id = r['id'];
+      if (!isRecordId(id)) {
+        problems.push({ path: `${at}.${i}.id`, message: 'a record id must be text of 1 to 256 characters with no line breaks or other control characters; leave it out to have one given' });
+        return;
+      }
+      const first = seen.get(id);
+      if (first !== undefined) problems.push({ path: `${at}.${i}.id`, message: `the id ${JSON.stringify(id.slice(0, 64))} is the id of record ${first} already; each record needs an id of its own` });
+      else seen.set(id, i);
+    });
+    if (bytes > limits.maxCollectionBytes) problems.push({ path: at, message: `a collection holds at most ${limits.maxCollectionBytes} bytes of records as JSON, and these take ${bytes}; give fewer or smaller records` });
+  };
   const checkDocument = (doc: Record<string, unknown>, prefix: string): void => {
     for (const alias of Object.keys(doc)) {
       const path = `${prefix}${alias}`;
@@ -514,12 +592,22 @@ export function validateSample(linked: Linked, sample: unknown, work?: { steps: 
         problems.push({ path, message: 'the samples of a capability must be an object of operation outputs' });
         continue;
       }
+      if (hasOwn(entry, SAMPLE_RECORDS)) {
+        checkRecords(entry, path, alias, matches, prefix !== '');
+        continue;
+      }
+      // Outputs for one person of a capability whose records the document gives are never used: the records answer everyone.
+      if (prefix !== '' && isObject(doc0[alias]) && hasOwn(doc0[alias], SAMPLE_RECORDS)) {
+        for (const op of Object.keys(entry)) problems.push({ path: `${path}.${op}`, message: `${alias} gives its records under ${SAMPLE_RECORDS} for everyone, so the records answer every operation and answers for one person are never used; remove them` });
+        continue;
+      }
       for (const op of Object.keys(entry)) {
         for (const b of matches) {
           const where = b.path.length === 0 ? '' : ` (in part ${b.path.join('.')})`;
           const operation = b.contract.interface.operations?.[op];
           if (!isObject(operation) || !hasOwn(b.contract.interface.operations ?? {}, op)) {
-            problems.push({ path: `${path}.${op}`, message: `the contract ${b.contractId}${where} has no operation ${op}` });
+            const hint = op.startsWith('$') && b.contractId === RECORDS_CONTRACT ? `; the records a collection starts with go under ${SAMPLE_RECORDS}` : '';
+            problems.push({ path: `${path}.${op}`, message: `the contract ${b.contractId}${where} has no operation ${op}${hint}` });
             continue;
           }
           if (operation.output === undefined) continue;

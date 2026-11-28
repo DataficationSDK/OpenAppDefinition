@@ -25,7 +25,7 @@ export { clipboardProvider, shareProvider } from './share.ts';
 export type { Clipboard, ClipboardContext, ClipboardOptions, ClipboardProvider, ShareOptions, ShareProvider } from './share.ts';
 export { INTERACTION_KINDS, scriptedInteractions } from './interactions.ts';
 export type { AskedInteraction, Interaction, InteractionHost, InteractionKind, InteractionRequest, InteractionResult, ScriptedAnswer, ScriptedInteractions, ScriptedInteractionsOptions } from './interactions.ts';
-export { PERSON_SAMPLES, scriptedProviders, treeBindings, validateSample } from './scripted.ts';
+export { PERSON_SAMPLES, SAMPLE_RECORDS, scriptedProviders, treeBindings, validateSample } from './scripted.ts';
 export type { SampleDocument, SampleProblem, Scripted, ScriptedCall, ScriptedContext, ScriptedHandler, ScriptedOptions, TreeBinding } from './scripted.ts';
 export { CORE_CONTRACTS, providersFor } from './choose.ts';
 export type { CoreContract, ProviderSet, ProvidersForOptions, ReferenceProviders } from './choose.ts';
