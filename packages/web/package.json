@@ -1,9 +1,20 @@
 {
   "name": "@openappdefinition/web",
   "version": "0.2.0",
+  "private": true,
   "description": "Draws a running Open App Definition app in a browser, with the permission sheet, confirmations and App info.",
   "type": "module",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DataficationSDK/OpenAppDefinition.git",
+    "directory": "packages/web"
+  },
+  "homepage": "https://openappdefinition.org",
+  "bugs": "https://github.com/DataficationSDK/OpenAppDefinition/issues",
+  "engines": {
+    "node": ">=24.3"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./worker": "./src/worker.ts"

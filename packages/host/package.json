@@ -1,9 +1,20 @@
 {
   "name": "@openappdefinition/host",
   "version": "0.2.0",
+  "private": true,
   "description": "The reference Node host for Open App Definition apps: one app for people in a browser and for an agent at once.",
   "type": "module",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DataficationSDK/OpenAppDefinition.git",
+    "directory": "packages/host"
+  },
+  "homepage": "https://openappdefinition.org",
+  "bugs": "https://github.com/DataficationSDK/OpenAppDefinition/issues",
+  "engines": {
+    "node": ">=24.3"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./text": "./src/text.ts"

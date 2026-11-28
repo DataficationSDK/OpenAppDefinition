@@ -1,9 +1,20 @@
 {
   "name": "@openappdefinition/core",
   "version": "0.2.0",
+  "private": true,
   "description": "Links an Open App Definition to its catalogs, runs the semantic checks, computes digests, applies patches and history.",
   "type": "module",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DataficationSDK/OpenAppDefinition.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://openappdefinition.org",
+  "bugs": "https://github.com/DataficationSDK/OpenAppDefinition/issues",
+  "engines": {
+    "node": ">=24.3"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./node": "./src/node.ts"

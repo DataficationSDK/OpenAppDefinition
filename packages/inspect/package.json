@@ -1,9 +1,20 @@
 {
   "name": "@openappdefinition/inspect",
   "version": "0.2.0",
+  "private": true,
   "description": "Explains an Open App Definition app and a change to it in plain language, and builds the manifest agents read.",
   "type": "module",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DataficationSDK/OpenAppDefinition.git",
+    "directory": "packages/inspect"
+  },
+  "homepage": "https://openappdefinition.org",
+  "bugs": "https://github.com/DataficationSDK/OpenAppDefinition/issues",
+  "engines": {
+    "node": ">=24.3"
+  },
   "exports": {
     ".": "./src/index.ts"
   },
