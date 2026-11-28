@@ -877,17 +877,20 @@ export interface AuditRecord {
   until?: string;
 }
 
-/** A temporary folder removed when the test ends. */
+/** The closing of each app a test started, so that its folders are removed only once nothing writes into them. */
+const appsOf = new WeakMap<TestLike, (() => Promise<void>)[]>();
+
+/**
+ * A temporary folder removed when the test ends. A test's hooks run in the
+ * order they were added, and a folder is often made before the app that
+ * writes into it starts (and is closed by a later hook), so the removal
+ * first closes every app the test started, then removes the folder.
+ */
 export function tempFolder(t: TestLike, prefix = 'oad-drive-'): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  // An app that a later hook closes may still write into the folder while it is removed: the removal is tried again for
-  // up to a second, and a folder that still cannot be removed is left where it is, so that the later hooks run and close the app.
-  t.after(() => {
-    try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    } catch {
-      // Left in the temporary folder.
-    }
+  t.after(async () => {
+    for (const close of appsOf.get(t) ?? []) await close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   return dir;
 }
@@ -988,6 +991,13 @@ export async function start(t: TestLike, options: StartOptions): Promise<Driven>
     await running.close();
   };
   t.after(close);
+  appsOf.set(t, [
+    ...(appsOf.get(t) ?? []),
+    async () => {
+      await close();
+      await running.closed;
+    },
+  ]);
 
   const owner = running.people[0]!;
   const reviewed: ReviewRequest[] = [];
