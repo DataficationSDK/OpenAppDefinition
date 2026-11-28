@@ -330,7 +330,7 @@ The type, value and name rules of sections 4 and 6 also apply to catalogs: a typ
 `conformance/0.2/semantic/` holds fixtures for these checks:
 
 - `valid/` holds definitions that produce no diagnostic at all.
-- `invalid/` holds definitions (`*.oad.json`), catalogs (`*.oadcatalog.json`) and design systems (`*.oaddesign.json`) that each validate against their schema and break exactly one rule. `invalid/manifest.json` lists `{ "file", "code", "pointer" }` for each; a conforming validator reports exactly one diagnostic for the file, with that code and pointer.
+- `invalid/` holds definitions (`*.oad.json`), catalogs (`*.oadcatalog.json`) and design systems (`*.oaddesign.json`) that each validate against their schema and break exactly one rule. `invalid/manifest.json` lists `{ "file", "code", "pointer", "violates" }` for each, where `violates` is a sentence that says what the file breaks (informative, like a message); a conforming validator reports exactly one diagnostic for the file, with that code and pointer.
 - `registry/` holds the catalogs, included definitions and design systems the fixtures resolve against, beside the core catalog, which every validator has.
 
 Every code in this chapter has at least one invalid fixture, except `document.invalid`, `schema.invalid` and the rules marked *schema*, which no schema-valid file can break. `document.version` is tested with a file whose version marker is `0.1`. The static type rules of section 7.1 have invalid fixtures for each kind of place in its last table, and valid fixtures for the cases that section 7.2 shows are not reported.

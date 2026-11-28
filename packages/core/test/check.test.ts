@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { DIAGNOSTIC_CODES, MemoryRegistry, check, checkCatalog, checkDesign, expressionSites, staticValue } from '../src/index.ts';
 import type { Catalog, Definition, Step } from '../src/index.ts';
 
@@ -206,6 +206,27 @@ test('spec/0.2/validation.md lists exactly the diagnostic codes, with their seve
     assert.equal(documented.get(code)!.rule.endsWith('*schema*'), info.schemaEnforced === true, `${code} schema marker`);
   }
   assert.ok(!text.includes(String.fromCharCode(0x2014)), 'no em dashes');
+});
+
+test('the checks give exactly the codes of spec/0.2/validation.md, and its fixtures carry the fields it names', () => {
+  // Every code written in the checking sources is listed, and every listed code is given somewhere. The canonical
+  // form, histories and patches have codes of their own, which are not diagnostics of the checks.
+  const src = new URL('../src/', import.meta.url);
+  const own = new Set(['diagnostics.ts', 'canonical.ts', 'history.ts', 'patch.ts']);
+  const given = new Set<string>();
+  for (const file of readdirSync(src).filter((f) => f.endsWith('.ts') && !own.has(f))) {
+    for (const m of readFileSync(new URL(file, src), 'utf8').matchAll(/'([a-z]+\.[a-z][A-Za-z]+)'/g)) given.add(m[1]!);
+  }
+  assert.deepEqual([...given].filter((c) => DIAGNOSTIC_CODES[c] === undefined), [], 'codes the checks give that the chapter does not list');
+  assert.deepEqual(Object.keys(DIAGNOSTIC_CODES).filter((c) => !given.has(c)), [], 'codes the chapter lists that no check gives');
+
+  const text = readFileSync(new URL('../../../spec/0.2/validation.md', import.meta.url), 'utf8');
+  const named = /`invalid\/manifest\.json` lists `\{ ([^}]*) \}` for each/.exec(text);
+  assert.ok(named !== null, 'section 13 names the fields of a manifest entry');
+  const fields = [...named[1]!.matchAll(/"([a-z]+)"/g)].map((m) => m[1]!).sort();
+  const manifest = JSON.parse(readFileSync(new URL('../../../conformance/0.2/semantic/invalid/manifest.json', import.meta.url), 'utf8')) as Record<string, unknown>[];
+  assert.ok(manifest.length > 100);
+  for (const entry of manifest) assert.deepEqual(Object.keys(entry).sort(), fields, String(entry['file']));
 });
 
 test('a document of another version is reported once, at its marker, and not checked further', () => {
