@@ -29,7 +29,7 @@ import { lockPath, takeLock } from './drafts-lock.ts';
 import { checkInThread, explainInThread, threads, timeKey, undoInThread } from './drafts-explain.ts';
 import type { Explained, ThreadOptions, Timed, ToldChange } from './drafts-explain.ts';
 import { MAX_THREAD_WAIT_MS, WaitBudget } from './drafts-threads.ts';
-import { DraftFileError, documentText, emptyContainer, entryKind, jsonFloor, measureJson, memberFloor, moveFile, oneMember, readBounded, readJsonBounded, removeFile, removeFolder, writeAtomic } from './drafts-files.ts';
+import { DraftFileError, documentText, emptyContainer, entryKind, jsonFloor, measureJson, memberFloor, moveFile, oneMember, readBounded, readBytesBounded, readJsonBounded, removeFile, removeFolder, writeAtomic } from './drafts-files.ts';
 import {
   BASE_FILE,
   HISTORY_FILE,
@@ -61,6 +61,8 @@ export { MAX_HISTORY_BYTES, MAX_HISTORY_ENTRIES, MAX_ROLLED_OVER, OUTSIDE_INTENT
 export const MAX_DRAFTS = 200;
 /** The largest definition and sample document, as compact JSON, in bytes. */
 export const MAX_DEFINITION_BYTES = 1024 * 1024;
+/** The largest definition file `documentFile` gives, in bytes. */
+export const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
 export const MAX_SAMPLE_BYTES = 1024 * 1024;
 /** Operations of one patch, at most; and the bytes its copy operations may copy in all. */
 export const MAX_PATCH_OPERATIONS = 200;
@@ -124,7 +126,10 @@ export type RefusalCode =
   | 'link'
   | 'no-change'
   | 'no-history'
+  | 'not-a-definition'
   | 'not-an-app'
+  | 'not-json'
+  | 'not-oad-file'
   | 'not-open'
   | 'not-started'
   | 'not-timed'
@@ -147,6 +152,27 @@ export interface DraftRefusal {
   diagnostics?: string[];
   /** The look's result, when the look ran and the app did not open. */
   look?: LookResult;
+}
+
+/** What `createDraft` takes: a draft made by a model, or one made from a file someone else wrote (`fromFile`, with the SHA-256 of its bytes). */
+export interface CreateInput {
+  name: string;
+  definition: unknown;
+  sample?: unknown;
+  intent: string;
+  by: HistoryAuthor;
+  fromFile?: { digest: string };
+}
+
+/** The intent recorded for a draft made from a file: where it came from, with the file's digest, then what the person asked for, within `MAX_INTENT`. */
+export function fileIntent(digest: string, intent: string): string {
+  const head = `Made from a file whose author these tools do not know (SHA-256 ${digest.slice(0, 64)}). Asked for: `;
+  let out = head;
+  for (const ch of intent) {
+    if (out.length + ch.length > MAX_INTENT) break;
+    out += ch;
+  }
+  return out;
 }
 
 export interface CreateResult {
@@ -1088,7 +1114,7 @@ export class Drafts {
   }
 
   /** Creates a draft: checks the input, looks at the definition in a folder of its own inside the drafts folder, and moves it into place with a new history. */
-  async createDraft(input: { name: string; definition: unknown; sample?: unknown; intent: string; by: HistoryAuthor }): Promise<CreateResult | DraftRefusal> {
+  async createDraft(input: CreateInput): Promise<CreateResult | DraftRefusal> {
     const problem = draftNameProblem(input?.name);
     if (problem !== undefined) return refusal('bad-name', problem);
     const name = input.name;
@@ -1140,8 +1166,9 @@ export class Drafts {
     return refusal('changed-meanwhile', `"${name}" changed while this change was made, by another process on the same drafts folder or in its files, so nothing was written. Read it with read_app and try again.`);
   }
 
-  private async create(name: string, input: { definition: unknown; sample?: unknown; intent: string; by: HistoryAuthor }): Promise<CreateResult | DraftRefusal> {
-    const by = checkAuthor(input.by);
+  private async create(name: string, input: CreateInput): Promise<CreateResult | DraftRefusal> {
+    // A draft made from a file is recorded as the tools' own doing: the file's author is not known to them.
+    const by = input.fromFile === undefined ? checkAuthor(input.by) : TOOLS_AUTHOR;
     if ('ok' in by) return by;
     const intentProblem = checkIntent(input.intent);
     if (intentProblem !== undefined) return intentProblem;
@@ -1178,7 +1205,7 @@ export class Drafts {
       const result = await this.lookAt(join(staging, DEFINITION_FILE), sampleText === undefined ? false : join(staging, SAMPLE_FILE));
       if (!result.ok) return lookRefusal(result, { name, what: 'The definition', work: 'create' });
       const history = createHistory(String(definition['id']));
-      history.entries.push(await wholeEntry(definition, by, input.intent, nowUtc(), 'add'));
+      history.entries.push(await wholeEntry(definition, by, input.fromFile === undefined ? input.intent : fileIntent(input.fromFile.digest, input.intent), nowUtc(), 'add'));
       const historyFile = historyText(history);
       if (historyFile === undefined) return refusal('too-large', `The app was not made: its history would be larger than the ${MAX_HISTORY_BYTES} bytes a history holds. Make the definition smaller.`);
       if (!(await written(() => writeAtomic(join(staging, HISTORY_FILE), historyFile)))) return unwritable(this.folder, true);
@@ -1655,6 +1682,42 @@ export class Drafts {
       const result = await this.lookAt(at.files.definition, (await this.hasSample(at.files)) ? at.files.sample : false, options);
       if (result.ok) this.looked.set(name, cur.current.digest);
       return result;
+    });
+  }
+
+  /**
+   * The definition file of a draft exactly as it is stored: its text, the
+   * SHA-256 of its bytes, and the version it names. A file larger than
+   * `MAX_DOCUMENT_BYTES`, or one that is not UTF-8 text, is refused.
+   */
+  async documentFile(name: string): Promise<{ ok: true; text: string; digest: string; version: string } | DraftRefusal> {
+    const problem = draftNameProblem(name);
+    if (problem !== undefined) return refusal('bad-name', problem);
+    return this.exclusive(name, async () => {
+      const at = await this.existing(name);
+      if (!at.ok) return at;
+      let bytes: Buffer | undefined;
+      try {
+        bytes = await readBytesBounded(at.files.definition, MAX_DOCUMENT_BYTES, `${DEFINITION_FILE} of "${name}"`);
+      } catch (e) {
+        return refusal(e instanceof DraftFileError && e.code === 'too-large' ? 'too-large' : 'unreadable', e instanceof DraftFileError ? e.message : 'The definition could not be read.');
+      }
+      if (bytes === undefined) return refusal('not-an-app', `The app "${name}" has no ${DEFINITION_FILE}.`);
+      let text: string;
+      try {
+        // A byte order mark at the start is kept, so that the text is the file's bytes exactly and matches its digest.
+        text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+      } catch {
+        return refusal('unreadable', `${DEFINITION_FILE} of "${name}" is not UTF-8 text.`);
+      }
+      let version = '';
+      try {
+        const value = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) as unknown;
+        if (isObj(value) && typeof value['version'] === 'string') version = terminalText(value['version'], 40);
+      } catch {
+        // A file that is not JSON is still the file: it is given as it is, with no version.
+      }
+      return { ok: true, text, digest: createHash('sha256').update(bytes).digest('hex'), version };
     });
   }
 

@@ -10,11 +10,11 @@
  * there, whoever asks:
  *
  * 1. The page posts only to the window that drew it, and only the requests
- *    `ui/initialize`, `ui/request-display-mode`, `ui/open-link` and
- *    `tools/call`, the notifications `ui/notifications/initialized` and
- *    `ui/notifications/size-changed`, and answers to requests of the host
- *    that it still owes. It never sends `ui/message`,
- *    `ui/update-model-context`, `ui/download-file`, `sampling/createMessage`,
+ *    `ui/initialize`, `ui/request-display-mode`, `ui/open-link`,
+ *    `ui/download-file` and `tools/call`, the notifications
+ *    `ui/notifications/initialized` and `ui/notifications/size-changed`, and
+ *    answers to requests of the host that it still owes. It never sends
+ *    `ui/message`, `ui/update-model-context`, `sampling/createMessage`,
  *    `resources/read`, `tools/list`, or anything else.
  * 2. `ui/initialize` goes out once, first; `ui/notifications/initialized`
  *    once, after its answer; nothing else goes out before that answer.
@@ -22,8 +22,8 @@
  *    result held or that an answer of `app_open_in_browser` gave, written as
  *    plain `http` on `127.0.0.1` with a port and no credentials, and only
  *    when the host said it opens links.
- * 4. `tools/call` names only `app_view`, `app_answer`, `app_file` or
- *    `app_open_in_browser`, only when the host said it passes tool calls,
+ * 4. `tools/call` names only `app_view`, `app_answer`, `app_file`,
+ *    `app_open_in_browser` or `app_document`, only when the host said it passes tool calls,
  *    the page's tool result gave a handle and the page's own document gave
  *    it its key, and its arguments are the handle of that result, the key
  *    as `key`, and the members the tool takes, each of its type and within
@@ -32,7 +32,8 @@
  * 5. `app_view` sets `start` only on the page's first call of it, and on a
  *    call made within `ANSWER_WINDOW_MS` of a press of the person's own (a
  *    trusted event) on one of the page's buttons, one call per press. It
- *    sets `from` only on the first call.
+ *    sets `from` only on the first call, and `can` only on the first call,
+ *    as exactly the names of `HOST_ABILITIES` that the host declared.
  * 6. `app_answer` answers only a request that an answer of `app_view`
  *    listed and that is still waiting, one answer per press: a permission
  *    request only within `ANSWER_WINDOW_MS` of a trusted press on its sheet
@@ -41,7 +42,19 @@
  *    not take it, and only within `ANSWER_WINDOW_MS` of a trusted press on
  *    the page's own button for that step (`allowStep`). The page answers
  *    nothing by itself.
- * 7. Nothing the page shows, and nothing in a tree or an answer it was
+ * 7. `ui/download-file` goes out only when the host said it saves files,
+ *    within `DOWNLOAD_WINDOW_MS` of a press of the person's own (a trusted
+ *    event) on the page's Download button, one request per press, with
+ *    exactly one embedded text resource: its text is a document the bridge
+ *    holds itself, either the definition of the page's own tool result
+ *    (when the page cannot call the tools) or the definition file it
+ *    assembled from `app_document` for its own handle and found to match
+ *    the digest the tool gave; its address is `file:///` and the name that
+ *    came with that document, which must match `DOCUMENT_NAME`; and its
+ *    media type is `application/json`. No caller passes the text or the
+ *    name: `download` reads them from the bridge's own state, and the rule
+ *    compares the message with that state.
+ * 8. Nothing the page shows, and nothing in a tree or an answer it was
  *    given, can add to this list: the rules read only the bridge's own
  *    state.
  */
@@ -50,7 +63,21 @@
 export const PROTOCOL_VERSION = '2026-01-26';
 
 /** The tools the page may call. */
-export const PAGE_TOOLS: readonly string[] = ['app_view', 'app_answer', 'app_file', 'app_open_in_browser'];
+export const PAGE_TOOLS: readonly string[] = ['app_view', 'app_answer', 'app_file', 'app_open_in_browser', 'app_document'];
+
+/** What the page may tell the tools the host declared it can do, in this order (see `app_view`'s `can`). */
+export const HOST_ABILITIES: readonly string[] = ['open-links', 'tool-calls', 'download-file', 'message', 'model-context', 'display-inline', 'display-fullscreen', 'display-pip'];
+
+/** The name a saved definition file is given: a draft's name, then `.oad.json`. */
+export const DOCUMENT_NAME = /^[a-z0-9-]{1,64}\.oad\.json$/;
+/** The largest document the page saves, in characters. */
+export const MAX_DOCUMENT_CHARS = 2 * 1024 * 1024;
+/** Most parts of a document the page asks `app_document` for. */
+export const MAX_DOCUMENT_PARTS = 1024;
+/** How long after the person's press on Download the request to save may go out: it covers reading the document's parts. */
+export const DOWNLOAD_WINDOW_MS = 60_000;
+/** How long the page waits for the host to save a file (the host may ask the person first). */
+export const DOWNLOAD_WAIT_MS = 120_000;
 
 /** Where a tool result carries the handle of the app it shows, in its `_meta`. */
 export const HANDLE_KEY = 'org.openappdefinition/handle';
@@ -79,7 +106,7 @@ export const ANSWER_WINDOW_MS = 2000;
 export const APP_NAME = /^[a-z0-9-]{1,64}$/;
 
 /** Requests the page may send. */
-export const PAGE_REQUESTS: readonly string[] = ['ui/initialize', 'ui/request-display-mode', 'ui/open-link', 'tools/call'];
+export const PAGE_REQUESTS: readonly string[] = ['ui/initialize', 'ui/request-display-mode', 'ui/open-link', 'ui/download-file', 'tools/call'];
 
 /** Notifications the page may send. */
 export const PAGE_NOTIFICATIONS: readonly string[] = ['ui/notifications/initialized', 'ui/notifications/size-changed'];
@@ -112,6 +139,12 @@ export type DisplayMode = 'inline' | 'fullscreen';
 export interface HostCapabilities {
   openLinks: boolean;
   serverTools: boolean;
+  /** The host saves a file the page hands it (`ui/download-file`). */
+  downloadFile: boolean;
+  /** The host takes a message for the chat (`ui/message`); the page never sends one. */
+  message: boolean;
+  /** The host takes an update of the model's context (`ui/update-model-context`); the page never sends one. */
+  updateModelContext: boolean;
 }
 
 /** What the page keeps of the host's context: known members only, each checked. */
@@ -214,6 +247,21 @@ export interface Bridge {
   allowAnswer(id: string, event: { isTrusted?: unknown } | undefined): boolean;
   /** Lets the answer `{ done: false }` to a step of the person's go out, when `event` is a press of the person's own on the page's button for that step. */
   allowStep(id: string, event: { isTrusted?: unknown } | undefined): boolean;
+  /**
+   * Whether the page can save the app's definition: the host said it saves
+   * files, and the page can call the tools (and work out a digest), or its
+   * tool result held the whole definition of a draft.
+   */
+  readonly canDownload: boolean;
+  /** Lets one request to save the document go out, when `event` is a press of the person's own on the Download button. */
+  allowDownload(event: { isTrusted?: unknown } | undefined): boolean;
+  /**
+   * Saves the app's definition through the host, after `allowDownload`: the
+   * file as `app_document` gives it, read in parts and checked against its
+   * digest, or, when the page cannot call the tools, the definition its
+   * tool result held. True when the host said it saved it.
+   */
+  download(): Promise<boolean>;
   /** Tells the host the page's height. */
   sizeChanged(height: number): boolean;
   /** Stops listening and sending. */
@@ -345,7 +393,46 @@ export function readContext(raw: unknown): HostContext {
 
 function readCapabilities(raw: unknown): HostCapabilities {
   const caps = isPlain(raw) ? raw : {};
-  return { openLinks: isPlain(caps['openLinks']), serverTools: isPlain(caps['serverTools']) };
+  return { openLinks: isPlain(caps['openLinks']), serverTools: isPlain(caps['serverTools']), downloadFile: isPlain(caps['downloadFile']), message: isPlain(caps['message']), updateModelContext: isPlain(caps['updateModelContext']) };
+}
+
+/** The names of `HOST_ABILITIES` the host declared, in that list's order. */
+export function declaredAbilities(caps: HostCapabilities, context: HostContext): string[] {
+  const modes = context.availableDisplayModes ?? [];
+  const has: Record<string, boolean> = {
+    'open-links': caps.openLinks,
+    'tool-calls': caps.serverTools,
+    'download-file': caps.downloadFile,
+    message: caps.message,
+    'model-context': caps.updateModelContext,
+    'display-inline': modes.includes('inline'),
+    'display-fullscreen': modes.includes('fullscreen'),
+    'display-pip': modes.includes('pip'),
+  };
+  return HOST_ABILITIES.filter((a) => has[a] === true);
+}
+
+/** The SHA-256 of a text's UTF-8 bytes, in hex; undefined where the page cannot work it out. */
+async function sha256Hex(text: string): Promise<string | undefined> {
+  const subtle = (globalThis as { crypto?: { subtle?: SubtleCrypto } }).crypto?.subtle;
+  if (subtle === undefined || typeof subtle.digest !== 'function') return undefined;
+  try {
+    const bytes = new Uint8Array(await subtle.digest('SHA-256', new TextEncoder().encode(text)));
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return undefined;
+  }
+}
+
+function canDigest(): boolean {
+  const subtle = (globalThis as { crypto?: { subtle?: SubtleCrypto } }).crypto?.subtle;
+  return subtle !== undefined && typeof subtle.digest === 'function';
+}
+
+/** A document the page may hand the host to save: the name it is saved under, and its text. */
+interface SavedDocument {
+  name: string;
+  text: string;
 }
 
 interface Pending {
@@ -361,7 +448,7 @@ export function createBridge(options: BridgeOptions): Bridge {
   const key = typeof options.key === 'string' && PAGE_KEY.test(options.key) ? options.key : undefined;
   const appInfo = options.appInfo ?? { name: 'oad-screen', version: '0.2.0' };
   let state: BridgeState = 'starting';
-  let capabilities: HostCapabilities = { openLinks: false, serverTools: false };
+  let capabilities: HostCapabilities = { openLinks: false, serverTools: false, downloadFile: false, message: false, updateModelContext: false };
   let context: HostContext = {};
   let nextId = 1;
   let initializeSent = false;
@@ -380,6 +467,13 @@ export function createBridge(options: BridgeOptions): Bridge {
   let startPressedAt: number | undefined;
   /** Requests of the tools still waiting, by id (rule 6). */
   const requests = new Map<string, { kind: 'approve' | 'interaction'; shownAt?: number; pressedAt?: number }>();
+  /** The definition the page's own tool result held, written out once as it came, when it was a whole one of a draft (rule 7). */
+  let resultDocument: SavedDocument | undefined;
+  /** The document `download` is handing the host now: the only text and name a `ui/download-file` may carry (rule 7). */
+  let saving: SavedDocument | undefined;
+  /** When the person last pressed Download, until a request to save used it (rule 7). */
+  let downloadPressedAt: number | undefined;
+  let downloading = false;
 
   // Every rule of what may leave the page is here, and only here.
   function allowed(message: unknown): boolean {
@@ -422,6 +516,8 @@ export function createBridge(options: BridgeOptions): Bridge {
         return state === 'ready' && Object.keys(p).length === 1 && (p['mode'] === 'inline' || p['mode'] === 'fullscreen');
       case 'ui/open-link':
         return state === 'ready' && capabilities.openLinks && Object.keys(p).length === 1 && typeof p['url'] === 'string' && addresses.has(p['url']) && loopbackAddress(p['url']) === p['url'];
+      case 'ui/download-file':
+        return state === 'ready' && downloadAllowed(p);
       case 'tools/call': {
         if (state !== 'ready' || !capabilities.serverTools || handle === undefined || key === undefined) return false;
         if (Object.keys(p).length !== 2 || typeof p['name'] !== 'string' || !PAGE_TOOLS.includes(p['name'])) return false;
@@ -434,13 +530,26 @@ export function createBridge(options: BridgeOptions): Bridge {
     }
   }
 
+  /** Rule 7: one embedded text resource that is exactly the document the bridge is saving, within the window of the person's press. */
+  function downloadAllowed(p: Plain): boolean {
+    if (!capabilities.downloadFile || saving === undefined || !DOCUMENT_NAME.test(saving.name)) return false;
+    if (downloadPressedAt === undefined || clock.now() - downloadPressedAt > DOWNLOAD_WINDOW_MS) return false;
+    if (Object.keys(p).length !== 1 || !Array.isArray(p['contents']) || p['contents'].length !== 1) return false;
+    const item = p['contents'][0] as unknown;
+    if (!isPlain(item) || Object.keys(item).length !== 2 || item['type'] !== 'resource') return false;
+    const r = item['resource'];
+    if (!isPlain(r) || Object.keys(r).length !== 3) return false;
+    return r['uri'] === `file:///${saving.name}` && r['mimeType'] === 'application/json' && typeof r['text'] === 'string' && r['text'] === saving.text;
+  }
+
   /** Rules 4 to 6 for the arguments of one tool, the handle and the key already checked. */
   function argumentsAllowed(tool: string, args: Plain): boolean {
     const keys = Object.keys(args);
     const only = (allowedKeys: readonly string[]): boolean => keys.every((k) => allowedKeys.includes(k));
     switch (tool) {
       case 'app_view': {
-        if (!only(['handle', 'key', 'since', 'message', 'start', 'from', 'took'])) return false;
+        if (!only(['handle', 'key', 'since', 'message', 'start', 'from', 'took', 'can'])) return false;
+        if (hasOwn(args, 'can') && (viewsSent > 0 || !sameList(args['can'], declaredAbilities(capabilities, context)))) return false;
         const since = args['since'];
         if (typeof since !== 'number' || !Number.isSafeInteger(since) || since < -1) return false;
         if (hasOwn(args, 'message') && (typeof args['message'] !== 'string' || args['message'].length === 0 || args['message'].length > MAX_VIEW_MESSAGE)) return false;
@@ -470,13 +579,21 @@ export function createBridge(options: BridgeOptions): Bridge {
         return keys.length === 3 && only(['handle', 'key', 'uri']) && typeof args['uri'] === 'string' && args['uri'].length > 0 && args['uri'].length <= MAX_URI;
       case 'app_open_in_browser':
         return keys.length === 2;
+      case 'app_document':
+        return keys.length === 3 && only(['handle', 'key', 'from']) && typeof args['from'] === 'number' && Number.isSafeInteger(args['from']) && args['from'] >= 0 && args['from'] <= MAX_DOCUMENT_CHARS;
       default:
         return false;
     }
   }
 
+  function sameList(a: unknown, b: readonly string[]): boolean {
+    return Array.isArray(a) && a.length === b.length && a.every((x, i) => x === b[i]);
+  }
+
   /** What sending an allowed message uses up. */
   function spent(m: Plain): void {
+    // One request to save per press.
+    if (m['method'] === 'ui/download-file') downloadPressedAt = undefined;
     if (m['method'] !== 'tools/call') return;
     const p = m['params'] as Plain;
     const args = p['arguments'] as Plain;
@@ -505,6 +622,8 @@ export function createBridge(options: BridgeOptions): Bridge {
 
   function send(message: unknown): boolean {
     if (!allowed(message) || !keyOnlyAsKey(message as Plain)) return false;
+    // The press is used before the request leaves, so that nothing sent meanwhile can use it again.
+    if ((message as Plain)['method'] === 'ui/download-file') downloadPressedAt = undefined;
     try {
       parent!.postMessage(message, '*');
     } catch {
@@ -633,7 +752,61 @@ export function createBridge(options: BridgeOptions): Bridge {
     if (isPlain(structured)) {
       const a = loopbackAddress(structured['address']);
       if (a !== undefined) addresses.add(a);
+      resultDocument = documentOfResult(structured);
     }
+  }
+
+  /** The whole definition a result's data held for a draft, written out as JSON, within `MAX_DOCUMENT_CHARS`; undefined for a marker or anything else. */
+  function documentOfResult(sc: Plain): SavedDocument | undefined {
+    if (sc['oadScreen'] !== 1 || hasOwn(sc, 'omitted') || typeof sc['app'] !== 'string' || !APP_NAME.test(sc['app']) || !isPlain(sc['definition'])) return undefined;
+    const name = `${sc['app']}.oad.json`;
+    if (!DOCUMENT_NAME.test(name)) return undefined;
+    let text: string;
+    try {
+      text = `${JSON.stringify(sc['definition'], null, 2)}\n`;
+    } catch {
+      return undefined;
+    }
+    return text.length <= MAX_DOCUMENT_CHARS ? { name, text } : undefined;
+  }
+
+  /**
+   * The draft's definition file, read from `app_document` part by part with
+   * the page's own handle: each part must carry the same name, version,
+   * digest and length as the first, and the whole must match the digest.
+   * When the file changed between two parts, it is read once more from the
+   * start; undefined when it cannot be had.
+   */
+  async function documentOfTools(): Promise<SavedDocument | undefined> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let first: { name: string; version: string; digest: string; total: number } | undefined;
+      let text = '';
+      let changed = false;
+      for (let part = 0; part < MAX_DOCUMENT_PARTS; part++) {
+        if (handle === undefined || key === undefined) return undefined;
+        const a = await request('tools/call', { name: 'app_document', arguments: { handle, key, from: text.length } }, TOOL_CALL_WAIT_MS);
+        if (!a.ok || a.result['isError'] === true) return undefined;
+        const sc = a.result['structuredContent'];
+        if (!isPlain(sc) || sc['oadApp'] !== 1) return undefined;
+        const { name, version, digest, total, from, more } = sc;
+        const piece = sc['text'];
+        if (typeof name !== 'string' || !DOCUMENT_NAME.test(name) || typeof version !== 'string' || version.length > 64 || typeof digest !== 'string' || !/^[0-9a-f]{64}$/u.test(digest)) return undefined;
+        if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0 || total > MAX_DOCUMENT_CHARS || typeof piece !== 'string' || typeof more !== 'boolean') return undefined;
+        if (first === undefined) first = { name, version, digest, total };
+        else if (first.name !== name || first.version !== version || first.digest !== digest || first.total !== total) {
+          changed = true;
+          break;
+        }
+        if (from !== text.length || text.length + piece.length > total || (more && piece.length === 0)) return undefined;
+        text += piece;
+        if (!more) break;
+      }
+      if (changed) continue;
+      if (first === undefined || text.length !== first.total) return undefined;
+      if ((await sha256Hex(text)) !== first.digest) return undefined;
+      return { name: first.name, text };
+    }
+    return undefined;
   }
 
   /** Notes the requests an answer of `app_view` lists, and forgets those it says were withdrawn. */
@@ -749,6 +922,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       if (args.message !== undefined) a['message'] = args.message;
       if (args.start === true) a['start'] = true;
       if (viewsSent === 0 && handleFrom !== undefined) a['from'] = handleFrom;
+      if (viewsSent === 0) a['can'] = declaredAbilities(capabilities, context);
       if (args.took !== undefined) a['took'] = args.took;
       const answer = await request('tools/call', { name: 'app_view', arguments: a }, waitMs);
       if (answer.ok) noteRequests(answer.result);
@@ -798,6 +972,30 @@ export function createBridge(options: BridgeOptions): Bridge {
       if (event?.isTrusted !== true || r === undefined || r.kind !== 'interaction') return false;
       r.pressedAt = clock.now();
       return true;
+    },
+    get canDownload() {
+      if (state !== 'ready' || !capabilities.downloadFile) return false;
+      return capabilities.serverTools && handle !== undefined && key !== undefined ? canDigest() : resultDocument !== undefined;
+    },
+    allowDownload(event) {
+      if (event?.isTrusted !== true) return false;
+      downloadPressedAt = clock.now();
+      return true;
+    },
+    async download() {
+      if (downloading || state !== 'ready' || !capabilities.downloadFile || downloadPressedAt === undefined || clock.now() - downloadPressedAt > DOWNLOAD_WINDOW_MS) return false;
+      downloading = true;
+      try {
+        const viaTools = capabilities.serverTools && handle !== undefined && key !== undefined;
+        const doc = viaTools ? await documentOfTools() : resultDocument;
+        if (doc === undefined) return false;
+        saving = doc;
+        const a = await request('ui/download-file', { contents: [{ type: 'resource', resource: { uri: `file:///${doc.name}`, mimeType: 'application/json', text: doc.text } }] }, DOWNLOAD_WAIT_MS);
+        return a.ok && a.result['isError'] !== true;
+      } finally {
+        saving = undefined;
+        downloading = false;
+      }
     },
     sizeChanged(height) {
       return send({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height } });

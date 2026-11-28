@@ -17,7 +17,7 @@ test('with a handle and a host that passes tool calls, the first call is app_vie
   const p = await livePage(t);
   const calls = p.calls();
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0]!.params, { name: 'app_view', arguments: { handle: 'h-1', key: TEST_KEY, since: -1, message: '{"v":2,"type":"hello"}', start: true, from: 'meta' } });
+  assert.deepEqual(calls[0]!.params, { name: 'app_view', arguments: { handle: 'h-1', key: TEST_KEY, since: -1, message: '{"v":2,"type":"hello"}', start: true, from: 'meta', can: ['open-links', 'tool-calls', 'download-file', 'message', 'model-context', 'display-inline', 'display-fullscreen'] } });
   assert.equal(p.screen.chrome.region.textContent, OPENING);
   assert.equal(p.apps.length, 0, 'no preview is started while the page waits');
   p.answer(calls[0]!.id, running({ tree: tree(4) }));

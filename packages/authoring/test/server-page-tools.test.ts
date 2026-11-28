@@ -41,9 +41,9 @@ function refusedWith(r: Raw, code: string): void {
   assert.equal(textOf(r), data(r)['message']);
 }
 
-const MODEL_TOOLS = ['change_app', 'create_app', 'guide', 'list_apps', 'look_at_app', 'open_app', 'read_app', 'undo_change'];
+const MODEL_TOOLS = ['change_app', 'create_app', 'guide', 'import_app', 'list_apps', 'look_at_app', 'open_app', 'read_app', 'undo_change'];
 
-test('tools/list: for a client that draws screens, each tool of the model is marked as the model\'s and the four of the page as the page\'s; any other client gets neither, and a call of a page\'s tool is unknown to it', async (t) => {
+test('tools/list: for a client that draws screens, each tool of the model is marked as the model\'s and the five of the page as the page\'s; any other client gets neither, and a call of a page\'s tool is unknown to it', async (t) => {
   const drawing = await connectedWith(t, DRAWS_SCREENS, { screenBuilder: standInBuilder });
   const { tools } = await drawing.client.listTools();
   assert.deepEqual(tools.map((x) => x.name).sort(), [...MODEL_TOOLS, ...PAGE_TOOL_NAMES].sort());
@@ -71,7 +71,7 @@ test('tools/list: for a client that draws screens, each tool of the model is mar
     for (const name of PAGE_TOOL_NAMES) {
       const r = await raw(c.client, name, { handle: 'x', since: -1 });
       assert.equal(r.isError, true);
-      assert.equal(textOf(r), `There is no tool "${name}". The tools are: guide, create_app, change_app, look_at_app, read_app, open_app, list_apps, undo_change.`);
+      assert.equal(textOf(r), `There is no tool "${name}". The tools are: guide, create_app, import_app, change_app, look_at_app, read_app, open_app, list_apps, undo_change.`);
       assert.equal('structuredContent' in r, false);
     }
   }

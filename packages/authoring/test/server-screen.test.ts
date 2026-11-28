@@ -75,7 +75,7 @@ function answers(sent: readonly string[]): Map<number, string> {
 
 const OTHER_URIS = ['file:///etc/passwd', 'ui://oad-author/../x', 'ui://other/screen-aaaaaaaaaaaa.html', 'counter', 'ui://oad-author/screen-aaaaaaaaaaaa.html?x', 'ui://oad-author/screen-aaaaaaaaaaa.html'];
 
-test('a client that draws screens gets the extension, the screen marked on the four tools, and the page as the one resource; nothing else is readable', async (t) => {
+test('a client that draws screens gets the extension, the screen marked on the five tools, and the page as the one resource; nothing else is readable', async (t) => {
   // The page the package builds, once for this file.
   const page = await screenPage();
   const c = await connectedWith(t, DRAWS_SCREENS);
@@ -86,14 +86,14 @@ test('a client that draws screens gets the extension, the screen marked on the f
   const served = screenResource(page, await keyOf(c.served));
   const uri = served.uri;
   const { tools } = await c.client.listTools();
-  // The eight tools of the model, marked as the model's, and the four of the app's page.
-  assert.equal(tools.length, 12);
+  // The nine tools of the model, marked as the model's, and the five of the app's page.
+  assert.equal(tools.length, 14);
   for (const tool of tools) {
     if (SCREEN_TOOLS.includes(tool.name)) assert.deepEqual(tool._meta, { ui: { resourceUri: uri, visibility: ['model'] }, 'ui/resourceUri': uri }, tool.name);
     else if (tool.name.startsWith('app_')) assert.deepEqual(tool._meta, { ui: { visibility: ['app'] } }, tool.name);
     else assert.deepEqual(tool._meta, { ui: { visibility: ['model'] } }, tool.name);
   }
-  assert.deepEqual([...SCREEN_TOOLS].sort(), ['change_app', 'create_app', 'open_app', 'undo_change']);
+  assert.deepEqual([...SCREEN_TOOLS].sort(), ['change_app', 'create_app', 'import_app', 'open_app', 'undo_change']);
   const { resources } = await c.client.listResources();
   assert.equal(resources.length, 1);
   assert.equal(resources[0]!.uri, uri);

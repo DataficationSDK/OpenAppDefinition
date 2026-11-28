@@ -1,0 +1,330 @@
+/**
+ * Saving the app's definition from the page in the chat: the bridge's rule
+ * for `ui/download-file`, each of its refusals, reading the file in parts
+ * from `app_document`, and the Download button in the strip, with stand-in
+ * hosts that save files, that do not, and that answer with an error.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createBridge, DOWNLOAD_WINDOW_MS, HANDLE_KEY } from '../src/screen/bridge.ts';
+import type { Bridge } from '../src/screen/bridge.ts';
+import { SAID_MS } from '../src/screen/frame-run.ts';
+import { CAPTION_LIVE, CAPTION_SAMPLED, DOWNLOADED, NOT_DOWNLOADED } from '../src/screen/words.ts';
+import { ALL_CAPABILITIES, fakeHost, hostContext, initializeResult, manualClock, screenData, settle, TEST_KEY } from './screen-frame-fakes.ts';
+import type { FakeHost, ManualClock, Sent } from './screen-frame-fakes.ts';
+import { livePage, pass, running, tree, trustedClick } from './screen-live-fakes.ts';
+import type { LivePage } from './screen-live-fakes.ts';
+
+type T = { after(fn: () => Promise<void>): void };
+
+const sha = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+const DOC = `${JSON.stringify({ oad: '0.2', id: 'com.example.tasks', version: '3.0.0', meta: { name: 'Tasks' } }, null, 2)}\n`;
+const TRUSTED = { isTrusted: true };
+
+/** An answer of `app_document` for one part of `text`. */
+function part(text: string, from: number, length: number, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const piece = text.slice(from, from + length);
+  return { content: [{ type: 'text', text: 'A part.' }], structuredContent: { oadApp: 1, name: 'tasks.oad.json', version: '3.0.0', digest: sha(text), total: text.length, from, text: piece, more: from + piece.length < text.length, ...extra } };
+}
+
+interface Started {
+  host: FakeHost;
+  clock: ManualClock;
+  bridge: Bridge;
+  /** Called with each message as it is posted, while the bridge is still sending it. */
+  onPost: { fn?: (m: Sent) => void };
+}
+
+/** A bridge with a tool result that carried a handle, under a host that declares `caps`. */
+async function bridgeWith(t: T, caps: Record<string, unknown> = ALL_CAPABILITIES, structured: Record<string, unknown> = { ...screenData() }): Promise<Started> {
+  const host = fakeHost();
+  t.after(() => host.close());
+  const clock = manualClock();
+  const onPost: Started['onPost'] = {};
+  // The host's own parent, so that its messages still come from the window the page posts to.
+  const post = host.parent.postMessage.bind(host.parent);
+  host.parent.postMessage = (m: unknown, origin: string): void => {
+    post(m, origin);
+    onPost.fn?.(m as Sent);
+  };
+  const bridge = createBridge({ window: host.window as unknown as Window, parent: host.parent, clock, key: TEST_KEY, handlers: { ready() {}, noHost() {}, toolResult() {}, toolCancelled() {}, contextChanged() {}, teardown: async () => {} } });
+  host.answer('ui/initialize', initializeResult(caps, hostContext()));
+  await settle();
+  host.deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { content: [], structuredContent: structured, _meta: { [HANDLE_KEY]: 'h-1' } } });
+  await settle();
+  return { host, clock, bridge, onPost };
+}
+
+/** Answers each `app_document` call the page makes with `answer(from)`, until the page asks to save or stops asking. */
+async function feed(s: Started, answer: (from: number) => Record<string, unknown>, most = 10): Promise<void> {
+  for (let i = 0; i < most; i++) {
+    await settle();
+    const last = s.host.sent.at(-1);
+    if (last?.method !== 'tools/call' || (last.params?.['name'] as string) !== 'app_document') return;
+    s.host.deliver({ jsonrpc: '2.0', id: last.id, result: answer((last.params!['arguments'] as { from: number }).from) });
+  }
+  await settle();
+}
+
+const downloads = (h: FakeHost): Sent[] => h.sent.filter((m) => m.method === 'ui/download-file');
+
+test('a host that declares downloadFile is asked to save the file the page read in parts, checked by its digest, as one embedded text resource', async (t) => {
+  const s = await bridgeWith(t);
+  assert.equal(s.bridge.canDownload, true);
+  assert.equal(s.bridge.allowDownload(TRUSTED), true);
+  const saved = s.bridge.download();
+  await feed(s, (from) => part(DOC, from, 40));
+  const calls = s.host.sent.filter((m) => m.method === 'tools/call').map((m) => m.params!['arguments']);
+  assert.deepEqual(calls.slice(0, 2), [{ handle: 'h-1', key: TEST_KEY, from: 0 }, { handle: 'h-1', key: TEST_KEY, from: 40 }]);
+  assert.equal(calls.length, Math.ceil(DOC.length / 40));
+  const [request] = downloads(s.host);
+  assert.deepEqual(request!.params, { contents: [{ type: 'resource', resource: { uri: 'file:///tasks.oad.json', mimeType: 'application/json', text: DOC } }] });
+  s.host.answer('ui/download-file', {});
+  assert.equal(await saved, true);
+});
+
+test('without the declared ability nothing is read and nothing asks to save', async (t) => {
+  const { downloadFile: _gone, ...without } = ALL_CAPABILITIES;
+  const s = await bridgeWith(t, without);
+  assert.equal(s.bridge.canDownload, false);
+  s.bridge.allowDownload(TRUSTED);
+  assert.equal(await s.bridge.download(), false);
+  assert.deepEqual(downloads(s.host), []);
+  assert.equal(s.host.sent.some((m) => m.method === 'tools/call'), false);
+  const crafted = { jsonrpc: '2.0', id: 77, method: 'ui/download-file', params: { contents: [{ type: 'resource', resource: { uri: 'file:///tasks.oad.json', mimeType: 'application/json', text: DOC } }] } };
+  assert.equal(s.bridge.send(crafted), false);
+});
+
+test('without a press of the person\'s own, or once its window has passed, nothing asks to save', async (t) => {
+  const s = await bridgeWith(t);
+  assert.equal(await s.bridge.download(), false, 'no press at all');
+  for (const event of [{ isTrusted: false }, {}, undefined, { isTrusted: 'true' }]) assert.equal(s.bridge.allowDownload(event), false);
+  assert.equal(await s.bridge.download(), false, 'presses that are not the person\'s');
+  s.bridge.allowDownload(TRUSTED);
+  await s.clock.advance(DOWNLOAD_WINDOW_MS + 1);
+  assert.equal(await s.bridge.download(), false, 'a press too long ago');
+  assert.deepEqual(downloads(s.host), []);
+  assert.equal(s.host.sent.some((m) => m.method === 'tools/call'), false);
+});
+
+test('one request to save per press: a second one on the same press is refused, while it is sent and after', async (t) => {
+  const s = await bridgeWith(t);
+  const copies: boolean[] = [];
+  s.onPost.fn = (m) => {
+    if (m.method === 'ui/download-file') copies.push(s.bridge.send({ ...m }));
+  };
+  s.bridge.allowDownload(TRUSTED);
+  const saved = s.bridge.download();
+  await feed(s, (from) => part(DOC, from, 4096));
+  s.onPost.fn = undefined;
+  assert.deepEqual(copies, [false], 'the same request again, on the same press');
+  s.host.answer('ui/download-file', {});
+  assert.equal(await saved, true);
+  assert.equal(await s.bridge.download(), false, 'the press was used');
+  assert.equal(downloads(s.host).length, 1);
+});
+
+test('while the page saves, a request with other bytes, another name or another media type is refused', async (t) => {
+  const s = await bridgeWith(t);
+  const tried: Record<string, boolean> = {};
+  s.onPost.fn = (m) => {
+    if (m.method !== 'ui/download-file' || Object.keys(tried).length > 0) return;
+    // A new press, so that only the rule for the content can refuse each of these.
+    s.bridge.allowDownload(TRUSTED);
+    const resource = (m.params!['contents'] as { resource: Record<string, unknown> }[])[0]!.resource;
+    const variant = (r: Record<string, unknown>, extraItem: Record<string, unknown> = {}): unknown => ({ ...m, params: { contents: [{ type: 'resource', resource: r, ...extraItem }] } });
+    tried['other bytes'] = s.bridge.send(variant({ ...resource, text: `${DOC} ` }));
+    tried['another name'] = s.bridge.send(variant({ ...resource, uri: 'file:///other.oad.json' }));
+    tried['a path in the name'] = s.bridge.send(variant({ ...resource, uri: 'file:///../tasks.oad.json' }));
+    tried['another media type'] = s.bridge.send(variant({ ...resource, mimeType: 'text/html' }));
+    tried['a link in place of the text'] = s.bridge.send({ ...m, params: { contents: [{ type: 'resource_link', uri: 'file:///tasks.oad.json', name: 'tasks.oad.json' }] } });
+    tried['two resources'] = s.bridge.send({ ...m, params: { contents: [{ type: 'resource', resource }, { type: 'resource', resource }] } });
+    tried['a member more'] = s.bridge.send(variant({ ...resource, blob: 'AAAA' }));
+    tried['the same, as a check of the test'] = s.bridge.send({ ...m });
+  };
+  s.bridge.allowDownload(TRUSTED);
+  const saved = s.bridge.download();
+  await feed(s, (from) => part(DOC, from, 4096));
+  s.host.answer('ui/download-file', {});
+  await saved;
+  assert.deepEqual(tried, { 'other bytes': false, 'another name': false, 'a path in the name': false, 'another media type': false, 'a link in place of the text': false, 'two resources': false, 'a member more': false, 'the same, as a check of the test': true });
+});
+
+test('a name from the tools that does not match the fixed pattern, a digest that does not match, or a refusal of the tools asks to save nothing', async (t) => {
+  const cases: [string, (from: number) => Record<string, unknown>][] = [
+    ['a name with a path', (from) => part(DOC, from, 4096, { name: '../tasks.oad.json' })],
+    ['a name of another kind', (from) => part(DOC, from, 4096, { name: 'tasks.html' })],
+    ['a digest of other bytes', (from) => part(DOC, from, 4096, { digest: sha('other') })],
+    ['a total that is not the length', (from) => part(DOC, from, 4096, { total: DOC.length + 1, more: false })],
+    ['a refusal', () => ({ isError: true, content: [{ type: 'text', text: 'no' }], structuredContent: { oadApp: 1, refused: 'too-large', message: 'no' } })],
+  ];
+  for (const [what, answer] of cases) {
+    const s = await bridgeWith(t);
+    s.bridge.allowDownload(TRUSTED);
+    const saved = s.bridge.download();
+    await feed(s, answer);
+    assert.deepEqual(downloads(s.host), [], what);
+    assert.equal(await saved, false, what);
+  }
+});
+
+test('a file that changes between two parts is read again from the start once, and a second change gives up', async (t) => {
+  const after = DOC.replace('3.0.0', '3.0.1');
+  const once = await bridgeWith(t);
+  once.bridge.allowDownload(TRUSTED);
+  const saved = once.bridge.download();
+  let n = 0;
+  // The first part is of the file before; every later answer is of the file after.
+  await feed(once, (from) => (n++ === 0 ? part(DOC, from, 40) : part(after, from, 40)), 100);
+  const froms = once.host.sent.filter((m) => m.method === 'tools/call').map((m) => (m.params!['arguments'] as { from: number }).from);
+  assert.deepEqual(froms.slice(0, 3), [0, 40, 0], 'read again from the start');
+  assert.equal((downloads(once.host)[0]!.params!['contents'] as { resource: { text: string } }[])[0]!.resource.text, after);
+  once.host.answer('ui/download-file', {});
+  assert.equal(await saved, true);
+
+  const twice = await bridgeWith(t);
+  twice.bridge.allowDownload(TRUSTED);
+  const gaveUp = twice.bridge.download();
+  let m = 0;
+  await feed(twice, (from) => part(m++ % 2 === 0 ? DOC : after, from, 40), 100);
+  assert.equal(await gaveUp, false);
+  assert.deepEqual(downloads(twice.host), []);
+});
+
+test('the preview saves the definition its own result held, under the draft\'s name, and nothing for a result that left it out', async (t) => {
+  const { serverTools: _none, ...noTools } = ALL_CAPABILITIES;
+  const s = await bridgeWith(t, noTools);
+  assert.equal(s.bridge.canDownload, true);
+  s.bridge.allowDownload(TRUSTED);
+  const saved = s.bridge.download();
+  await settle();
+  const [request] = downloads(s.host);
+  assert.deepEqual(request!.params, { contents: [{ type: 'resource', resource: { uri: 'file:///tasks.oad.json', mimeType: 'application/json', text: `${JSON.stringify(screenData().definition, null, 2)}\n` } }] });
+  s.host.answer('ui/download-file', {});
+  assert.equal(await saved, true);
+  for (const marker of [{ oadScreen: 1, app: 'tasks', omitted: 'too-large' }, { oadScreen: 1, app: 'Tasks!', definition: { oad: '0.2' } }]) {
+    const m = await bridgeWith(t, noTools, marker);
+    assert.equal(m.bridge.canDownload, false, JSON.stringify(marker));
+    m.bridge.allowDownload(TRUSTED);
+    assert.equal(await m.bridge.download(), false);
+    assert.deepEqual(downloads(m.host), []);
+  }
+});
+
+test('the first app_view says which of the fixed abilities the host declared, and no later one does; another list is not sent', async (t) => {
+  const s = await bridgeWith(t);
+  const tried: Record<string, boolean> = {};
+  s.onPost.fn = (m) => {
+    if (m.method !== 'tools/call' || Object.keys(tried).length > 0) return;
+    const args = m.params!['arguments'] as Record<string, unknown>;
+    const withCan = (can: unknown): unknown => ({ ...m, params: { ...m.params, arguments: { ...args, can } } });
+    tried['fewer'] = s.bridge.send(withCan(['tool-calls']));
+    tried['one more'] = s.bridge.send(withCan([...(args['can'] as string[]), 'display-pip']));
+    tried['a name of no list'] = s.bridge.send(withCan(['tool-calls', 'read-files']));
+    tried['another order'] = s.bridge.send(withCan([...(args['can'] as string[])].reverse()));
+  };
+  void s.bridge.view({ since: -1 });
+  await settle();
+  s.onPost.fn = undefined;
+  assert.deepEqual(tried, { fewer: false, 'one more': false, 'a name of no list': false, 'another order': false });
+  const first = s.host.sent.find((m) => m.method === 'tools/call')!;
+  assert.deepEqual((first.params!['arguments'] as Record<string, unknown>)['can'], ['open-links', 'tool-calls', 'download-file', 'message', 'model-context', 'display-inline', 'display-fullscreen']);
+  void s.bridge.view({ since: -1 });
+  await settle();
+  const second = s.host.sent.filter((m) => m.method === 'tools/call').at(-1)!;
+  assert.equal('can' in (second.params!['arguments'] as Record<string, unknown>), false);
+  const few = await bridgeWith(t, { serverTools: {} });
+  void few.bridge.view({ since: -1 });
+  await settle();
+  assert.deepEqual((few.host.sent.find((m) => m.method === 'tools/call')!.params!['arguments'] as Record<string, unknown>)['can'], ['tool-calls', 'display-inline', 'display-fullscreen']);
+});
+
+// The page in the chat, with the strip and its button.
+
+async function liveRunning(t: T, caps: Record<string, unknown> = ALL_CAPABILITIES): Promise<LivePage> {
+  const p = await livePage(t, { caps });
+  p.answer(p.calls()[0]!.id, running({ tree: tree(1) }));
+  await pass(p, 20);
+  return p;
+}
+
+const strip = (p: LivePage): string[] => ([...p.screen.chrome.caption.querySelectorAll('button')] as HTMLButtonElement[]).filter((b) => !b.hidden).map((b) => b.textContent ?? '');
+const captionText = (p: LivePage): string => p.screen.chrome.caption.querySelector('.oad-screen-caption-text')!.textContent ?? '';
+const spoken = (p: LivePage): string => p.screen.chrome.caption.querySelector('[role=status]')!.textContent ?? '';
+
+async function pressDownload(p: LivePage): Promise<void> {
+  trustedClick(p.button('Download')!);
+  await pass(p);
+  for (let i = 0; i < 10; i++) {
+    const last = p.callsOf('app_document').at(-1);
+    if (last === undefined || p.host.sent.at(-1) !== last) break;
+    p.answer(last.id, part(DOC, (last.params!['arguments'] as { from: number }).from, 4096));
+    await pass(p);
+  }
+}
+
+test('with a host that saves files: Download comes before Open in browser and Expand, is disabled while the save is under way, and the strip says it was downloaded for a while', async (t) => {
+  const p = await liveRunning(t);
+  assert.deepEqual(strip(p), ['Download', 'Open in browser', 'Expand']);
+  await pressDownload(p);
+  assert.equal(p.button('Download')!.disabled, true, 'disabled while the host saves');
+  p.host.answer('ui/download-file', {});
+  await pass(p);
+  assert.equal(p.button('Download')!.disabled, false);
+  assert.equal(captionText(p), DOWNLOADED);
+  assert.equal(spoken(p), DOWNLOADED, 'announced politely');
+  assert.equal(p.screen.chrome.caption.querySelector('[role=status]')!.getAttribute('aria-live'), 'polite');
+  await pass(p, SAID_MS);
+  assert.equal(captionText(p), CAPTION_LIVE);
+  assert.equal(spoken(p), '');
+});
+
+test('with a host that answers the request to save with an error, the strip says it was not downloaded, then what it said before', async (t) => {
+  const p = await liveRunning(t);
+  await pressDownload(p);
+  p.host.answer('ui/download-file', { isError: true });
+  await pass(p);
+  assert.equal(captionText(p), NOT_DOWNLOADED);
+  assert.equal(spoken(p), NOT_DOWNLOADED);
+  await pass(p, SAID_MS);
+  assert.equal(captionText(p), CAPTION_LIVE);
+  // A chat product that refuses the request itself is answered the same.
+  await pressDownload(p);
+  p.host.fail('ui/download-file');
+  await pass(p);
+  assert.equal(captionText(p), NOT_DOWNLOADED);
+});
+
+test('a press the browser does not mark as the person\'s reads nothing and asks for nothing', async (t) => {
+  const p = await liveRunning(t);
+  p.button('Download')!.click();
+  await pass(p);
+  assert.deepEqual(p.callsOf('app_document'), []);
+  assert.deepEqual(downloads(p.host), []);
+  assert.equal(captionText(p), CAPTION_LIVE);
+});
+
+test('with a host that does not save files there is no Download button and nothing is said of it', async (t) => {
+  const { downloadFile: _gone, ...without } = ALL_CAPABILITIES;
+  const p = await liveRunning(t, without);
+  assert.deepEqual(strip(p), ['Open in browser', 'Expand']);
+  assert.equal(p.button('Download'), undefined);
+  assert.equal(captionText(p), CAPTION_LIVE);
+  assert.equal(spoken(p), '');
+});
+
+test('the preview of a chat product that does not pass tool calls saves the definition of its result', async (t) => {
+  const { serverTools: _none, ...noTools } = ALL_CAPABILITIES;
+  const p = await livePage(t, { caps: noTools });
+  await pass(p, 20);
+  assert.equal(captionText(p), CAPTION_SAMPLED);
+  assert.deepEqual(strip(p), ['Download', 'Open in browser', 'Expand']);
+  trustedClick(p.button('Download')!);
+  await pass(p);
+  assert.equal(p.calls().length, 0, 'no tool is called');
+  assert.equal((downloads(p.host)[0]!.params!['contents'] as { resource: { uri: string } }[])[0]!.resource.uri, 'file:///tasks.oad.json');
+  p.host.answer('ui/download-file', {});
+  await pass(p);
+  assert.equal(captionText(p), DOWNLOADED);
+});

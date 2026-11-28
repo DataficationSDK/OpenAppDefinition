@@ -23,7 +23,7 @@
  * the column is packed against the bottom edge, so what is cut is above it.
  */
 import type { Clock } from './bridge.ts';
-import { cleanText, ADDRESS_LEAD, CAPTION_LABEL, CAPTION_LIVE, CAPTION_LIVE_LABEL, CAPTION_PLAIN, CAPTION_SAMPLED, EXPAND_BUTTON, MAX_LINE, OPEN_BUTTON, SHRINK_BUTTON } from './words.ts';
+import { cleanText, ADDRESS_LEAD, CAPTION_LABEL, CAPTION_LIVE, CAPTION_LIVE_LABEL, CAPTION_PLAIN, CAPTION_SAMPLED, DOWNLOAD_BUTTON, EXPAND_BUTTON, MAX_LINE, OPEN_BUTTON, SHRINK_BUTTON } from './words.ts';
 
 const CSS = `
 html,body{margin:0;padding:0}
@@ -57,6 +57,7 @@ html{background:Canvas}
 .oad-screen-caption button:disabled{opacity:.6;cursor:default}
 .oad-screen-caption button:focus-visible{outline:1px solid var(--oad-screen-muted);outline-offset:1px}
 .oad-screen-address{flex:1 1 100%;min-width:0;overflow-wrap:anywhere}
+.oad-screen-said{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .oad-screen-address-text{user-select:all;-webkit-user-select:all;font-family:ui-monospace,Menlo,monospace}
 .oad-screen-quiet{margin:0;padding:8px 12px}
 `;
@@ -129,6 +130,14 @@ export interface Chrome {
   setSwitching(busy: boolean): void;
   /** Called on a press of `Open in browser`. */
   onOpen(fn: () => void): void;
+  /** Shows the `Download` button, or hides it. */
+  setDownloadable(downloadable: boolean): void;
+  /** Disables the `Download` button while a save is under way. */
+  setDownloading(busy: boolean): void;
+  /** Called on a press of `Download`, with the press's own event. */
+  onDownload(fn: (event: Event) => void): void;
+  /** Says `text` in the strip in place of its caption, announced politely, or brings the caption back (`text` undefined). */
+  say(text: string | undefined): void;
   /** Called on a press of `Expand` or `Shrink`. */
   onSwitch(fn: () => void): void;
   /** The root's height as laid out. */
@@ -163,13 +172,21 @@ export function createChrome(doc: Document, clock?: Pick<Clock, 'setTimeout'>): 
   lines.setAttribute('role', 'status');
   lines.setAttribute('aria-live', 'polite');
   const captionText = el(doc, 'span', 'oad-screen-caption-text');
+  const download = button(doc, DOWNLOAD_BUTTON);
+  download.hidden = true;
+  // What the strip says for a while is also put here, where assistive technology announces it without taking the focus.
+  const said = el(doc, 'span', 'oad-screen-said');
+  said.setAttribute('role', 'status');
+  said.setAttribute('aria-live', 'polite');
+  let caption0 = '';
+  let saying = false;
   const open = button(doc, OPEN_BUTTON);
   const expand = button(doc, EXPAND_BUTTON);
   expand.hidden = true;
   const addressText = el(doc, 'span', 'oad-screen-address-text');
   const address = el(doc, 'span', 'oad-screen-address', ADDRESS_LEAD, addressText);
   address.hidden = true;
-  const caption = el(doc, 'div', 'oad-screen-caption', captionText, el(doc, 'span', 'oad-screen-buttons', open, expand), address);
+  const caption = el(doc, 'div', 'oad-screen-caption', captionText, el(doc, 'span', 'oad-screen-buttons', download, open, expand), address, said);
   caption.setAttribute('role', 'contentinfo');
   caption.setAttribute('aria-label', CAPTION_LABEL);
   caption.hidden = true;
@@ -216,6 +233,15 @@ export function createChrome(doc: Document, clock?: Pick<Clock, 'setTimeout'>): 
   let mode: 'inline' | 'fullscreen' = 'inline';
   let onOpen: () => void = () => {};
   let onSwitch: () => void = () => {};
+  let onDownload: (event: Event) => void = () => {};
+  download.addEventListener('click', (event) => {
+    if (!download.disabled) onDownload(event);
+  });
+  /** Sets the caption's own words, kept behind anything the strip says for a while. */
+  const setCaption = (text: string): void => {
+    caption0 = text;
+    if (!saying) captionText.textContent = text;
+  };
   open.addEventListener('click', () => {
     if (!open.disabled) onOpen();
   });
@@ -240,13 +266,13 @@ export function createChrome(doc: Document, clock?: Pick<Clock, 'setTimeout'>): 
     notice,
     showCaption(sampled) {
       if (quietNow) return;
-      captionText.textContent = sampled ? CAPTION_SAMPLED : CAPTION_PLAIN;
+      setCaption(sampled ? CAPTION_SAMPLED : CAPTION_PLAIN);
       caption.setAttribute('aria-label', CAPTION_LABEL);
       caption.hidden = false;
     },
     showLiveCaption() {
       if (quietNow) return;
-      captionText.textContent = CAPTION_LIVE;
+      setCaption(CAPTION_LIVE);
       caption.setAttribute('aria-label', CAPTION_LIVE_LABEL);
       caption.hidden = false;
     },
@@ -321,6 +347,29 @@ export function createChrome(doc: Document, clock?: Pick<Clock, 'setTimeout'>): 
     },
     onOpen(fn) {
       onOpen = fn;
+    },
+    setDownloadable(downloadable) {
+      download.hidden = !downloadable;
+    },
+    setDownloading(busy) {
+      download.disabled = busy;
+      if (busy) download.setAttribute('aria-busy', 'true');
+      else download.removeAttribute('aria-busy');
+    },
+    onDownload(fn) {
+      onDownload = fn;
+    },
+    say(text) {
+      if (text === undefined) {
+        saying = false;
+        captionText.textContent = caption0;
+        said.textContent = '';
+        return;
+      }
+      saying = true;
+      const words = cleanText(text, MAX_LINE);
+      captionText.textContent = words;
+      said.textContent = words;
     },
     onSwitch(fn) {
       onSwitch = fn;

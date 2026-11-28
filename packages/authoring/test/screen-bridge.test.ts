@@ -58,7 +58,7 @@ test('the page starts with ui/initialize and, once answered, says it is initiali
   host.answer('ui/initialize', initializeResult());
   await settle();
   assert.deepEqual(host.methods(), ['ui/initialize', 'ui/notifications/initialized']);
-  assert.deepEqual(heard.events, ['ready {"openLinks":true,"serverTools":true} dark']);
+  assert.deepEqual(heard.events, ['ready {"openLinks":true,"serverTools":true,"downloadFile":true,"message":true,"updateModelContext":true} dark']);
 });
 
 test('the host context keeps known members only, each checked', async (t) => {
@@ -168,7 +168,7 @@ test('the sending function holds every allowed method to its own shape', async (
 });
 
 test('the fixed list is exactly the one the page needs', () => {
-  assert.deepEqual([...PAGE_REQUESTS].sort(), ['tools/call', 'ui/initialize', 'ui/open-link', 'ui/request-display-mode']);
+  assert.deepEqual([...PAGE_REQUESTS].sort(), ['tools/call', 'ui/download-file', 'ui/initialize', 'ui/open-link', 'ui/request-display-mode']);
   assert.deepEqual([...PAGE_NOTIFICATIONS].sort(), ['ui/notifications/initialized', 'ui/notifications/size-changed']);
 });
 

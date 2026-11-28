@@ -1,8 +1,9 @@
 /**
  * The tools the app's page in the chat calls to use the real app: to see
  * it and send it the person's presses, to give the person's answer to what
- * the app asks them, to show a picture it stores, and to open it in the
- * person's browser. Each is a thin layer over the road to the draft's
+ * the app asks them, to show a picture it stores, to open it in the
+ * person's browser, and to read the draft's definition file for the person
+ * to save. Each is a thin layer over the road to the draft's
  * running app (app-road.ts): the page key is checked first, then its input
  * against a shape that allows nothing else, then its handle (page-handle.ts);
  * the road is called, and the answer is shaped.
@@ -16,8 +17,10 @@
  * They are listed only to a client that draws screens, marked as callable
  * by the page alone. That mark is not a boundary: a server cannot tell a
  * model's call from a page's on one connection, and a chat product may
- * ignore it. So nothing here starts, changes or reads a draft's definition,
- * and the person's answer to what the app asks them is taken only on a
+ * ignore it. So nothing here starts or changes a draft's definition; the
+ * one tool that reads it, `app_document`, gives the file exactly as stored,
+ * which a model that can call these tools could read with `read_app`
+ * anyway; and the person's answer to what the app asks them is taken only on a
  * connection that never carried a call of a model's tool (`closeAnswers`
  * shuts it for good at the first such call), and there only for a request
  * this connection was shown by a call of `app_view` with the same handle.
@@ -32,11 +35,12 @@
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { MAX_BODY_CHARS, MAX_MESSAGE_CHARS } from './app-road.ts';
 import type { AppRoad, RoadRefusal } from './app-road.ts';
+import { MAX_DOCUMENT_BYTES } from './drafts.ts';
 import { MAX_HANDLE_CHARS, PAGE_KEY_CHARS } from './page-handle.ts';
 import type { PageHandles } from './page-handle.ts';
 import type { PageCallRecord } from './server-journal.ts';
 
-export const PAGE_TOOL_NAMES = ['app_view', 'app_answer', 'app_file', 'app_open_in_browser'] as const;
+export const PAGE_TOOL_NAMES = ['app_view', 'app_answer', 'app_file', 'app_open_in_browser', 'app_document'] as const;
 export type PageToolName = (typeof PAGE_TOOL_NAMES)[number];
 
 /** Calls of the page's tools under way at once across the server, at most. */
@@ -60,6 +64,40 @@ export const MAX_WATCHED_HANDLES = 32;
 export const MAX_WATCHED_REQUESTS = 64;
 
 /**
+ * What a page may say the chat product declared it can do, on its first
+ * `app_view`: open links, pass the page's tool calls on, save a file, add a
+ * message to the chat, update the model's context, and each display mode it
+ * offers. Nothing else is taken, and nothing of it changes what the page
+ * may do: it is written into the record of calls, so that ordinary use
+ * shows what chat products support.
+ */
+export const HOST_ABILITIES = ['open-links', 'tool-calls', 'download-file', 'message', 'model-context', 'display-inline', 'display-fullscreen', 'display-pip'] as const;
+export type HostAbility = (typeof HOST_ABILITIES)[number];
+
+/** The abilities in `value`, when it is a list of distinct names of `HOST_ABILITIES`; otherwise undefined. */
+export function hostAbilities(value: unknown): HostAbility[] | undefined {
+  if (!Array.isArray(value) || value.length > HOST_ABILITIES.length) return undefined;
+  const seen = new Set<string>();
+  for (const v of value) {
+    if (typeof v !== 'string' || !(HOST_ABILITIES as readonly string[]).includes(v) || seen.has(v)) return undefined;
+    seen.add(v);
+  }
+  return value as HostAbility[];
+}
+
+/**
+ * The longest answer of `app_document`, as the JSON of its
+ * `structuredContent`: well under `MAX_SCREEN_CONTENT_CHARS`, so that no chat
+ * product cuts the result on its way to the page. Each part of the file is
+ * as long as fits in it.
+ */
+export const MAX_DOCUMENT_PART_CHARS = 40_000;
+/** Room in that answer for everything but the part's text. */
+const DOCUMENT_PART_REST = 1_000;
+/** The name a saved definition file is given: the draft's name, then `.oad.json`. */
+export const DOCUMENT_NAME = /^[a-z0-9-]{1,64}\.oad\.json$/;
+
+/**
  * Whether the person may answer in the chat's page what the app asks them.
  * While it is false, every answer is refused there as on a connection that
  * carried a call of a model's tool, and the person answers in the app's
@@ -67,7 +105,7 @@ export const MAX_WATCHED_REQUESTS = 64;
  */
 export const ANSWERS_IN_CHAT = true;
 
-export type PageRefusalCode = RoadRefusal['code'] | 'bad-handle' | 'not-here';
+export type PageRefusalCode = RoadRefusal['code'] | 'bad-handle' | 'not-here' | 'unreadable';
 
 const KEY_SCHEMA = { type: 'string', minLength: PAGE_KEY_CHARS, maxLength: PAGE_KEY_CHARS, description: "The page's key." };
 const HANDLE_SCHEMA = { type: 'string', minLength: 1, maxLength: MAX_HANDLE_CHARS, description: 'The handle the result that showed the app gave the page.' };
@@ -83,6 +121,7 @@ export const PAGE_INPUT_SCHEMAS: Record<PageToolName, Record<string, unknown>> =
       start: { type: 'boolean', description: 'Open the app when it is not open.' },
       from: { enum: ['meta', 'content'], description: 'Where the page found its handle; on its first call only.' },
       took: { type: 'integer', minimum: 0, maximum: MAX_TOOK_MS, description: 'Whole milliseconds the page measured for its previous call.' },
+      can: { type: 'array', maxItems: HOST_ABILITIES.length, uniqueItems: true, items: { enum: [...HOST_ABILITIES] }, description: 'What the chat product said it can do; on the first call only.' },
     },
     required: ['key', 'handle', 'since'],
     additionalProperties: false,
@@ -105,6 +144,12 @@ export const PAGE_INPUT_SCHEMAS: Record<PageToolName, Record<string, unknown>> =
     additionalProperties: false,
   },
   app_open_in_browser: { type: 'object', properties: { key: KEY_SCHEMA, handle: HANDLE_SCHEMA }, required: ['key', 'handle'], additionalProperties: false },
+  app_document: {
+    type: 'object',
+    properties: { key: KEY_SCHEMA, handle: HANDLE_SCHEMA, from: { type: 'integer', minimum: 0, maximum: MAX_DOCUMENT_BYTES, description: 'Where the part begins, in characters of the whole; 0 by default.' } },
+    required: ['key', 'handle'],
+    additionalProperties: false,
+  },
 };
 
 export const PAGE_DESCRIPTIONS: Record<PageToolName, string> = {
@@ -112,6 +157,7 @@ export const PAGE_DESCRIPTIONS: Record<PageToolName, string> = {
   app_answer: "For the app's page in the chat only: gives the app the person's answer to what it asked them.",
   app_file: "For the app's page in the chat only: a picture the app stores.",
   app_open_in_browser: "For the app's page in the chat only: the address that opens the app in the person's browser.",
+  app_document: "For the app's page in the chat only: a part of the app's definition file, for the person to save.",
 };
 
 /** The page's tools as `tools/list` gives them to a client that draws screens: callable by the page alone. */
@@ -200,6 +246,7 @@ function checkArgs(tool: PageToolName, raw: unknown): Checked {
       if (raw['from'] !== undefined && raw['from'] !== 'meta' && raw['from'] !== 'content') return bad;
       const took = raw['took'];
       if (took !== undefined && (typeof took !== 'number' || !Number.isSafeInteger(took) || took < 0 || took > MAX_TOOK_MS)) return bad;
+      if (raw['can'] !== undefined && hostAbilities(raw['can']) === undefined) return bad;
       break;
     }
     case 'app_answer':
@@ -211,6 +258,11 @@ function checkArgs(tool: PageToolName, raw: unknown): Checked {
       break;
     case 'app_open_in_browser':
       break;
+    case 'app_document': {
+      const from = raw['from'];
+      if (from !== undefined && (typeof from !== 'number' || !Number.isSafeInteger(from) || from < 0 || from > MAX_DOCUMENT_BYTES)) return bad;
+      break;
+    }
   }
   return { ok: true, args: raw };
 }
@@ -234,9 +286,14 @@ export interface PageTools {
   closeAnswers(): void;
 }
 
+/** A draft's definition file as `Drafts.documentFile` gives it. */
+export type DocumentFile = { ok: true; text: string; digest: string; version: string } | { ok: false; code: string; message: string };
+
 export interface PageToolsOptions {
   road: AppRoad;
   handles: PageHandles;
+  /** Reads a draft's definition file exactly as stored, for `app_document`; without it, that tool refuses. */
+  documents?: (name: string) => Promise<DocumentFile>;
   /** Whether the person may answer in the chat's page. Default `ANSWERS_IN_CHAT`. */
   answersInChat?: boolean;
 }
@@ -290,7 +347,7 @@ export function createPageTools(options: PageToolsOptions): PageTools {
         const rest = { ...shown, answers: answersHere() ? 'here' : 'browser' };
         if (!boundedJson(rest, MAX_VIEW_REST_CHARS)) return { result: refused('too-large', 'This is too large to show here. Open the app in your browser to see it.'), app, idle: false };
         watch(handle, v.host);
-        const idle = message === undefined && v.tree === undefined && v.host === undefined && v.started === undefined && v.id === undefined;
+        const idle = message === undefined && args['can'] === undefined && v.tree === undefined && v.host === undefined && v.started === undefined && v.id === undefined;
         return { result: answered('The app as it is now is in the data of this result.', { ...rest, ...(tree === undefined ? {} : { tree }), newest: named.newest }), app, idle };
       }
       case 'app_answer': {
@@ -312,6 +369,19 @@ export function createPageTools(options: PageToolsOptions): PageTools {
         const r = await road.browserAddress(app);
         if (!r.ok) return { result: fromRoad(r), app, idle: false };
         return { result: answered('The address that opens the app in the browser is in the data of this result.', { address: r.url }), app, idle: false };
+      }
+      case 'app_document': {
+        if (options.documents === undefined) return { result: refused('unreadable', 'The app cannot be saved from here.'), app, idle: false };
+        const file = await options.documents(app);
+        if (!file.ok) {
+          const code: PageRefusalCode = file.code === 'too-large' || file.code === 'unknown-app' ? file.code : 'unreadable';
+          return { result: refused(code, code === 'too-large' ? `The app is larger than the ${MAX_DOCUMENT_BYTES} bytes that can be saved from here.` : 'The app could not be read to save it.'), app, idle: false };
+        }
+        const from = (args['from'] as number | undefined) ?? 0;
+        if (from > file.text.length) return { result: refused('bad-message', 'The app changed while it was being saved. Try again.'), app, idle: false };
+        const text = documentPart(file.text, from, MAX_DOCUMENT_PART_CHARS - DOCUMENT_PART_REST);
+        const name = `${app}.oad.json`;
+        return { result: answered("A part of the app's definition file is in the data of this result.", { name, version: file.version, digest: file.digest, total: file.text.length, from, text, more: from + text.length < file.text.length }), app, idle: false };
       }
     }
   };
@@ -336,6 +406,23 @@ export function createPageTools(options: PageToolsOptions): PageTools {
       watched.clear();
     },
   };
+}
+
+/**
+ * The part of `text` that begins at `from`: as long as fits in `budget`
+ * characters written as a JSON string, at most 32768 characters, and never
+ * ending between the two halves of a character.
+ */
+export function documentPart(text: string, from: number, budget: number): string {
+  let n = Math.min(32_768, text.length - from);
+  for (;;) {
+    let end = from + n;
+    const last = text.charCodeAt(end - 1);
+    if (end < text.length && n > 1 && last >= 0xd800 && last <= 0xdbff) end--;
+    const part = text.slice(from, end);
+    if (n <= 1 || JSON.stringify(part).length <= budget) return part;
+    n = Math.floor(n / 2);
+  }
 }
 
 /** The line of the record of calls for a call of a page's tool: nothing a page sent but its sizes, its own time and where it found its handle. */
@@ -373,5 +460,9 @@ export function pageCallRecord(call: { tool: PageToolName; args: unknown; arrive
   const took = args['took'];
   if (typeof took === 'number' && Number.isSafeInteger(took) && took >= 0 && took <= MAX_TOOK_MS) line.pageMs = took;
   if (args['from'] === 'meta' || args['from'] === 'content') line.from = args['from'];
+  if (call.tool === 'app_view') {
+    const can = hostAbilities(args['can']);
+    if (can !== undefined) line.can = [...can];
+  }
   return line;
 }

@@ -21,7 +21,7 @@ import type { ScreenPage, ScreenResource } from './screen-server.ts';
 import type { ScreenData, ScreenMarker } from './screen/types.ts';
 
 /** The tools whose results carry the screen. */
-export const SCREEN_TOOLS: readonly string[] = Object.freeze(['create_app', 'change_app', 'undo_change', 'open_app']);
+export const SCREEN_TOOLS: readonly string[] = Object.freeze(['create_app', 'import_app', 'change_app', 'undo_change', 'open_app']);
 
 /** How long a request waits for the screen's page to be built, at most, in milliseconds. */
 export const SCREEN_WAIT_MS = 15_000;

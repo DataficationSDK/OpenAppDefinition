@@ -16,9 +16,9 @@ let pendingId: number | string | undefined = 1;
 // The page's key goes with every call unless a case names its own.
 const call = (name: string, args: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ jsonrpc: '2.0', id: pendingId, method: 'tools/call', params: { name, arguments: { key: TEST_KEY, ...args }, ...extra } });
 
-test('the tools the page may call are exactly the four of the app it shows', () => {
-  assert.deepEqual([...PAGE_TOOLS].sort(), ['app_answer', 'app_file', 'app_open_in_browser', 'app_view']);
-  assert.deepEqual([...PAGE_REQUESTS].sort(), ['tools/call', 'ui/initialize', 'ui/open-link', 'ui/request-display-mode']);
+test('the tools the page may call are exactly the five of the app it shows', () => {
+  assert.deepEqual([...PAGE_TOOLS].sort(), ['app_answer', 'app_document', 'app_file', 'app_open_in_browser', 'app_view']);
+  assert.deepEqual([...PAGE_REQUESTS].sort(), ['tools/call', 'ui/download-file', 'ui/initialize', 'ui/open-link', 'ui/request-display-mode']);
   assert.deepEqual([...PAGE_NOTIFICATIONS].sort(), ['ui/notifications/initialized', 'ui/notifications/size-changed']);
 });
 

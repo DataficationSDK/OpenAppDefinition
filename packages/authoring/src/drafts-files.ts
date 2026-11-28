@@ -23,6 +23,11 @@ export class DraftFileError extends Error {
  * `label` names the file in messages.
  */
 export async function readBounded(path: string, max: number, label: string): Promise<string | undefined> {
+  return (await readBytesBounded(path, max, label))?.toString('utf8');
+}
+
+/** The bytes of a file, read as `readBounded` reads it; undefined when there is no file. */
+export async function readBytesBounded(path: string, max: number, label: string): Promise<Buffer | undefined> {
   let handle;
   try {
     handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -44,7 +49,7 @@ export async function readBounded(path: string, max: number, label: string): Pro
       filled += bytesRead;
     }
     if (filled > max) throw new DraftFileError('too-large', `${label} is larger than the ${max} bytes the tools read.`);
-    return buffer.subarray(0, filled).toString('utf8');
+    return buffer.subarray(0, filled);
   } finally {
     await handle.close().catch(() => {});
   }

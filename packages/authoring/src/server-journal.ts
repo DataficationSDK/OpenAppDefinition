@@ -101,6 +101,8 @@ export interface PageCallRecord {
   pageMs?: number;
   /** Where the page found its handle, as it said on its first call: in the result's `_meta` or in its data. */
   from?: 'meta' | 'content';
+  /** What the page said the chat product declared it can do, on its first `app_view`: names of a fixed list only. */
+  can?: string[];
 }
 
 /** The line that counts a page's polls of one app that sent nothing and got nothing new. */

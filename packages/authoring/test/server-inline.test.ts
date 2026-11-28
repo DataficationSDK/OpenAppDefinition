@@ -161,7 +161,7 @@ test('tools/list gives a client that draws screens the descriptions of the chat,
   }
   // The tools of the app's page are described in server-page-tools.test.ts.
   const shown = new Map((await drawing.client.listTools()).tools.filter((x) => !x.name.startsWith('app_')).map((x) => [x.name, x.description ?? '']));
-  assert.deepEqual(Object.keys(SHOWN_DESCRIPTIONS).sort(), ['change_app', 'create_app', 'list_apps', 'open_app', 'undo_change']);
+  assert.deepEqual(Object.keys(SHOWN_DESCRIPTIONS).sort(), ['change_app', 'create_app', 'import_app', 'list_apps', 'open_app', 'undo_change']);
   for (const [name, description] of shown) assert.equal(description, SHOWN_DESCRIPTIONS[name as keyof typeof DESCRIPTIONS] ?? DESCRIPTIONS[name as keyof typeof DESCRIPTIONS], name);
   const create = shown.get('create_app')!;
   assert.match(create, /^Create a new app from a whole definition\. The person sees this app in the chat, under this call; nothing is opened anywhere else\./);

@@ -28,7 +28,7 @@ import type { Lines } from './frame-lines.ts';
 import { startLive } from './live.ts';
 import type { LiveApp, LiveOptions } from './live.ts';
 import type { RunningApp, ScreenData, ScreenMarker, StartApp } from './types.ts';
-import { cannotStart, cleanText, COULD_NOT_OPEN, ifNotOpenLine, lineText, MAX_LINE, MAX_NAME, notStartedLine, QUIET_CANCELLED, QUIET_ERROR, QUIET_NO_HOST, QUIET_NOTHING, TOO_LARGE, toolsDidNotAnswer } from './words.ts';
+import { cannotStart, cleanText, COULD_NOT_OPEN, DOWNLOADED, ifNotOpenLine, NOT_DOWNLOADED, lineText, MAX_LINE, MAX_NAME, notStartedLine, QUIET_CANCELLED, QUIET_ERROR, QUIET_NO_HOST, QUIET_NOTHING, TOO_LARGE, toolsDidNotAnswer } from './words.ts';
 
 export interface ScreenOptions {
   window: Window;
@@ -60,6 +60,9 @@ function isPlain(v: unknown): v is Record<string, unknown> {
   const proto = Object.getPrototypeOf(v) as unknown;
   return proto === Object.prototype || proto === null;
 }
+
+/** How long the strip says whether the app's file was saved, before its caption comes back. */
+export const SAID_MS = 5000;
 
 /** The most characters the page accepts in the screen's data, written as JSON text. */
 export const MAX_DATA_CHARS = 150_000;
@@ -213,6 +216,9 @@ export function runScreen(options: ScreenOptions): Screen {
   let paused = false;
   let opening = false;
   let switching = false;
+  let downloading = false;
+  /** Counts what the strip was told to say, so that only the latest is taken back. */
+  let sayings = 0;
   const cleanups: (() => void)[] = [];
   /** Fired at teardown: a page still waiting to be seen then makes no call. */
   const ending = new AbortController();
@@ -342,6 +348,39 @@ export function runScreen(options: ScreenOptions): Screen {
     }
   }
 
+  /** A press of Download: one request to save per press of the person's own, and the strip says how it went. */
+  async function downloadPressed(event: Event): Promise<void> {
+    if (downloading || state !== 'running' || !bridge.canDownload || !bridge.allowDownload(event)) return;
+    downloading = true;
+    chrome.setDownloading(true);
+    let saved = false;
+    try {
+      saved = await bridge.download();
+    } catch {
+      saved = false;
+    } finally {
+      downloading = false;
+      if (state === 'running') chrome.setDownloading(false);
+    }
+    if (state !== 'running') return;
+    const said = ++sayings;
+    chrome.say(saved ? DOWNLOADED : NOT_DOWNLOADED);
+    measureSoon();
+    clock.setTimeout(() => {
+      if (said !== sayings || state === 'stopped') return;
+      chrome.say(undefined);
+      measureSoon();
+    }, SAID_MS);
+  }
+
+  /** The strip's buttons, once the page shows an app: Download only where the page can save the app's file. */
+  function wireStrip(): void {
+    chrome.onOpen(() => void openPressed());
+    chrome.onSwitch(() => void switchPressed());
+    chrome.onDownload((event) => void downloadPressed(event));
+    chrome.setDownloadable(bridge.canDownload);
+  }
+
   async function switchPressed(): Promise<void> {
     if (switching || state !== 'running') return;
     switching = true;
@@ -371,8 +410,7 @@ export function runScreen(options: ScreenOptions): Screen {
     p.textContent = cleanText(line, MAX_LINE);
     chrome.region.appendChild(p);
     chrome.showCaption(false);
-    chrome.onOpen(() => void openPressed());
-    chrome.onSwitch(() => void switchPressed());
+    wireStrip();
     watchSize();
     heights.begin();
   }
@@ -399,8 +437,7 @@ export function runScreen(options: ScreenOptions): Screen {
     // The mode may have changed while the app was starting.
     if (colour !== undefined) app.setMode(colour);
     chrome.showCaption(app.sampled);
-    chrome.onOpen(() => void openPressed());
-    chrome.onSwitch(() => void switchPressed());
+    wireStrip();
     watchSight();
     watchSize();
     heights.begin();
@@ -442,8 +479,7 @@ export function runScreen(options: ScreenOptions): Screen {
     liveApp = started;
     state = 'running';
     if (colour !== undefined) started.setMode(colour);
-    chrome.onOpen(() => void openPressed());
-    chrome.onSwitch(() => void switchPressed());
+    wireStrip();
     watchSize();
     heights.begin();
   }

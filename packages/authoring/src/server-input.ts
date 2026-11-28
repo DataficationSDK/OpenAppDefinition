@@ -5,6 +5,7 @@
  * unknown field is refused.
  */
 import { MAX_DRAFT_NAME, MAX_INTENT, MAX_PATCH_OPERATIONS, MAX_POINTER } from './drafts.ts';
+import { MAX_IMPORT_PATH } from './drafts-import.ts';
 import type { LookAct, LookOptions } from './look.ts';
 import { terminalText } from '@openappdefinition/host';
 
@@ -77,6 +78,16 @@ export const INPUT_SCHEMAS = {
       intent: INTENT_SCHEMA,
     },
     required: ['name', 'definition', 'intent'],
+    additionalProperties: false,
+  },
+  import_app: {
+    type: 'object',
+    properties: {
+      path: { type: 'string', minLength: 1, maxLength: MAX_IMPORT_PATH, description: 'Where the definition file is on this computer, as the person gave it: a full path, or one that starts with "~/" for their home folder. Its name ends in .oad.json.' },
+      name: { ...NAME_SCHEMA, description: `${NAME_SCHEMA.description} Made from the file's name when left out.` },
+      intent: INTENT_SCHEMA,
+    },
+    required: ['path', 'intent'],
     additionalProperties: false,
   },
   change_app: {

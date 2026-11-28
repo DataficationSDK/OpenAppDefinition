@@ -60,6 +60,7 @@ function callsWith(key: unknown, handle: unknown): [string, Record<string, unkno
     ['app_answer', { ...k, handle, id: 'r1', answer: true }],
     ['app_file', { ...k, handle, uri: 'x' }],
     ['app_open_in_browser', { ...k, handle }],
+    ['app_document', { ...k, handle, from: 0 }],
   ];
 }
 
@@ -249,7 +250,7 @@ test('through the real server: the page\'s own connection is told here, the firs
     assert.equal(text.includes('"answers"'), false, text.slice(0, 200));
     assert.equal(text.includes(key), false, text.slice(0, 200));
   }
-  assert.equal(PAGE_TOOL_NAMES.length, 4);
+  assert.equal(PAGE_TOOL_NAMES.length, 5);
 });
 
 test('a built page with no place for the key, or two, is served as it was built under the address it has without a key, and one line says so once; the notice served when no page is built carries no key', async (t) => {

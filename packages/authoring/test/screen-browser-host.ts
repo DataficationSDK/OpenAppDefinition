@@ -73,6 +73,10 @@ export interface HostConfig {
   tools?: (params: Record<string, unknown>) => Promise<Record<string, unknown> | undefined>;
   /** How far down the stand-in chat page the frame is drawn, in pixels: far enough, and it starts out of view. Default 0. */
   top?: number;
+  /** How the host answers `ui/download-file`: saved, with an error, or never. Default: as a method it does not know. */
+  download?: 'saved' | 'error' | 'never';
+  /** The frame's width in pixels. Default 735. */
+  width?: number;
 }
 
 /** A frame laxer than a chat product gives: same origin as the host page, and allowed to open windows. */
@@ -93,6 +97,7 @@ window.__start = function (c) {
     frame.setAttribute('sandbox', cfg.sandbox || 'allow-scripts');
     frame.title = 'app';
     if (cfg.top) frame.style.marginTop = cfg.top + 'px';
+    if (cfg.width) frame.style.width = cfg.width + 'px';
     frame.srcdoc = html;
     document.body.appendChild(frame);
     return true;
@@ -134,6 +139,10 @@ window.addEventListener('message', function (e) {
     }, function () { post({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'The tool did not answer.' } }); });
   } else if (m.method === 'tools/call') {
     post({ jsonrpc: '2.0', id: m.id, result: cfg.openAppAnswer || { content: [{ type: 'text', text: 'no answer set' }], isError: true } });
+  } else if (m.method === 'ui/download-file' && cfg.download) {
+    window.__downloads = (window.__downloads || []).concat([m.params]);
+    if (cfg.download === 'saved') post({ jsonrpc: '2.0', id: m.id, result: {} });
+    else if (cfg.download === 'error') post({ jsonrpc: '2.0', id: m.id, result: { isError: true } });
   } else if (m.method === 'ui/open-link') {
     window.__opened.push(m.params.url);
     post({ jsonrpc: '2.0', id: m.id, result: {} });
@@ -231,6 +240,8 @@ export interface HostPage {
   windows(): string[];
   /** Sets the size of the browser's window, as a person sizes the chat product's window. It stays for the pages opened after. */
   setWindow(width: number, height: number): Promise<void>;
+  /** A picture of the frame as it is drawn now, as PNG bytes. */
+  screenshot(): Promise<Buffer>;
 }
 
 export interface Browser {
@@ -392,7 +403,7 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
         const visit = `?visit=${++visits}`;
         await send('Page.navigate', { url: url + visit });
         await until('the host page', () => onTop<boolean>(`location.search === ${JSON.stringify(visit)} && typeof window.__start === "function"`).catch(() => false));
-        const cfg = { capabilities: config.capabilities ?? HOST_CAPABILITIES, context: config.context ?? hostContext(), answerInitialize: config.answerInitialize ?? true, result: config.result ?? null, openAppAnswer: config.openAppAnswer ?? null, sandbox: config.sandbox ?? null, relay: config.tools !== undefined, top: config.top ?? 0 };
+        const cfg = { capabilities: config.capabilities ?? HOST_CAPABILITIES, context: config.context ?? hostContext(), answerInitialize: config.answerInitialize ?? true, result: config.result ?? null, openAppAnswer: config.openAppAnswer ?? null, sandbox: config.sandbox ?? null, relay: config.tools !== undefined, top: config.top ?? 0, download: config.download ?? null, width: config.width ?? null };
         await onTop(`window.__start(${JSON.stringify(cfg)})`);
         const frameId = await until(`the frame of page ${visits}`, async () => {
           const tree = (await send('Page.getFrameTree')) as { frameTree: { childFrames?: { frame: { id: string } }[] } };
@@ -483,6 +494,11 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
           windows: () => [...opened],
           async setWindow(width, height) {
             await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+          },
+          async screenshot() {
+            const box = await onTop<{ x: number; y: number; width: number; height: number }>(`(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; })()`);
+            const shot = (await send('Page.captureScreenshot', { format: 'png', clip: { ...box, scale: 1 }, captureBeyondViewport: true })) as { data: string };
+            return Buffer.from(shot.data, 'base64');
           },
         };
       },

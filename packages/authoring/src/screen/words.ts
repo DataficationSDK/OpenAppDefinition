@@ -11,6 +11,11 @@ export const CAPTION_SAMPLED = 'Preview. Sample data stands in for services, and
 export const CAPTION_PLAIN = 'Preview. It reaches no services, and nothing entered here is kept.';
 
 export const OPEN_BUTTON = 'Open in browser';
+export const DOWNLOAD_BUTTON = 'Download';
+/** Said in the strip for a few seconds after the chat product saved the app's file. */
+export const DOWNLOADED = 'Downloaded. The file holds the app, not what you entered.';
+/** Said in the strip for a few seconds when the app's file was not saved. */
+export const NOT_DOWNLOADED = 'Not downloaded.';
 export const EXPAND_BUTTON = 'Expand';
 export const SHRINK_BUTTON = 'Shrink';
 /** Put before the app's address when the page shows it as text. */

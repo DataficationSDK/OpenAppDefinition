@@ -23,7 +23,9 @@ import { parsePointer } from '@openappdefinition/core';
 import type { HistoryAuthor } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
 import type { RunOptions } from '@openappdefinition/host';
-import { OUTSIDE_INTENT, TOOLS_AUTHOR, draftNameProblem, majorAbove, openDrafts, raiseMajor, raiseVersion } from './drafts.ts';
+import { MAX_DRAFT_NAME, MAX_INTENT, OUTSIDE_INTENT, TOOLS_AUTHOR, draftNameProblem, majorAbove, openDrafts, raiseMajor, raiseVersion } from './drafts.ts';
+import { nameFromFile, readImportFile } from './drafts-import.ts';
+import type { ImportRefusalCode } from './drafts-import.ts';
 import type { DraftRefusal, Drafts, RefusalCode } from './drafts.ts';
 import { guideExamples, guideTopics, readGuide } from './guide.ts';
 import { lookText } from './look.ts';
@@ -39,7 +41,7 @@ import type { PageCall } from './server-page-tools.ts';
 import { DraftRuns, MAX_START_CHECK_MS, slowWords, stoppedWords } from './server-runs.ts';
 import type { Replaced } from './server-runs.ts';
 import { DESCRIPTIONS, INSTRUCTIONS, MAX_RESULT_CHARS, SHOWN_DESCRIPTIONS, askedLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
-import { CHANGED_SENTENCE, CREATED_OPEN_SENTENCE, ELSEWHERE_SENTENCE, OPENED_SENTENCE, SCREEN_SENTENCE, closedWords, notShownSentence } from './server-text.ts';
+import { CHANGED_SENTENCE, CREATED_OPEN_SENTENCE, ELSEWHERE_SENTENCE, IMPORTED_SENTENCE, OPENED_SENTENCE, SCREEN_SENTENCE, closedWords, notShownSentence } from './server-text.ts';
 import { SCREEN_SERVER_CAPABILITIES } from './screen-server.ts';
 import { omittedOf, wireScreen } from './server-screen.ts';
 import type { ScreenBuilder } from './server-screen.ts';
@@ -126,7 +128,7 @@ type ToolRefusalCode = 'unknown-tool' | 'stopping' | 'busy' | 'bad-input' | 'unk
 /** The refusal behind each refused result, for the record of calls: its code, and the diagnostics of a draft that failed its checks. */
 const refusals = new WeakMap<CallToolResult, Refusal>();
 
-function refuse(code: RefusalCode | ToolRefusalCode, message: string, extra: readonly string[] = [], diagnostics?: readonly unknown[]): CallToolResult {
+function refuse(code: RefusalCode | ToolRefusalCode | ImportRefusalCode, message: string, extra: readonly string[] = [], diagnostics?: readonly unknown[]): CallToolResult {
   const result: CallToolResult = { content: [{ type: 'text', text: cut([message, ...extra].join('\n'), MAX_RESULT_CHARS, 'the rest was left out') }], isError: true };
   refusals.set(result, { code, ...(diagnostics === undefined ? {} : { diagnostics }) });
   return result;
@@ -173,7 +175,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const screen = screenOn ? wireScreen(server, drafts, { log, ...(handles === undefined ? {} : { pageKey: () => handles.pageKey() }), ...(options.screenBuilder === undefined ? {} : { builder: options.screenBuilder }), ...(options.screenWaitMs === undefined ? {} : { waitMs: options.screenWaitMs }) }) : undefined;
   // The road to each draft's running app, and the page's tools, for a client that draws screens.
   const road = screenOn ? createAppRoad({ runs, drafts }) : undefined;
-  const pageTools = road !== undefined && handles !== undefined ? createPageTools({ road, handles }) : undefined;
+  const pageTools = road !== undefined && handles !== undefined ? createPageTools({ road, handles, documents: (name) => drafts.documentFile(name) }) : undefined;
   const idle = journal !== undefined ? new IdleCalls(journal) : undefined;
   /** Makes a handle for the draft's page, when a result carries the app. */
   const minter = (name: string) => async (): Promise<string | undefined> => handles?.mint(name);
@@ -271,12 +273,23 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const createApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {
     const named = nameOf('create_app', args);
     if (!named.ok) return named.result;
-    const name = named.name;
+    return made(named.name, { definition: args['definition'], ...(args['sample'] === undefined ? {} : { sample: args['sample'] }), intent: args['intent'] as string });
+  };
+
+  /**
+   * Makes a draft and answers as `create_app` does, for this client. A draft
+   * made from a file (`fromFile`) is recorded as the tools' own, is never put
+   * in the place of another, and its result says that its text is data.
+   */
+  const made = async (name: string, input: { definition: unknown; sample?: unknown; intent: string }, fromFile?: { digest: string }): Promise<CallToolResult> => {
     return drafts.exclusive(name, async () => {
-      const created = await drafts.createDraft({ name, definition: args['definition'], ...(args['sample'] === undefined ? {} : { sample: args['sample'] }), intent: args['intent'] as string, by: author() });
-      if (!created.ok) return fromRefusal(created);
+      const created = await drafts.createDraft({ name, ...input, by: author(), ...(fromFile === undefined ? {} : { fromFile }) });
+      if (!created.ok) {
+        if (fromFile !== undefined && created.code === 'exists') return refuse('exists', `Something named "${name}" is in the drafts folder already, and import_app never replaces it. Call import_app again with another name.`);
+        return fromRefusal(created);
+      }
       const look = created.look;
-      const head = `Created "${name}": ${created.app.name}, version ${created.app.version}.`;
+      const head = fromFile === undefined ? `Created "${name}": ${created.app.name}, version ${created.app.version}.` : `Created "${name}" from the file: ${created.app.name}, version ${created.app.version}. ${IMPORTED_SENTENCE}`;
       const rest = (shown: boolean): string[] => {
         const lines = ['', ...askedLines(look, shown), ''];
         const first = look.screens[0];
@@ -320,6 +333,22 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     const max = options.maxStartCheckMs ?? MAX_START_CHECK_MS;
     if (typeof ms === 'number' && ms <= max) return ['Its files are kept.'];
     return [`It was not started, since ${slowWords(ms, max)}.`, 'Its files are kept.'];
+  };
+
+  const importApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {
+    const intent = textField('import_app', 'intent', args['intent'], MAX_INTENT);
+    if (!intent.ok) return refuse('bad-input', intent.message);
+    if (args['name'] !== undefined) {
+      const named = nameOf('import_app', args);
+      if (!named.ok) return named.result;
+    }
+    const read = await readImportFile(args['path']);
+    if (!read.ok) return refuse(read.code, read.message);
+    const name = (args['name'] as string | undefined) ?? nameFromFile(read.stem, MAX_DRAFT_NAME);
+    if (name === undefined) return refuse('bad-name', 'import_app: no name could be made from the file\'s name. Give the app a name with name.');
+    const problem = draftNameProblem(name);
+    if (problem !== undefined) return refuse('bad-name', `import_app: the name made from the file's name cannot be used. Give the app a name with name: ${problem}`);
+    return made(name, { definition: read.value, intent: intent.value! }, { digest: read.digest });
   };
 
   const afterChange = async (name: string): Promise<Replaced> => runs.replace(name);
@@ -496,6 +525,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const handlers: Record<ToolName, (args: Record<string, unknown>) => CallToolResult | Promise<CallToolResult>> = {
     guide,
     create_app: createApp,
+    import_app: importApp,
     change_app: changeApp,
     look_at_app: lookAtApp,
     read_app: readApp,

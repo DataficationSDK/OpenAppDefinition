@@ -321,7 +321,7 @@ test('data without an address: nothing is said about an address before the press
   delete data.address;
   const s = await setup(t, { data, handle: 'h-1' });
   assert.equal(s.screen.chrome.root.querySelector('.oad-screen-caption-text')!.textContent, CAPTION_SAMPLED, 'the strip says nothing about an address');
-  assert.deepEqual(buttons(s).filter((b) => !b.hidden).map((b) => b.textContent), ['Open in browser', 'Expand']);
+  assert.deepEqual(buttons(s).filter((b) => !b.hidden).map((b) => b.textContent), ['Download', 'Open in browser', 'Expand']);
   assert.equal(s.screen.chrome.root.querySelector('.oad-screen-address')!.hasAttribute('hidden'), true);
   assert.deepEqual(s.screen.lines.shown, []);
   await press(s, 'Open in browser');
