@@ -1,0 +1,692 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.gridsketch",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Grid Sketch",
+    "description": "Draw small pictures square by square: a pencil, an eraser, a fill and a colour picker, thirty-two colours, layers, undo, and saving the picture as an SVG file.",
+    "icon": "edit",
+    "tags": [
+      "drawing",
+      "pixel art"
+    ]
+  },
+  "instructions": "A picture is a square grid of squares on layers. A square is named by its column x and row y, both from 0 at the top left up to side minus 1. Read picture to see what shows: one text per row, each character the key of a colour in palette and a dot for an empty square. Colours are given by their palette name. To draw a figure, use paintPixels with its squares in one call (up to 800 squares a call); drawLine and fill help with outlines and areas. Each drawing tool is one step that undo takes back. clearLayer, removeLayer and newPicture ask the person first. savePicture lets the person choose where the SVG file goes.",
+  "tools": [
+    {
+      "name": "paintPixel",
+      "description": "Paint one square of the picture with a colour. It can be undone.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer",
+            "description": "The column of the square, from 0 at the left edge."
+          },
+          "y": {
+            "type": "integer",
+            "description": "The row of the square, from 0 at the top edge."
+          },
+          "color": {
+            "type": "string",
+            "description": "A colour of the palette by its name, such as Leaf or Navy. Left empty, the current colour.",
+            "default": ""
+          },
+          "layer": {
+            "type": "string",
+            "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "x",
+          "y"
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "name": "paintPixels",
+      "description": "Paint many squares at once, each with its own colour, as one change that one undo takes back. Use it to draw a figure in a single call; send up to 800 squares per call, and the rest in another.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "pixels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PixelPaint"
+            },
+            "description": "The squares to paint: x (column) and y (row) from 0 at the top left, and a palette colour by name, or an empty text for the current colour. At most one per square of the picture."
+          },
+          "layer": {
+            "type": "string",
+            "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "pixels"
+        ],
+        "$defs": {
+          "PixelPaint": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The column, from 0 at the left edge."
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The row, from 0 at the top edge."
+              },
+              "color": {
+                "type": "string",
+                "description": "A palette colour by its name, or an empty text for the current colour."
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "color"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "confirm": false
+    },
+    {
+      "name": "drawLine",
+      "description": "Paint a straight line of squares from one square to another, both ends included. It can be undone.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "fromX": {
+            "type": "integer",
+            "description": "The column the line starts at, from 0 at the left."
+          },
+          "fromY": {
+            "type": "integer",
+            "description": "The row the line starts at, from 0 at the top."
+          },
+          "toX": {
+            "type": "integer",
+            "description": "The column the line ends at."
+          },
+          "toY": {
+            "type": "integer",
+            "description": "The row the line ends at."
+          },
+          "color": {
+            "type": "string",
+            "description": "A colour of the palette by its name, such as Leaf or Navy. Left empty, the current colour.",
+            "default": ""
+          },
+          "layer": {
+            "type": "string",
+            "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "fromX",
+          "fromY",
+          "toX",
+          "toY"
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "name": "erasePixel",
+      "description": "Clear one square of a layer, so that the layers under it show through. It can be undone.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer",
+            "description": "The column of the square, from 0 at the left edge."
+          },
+          "y": {
+            "type": "integer",
+            "description": "The row of the square, from 0 at the top edge."
+          },
+          "layer": {
+            "type": "string",
+            "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "x",
+          "y"
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "name": "fill",
+      "description": "Fill the area around a square: every square of the same colour (or every empty square) that touches it, side by side, on one layer, is painted. It can be undone.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer",
+            "description": "The column of the square, from 0 at the left edge."
+          },
+          "y": {
+            "type": "integer",
+            "description": "The row of the square, from 0 at the top edge."
+          },
+          "color": {
+            "type": "string",
+            "description": "A colour of the palette by its name, such as Leaf or Navy. Left empty, the current colour.",
+            "default": ""
+          },
+          "layer": {
+            "type": "string",
+            "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "x",
+          "y"
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "name": "pickColor",
+      "description": "Take the colour that shows in a square as the current colour, and go back to the pencil.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer",
+            "description": "The column of the square, from 0 at the left edge."
+          },
+          "y": {
+            "type": "integer",
+            "description": "The row of the square, from 0 at the top edge."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "x",
+          "y"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string"
+      },
+      "confirm": false
+    },
+    {
+      "name": "chooseColor",
+      "description": "Choose the colour the pencil and the fill paint with, by its name in the palette.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "color": {
+            "type": "string",
+            "description": "A palette colour by its name, such as Leaf or Navy."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "color"
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "name": "chooseTool",
+      "description": "Choose what pressing on the picture does: pencil paints squares, eraser clears them, fill fills an area of one colour, picker takes a colour from the picture.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string",
+            "enum": [
+              "pencil",
+              "eraser",
+              "fill",
+              "picker"
+            ],
+            "description": "pencil, eraser, fill or picker."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tool"
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "name": "undo",
+      "description": "Take back the last change to the picture. Showing and hiding layers is not a change to the picture and is left as it is.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "confirm": false
+    },
+    {
+      "name": "redo",
+      "description": "Make again the last change that undo took back.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "confirm": false
+    },
+    {
+      "name": "clearLayer",
+      "description": "Clear every square of a layer. The person is asked first; undo brings the squares back.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "layer": {
+            "type": "string",
+            "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+            "default": ""
+          }
+        },
+        "additionalProperties": false
+      },
+      "confirm": true
+    },
+    {
+      "name": "newPicture",
+      "description": "Put the picture away and start an empty one with three layers. The person is asked first; undo brings the old picture back.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "side": {
+            "type": "integer",
+            "enum": [
+              16,
+              24,
+              32
+            ],
+            "description": "Squares on each side: 16, 24 or 32.",
+            "default": 32
+          }
+        },
+        "additionalProperties": false
+      },
+      "confirm": true
+    },
+    {
+      "name": "addLayer",
+      "description": "Add an empty layer on top of the others and paint on it. A picture has at most 6 layers. It can be undone.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "A name for the layer. Left empty, it is numbered.",
+            "default": ""
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string"
+      },
+      "confirm": false
+    },
+    {
+      "name": "removeLayer",
+      "description": "Remove a layer and everything painted on it. The person is asked first; undo brings it back. The last layer cannot be removed.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "layer": {
+            "type": "string",
+            "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+            "default": ""
+          }
+        },
+        "additionalProperties": false
+      },
+      "confirm": true
+    },
+    {
+      "name": "moveLayer",
+      "description": "Move a layer one place up (drawn over more of the others) or down. It can be undone.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "layer": {
+            "type": "string",
+            "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+            "default": ""
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down"
+            ],
+            "description": "up or down."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "direction"
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "name": "showLayer",
+      "description": "Show or hide a layer. A hidden layer is kept but not drawn, and painting on it shows it again.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "layer": {
+            "type": "string",
+            "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+            "default": ""
+          },
+          "visible": {
+            "type": "boolean",
+            "description": "true to show the layer, false to hide it."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "visible"
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "name": "selectLayer",
+      "description": "Choose the layer the pencil, eraser and fill work on.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "layer": {
+            "type": "string",
+            "description": "The layer, by its id or its name."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "layer"
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "name": "renameLayer",
+      "description": "Give a layer a new name.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "layer": {
+            "type": "string",
+            "description": "The layer to work on, by its id or its name. Left empty, the layer being painted on.",
+            "default": ""
+          },
+          "name": {
+            "type": "string",
+            "description": "The new name."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "name": "savePicture",
+      "description": "Save the picture as it shows (hidden layers left out) as an SVG file. The person chooses the name and the place; nothing is saved without them.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The file name to suggest.",
+            "default": "picture.svg"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "boolean"
+      },
+      "confirm": false
+    }
+  ],
+  "resources": [
+    {
+      "name": "side",
+      "description": "How many squares the picture has on each side.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "integer"
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "activeLayer",
+      "description": "The id of the layer being painted on.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string"
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "tool",
+      "description": "What pressing on the picture does: pencil, eraser, fill or picker.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string",
+        "enum": [
+          "pencil",
+          "eraser",
+          "fill",
+          "picker"
+        ]
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "palette",
+      "description": "The colours, each with its key (the character used in picture), name and hex value.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Swatch"
+        },
+        "$defs": {
+          "Swatch": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "token": {
+                "type": "string"
+              },
+              "hex": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "name",
+              "token",
+              "hex"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "currentColor",
+      "description": "The colour the pencil and the fill paint with.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$ref": "#/$defs/Swatch",
+        "$defs": {
+          "Swatch": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "token": {
+                "type": "string"
+              },
+              "hex": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "name",
+              "token",
+              "hex"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "picture",
+      "description": "The picture as it shows now, one text per row from the top: each character is the key of a palette colour, a dot is an empty square. Hidden layers are left out.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "layerRows",
+      "description": "The layers from the top one down, with whether each is shown, which is being painted on, and how many squares each has painted.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/LayerRow"
+        },
+        "$defs": {
+          "LayerRow": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "visible": {
+                "type": "boolean"
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "painted": {
+                "type": "integer"
+              },
+              "position": {
+                "type": "integer"
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "visible",
+              "active",
+              "painted",
+              "position",
+              "note"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "derived"
+    }
+  ],
+  "events": [],
+  "requests": [
+    {
+      "name": "saveFiles",
+      "kind": "capability",
+      "reason": "Save the picture as an SVG file, under a name and in a place you choose, each time you press Save as SVG. Nothing else is read or written.",
+      "required": false,
+      "personal": true,
+      "capability": "files",
+      "contract": "org.openappdefinition.core:files",
+      "scopes": [
+        {
+          "name": "files.save",
+          "description": "Save files to a place you choose.",
+          "sensitivity": "medium"
+        }
+      ],
+      "operations": [
+        "save"
+      ]
+    }
+  ],
+  "grants": null
+}

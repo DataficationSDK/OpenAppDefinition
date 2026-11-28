@@ -1,0 +1,865 @@
+App: “Grid Sketch”
+==================
+
+SUMMARY
+-------
+
+- “Grid Sketch” is an app with the id “com.example.gridsketch”, version “1.0.0”.
+- Its author describes it as: “Draw small pictures square by square: a pencil, an eraser, a fill and a colour picker, thirty-two colours, layers, undo, and saving the picture as an SVG file.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 35 values and offers 25 actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: files (optional).
+- Permissions: it asks for 1 permission; 1 is given by use (save files): nobody is asked for it in advance, because nothing happens under it unless the person does it themselves each time.
+- It can change data held by: files (save).
+- People use it on 1 screen.
+- AI agents can call 19 actions and read 7 values.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (35)
+------------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Side
+    Described as: “How many squares the picture has on each side.”
+    - Stored. It starts as 16.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+    - Agents can read it.
+
+* Layers
+    Described as: “The layers of the picture, from the bottom one to the top one; each is drawn over the ones before it.”
+    - Stored. It starts as a list of 3 entries with:
+        - Entry 1: a record with:
+            - Id: “l1”
+            - Name: “Pot”
+            - Visible: true
+            - Pixels: “...................................................................................................................................................................................................mmmmm [shortened]”
+        - Entry 2: a record with:
+            - Id: “l2”
+            - Name: “Cactus”
+            - Visible: true
+            - Pixels: “.......................................................................us..........u..usst..s.....us..usst..st....us..usst..st....us..usst..st....usssusstsst.........usst............usst.............. [shortened]”
+        - Entry 3: a record with:
+            - Id: “l3”
+            - Name: “Details”
+            - Visible: true
+            - Pixels: “.......................DD.............DqqD.............DD...................................D...........r..........r........r..........r................................r............................... [shortened]”
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of layers.
+
+* Active layer
+    Described as: “The id of the layer being painted on.”
+    - Stored. It starts as “l3”.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text.
+    - Agents can read it.
+
+* Color
+    Described as: “The key of the current colour.”
+    - Stored. It starts as “D”.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Tool
+    Described as: “What pressing on the picture does: pencil, eraser, fill or picker.”
+    - Stored. It starts as “pencil”.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds one of “pencil”, “eraser”, “fill” or “picker”.
+    - Agents can read it.
+
+* Show grid
+    Described as: “Whether lines between the squares are drawn.”
+    - Stored. It starts as true.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds yes or no.
+
+* Next layer
+    Described as: “The number the next new layer is given.”
+    - Stored. It starts as 4.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Undo stack
+    Described as: “The picture before each of the last 30 changes, the latest last.”
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of snapshots.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Redo stack
+    Described as: “Changes taken back by undo, the latest last, until something new is drawn.”
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of snapshots.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Stroke x
+    Described as: “The column of the last square of the stroke being drawn, or -1 when none is.”
+    - Stored. It starts as -1.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds a whole number.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Stroke y
+    Described as: “The row of the last square of the stroke being drawn.”
+    - Stored. It starts as -1.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds a whole number.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Cursor x
+    Described as: “The column of the keyboard cursor.”
+    - Stored. It starts as 0.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds a whole number.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Cursor y
+    Described as: “The row of the keyboard cursor.”
+    - Stored. It starts as 0.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds a whole number.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Cursor shown
+    Described as: “Whether the keyboard cursor is drawn: after an arrow key, until the pointer is used.”
+    - Stored. It starts as false.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds yes or no.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Space down
+    Described as: “Whether Space is held on the picture, so that arrow keys draw.”
+    - Stored. It starts as false.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds yes or no.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Fill work
+    Described as: “Working space of the fill while it spreads.”
+    - Stored. It starts as empty text.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds text.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Fill growing
+    Described as: “Whether the fill spread in its last round.”
+    - Stored. It starts as false.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds yes or no.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Palette
+    Described as: “The colours, each with its key (the character used in picture), name and hex value.”
+    - Calculated from nothing else. The calculation is long; in words:
+        - A list of (a record with key set to “a”, name set to “Black”, token set to “paintBlack” and hex set to “#15161a”), (a record with key set to “b”, name set to “Charcoal”, token set to “paintCharcoal” and hex set to “#3a3d46”), (a record with key set to “c”, name set to “Slate”, token set to “paintSlate” and hex set to “#6a7080”), (a record with key set to “d”, name set to “Silver”, token set to “paintSilver” and hex set to “#a8aeba”), (a record with key set to “e”, name set to “Mist”, token set to “paintMist” and hex set to “#d9dde5”), (a record with key set to “f”, name set to “White”, token set to “paintWhite” and hex set to “#fcfcfd”), (a record with key set to “g”, name set to “Wine”, token set to “paintWine” and hex set to “#6b1d2e”), (a record with key set to “h”, name set to “Red”, token set to “paintRed” and hex set to “#d0383a”) and 24 more.
+    - It holds a list of swatches.
+    - Agents can read it.
+
+* Palette by key
+    Described as: “The colours by key.”
+    - Calculated: palette as a lookup by key (the last entry wins when several share one).
+    - It holds a record.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Palette by name
+    Described as: “The colours by name in lower case.”
+    - Calculated: palette as a lookup by (name in lower case) (the last entry wins when several share one).
+    - It holds a record.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Current color
+    Described as: “The colour the pencil and the fill paint with.”
+    - Calculated: the entry of palette by key for color.
+    - It holds a swatch.
+    - Agents can read it.
+
+* Active name
+    Described as: “The name of the layer being painted on.”
+    - Calculated: name of (the first entry of layers where its id is active layer, or nothing if there is none), or empty text if there is none.
+    - It holds text.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Composite
+    Described as: “What shows in each square: the top shown layer that is painted there, or a dot.”
+    - Calculated: the formula `let(n2, state.side * state.side, let(vis, reverse(state.layers.filter(l, l.visible)).map(l, split(l.pixels, '')), size(vis) == 0 ? range(n2).map(i, '.') : size(vis) == 1 ? vis[0] : range(n2).map(i, let(f, vis.find(c, c[i] != '.'), f == null ? '.' : f[i]))))`.
+    - It holds a list of text values.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Picture
+    Described as: “The picture as it shows now, one text per row from the top: each character is the key of a palette colour, a dot is an empty square. Hidden layers are left out.”
+    - Calculated: the formula `range(state.side).map(r, join(slice(state.composite, r * state.side, (r + 1) * state.side), ''))`.
+    - It holds a list of text values.
+    - Agents can read it.
+
+* Runs
+    Described as: “The painted squares as runs of one colour along each row. Kept apart from the shapes so that each has the whole budget of an expression.”
+    - Calculated: the formula `let(n, state.side, let(c, state.composite, range(n * n).filter(i, c[i] != '.' && (i % n == 0 || c[i - 1] != c[i])).map(i, {x: i % n, y: floor(i / n), key: c[i], len: default(range(n - i % n).find(k, k > 0 && c[i + k] != c[i]), n - i % n)})))`.
+    - It holds a list of runs.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Painted count
+    Described as: “How many squares show a colour.”
+    - Calculated: the number of entries of composite where it is not “.”
+    - It holds a whole number.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Picture shapes
+    Described as: “The painted squares as shapes.”
+    - Calculated: for each of runs, a record with kind set to “rect”, x set to (x divided by n), y set to (y times h), width set to (len divided by n plus 0.0012), height set to (h plus 0.0012) and fill set to token of the entry of palette by key for key, where h is 1 divided by n, where n is side.
+    - It holds a list of shapes.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Sheet shapes
+    Described as: “A faint checker behind the squares, so that empty squares read as empty.”
+    - Calculated from side. The calculation is long; in words:
+        - For each of ((the whole numbers from 0 up to but not including (b times b)) where (the remainder of ((the remainder of it divided by b) plus ((it divided by b) rounded down to a whole number)) divided by 2) is 1), a record with kind set to “rect”, x set to ((the remainder of it divided by b) times w), y set to (((it divided by b) rounded down to a whole number) times h), width set to w, height set to h and fill set to “sheetShade”, where h is 1 divided by b, where w is 1 divided by b, where b is n divided by 2, where n is side.
+    - It holds a list of shapes.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Grid shapes
+    Described as: “Lines between the squares, a little stronger every eight squares.”
+    - Calculated from side and show grid. The calculation is long; in words:
+        - ((for each of (the whole numbers from 0 up to but not including (n minus 1)), a record with kind set to “line”, x set to ((it plus 1) divided by n), y set to 0, x 2 set to ((it plus 1) divided by n), y 2 set to 1, stroke set to (“outline” if (the remainder of (it plus 1) divided by 8) is 0; otherwise “gridLine”), stroke width set to 0.0016 and opacity set to (0.45 if (the remainder of (it plus 1) divided by 8) is 0; otherwise 1)) followed by (for each of (the whole numbers from 0 up to but not including (n minus 1)), a record with kind set to “line”, x set to 0, y set to ((it plus 1) divided by n), x 2 set to 1, y 2 set to ((it plus 1) divided by n), stroke set to (“outline” if (the remainder of (it plus 1) divided by 8) is 0; otherwise “gridLine”), stroke width set to 0.0016 and opacity set to (0.45 if (the remainder of (it plus 1) divided by 8) is 0; otherwise 1)) if show grid is true; otherwise an empty list), where n is side.
+    - It holds a list of shapes.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Cursor shapes
+    Described as: “The keyboard cursor.”
+    - Calculated: (a list of (a record with kind set to “rect”, x set to (cursor x divided by side), y set to (cursor y divided by side), width set to (1 divided by side), height set to (1 divided by side), stroke set to “focus” and stroke width set to 0.006)) if cursor shown is true; otherwise an empty list.
+    - It holds a list of shapes.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Palette shapes
+    Described as: “The palette as shapes, the current colour framed.”
+    - Calculated from palette and color. The calculation is long; in words:
+        - The entries of the lists in (((a list of (a record with kind set to “rect”, x set to (cx plus 0.004), y set to (cy plus 0.008), width set to 0.117, height set to 0.234, fill set to “surface”, stroke set to “text” and stroke width set to 0.006) and (a record with kind set to “rect”, id set to name of value, x set to (cx plus 0.016), y set to (cy plus 0.032), width set to 0.093, height set to 0.186 and fill set to token of value)) if key of value is color; otherwise a list of (a record with kind set to “rect”, id set to name of value, x set to (cx plus 0.01), y set to (cy plus 0.02), width set to 0.105, height set to 0.21, fill set to token of value, stroke set to “outline” and stroke width set to 0.002)), where cy is ((index divided by 8) rounded down to a whole number) divided by 4, where cx is (the remainder of index divided by 8) divided by 8) for each of (each entry of palette together with its position (counting from 0)).
+    - It holds a list of shapes.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Layer rows
+    Described as: “The layers from the top one down, with whether each is shown, which is being painted on, and how many squares each has painted.”
+    - Calculated from layers, active layer and the user's language setting. The calculation is long; in words:
+        - (for each of (each entry of layers together with its position (counting from 0)), a record with id set to id of value, name set to name of value, visible set to visible of value, active set to (id of value is active layer), painted set to (the length of pixels of value with every “.” replaced by empty text), position set to (index plus 1) and note set to (“Painting here” if id of value is active layer; otherwise the text “[empty text if visible of value is true; otherwise “Hidden, ”][the length of pixels of value with every “.” replaced by empty text] [“square” or “squares”, whichever fits the number (the length of pixels of value with every “.” replaced by empty text) in the user's language]”)) in reverse order.
+    - It holds a list of layer rows.
+    - Agents can read it.
+
+* Summary
+    Described as: “What the picture shows, in words, for people who cannot see it.”
+    - Calculated from composite, palette by key, cursor y, side, cursor x, painted count, tool, current color and active name. The calculation is long; in words:
+        - The text “Picture of [side] by [side] squares, [painted count] painted[empty text if the number of entries in used is 0; otherwise the text “ in [the text in (the first 8 entries of used) joined with “, ” between each][“ and more” if the number of entries in used is more than 8; otherwise empty text]”]. [“Eraser” if tool is “eraser”; “Fill” if tool is “fill”; “Pick colour” if tool is “picker”; otherwise “Pencil”], colour [name of current color], on layer [active name]. Cursor at column [cursor x plus 1], row [cursor y plus 1]: [“empty” if at is “.”; otherwise name of the entry of palette by key for at].”, where at is the entry at position (cursor y times side plus cursor x) (counting from 0) of composite, where used is the result of taking composite, then keeping only the entries where it is not “.”, then removing repeated entries, then taking name of the entry of palette by key for it from each entry.
+    - It holds text.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Can undo
+    Described as: “Whether there is a change to undo.”
+    - Calculated: whether the number of entries in undo stack is more than 0.
+    - It holds yes or no.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Can redo
+    Described as: “Whether there is a change to redo.”
+    - Calculated: whether the number of entries in redo stack is more than 0.
+    - It holds yes or no.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+WHAT IT CAN DO (25)
+-------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Remember
+    Described as: “Keep the picture as it is now, so that the next change can be undone.”
+    - It needs no input.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - What it does:
+        - Set undo stack to the last 30 entries of (undo stack followed by (a list of (a record with side set to side, active layer set to active layer and layers set to layers)))
+        - Set redo stack to an empty list
+
+* Write cells
+    Described as: “Paint squares of one layer, each with its own colour key, a dot to clear it.”
+    - It needs:
+        - Layer: text. Described as: “The id of the layer.”
+        - Paints: a list of cell paints. Described as: “The squares, by position row by row from the top left, with the key to write.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - What it does:
+        - Set pixels of the layer whose id is the layer given to the formula `let(p, state.layers.find(l, l.id == input.layer).pixels, size(input.paints) == 1 ? substring(p, 0, input.paints[0].i) + input.paints[0].k + substring(p, input.paints[0].i + 1) : let(m, input.paints.indexBy(c, string(c.i)), let(cs, split(p, ''), join(range(size(cs)).map(i, string(i) in m ? m[string(i [shortened]`
+        - Set visible of the layer whose id is the layer given to true
+
+* Paint pixel
+    Described as: “Paint one square of the picture with a colour. It can be undone.”
+    - It needs:
+        - X: a whole number. Described as: “The column of the square, from 0 at the left edge.”
+        - Y: a whole number. Described as: “The row of the square, from 0 at the top edge.”
+        - Color: text (if left out, empty text). Described as: “A colour of the palette by its name, such as Leaf or Navy. Left empty, the current colour.”
+        - Layer: text (if left out, empty text). Described as: “The layer to work on, by its id or its name. Left empty, the layer being painted on.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The x given is at least 0 and the x given is less than side. Otherwise it is refused with the message “x runs from 0 to [side minus 1].”
+        - The y given is at least 0 and the y given is less than side. Otherwise it is refused with the message “y runs from 0 to [side minus 1].”
+        - The color given is empty text or palette by name includes ((the color given without spaces at either end) in lower case). Otherwise it is refused with the message “[the color given] is not in the palette. The colours are [the text in (name for each of palette) joined with “, ” between each].”
+        - The layer given is empty text or (layers has an entry where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case)). Otherwise it is refused with the message “There is no layer called [the layer given]. The layers are [the text in (name for each of layers) joined with “, ” between each].”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Keep active layer if the layer given is empty text; otherwise id of (the first entry of layers where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case), or nothing if there is none) as layer for the steps that follow
+        - Run the action remember
+        - Run the action write cells, with:
+            - Layer: layer
+            - Paints: a list of (a record with i set to (the y given times side plus the x given) and k set to (color if the color given is empty text; otherwise key of the entry of palette by name for ((the color given without spaces at either end) in lower case)))
+
+* Paint pixels
+    Described as: “Paint many squares at once, each with its own colour, as one change that one undo takes back. Use it to draw a figure in a single call; send up to 800 squares per call, and the rest in another.”
+    - It needs:
+        - Pixels: a list of pixel paints. Described as: “The squares to paint: x (column) and y (row) from 0 at the top left, and a palette colour by name, or an empty text for the current colour. At most one per square of the picture.”
+        - Layer: text (if left out, empty text). Described as: “The layer to work on, by its id or its name. Left empty, the layer being painted on.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The number of entries in the pixels given is more than 0 and the number of entries in the pixels given is at most side times side. Otherwise it is refused with the message “Give between 1 and [side times side] squares.”
+        - For every entry of the pixels given, its x is less than side and its y is less than side. Otherwise it is refused with the message “Columns and rows run from 0 to [side minus 1].”
+        - For every entry of the pixels given, its color is empty text or palette by name includes ((its color without spaces at either end) in lower case). Otherwise it is refused with the message “Some colours are not in the palette. The colours are [the text in (name for each of palette) joined with “, ” between each].”
+        - The layer given is empty text or (layers has an entry where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case)). Otherwise it is refused with the message “There is no layer called [the layer given]. The layers are [the text in (name for each of layers) joined with “, ” between each].”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Keep active layer if the layer given is empty text; otherwise id of (the first entry of layers where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case), or nothing if there is none) as layer for the steps that follow
+        - Run the action remember
+        - Run the action write cells, with:
+            - Layer: layer
+            - Paints: for each of the pixels given, a record with i set to (y times side plus x) and k set to (color if color is empty text; otherwise key of the entry of palette by name for ((color without spaces at either end) in lower case))
+
+* Draw line
+    Described as: “Paint a straight line of squares from one square to another, both ends included. It can be undone.”
+    - It needs:
+        - From x: a whole number. Described as: “The column the line starts at, from 0 at the left.”
+        - From y: a whole number. Described as: “The row the line starts at, from 0 at the top.”
+        - To x: a whole number. Described as: “The column the line ends at.”
+        - To y: a whole number. Described as: “The row the line ends at.”
+        - Color: text (if left out, empty text). Described as: “A colour of the palette by its name, such as Leaf or Navy. Left empty, the current colour.”
+        - Layer: text (if left out, empty text). Described as: “The layer to work on, by its id or its name. Left empty, the layer being painted on.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The from x given is at least 0 and the from x given is less than side. Otherwise it is refused with the message “fromX runs from 0 to [side minus 1].”
+        - The from y given is at least 0 and the from y given is less than side. Otherwise it is refused with the message “fromY runs from 0 to [side minus 1].”
+        - The to x given is at least 0 and the to x given is less than side. Otherwise it is refused with the message “toX runs from 0 to [side minus 1].”
+        - The to y given is at least 0 and the to y given is less than side. Otherwise it is refused with the message “toY runs from 0 to [side minus 1].”
+        - The color given is empty text or palette by name includes ((the color given without spaces at either end) in lower case). Otherwise it is refused with the message “[the color given] is not in the palette. The colours are [the text in (name for each of palette) joined with “, ” between each].”
+        - The layer given is empty text or (layers has an entry where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case)). Otherwise it is refused with the message “There is no layer called [the layer given]. The layers are [the text in (name for each of layers) joined with “, ” between each].”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Keep active layer if the layer given is empty text; otherwise id of (the first entry of layers where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case), or nothing if there is none) as layer for the steps that follow
+        - Run the action remember
+        - Run the action write cells, with:
+            - Layer: layer
+            - Paints: for each of ((the from y given times side plus the from x given if st is 0; otherwise ((the from y given plus dy times it divided by st) rounded to a whole number) times side plus ((the from x given plus dx times it divided by st) rounded to a whole number)) for each of (the whole numbers from 0 up to but not including (st plus 1)), where st is the larger of the absolute value of dx and the absolute value of dy, where dy is the to y given minus the from y given, where dx is the to x given minus the from x given), a record with i set to it and k set to (color if the color given is empty text; otherwise key of the entry of palette by name for ((the color given without spaces at either end) in lower case))
+
+* Erase pixel
+    Described as: “Clear one square of a layer, so that the layers under it show through. It can be undone.”
+    - It needs:
+        - X: a whole number. Described as: “The column of the square, from 0 at the left edge.”
+        - Y: a whole number. Described as: “The row of the square, from 0 at the top edge.”
+        - Layer: text (if left out, empty text). Described as: “The layer to work on, by its id or its name. Left empty, the layer being painted on.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The x given is at least 0 and the x given is less than side. Otherwise it is refused with the message “x runs from 0 to [side minus 1].”
+        - The y given is at least 0 and the y given is less than side. Otherwise it is refused with the message “y runs from 0 to [side minus 1].”
+        - The layer given is empty text or (layers has an entry where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case)). Otherwise it is refused with the message “There is no layer called [the layer given]. The layers are [the text in (name for each of layers) joined with “, ” between each].”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Keep active layer if the layer given is empty text; otherwise id of (the first entry of layers where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case), or nothing if there is none) as layer for the steps that follow
+        - Run the action remember
+        - Run the action write cells, with:
+            - Layer: layer
+            - Paints: a list of (a record with i set to (the y given times side plus the x given) and k set to “.”)
+
+* Fill
+    Described as: “Fill the area around a square: every square of the same colour (or every empty square) that touches it, side by side, on one layer, is painted. It can be undone.”
+    - It needs:
+        - X: a whole number. Described as: “The column of the square, from 0 at the left edge.”
+        - Y: a whole number. Described as: “The row of the square, from 0 at the top edge.”
+        - Color: text (if left out, empty text). Described as: “A colour of the palette by its name, such as Leaf or Navy. Left empty, the current colour.”
+        - Layer: text (if left out, empty text). Described as: “The layer to work on, by its id or its name. Left empty, the layer being painted on.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The x given is at least 0 and the x given is less than side. Otherwise it is refused with the message “x runs from 0 to [side minus 1].”
+        - The y given is at least 0 and the y given is less than side. Otherwise it is refused with the message “y runs from 0 to [side minus 1].”
+        - The color given is empty text or palette by name includes ((the color given without spaces at either end) in lower case). Otherwise it is refused with the message “[the color given] is not in the palette. The colours are [the text in (name for each of palette) joined with “, ” between each].”
+        - The layer given is empty text or (layers has an entry where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case)). Otherwise it is refused with the message “There is no layer called [the layer given]. The layers are [the text in (name for each of layers) joined with “, ” between each].”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Run the action flood fill, with:
+            - X: the x given
+            - Y: the y given
+            - Key: color if the color given is empty text; otherwise key of the entry of palette by name for ((the color given without spaces at either end) in lower case)
+            - Layer: active layer if the layer given is empty text; otherwise id of (the first entry of layers where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case), or nothing if there is none)
+
+* Flood fill
+    Described as: “Fill the area of one colour around a square of a layer.”
+    - It needs:
+        - X: a whole number. Described as: “Column.”
+        - Y: a whole number. Described as: “Row.”
+        - Key: text. Described as: “The key to fill with.”
+        - Layer: text. Described as: “The layer id.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - What it does:
+        - Keep side as n for the steps that follow
+        - Keep the y given times n plus the x given as start for the steps that follow
+        - Keep pixels of (the first entry of layers where its id is the layer given, or nothing if there is none) split at each empty text as cs for the steps that follow
+        - Keep the entry of cs for start as target for the steps that follow
+        - If target is not the key given:
+            - Run the action remember
+            - Set fill work to the text in ((“#” if it is start; “T” if the entry of cs for it is target; otherwise “0”) for each of (the whole numbers from 0 up to but not including (n times n))) joined with empty text between each
+            - Set fill growing to true
+            - For each entry of the whole numbers from 0 up to but not including (n times n divided by 2 plus 1):
+                - If fill growing is true:
+                    - Keep the text in (the entry at position ((the remainder of it divided by n) times n plus ((it divided by n) rounded down to a whole number)) (counting from 0) of c for each of (the whole numbers from 0 up to but not including (n times n))) joined with empty text between each, where c is fill work split at each empty text as turned for the steps that follow
+                    - Keep the text in (the entry at position ((the remainder of it divided by n) times n plus ((it divided by n) rounded down to a whole number)) (counting from 0) of c for each of (the whole numbers from 0 up to but not including (n times n))) joined with empty text between each, where c is (the text in the formula `range(n).map(r, join(split(substring(turned, r * n, r * n + n), '0').map(run, indexOf(run, '#') >= 0 ? replace(run, 'T', '#') : run), '0'))` joined with empty text between each) split at each empty text as down for the steps that follow
+                    - Keep the text in the formula `range(n).map(r, join(split(substring(down, r * n, r * n + n), '0').map(run, indexOf(run, '#') >= 0 ? replace(run, 'T', '#') : run), '0'))` joined with empty text between each as across for the steps that follow
+                    - Set fill growing to whether across is not fill work
+                    - Set fill work to across
+            - Set pixels of the layer whose id is the layer given to the text in ((the key given if the entry of w for it is “#”; otherwise the entry of cs for it) for each of (the whole numbers from 0 up to but not including (n times n))) joined with empty text between each, where w is fill work split at each empty text
+            - Set visible of the layer whose id is the layer given to true
+            - Set fill work to empty text
+
+* Pick color
+    Described as: “Take the colour that shows in a square as the current colour, and go back to the pencil.”
+    - It needs:
+        - X: a whole number. Described as: “The column of the square, from 0 at the left edge.”
+        - Y: a whole number. Described as: “The row of the square, from 0 at the top edge.”
+    - It gives back text.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The x given is at least 0 and the x given is less than side. Otherwise it is refused with the message “x runs from 0 to [side minus 1].”
+        - The y given is at least 0 and the y given is less than side. Otherwise it is refused with the message “y runs from 0 to [side minus 1].”
+        - The entry at position (the y given times side plus the x given) (counting from 0) of composite is not “.” Otherwise it is refused with the message “That square is empty, so there is no colour to take.”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Set color to the entry at position (the y given times side plus the x given) (counting from 0) of composite
+        - Set tool to “pencil”
+        - Finish, giving back name of the entry of palette by key for the entry at position (the y given times side plus the x given) (counting from 0) of composite
+
+* Choose color
+    Described as: “Choose the colour the pencil and the fill paint with, by its name in the palette.”
+    - It needs:
+        - Color: text. Described as: “A palette colour by its name, such as Leaf or Navy.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - Palette by name includes ((the color given without spaces at either end) in lower case). Otherwise it is refused with the message “[the color given] is not in the palette. The colours are [the text in (name for each of palette) joined with “, ” between each].”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Set color to key of the entry of palette by name for ((the color given without spaces at either end) in lower case)
+        - If tool is one of “eraser” or “picker”:
+            - Set tool to “pencil”
+
+* Step color
+    Described as: “Move the choice of colour across the palette, as the arrow keys do.”
+    - It needs:
+        - By: a whole number. Described as: “How many colours to move, forward or back.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - What it does:
+        - Set color to key of the entry at position (the remainder of (i plus the by given plus 32) divided by 32) (counting from 0) of palette, where i is the position of color in (key for each of palette) (counting from 0, or -1 if it is not there)
+        - If tool is one of “eraser” or “picker”:
+            - Set tool to “pencil”
+
+* Choose tool
+    Described as: “Choose what pressing on the picture does: pencil paints squares, eraser clears them, fill fills an area of one colour, picker takes a colour from the picture.”
+    - It needs:
+        - Tool: one of “pencil”, “eraser”, “fill” or “picker”. Described as: “pencil, eraser, fill or picker.”
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Set tool to the tool given
+
+* Undo
+    Described as: “Take back the last change to the picture. Showing and hiding layers is not a change to the picture and is left as it is.”
+    - It needs no input.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The number of entries in undo stack is more than 0. Otherwise it is refused with the message “There is nothing to undo.”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Keep layers as a lookup by id (the last entry wins when several share one) as shown for the steps that follow
+        - Keep the last entry of undo stack as back for the steps that follow
+        - Set redo stack to the last 30 entries of (redo stack followed by (a list of (a record with side set to side, active layer set to active layer and layers set to layers)))
+        - Set undo stack to the formula `slice(state.undoStack, 0, size(state.undoStack) - 1)`
+        - Set side to side of back
+        - Set layers to ((the fields of it and of (a record with visible set to visible of the entry of shown for id), the second taking precedence where both have a field of the same name) if shown includes id; otherwise it) for each of layers of back
+        - Set active layer to active layer of back
+        - Set cursor x to the smaller of cursor x and (side of back minus 1)
+        - Set cursor y to the smaller of cursor y and (side of back minus 1)
+
+* Redo
+    Described as: “Make again the last change that undo took back.”
+    - It needs no input.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The number of entries in redo stack is more than 0. Otherwise it is refused with the message “There is nothing to redo.”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Keep layers as a lookup by id (the last entry wins when several share one) as shown for the steps that follow
+        - Keep the last entry of redo stack as again for the steps that follow
+        - Set undo stack to the last 30 entries of (undo stack followed by (a list of (a record with side set to side, active layer set to active layer and layers set to layers)))
+        - Set redo stack to the formula `slice(state.redoStack, 0, size(state.redoStack) - 1)`
+        - Set side to side of again
+        - Set layers to ((the fields of it and of (a record with visible set to visible of the entry of shown for id), the second taking precedence where both have a field of the same name) if shown includes id; otherwise it) for each of layers of again
+        - Set active layer to active layer of again
+        - Set cursor x to the smaller of cursor x and (side of again minus 1)
+        - Set cursor y to the smaller of cursor y and (side of again minus 1)
+
+* Clear layer
+    Described as: “Clear every square of a layer. The person is asked first; undo brings the squares back.”
+    - It needs:
+        - Layer: text (if left out, empty text). Described as: “The layer to work on, by its id or its name. Left empty, the layer being painted on.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The layer given is empty text or (layers has an entry where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case)). Otherwise it is refused with the message “There is no layer called [the layer given]. The layers are [the text in (name for each of layers) joined with “, ” between each].”
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking, with the app’s own words: “Clear every square of the layer [active name if the layer given is empty text; otherwise name of (the first entry of layers where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case), or nothing if there is none)]? Undo brings them back.”
+    - Agents can call it as a tool.
+    - What it does:
+        - Keep active layer if the layer given is empty text; otherwise id of (the first entry of layers where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case), or nothing if there is none) as layer for the steps that follow
+        - Run the action remember
+        - Set pixels of the layer whose id is layer to empty text padded at the start to (side times side) characters with “.”
+
+* New picture
+    Described as: “Put the picture away and start an empty one with three layers. The person is asked first; undo brings the old picture back.”
+    - It needs:
+        - Side: one of a fixed set of values (if left out, 32). Described as: “Squares on each side: 16, 24 or 32.”
+    - There is no extra check: anyone with access to the app can do it.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking, with the app’s own words: “Start a new picture of [the side given] by [the side given] squares? The one you have is put away; Undo brings it back.”
+    - Agents can call it as a tool.
+    - What it does:
+        - Run the action remember
+        - Set side to the side given
+        - Set layers to for each of (a list of 1, 2 and 3), a record with id set to the text “l[next layer plus it minus 1]”, name set to the text “Layer [it]”, visible set to true and pixels set to (empty text padded at the start to (the side given times the side given) characters with “.”)
+        - Set active layer to the text “l[next layer]”
+        - Set next layer to next layer plus 3
+        - Set cursor x to the smaller of cursor x and (the side given minus 1)
+        - Set cursor y to the smaller of cursor y and (the side given minus 1)
+
+* Add layer
+    Described as: “Add an empty layer on top of the others and paint on it. A picture has at most 6 layers. It can be undone.”
+    - It needs:
+        - Name: text (if left out, empty text). Described as: “A name for the layer. Left empty, it is numbered.”
+    - It gives back text.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The number of entries in layers is less than 6. Otherwise it is refused with the message “A picture has at most 6 layers. Remove one first.”
+        - (the length of the name given without spaces at either end) is at most 40. Otherwise it is refused with the message “Keep the name to 40 characters.”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Keep the text “l[next layer]” as id for the steps that follow
+        - Run the action remember
+        - Add an entry to layers with:
+            - Id: id
+            - Name: the text “Layer [the number of entries in layers plus 1]” if (the name given without spaces at either end) is empty text; otherwise the name given without spaces at either end
+            - Visible: true
+            - Pixels: empty text padded at the start to (side times side) characters with “.”
+        - Set active layer to id
+        - Set next layer to next layer plus 1
+        - Finish, giving back id
+
+* Remove layer
+    Described as: “Remove a layer and everything painted on it. The person is asked first; undo brings it back. The last layer cannot be removed.”
+    - It needs:
+        - Layer: text (if left out, empty text). Described as: “The layer to work on, by its id or its name. Left empty, the layer being painted on.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The layer given is empty text or (layers has an entry where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case)). Otherwise it is refused with the message “There is no layer called [the layer given]. The layers are [the text in (name for each of layers) joined with “, ” between each].”
+        - The number of entries in layers is more than 1. Otherwise it is refused with the message “A picture keeps at least one layer. Clear it instead.”
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking, with the app’s own words: “Remove the layer [active name if the layer given is empty text; otherwise name of (the first entry of layers where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case), or nothing if there is none)] and what is painted on it? Undo brings it back.”
+    - Agents can call it as a tool.
+    - What it does:
+        - Keep active layer if the layer given is empty text; otherwise id of (the first entry of layers where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case), or nothing if there is none) as layer for the steps that follow
+        - Keep the position of layer in (id for each of layers) (counting from 0, or -1 if it is not there) as at for the steps that follow
+        - Run the action remember
+        - Remove from layers every entry where its id is layer
+        - If active layer is layer:
+            - Set active layer to id of the entry at position (the larger of 0 and (at minus 1)) (counting from 0) of layers
+
+* Move layer
+    Described as: “Move a layer one place up (drawn over more of the others) or down. It can be undone.”
+    - It needs:
+        - Layer: text (if left out, empty text). Described as: “The layer to work on, by its id or its name. Left empty, the layer being painted on.”
+        - Direction: one of “up” or “down”. Described as: “up or down.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The layer given is empty text or (layers has an entry where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case)). Otherwise it is refused with the message “There is no layer called [the layer given]. The layers are [the text in (name for each of layers) joined with “, ” between each].”
+        - (i is less than the number of entries in layers minus 1 if the direction given is “up”; otherwise i is more than 0), where i is the position of (active layer if the layer given is empty text; otherwise id of (the first entry of layers where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case), or nothing if there is none)) in (id for each of layers) (counting from 0, or -1 if it is not there). Otherwise it is refused with the message “That layer is already on top.” if the direction given is “up”; otherwise “That layer is already at the bottom.”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Keep the position of (active layer if the layer given is empty text; otherwise id of (the first entry of layers where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case), or nothing if there is none)) in (id for each of layers) (counting from 0, or -1 if it is not there) as i for the steps that follow
+        - Keep i plus 1 if the direction given is “up”; otherwise i minus 1 as j for the steps that follow
+        - Run the action remember
+        - Set layers to (the entry of layers for j if it is i; the entry of layers for i if it is j; otherwise the entry of layers for it) for each of (the whole numbers from 0 up to but not including the number of entries in layers)
+
+* Show layer
+    Described as: “Show or hide a layer. A hidden layer is kept but not drawn, and painting on it shows it again.”
+    - It needs:
+        - Layer: text (if left out, empty text). Described as: “The layer to work on, by its id or its name. Left empty, the layer being painted on.”
+        - Visible: yes or no. Described as: “true to show the layer, false to hide it.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The layer given is empty text or (layers has an entry where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case)). Otherwise it is refused with the message “There is no layer called [the layer given]. The layers are [the text in (name for each of layers) joined with “, ” between each].”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Set visible of the layer whose id is active layer if the layer given is empty text; otherwise id of (the first entry of layers where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case), or nothing if there is none) to the visible given
+
+* Select layer
+    Described as: “Choose the layer the pencil, eraser and fill work on.”
+    - It needs:
+        - Layer: text. Described as: “The layer, by its id or its name.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - Layers has an entry where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case). Otherwise it is refused with the message “There is no layer called [the layer given]. The layers are [the text in (name for each of layers) joined with “, ” between each].”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Set active layer to id of (the first entry of layers where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case), or nothing if there is none)
+
+* Rename layer
+    Described as: “Give a layer a new name.”
+    - It needs:
+        - Layer: text (if left out, empty text). Described as: “The layer to work on, by its id or its name. Left empty, the layer being painted on.”
+        - Name: text. Described as: “The new name.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The layer given is empty text or (layers has an entry where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case)). Otherwise it is refused with the message “There is no layer called [the layer given]. The layers are [the text in (name for each of layers) joined with “, ” between each].”
+        - (the length of the name given without spaces at either end) is more than 0 and (the length of the name given without spaces at either end) is at most 40. Otherwise it is refused with the message “Give a name of 1 to 40 characters.”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Keep active layer if the layer given is empty text; otherwise id of (the first entry of layers where its id is the layer given or (its name in lower case) is ((the layer given without spaces at either end) in lower case), or nothing if there is none) as layer for the steps that follow
+        - Set name of the layer whose id is layer to the name given without spaces at either end
+
+* Save picture
+    Described as: “Save the picture as it shows (hidden layers left out) as an SVG file. The person chooses the name and the place; nothing is saved without them.”
+    - It needs:
+        - Name: text (if left out, “picture.svg”). Described as: “The file name to suggest.”
+    - It gives back yes or no.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - Painted count is more than 0. Otherwise it is refused with the message “The picture is empty: paint something first.”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Keep side as n for the steps that follow
+        - Keep the text in (the text “<rect x="[x]" y="[y]" width="[len]" height="1" fill="[hex of the entry of palette by key for key]"/>” for each of runs) joined with empty text between each as body for the steps that follow
+        - Keep the text “<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 [n] [n]" width="[n times 16]" height="[n times 16]" shape-rendering="crispEdges">[body]</svg> ” as svg for the steps that follow
+        - Keep (the name given without spaces at either end) if ((the name given without spaces at either end) in lower case) ends with “.svg”; otherwise the text “[the name given without spaces at either end].svg” as file name for the steps that follow
+        - Call files to save (this changes data held by files), keeping the result as saved, with:
+            - Name: file name
+            - Content: svg
+            - As: “text”
+            - Media type: “image/svg+xml”
+            - If that fails:
+                - If the error code is “capability.unavailable”:
+                    - Stop with the error “picture.notSaved” and the message “The picture can be saved only while the app is open on a screen of the person, who chooses the name and the place. Ask them to open the app and press Save as SVG.”
+                - Finish, giving back false
+        - Finish, giving back whether saved is set
+
+* Point at
+    Described as: “Handle a press, a drag or a release on the picture with the current tool.”
+    - It needs:
+        - Phase: text. Described as: “down, move, up or cancel.”
+        - X: a number. Described as: “Across the canvas, from 0 to 1.”
+        - Y: a number. Described as: “Down the canvas, from 0 to 1.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - What it does:
+        - Keep side as n for the steps that follow
+        - Keep the smaller of (n minus 1) and (the larger of 0 and ((the x given times n) rounded down to a whole number)) as cx for the steps that follow
+        - Keep the smaller of (n minus 1) and (the larger of 0 and ((the y given times n) rounded down to a whole number)) as cy for the steps that follow
+        - Keep “.” if tool is “eraser”; otherwise color as key for the steps that follow
+        - If the phase given is “down”:
+            - Set cursor shown to false
+            - Set cursor x to cx
+            - Set cursor y to cy
+            - If tool is one of “pencil” or “eraser”:
+                - Run the action remember
+                - Run the action write cells, with:
+                    - Layer: active layer
+                    - Paints: a list of (a record with i set to (cy times n plus cx) and k set to key)
+                - Set stroke x to cx
+                - Set stroke y to cy
+            - If tool is “fill”:
+                - Run the action flood fill, with:
+                    - X: cx
+                    - Y: cy
+                    - Key: key
+                    - Layer: active layer
+            - If tool is “picker” and the entry at position (cy times n plus cx) (counting from 0) of composite is not “.”:
+                - Set color to the entry at position (cy times n plus cx) (counting from 0) of composite
+                - Set tool to “pencil”
+        - If the phase given is one of “move” or “up”, stroke x is at least 0, tool is one of “pencil” or “eraser” and (cx is not stroke x or cy is not stroke y):
+            - Run the action write cells, with:
+                - Layer: active layer
+                - Paints: for each of ((stroke y times side plus stroke x if st is 0; otherwise ((stroke y plus dy times it divided by st) rounded to a whole number) times side plus ((stroke x plus dx times it divided by st) rounded to a whole number)) for each of (the whole numbers from 0 up to but not including (st plus 1)), where st is the larger of the absolute value of dx and the absolute value of dy, where dy is cy minus stroke y, where dx is cx minus stroke x), a record with i set to it and k set to key
+            - Set stroke x to cx
+            - Set stroke y to cy
+        - If the phase given is one of “up” or “cancel”:
+            - Set stroke x to -1
+            - Set stroke y to -1
+
+* Press key
+    Described as: “Handle a key on the picture: the arrow keys move the cursor, Space or Enter uses the tool there, and arrows with Space held draw.”
+    - It needs:
+        - Key: text. Described as: “The key.”
+        - Phase: text. Described as: “down or up.”
+        - Repeat: yes or no (if left out, false). Described as: “Whether the key is held and repeating.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - What it does:
+        - Keep side as n for the steps that follow
+        - Keep “.” if tool is “eraser”; otherwise color as key for the steps that follow
+        - If the phase given is “down” and the key given is one of “ArrowLeft”, “ArrowRight”, “ArrowUp” or “ArrowDown”:
+            - Keep the smaller of (n minus 1) and (the larger of 0 and (cursor x plus (1 if the key given is “ArrowRight”; -1 if the key given is “ArrowLeft”; otherwise 0))) as nx for the steps that follow
+            - Keep the smaller of (n minus 1) and (the larger of 0 and (cursor y plus (1 if the key given is “ArrowDown”; -1 if the key given is “ArrowUp”; otherwise 0))) as ny for the steps that follow
+            - Set cursor shown to true
+            - If space down is true, stroke x is at least 0 and tool is one of “pencil” or “eraser”:
+                - Run the action write cells, with:
+                    - Layer: active layer
+                    - Paints: a list of (a record with i set to (ny times n plus nx) and k set to key)
+                - Set stroke x to nx
+                - Set stroke y to ny
+            - Set cursor x to nx
+            - Set cursor y to ny
+        - If the phase given is “down”, the repeat given is false and the key given is one of “Space” or “Enter”:
+            - Set cursor shown to true
+            - If tool is one of “pencil” or “eraser”:
+                - Run the action remember
+                - Run the action write cells, with:
+                    - Layer: active layer
+                    - Paints: a list of (a record with i set to (cursor y times n plus cursor x) and k set to key)
+                - Set stroke x to cursor x
+                - Set stroke y to cursor y
+                - Set space down to whether the key given is “Space”
+            - If tool is “fill”:
+                - Run the action flood fill, with:
+                    - X: cursor x
+                    - Y: cursor y
+                    - Key: key
+                    - Layer: active layer
+            - If tool is “picker” and the entry at position (cursor y times n plus cursor x) (counting from 0) of composite is not “.”:
+                - Set color to the entry at position (cursor y times n plus cursor x) (counting from 0) of composite
+                - Set tool to “pencil”
+        - If the phase given is “up” and the key given is one of “Space” or “Enter”:
+            - Set space down to false
+            - Set stroke x to -1
+            - Set stroke y to -1
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE (1)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Files
+    Described as: “Saves the picture as an SVG file where you choose, when you ask for it.”
+    - Its contract “core:files” is for: “Work with the user's own files: ask them to choose files, read what they chose, and save new files where they decide.”
+    - Optional: the app still works without it.
+    - It acts for one person at a time (their device, accounts or files): each person answers its permissions for themselves, and it acts only on their behalf.
+    - It can work without a network connection.
+    - The app uses it to:
+        - Save (changes data the service holds), asking you each time, for the action save picture.
+    - Permissions asked for on it: save files.
+
+WHAT IT ASKS PERMISSION FOR (1)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Save files
+    Reason given: “Save the picture as an SVG file, under a name and in a place you choose, each time you press Save as SVG. Nothing else is read or written.”
+    - It asks to use files for:
+        - “files.save”: “Save files to a place you choose.” Sensitivity: medium.
+    - It covers only this operation or event: save.
+    - This lets it:
+        - Save (changes data the service holds): “Ask the person the app is acting for to choose a place, on a surface of theirs that is open, and save a new file there; with no such surface, the call fails with capability.unavailable. Returns a reference to the saved file, or null if they cancel.”
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - Nobody is asked for it in advance, because nothing happens under it unless the person does it themselves, each time, in the host’s own screens: they choose, capture, save or send it there, or have already handed the app what is acted on. It covers only what is done for that person, and can be withdrawn like any other permission.
+    - Optional: the app works without it; what it covers does not work while it is withdrawn.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (2)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen home
+    - This is the first screen.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - New side: a whole number (it starts as side). Described as: “The size chosen for a new picture.”
+        - Layer name: text, or nothing (it starts empty). Described as: “The new name being typed for the layer being painted on.”
+    - From here you can start: point at, press key, undo, redo, save picture, choose color, step color, select layer, show layer, move layer, remove layer, clear layer, rename layer, add layer and new picture.
+    - It changes these values directly as you use it: tool and show grid.
+    - It shows content named by sheet shapes followed by picture shapes followed by grid shapes followed by cursor shapes (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+    - It shows content named by palette shapes (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+
+* AI agents
+    Instructions for agents: “A picture is a square grid of squares on layers. A square is named by its column x and row y, both from 0 at the top left up to side minus 1. Read picture to see what shows: one text per row, each character the key of a colour in palette and a dot for an empty square. Colours are given by their palette name. To draw a figure, use paintPixels with its squares in one call (up to 800 squares a call); drawLine and fill help with outlines and areas. Each drawing tool is one step that undo takes back. clearLayer, removeLayer and newPicture ask the person first. savePicture lets the person choose where the SVG file goes.”
+    - Agents can call these actions as tools:
+        - Paint pixel (the tool “paintPixel”).
+        - Paint pixels (the tool “paintPixels”).
+        - Draw line (the tool “drawLine”).
+        - Erase pixel (the tool “erasePixel”).
+        - Fill (the tool “fill”).
+        - Pick color (the tool “pickColor”).
+        - Choose color (the tool “chooseColor”).
+        - Choose tool (the tool “chooseTool”).
+        - Undo (the tool “undo”).
+        - Redo (the tool “redo”).
+        - Clear layer (the tool “clearLayer”), which needs a person to confirm each call.
+        - New picture (the tool “newPicture”), which needs a person to confirm each call.
+        - Add layer (the tool “addLayer”).
+        - Remove layer (the tool “removeLayer”), which needs a person to confirm each call.
+        - Move layer (the tool “moveLayer”).
+        - Show layer (the tool “showLayer”).
+        - Select layer (the tool “selectLayer”).
+        - Rename layer (the tool “renameLayer”).
+        - Save picture (the tool “savePicture”).
+    - Agents can read: side, active layer, tool, palette, current color, picture and layer rows.
+    - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES
+-----
+
+It names no roles.
