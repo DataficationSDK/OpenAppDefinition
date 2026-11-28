@@ -33,8 +33,8 @@ before(async () => {
 after(async () => {
   await browser?.stop();
   await server?.close();
-  if (dir !== '') rmSync(dir, { recursive: true, force: true });
-  if (files !== '') rmSync(files, { recursive: true, force: true });
+  if (dir !== '') rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  if (files !== '') rmSync(files, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 const definition = (o: { name?: string; body?: unknown; uses?: unknown; extra?: Record<string, unknown> } = {}): Record<string, unknown> => ({

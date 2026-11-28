@@ -27,7 +27,7 @@ before(async () => {
 after(async () => {
   await browser?.stop();
   await server?.close();
-  if (dir !== '') rmSync(dir, { recursive: true, force: true });
+  if (dir !== '') rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 /** The sheet open in the first window: its heading, or null. */

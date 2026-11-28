@@ -303,7 +303,7 @@ export class Browser {
       await ended;
       clearTimeout(timer);
     }
-    rmSync(this.profile, { recursive: true, force: true });
+    rmSync(this.profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 

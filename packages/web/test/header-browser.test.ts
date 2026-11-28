@@ -111,7 +111,7 @@ after(async () => {
     if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill('SIGKILL');
   }
   await new Promise<void>((r) => (server === undefined ? r() : server.close(() => r())));
-  if (dir !== '') rmSync(dir, { recursive: true, force: true });
+  if (dir !== '') rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 async function evaluate<T = unknown>(expression: string): Promise<T> {
