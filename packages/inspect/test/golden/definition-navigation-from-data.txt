@@ -69,7 +69,7 @@ Screens, agents and voice all use the same actions, with the same checks. None o
 
 * Main sections
     - Its main sections, in this order:
-        - The screen activity, with the icon “bell”, labelled “Activity”.
+        - The screen activity, with the icon “notification”, labelled “Activity”.
         - A group headed “Channels”, with its sections:
             - One for each entry of channels, called c: the screen channel, opened with id set to id of c, showing as its count the number of entries of messages where its channel id is id of c and its read is false, labelled name of c.
             - The screen new channel, with the icon “add”, labelled “New channel”.

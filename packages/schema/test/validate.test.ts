@@ -703,6 +703,34 @@ test('catalogs: a scope may say whether it is asked or given by use', () => {
   assert.equal(consent.keyword, sensitivity.keyword);
 });
 
+test('catalogs: a string type among the types may list its known values, and nothing else may', () => {
+  const issues = (types: Record<string, unknown>): string[] =>
+    validateDocument('catalog', { oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: { name: 'C', description: 'D' }, types, contracts: {} }).issues.map((i) => i.pointer);
+  const named = (extra: Record<string, unknown>) => issues({ Mark: { type: 'string', known: ['dot', 'ring'], ...extra } });
+  const refused = (pointers: string[], why: string) => assert.ok(pointers.length > 0 && pointers.every((p) => p.startsWith('/types/Mark')), `${why}: ${pointers.join(', ')}`);
+  assert.deepEqual(named({}), []);
+  assert.deepEqual(named({ pattern: '^[a-z]+$', minLength: 1, maxLength: 8, default: 'dot', title: 'Mark', description: 'A mark.' }), []);
+  assert.deepEqual(issues({ Mark: { type: 'string', known: Array.from({ length: 256 }, (_, i) => `m${i}`) } }), []);
+  assert.deepEqual(issues({ Mark: { type: 'string', known: ['x'.repeat(64)] } }), []);
+  // The list is 1 to 256 distinct strings of 1 to 64 characters.
+  for (const known of [[], ['dot', 'dot'], [''], ['x'.repeat(65)], [1], 'dot', Array.from({ length: 257 }, (_, i) => `m${i}`)]) {
+    refused(issues({ Mark: { type: 'string', known } }), JSON.stringify(known).slice(0, 40));
+  }
+  // Only a string type has known values, and it takes no enum, const, format or structure.
+  for (const extra of [{ type: 'number' }, { type: ['string', 'null'] }, { enum: ['dot'] }, { const: 'dot' }, { format: 'uri' }, { items: { type: 'string' } }, { $ref: '#/types/Other' }, { values: ['dot'] }]) {
+    refused(named(extra), JSON.stringify(extra));
+  }
+  refused(issues({ Mark: { known: ['dot'] } }), 'no type');
+  // Known values belong to a named type of a catalog: not inside one, nor on a prop's own type, nor in a definition's types.
+  assert.ok(issues({ Pair: { type: 'object', properties: { a: { type: 'string', known: ['dot'] } } } }).length > 0);
+  const prop = validateDocument('catalog', {
+    oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: { name: 'C', description: 'D' },
+    contracts: { mark: { kind: 'control', intent: 'Show a mark.', interface: { props: { name: { type: { type: 'string', known: ['dot'] }, description: 'Which mark.' } } }, surfaces: { visual: { support: 'full' }, voice: { support: 'none' } }, accessibility: { role: 'img' }, implementations: [] } },
+  });
+  assert.equal(prop.valid, false);
+  assert.equal(validateDocument('definition', minimal({ types: { Mark: { type: 'string', known: ['dot'] } } })).valid, false);
+});
+
 test('the visual surface may list 1 to 12 main sections, each a view, a label, an icon and a condition', () => {
   const views = Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`v${i}`, { body: { control: 'core:text' } }]));
   const nav = (navigation: unknown): string[] =>

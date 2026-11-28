@@ -1,4 +1,4 @@
-sections: *"Tickets" (home, icon chat), "Overview" (overview, icon star)
+sections: *"Tickets" (home, icon chat), "Overview" (overview, icon chart)
 view home "Tickets"
 design org.openappdefinition.design.default 0.2.0
 - generic (stack)

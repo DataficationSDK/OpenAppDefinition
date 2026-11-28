@@ -301,7 +301,7 @@ Screens, agents and voice all use the same actions, with the same checks. None o
 * Main sections
     - Its main sections, in this order:
         - The screen home, with the icon “chat”, labelled “Tickets”.
-        - The screen overview, with the icon “star”, labelled “Overview”.
+        - The screen overview, with the icon “chart”, labelled “Overview”.
     - Choosing a section opens its screen afresh. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.
 
 * The screen home

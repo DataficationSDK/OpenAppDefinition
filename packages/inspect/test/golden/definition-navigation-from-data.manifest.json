@@ -15,7 +15,7 @@
     {
       "view": "activity",
       "label": "Activity",
-      "icon": "bell"
+      "icon": "notification"
     },
     {
       "group": "Channels",
