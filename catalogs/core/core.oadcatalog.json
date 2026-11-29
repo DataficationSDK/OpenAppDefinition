@@ -130,9 +130,25 @@
       "required": ["value"],
       "additionalProperties": false
     },
+    "PathPoint": {
+      "title": "Path point",
+      "description": "One point of a path, placed as every position of a scene. The segment that ends at it is straight, or curved when it also gives control points, placed as x and y are: cx and cy for one (a quadratic curve), or c1x, c1y, c2x and c2y for two (a cubic curve, used when both are given). The curve leaves the point before toward the first control point and arrives from the last. A curved point counts as one point. A control point given only in part bends nothing, and the canvas is reported as degraded. Other fields are ignored.",
+      "type": "object",
+      "properties": {
+        "x": { "type": "number", "description": "Horizontal position." },
+        "y": { "type": "number", "description": "Vertical position." },
+        "cx": { "type": "number", "description": "Horizontal position of the one control point of a quadratic curve." },
+        "cy": { "type": "number", "description": "Vertical position of the one control point of a quadratic curve." },
+        "c1x": { "type": "number", "description": "Horizontal position of the first control point of a cubic curve, which the curve leaves the point before toward." },
+        "c1y": { "type": "number", "description": "Vertical position of the first control point of a cubic curve." },
+        "c2x": { "type": "number", "description": "Horizontal position of the second control point of a cubic curve, which the curve arrives at this point from." },
+        "c2y": { "type": "number", "description": "Vertical position of the second control point of a cubic curve." }
+      },
+      "required": ["x", "y"]
+    },
     "Shape": {
       "title": "Shape",
-      "description": "One element of a canvas scene, told apart by kind. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (radius, stroke width, text size) are fractions of the canvas width, so hit testing uses the canvas aspect. Colors are design token names; an unknown name falls back to the host's nearest default and the canvas is reported as degraded. Shapes are drawn in list order, so later shapes appear on top. A canvas draws at most the first 5000 shapes of a scene and 50000 path points in all, counted in list order; what lies beyond is not drawn, and the canvas is reported as degraded with how many shapes and path points were left out.",
+      "description": "One element of a canvas scene, told apart by kind. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (every radius, stroke width, text size) are fractions of the canvas width, so hit testing uses the canvas aspect. Colors are design token names; an unknown name falls back to the host's nearest default and the canvas is reported as degraded. Shapes are drawn in list order, so later shapes appear on top. A canvas draws at most the first 5000 shapes of a scene and 50000 path points in all, counted in list order; what lies beyond is not drawn, and the canvas is reported as degraded with how many shapes and path points were left out.",
       "type": "object",
       "oneOf": [
         {
@@ -146,9 +162,13 @@
             "y": { "type": "number", "description": "Top edge." },
             "width": { "type": "number", "minimum": 0, "description": "Width, as a fraction of the canvas width." },
             "height": { "type": "number", "minimum": 0, "description": "Height, as a fraction of the canvas height." },
+            "radius": { "type": "number", "minimum": 0, "description": "Radius of the rounded corners, as a fraction of the canvas width as strokeWidth is. It is drawn at most half the shorter side, so a large radius rounds the short ends whole. Defaults to 0, square corners." },
             "fill": { "type": "string", "description": "Color token name used to fill the shape. Absent means no fill." },
             "stroke": { "type": "string", "description": "Color token name for the outline. Absent means no outline." },
             "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
+            "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
+            "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of each dash of the outline: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to flat." },
+            "join": { "type": "string", "enum": ["round", "sharp", "bevel"], "description": "How the line turns a corner: round, sharp (pointed, and cut flat where a corner is very narrow) or bevel (cut flat). Defaults to sharp." },
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the shape's center. Defaults to 0." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
           },
@@ -168,9 +188,56 @@
             "fill": { "type": "string", "description": "Color token name used to fill the shape. Absent means no fill." },
             "stroke": { "type": "string", "description": "Color token name for the outline. Absent means no outline." },
             "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
+            "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
+            "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of each dash of the outline: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to flat." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
           },
           "required": ["kind", "x", "y", "r"],
+          "additionalProperties": false
+        },
+        {
+          "title": "Ellipse",
+          "description": "A circle stretched along two axes, optionally filled and outlined and turned around its center.",
+          "type": "object",
+          "properties": {
+            "kind": { "const": "ellipse", "description": "Always ellipse." },
+            "id": { "type": "string", "description": "Optional name for the shape. Pointer events report the id of the topmost named shape under the pointer." },
+            "x": { "type": "number", "description": "Horizontal position of the center." },
+            "y": { "type": "number", "description": "Vertical position of the center." },
+            "radiusX": { "type": "number", "minimum": 0, "description": "Half the width before any rotation, as a fraction of the canvas width." },
+            "radiusY": { "type": "number", "minimum": 0, "description": "Half the height before any rotation, also as a fraction of the canvas width, so that equal radii make a circle." },
+            "fill": { "type": "string", "description": "Color token name used to fill the shape. Absent means no fill." },
+            "stroke": { "type": "string", "description": "Color token name for the outline. Absent means no outline." },
+            "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
+            "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
+            "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of each dash of the outline: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to flat." },
+            "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the center. Defaults to 0." },
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
+          },
+          "required": ["kind", "x", "y", "radiusX", "radiusY"],
+          "additionalProperties": false
+        },
+        {
+          "title": "Arc",
+          "description": "Part of the outline of a circle, from one angle to another, stroked like a line: a gauge or a ring of progress. With a fill it is the wedge between the arc and the center, a piece of a pie.",
+          "type": "object",
+          "properties": {
+            "kind": { "const": "arc", "description": "Always arc." },
+            "id": { "type": "string", "description": "Optional name for the shape. Pointer events report the id of the topmost named shape under the pointer: an arc is under it on its line, and inside its wedge when it has a fill." },
+            "x": { "type": "number", "description": "Horizontal position of the center." },
+            "y": { "type": "number", "description": "Vertical position of the center." },
+            "radius": { "type": "number", "minimum": 0, "description": "Radius, as a fraction of the canvas width." },
+            "from": { "type": "number", "description": "Where the arc begins, in degrees clockwise from pointing right, the direction rotation turns in: 0 points right, 90 down, 180 left and 270 or -90 up." },
+            "to": { "type": "number", "description": "Where the arc ends, in degrees as from is. The arc runs clockwise from from to to: when to is not past from nothing is drawn, and when it is a whole turn or more past it the whole circle is, so a ring of progress p runs from -90 to -90 + 360 * p." },
+            "stroke": { "type": "string", "description": "Color token name for the arc, or for the outline of the wedge when it has a fill. Absent means the design system's text color, or no line when the arc has a fill." },
+            "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
+            "fill": { "type": "string", "description": "Color token name used to fill the wedge between the arc and its center. Absent means no fill." },
+            "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
+            "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of the line and of each of its dashes: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to round." },
+            "join": { "type": "string", "enum": ["round", "sharp", "bevel"], "description": "How the line turns a corner: round, sharp (pointed, and cut flat where a corner is very narrow) or bevel (cut flat). Defaults to round." },
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
+          },
+          "required": ["kind", "x", "y", "radius", "from", "to"],
           "additionalProperties": false
         },
         {
@@ -186,6 +253,8 @@
             "y2": { "type": "number", "description": "Vertical position of the end." },
             "stroke": { "type": "string", "description": "Color token name for the line. Absent means the design system's text color." },
             "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
+            "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
+            "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of the line and of each of its dashes: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to round." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
           },
           "required": ["kind", "x", "y", "x2", "y2"],
@@ -193,16 +262,19 @@
         },
         {
           "title": "Path",
-          "description": "One line through a list of points in order, such as a stroke of a pen, with round ends and round joins; a path of one point is a round dot as wide as the line. Optionally closed and filled.",
+          "description": "One line through a list of points in order, straight or curved from each to the next, such as a stroke of a pen or a smooth outline; a path of one point is a round dot as wide as the line. Optionally closed and filled.",
           "type": "object",
           "properties": {
             "kind": { "const": "path", "description": "Always path." },
             "id": { "type": "string", "description": "Optional name for the shape. Pointer events report the id of the topmost named shape under the pointer: a path is under it on its line, and inside it when it has a fill." },
-            "points": { "type": "array", "description": "The points the line passes through, in order, each an object { x, y } of two numbers placed as every position of a scene; its other fields are ignored. An element that is not such a point is passed over." },
+            "points": { "type": "array", "description": "The points the line passes through, in order, each a PathPoint: an object { x, y } of two numbers placed as every position of a scene, reached by a straight segment from the point before or by a curve toward control points of its own. The first point's control points bend the segment that closes a closed path and mean nothing otherwise. An element that is not an object with two numbers x and y is passed over." },
             "stroke": { "type": "string", "description": "Color token name for the line. Absent means the design system's text color, or no line when the path has a fill." },
             "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
             "fill": { "type": "string", "description": "Color token name used to fill the inside, as if the last point were joined to the first. Absent means no fill." },
             "closed": { "type": "boolean", "description": "Whether the line also joins the last point to the first. Defaults to false." },
+            "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
+            "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of the line and of each of its dashes: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to round." },
+            "join": { "type": "string", "enum": ["round", "sharp", "bevel"], "description": "How the line turns a corner: round, sharp (pointed, and cut flat where a corner is very narrow) or bevel (cut flat). Defaults to round." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
           },
           "required": ["kind", "points"],
@@ -220,6 +292,7 @@
             "text": { "type": "string", "description": "The words to draw." },
             "size": { "type": "number", "minimum": 0, "description": "Height of the text, as a fraction of the canvas width." },
             "align": { "type": "string", "enum": ["start", "center", "end"], "description": "Which part of the text sits at the anchor. Defaults to center." },
+            "weight": { "type": "string", "enum": ["body", "emphasis"], "description": "How heavy the letters are, as the design system's type says: body for ordinary text, emphasis for text that should stand out, as a core:text style. Defaults to body." },
             "fill": { "type": "string", "description": "Color token name for the text. Absent means the design system's text color." },
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the shape's center. Defaults to 0." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
