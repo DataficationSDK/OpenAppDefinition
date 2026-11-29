@@ -7,7 +7,7 @@ SUMMARY
 - “Component gallery” is an app with the id “com.example.component-gallery”, version “1.0.0”.
 - Its author describes it as: “Every built-in control of the core catalog on eight pages, each with a live example to try.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
-- It holds 6 values and offers 2 actions.
+- It holds 8 values and offers 3 actions.
 - On its own: nothing. Everything it does starts with an action someone takes.
 - Outside services: none.
 - Permissions: it asks for none.
@@ -15,7 +15,7 @@ SUMMARY
 - It runs no code of its own.
 - It names no web origin to contact or load content from.
 
-WHAT IT HOLDS (6)
+WHAT IT HOLDS (8)
 -----------------
 
 Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
@@ -213,7 +213,58 @@ Each value is stored (kept and changed by the app), calculated from other values
     - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a list of file refs.
 
-WHAT IT CAN DO (2)
+* Tasks
+    Described as: “The cards of the board on the Lists and tables page.”
+    - Stored. It starts as a list of 6 entries with:
+        - Entry 1: a record with:
+            - Id: “t1”
+            - Title: “Plan the launch”
+            - Detail: “Due Friday”
+            - Stage: “todo”
+        - Entry 2: a record with:
+            - Id: “t2”
+            - Title: “Write the help pages”
+            - Detail: “Two pages left”
+            - Stage: “todo”
+        - Entry 3: a record with:
+            - Id: “t3”
+            - Title: “Fix the sign-in bug”
+            - Detail: “Seen on phones”
+            - Stage: “doing”
+        - Entry 4: a record with:
+            - Id: “t4”
+            - Title: “Review the new icons”
+            - Detail: “With the design team”
+            - Stage: “doing”
+        - Entry 5: a record with:
+            - Id: “t5”
+            - Title: “Order team shirts”
+            - Detail: “Arrived on Monday”
+            - Stage: “done”
+        - Entry 6: a record with:
+            - Id: “t6”
+            - Title: “Update the price list”
+            - Detail: “Live since May”
+            - Stage: “done”
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of tasks.
+
+* Stages
+    Described as: “The lists of the board, in order.”
+    - Stored. It starts as a list of 3 entries with:
+        - Entry 1: a record with:
+            - Id: “todo”
+            - Label: “To do”
+        - Entry 2: a record with:
+            - Id: “doing”
+            - Label: “Doing”
+        - Entry 3: a record with:
+            - Id: “done”
+            - Label: “Done”
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of stages.
+
+WHAT IT CAN DO (3)
 ------------------
 
 Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
@@ -241,6 +292,18 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It does not ask for confirmation.
     - What it does:
         - Set notes to an empty list
+
+* Move task
+    Described as: “Move a card of the board to another list.”
+    - It needs:
+        - Id: text. Described as: “Which card.”
+        - Stage: one of “todo”, “doing” or “done”. Described as: “The list it goes to.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - Tasks has an entry where its id is the id given. Otherwise it is refused with the message “That card is no longer on the board.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Set stage of the task whose id is the id given to the stage given
 
 WHAT IT DOES ON ITS OWN
 -----------------------
@@ -331,6 +394,7 @@ Screens, agents and voice all use the same actions, with the same checks. None o
     - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
         - Picked: text, or nothing (it starts empty). Described as: “The name of the person picked in the list.”
         - Selected: a list of text values (it starts as an empty list). Described as: “The ids of the rows selected in the table.”
+    - From here you can start: move task.
 
 * The screen charts
     - Its title is “Charts”.

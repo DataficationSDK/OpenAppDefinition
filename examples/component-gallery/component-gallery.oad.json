@@ -147,6 +147,56 @@
         "addedOn"
       ],
       "additionalProperties": false
+    },
+    "Task": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "todo",
+            "doing",
+            "done"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "detail",
+        "stage"
+      ],
+      "additionalProperties": false
+    },
+    "Stage": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "todo",
+            "doing",
+            "done"
+          ]
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false
     }
   },
   "state": {
@@ -371,6 +421,66 @@
       "type": "core:FileRef[]",
       "initial": [],
       "description": "Pictures chosen with the file input on the Inputs page."
+    },
+    "tasks": {
+      "type": "Task[]",
+      "description": "The cards of the board on the Lists and tables page.",
+      "initial": [
+        {
+          "id": "t1",
+          "title": "Plan the launch",
+          "detail": "Due Friday",
+          "stage": "todo"
+        },
+        {
+          "id": "t2",
+          "title": "Write the help pages",
+          "detail": "Two pages left",
+          "stage": "todo"
+        },
+        {
+          "id": "t3",
+          "title": "Fix the sign-in bug",
+          "detail": "Seen on phones",
+          "stage": "doing"
+        },
+        {
+          "id": "t4",
+          "title": "Review the new icons",
+          "detail": "With the design team",
+          "stage": "doing"
+        },
+        {
+          "id": "t5",
+          "title": "Order team shirts",
+          "detail": "Arrived on Monday",
+          "stage": "done"
+        },
+        {
+          "id": "t6",
+          "title": "Update the price list",
+          "detail": "Live since May",
+          "stage": "done"
+        }
+      ]
+    },
+    "stages": {
+      "type": "Stage[]",
+      "description": "The lists of the board, in order.",
+      "initial": [
+        {
+          "id": "todo",
+          "label": "To do"
+        },
+        {
+          "id": "doing",
+          "label": "Doing"
+        },
+        {
+          "id": "done",
+          "label": "Done"
+        }
+      ]
     }
   },
   "actions": {
@@ -418,6 +528,38 @@
         {
           "set": "state.notes",
           "to": []
+        }
+      ]
+    },
+    "moveTask": {
+      "description": "Move a card of the board to another list.",
+      "input": {
+        "id": {
+          "type": "string",
+          "description": "Which card."
+        },
+        "stage": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "todo",
+              "doing",
+              "done"
+            ]
+          },
+          "description": "The list it goes to."
+        }
+      },
+      "require": [
+        {
+          "that": "state.tasks.exists(t, t.id == input.id)",
+          "message": "That card is no longer on the board."
+        }
+      ],
+      "steps": [
+        {
+          "set": "state.tasks[id=input.id].stage",
+          "to": "=input.stage"
         }
       ]
     }
@@ -2051,6 +2193,78 @@
                       "value": "=view.picked == null ? 'Pick someone.' : `You picked ${view.picked}.`",
                       "style": "caption"
                     }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Board",
+                  "description": "core:list with moveGroup. Three lists that share a move group: drag a card onto another list, or press its Move control and choose where it goes."
+                },
+                "children": [
+                  {
+                    "control": "core:grid",
+                    "props": {
+                      "columns": 3
+                    },
+                    "children": [
+                      {
+                        "control": "core:group",
+                        "each": {
+                          "in": "state.stages",
+                          "as": "stage",
+                          "key": "stage.id"
+                        },
+                        "props": {
+                          "title": "=stage.label"
+                        },
+                        "children": [
+                          {
+                            "control": "core:list",
+                            "props": {
+                              "label": "=stage.label",
+                              "moveGroup": "tasks",
+                              "items": "=state.tasks.filter(t, t.stage == stage.id)",
+                              "empty": "Nothing here."
+                            },
+                            "slots": {
+                              "item": {
+                                "control": "core:stack",
+                                "props": {
+                                  "gap": "small"
+                                },
+                                "children": [
+                                  {
+                                    "control": "core:text",
+                                    "props": {
+                                      "value": "=item.title",
+                                      "style": "emphasis"
+                                    }
+                                  },
+                                  {
+                                    "control": "core:text",
+                                    "props": {
+                                      "value": "=item.detail",
+                                      "style": "caption"
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            "on": {
+                              "move": {
+                                "run": "moveTask",
+                                "with": {
+                                  "id": "=event.item.id",
+                                  "stage": "=stage.id"
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    ]
                   }
                 ]
               },

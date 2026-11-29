@@ -10,7 +10,7 @@ An overview and eight pages, listed as the app's main sections, each showing a g
 - **Words and figures**: headings, text in its styles and a formatted text with every construct it reads, badges in each tone, alerts, icons, figures with trends, progress bars and a slider.
 - **Inputs**: every field kind (text, number, date, a choice, several choices, a switch, a slider) and a file input whose chosen pictures are shown as images.
 - **Forms and actions**: a form that adds a note to a list, buttons by emphasis, links to a view and to a web address, and a dialog.
-- **Lists and tables**: a team as a list and as a sortable table with dates, money, percentages and a status drawn as a badge in its cell. The table has an action of its own at the end of its header.
+- **Lists and tables**: a team as a list and as a sortable table with dates, money, percentages and a status drawn as a badge in its cell, and a small board of three lists (To do, Doing, Done) whose cards move between them by dragging or by each card's Move control. The table has an action of its own at the end of its header.
 - **Charts**: bar, line, area, pie and scatter charts over sales, traffic and study data, and a ranking of bars on their side with a unit and named axes. The first chart has an action of its own at the end of its header, and the line chart shows a monthly target as a goal.
 - **Diagrams**: a web shop drawn by layer, with a choice in its header that shows one path strongly and boxes that can be picked, and a flow without groups. The app gives boxes and connections; the host lays them out.
 - **Layout**: stacks, grids, groups at each emphasis, tabs and dividers.
@@ -37,6 +37,7 @@ Or open it in the web package's playground (`packages/web`, after `node scripts/
 - **Actions of one control.** A chart, a table and a diagram each hold what a person does with that one control in their `actions` slot, which the host draws at the end of the control's header.
 - **State bound to controls.** Fields write their values to state through `bind`, and the figures and badges beside them follow.
 - **One action with a guard.** `addNote` checks with `require` that the note has a title and says so in the app's words when it does not; `clearNotes` empties the list.
+- **Items that move between lists.** The board's three lists are one titled group holding a `core:list`, repeated with `each`; the lists share a `moveGroup`, and the list a card lands in handles `move` and runs `moveTask`, which sets the card's stage.
 - **Files a person chooses.** The pictures chosen in the file input are kept in state as references the host issued, and shown with `image`.
 
 ## Notes
