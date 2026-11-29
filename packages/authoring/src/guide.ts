@@ -228,7 +228,7 @@ function sharedTypes(names: readonly string[]): string[] {
   return lines;
 }
 
-const CONTROL_TYPES = ['Spacing', 'Emphasis', 'Tone', 'NumberFormat', 'ChoiceValue', 'ChoiceOption', 'Trend', 'TableColumn', 'SortKey', 'ChartSeries', 'ChartGoal', 'Shape', 'FileKind', 'FileRef'];
+const CONTROL_TYPES = ['Spacing', 'Emphasis', 'Tone', 'NumberFormat', 'ChoiceValue', 'ChoiceOption', 'Trend', 'TableColumn', 'SortKey', 'ChartSeries', 'ChartGoal', 'Shape', 'PathPoint', 'FileKind', 'FileRef'];
 
 function renderControls(): string {
   const out: string[] = [];

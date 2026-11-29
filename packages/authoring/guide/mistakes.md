@@ -64,6 +64,8 @@ These are not reported: the app checks clean and looks right when you try it alo
 flatten(state.ink.map(s, range(size(s.points) - 1).map(i, {kind: 'line', x: s.points[i].x, y: s.points[i].y, x2: s.points[i + 1].x, y2: s.points[i + 1].y})))
 ```
 
+**A curve or a round shape made of many points.** A stretched circle drawn as a `path` of points around it, a tile whose corners are rounded with points, or a gauge as dozens of short lines: each point counts against the canvas's 50000 and costs budget, and the edges are not crisp on a large canvas. Fix: an `ellipse`, a `rect` with `radius`, an `arc`, or a `path` whose points carry control points (see `controls`).
+
 **One section written by hand for each item of the app's data.** The navigation keeps the notebooks there were when it was written: one made later never gets a section, and one taken away keeps a section that opens an empty page. Fix: one section with `each` over the list, as the notes app does (see `views`).
 
 ```json quiet=notes#/surfaces/visual/navigation/1/sections
