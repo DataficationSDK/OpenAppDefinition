@@ -132,7 +132,7 @@
     },
     "Shape": {
       "title": "Shape",
-      "description": "One element of a canvas scene, told apart by kind. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (radius, stroke width, text size) are fractions of the canvas width, so hit testing uses the canvas aspect. Colors are design token names; an unknown name falls back to the host's nearest default and the canvas is reported as degraded. Shapes are drawn in list order, so later shapes appear on top.",
+      "description": "One element of a canvas scene, told apart by kind. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (radius, stroke width, text size) are fractions of the canvas width, so hit testing uses the canvas aspect. Colors are design token names; an unknown name falls back to the host's nearest default and the canvas is reported as degraded. Shapes are drawn in list order, so later shapes appear on top. A canvas draws at most the first 5000 shapes of a scene and 50000 path points in all, counted in list order; what lies beyond is not drawn, and the canvas is reported as degraded with how many shapes and path points were left out.",
       "type": "object",
       "oneOf": [
         {
@@ -189,6 +189,23 @@
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
           },
           "required": ["kind", "x", "y", "x2", "y2"],
+          "additionalProperties": false
+        },
+        {
+          "title": "Path",
+          "description": "One line through a list of points in order, such as a stroke of a pen, with round ends and round joins; a path of one point is a round dot as wide as the line. Optionally closed and filled.",
+          "type": "object",
+          "properties": {
+            "kind": { "const": "path", "description": "Always path." },
+            "id": { "type": "string", "description": "Optional name for the shape. Pointer events report the id of the topmost named shape under the pointer: a path is under it on its line, and inside it when it has a fill." },
+            "points": { "type": "array", "description": "The points the line passes through, in order, each an object { x, y } of two numbers placed as every position of a scene; its other fields are ignored. An element that is not such a point is passed over." },
+            "stroke": { "type": "string", "description": "Color token name for the line. Absent means the design system's text color, or no line when the path has a fill." },
+            "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
+            "fill": { "type": "string", "description": "Color token name used to fill the inside, as if the last point were joined to the first. Absent means no fill." },
+            "closed": { "type": "boolean", "description": "Whether the line also joins the last point to the first. Defaults to false." },
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
+          },
+          "required": ["kind", "points"],
           "additionalProperties": false
         },
         {
