@@ -189,12 +189,21 @@ function withModule(t: Parameters<typeof start>[0], source: string): string {
   return path;
 }
 
-test('opens on the start screen, asks only to run the word list, and serves no agent', async (t) => {
+/** The game with the word list's request held to one run an hour by its own definition. */
+function withRate(t: Parameters<typeof start>[0]): string {
+  const def = structuredClone(DEFINITION) as unknown as { grants: { wordList: { rate: { count: number; per: string } } } };
+  def.grants.wordList.rate = { count: 1, per: 'PT1H' };
+  const dir = tempFolder(t, 'oad-word-game-');
+  const path = join(dir, 'word-game.oad.json');
+  writeFileSync(path, JSON.stringify(def));
+  return path;
+}
+
+test('opens on the start screen, asks nothing, and serves no agent', async (t) => {
   const app = await start(t, { example: 'word-game', clock: START, agent: true });
-  assert.deepEqual(
-    app.reviewed.map((r) => [r.key, r.required, r.raw['target'], r.raw['rate']]),
-    [['wordList', true, { code: 'findWords' }, { count: 120, per: 'PT1H' }]],
-  );
+  // The word list runs in the sandbox: its permission is given without asking.
+  assert.deepEqual(app.reviewed, []);
+  assert.deepEqual((await app.page.permissions()).map((p) => [p.key, p.status, p.required]), [['wordList', 'held', true]]);
   assert.equal(app.running.agent, undefined);
   assert.ok(app.log.includes('the app has no agent surface, so no agent is served'));
   await assert.rejects(app.agent(), /without an agent, or it has no agent surface/);
@@ -522,19 +531,23 @@ test('the word list runs only under its grant, once per round, and each run is i
   assert.deepEqual(operations(records), [], 'the game calls no capability');
 });
 
-test('the word list declined: the game does not open, the page names it, and turning it on opens the game', async (t) => {
-  const app = await start(t, { example: 'word-game', approve: { wordList: false }, allowFailure: true });
-  assert.equal(app.ready.ok, false);
-  const status = await app.page.waitForStatus(['declined']);
-  assert.deepEqual((status['declined'] as { requests: { key: string }[] }).requests.map((r) => r.key), ['wordList']);
-  assert.equal(await app.page.reopen(['wordList']), 200);
-  await app.page.waitForStatus(['ready']);
-  await app.page.headless.ready();
-  assert.deepEqual(overlay(app.page), ['Word builder', 'Tap to start']);
+test('the word list turned off in App info: the next round counts only the hidden word, and turned on again the list runs', async (t) => {
+  const app = await start(t, { example: 'word-game', clock: START });
+  const page = app.page;
+  assert.deepEqual(await page.setPermission('wordList', false), { ok: true });
+  assert.deepEqual((await page.permissions()).map((p) => [p.key, p.status]), [['wordList', 'declined']]);
+  await tapToStart(page);
+  assert.equal(tally(page), '0 of 1 words', 'without the list, the hidden word alone');
+  assert.deepEqual(codeRuns(await app.audit()).map((r) => r.error?.code ?? r.outcome), ['grant.denied']);
+  assert.deepEqual(await page.setPermission('wordList', true), { ok: true });
+  await page.press({ control: 'button', text: 'End round' });
+  await page.press({ control: 'button', text: 'Play again' });
+  await page.waitFor((p) => summary(p).startsWith('Letters ') && tally(p) !== '0 of 1 words', 'a full round');
+  assert.equal(tally(page), `0 of ${wordsIn(hiddenWord(page)).length} words`);
 });
 
 test('the word list held to one run an hour: the next round counts only the hidden word', async (t) => {
-  const app = await start(t, { example: 'word-game', clock: START, approve: { wordList: { rate: { count: 1, per: 'PT1H' } } } });
+  const app = await start(t, { definition: withRate(t), clock: START });
   const page = app.page;
   await tapToStart(page);
   assert.equal(tally(page), `0 of ${wordsIn(hiddenWord(page)).length} words`);

@@ -8,7 +8,7 @@ The support dashboard from `../support-dashboard/`, named "Support plus", with t
 
 ## What it asks for
 
-One permission, asked when the app first opens: reading the help desk's tickets, at most 600 reads an hour. Saving the chart or its data is never asked ahead: the person picks the place each time, and that choice is the permission (App info says "You choose each time").
+One permission: reading the help desk's tickets, at most 600 reads an hour. A host with a real help desk asks for it when the app first opens; the sample tickets are nobody's, so the reference hosts give it without asking. Saving the chart or its data is never asked ahead: the person picks the place each time, and that choice is the permission (App info says "You choose each time").
 
 ## Run it
 

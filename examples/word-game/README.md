@@ -10,7 +10,7 @@ The page, titled "Play", leads with the score, the words found and the best scor
 
 ## What it asks for
 
-One permission when the game first opens: running its own word-list code in a sandbox, with no network or file access, at most 120 times an hour. Nothing is asked later.
+One permission: running its own word-list code in a sandbox, with no network or file access, at most 120 times an hour. The code can reach nothing, so the host gives it without asking; App info lists it, and it can be turned off there. Nothing is asked, then or later.
 
 ## Run it
 

@@ -725,3 +725,15 @@ test("the example's own sample a year and a few days later: nothing old is count
   await page.waitFor((p) => stat(p, 'Saved so far') === 215, 'the deposits within the saving period to count');
   assert.ok(page.shows(FIRST_ROW('2027-11-17')) && page.shows(SECOND_ROW('2027-11-17')));
 });
+
+test('as the reference host runs it, the app opens with nothing asked: the bank is a demonstration service and the notices stay in the app', async (t) => {
+  const app = await startApp(t, { example: 'trip-savings', clock: START, keptInside: true });
+  assert.deepEqual(app.reviewed, [], 'no sheet');
+  assert.deepEqual(
+    (await app.page.permissions()).map((p) => [p.key, p.status, p.contained, p.notAsked]),
+    [
+      ['readSavingsDeposits', 'held', true, 'sample data, not a real service'],
+      ['progressNotices', 'held', true, 'notices are shown inside this app'],
+    ],
+  );
+});

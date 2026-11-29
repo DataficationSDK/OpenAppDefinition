@@ -619,6 +619,10 @@ export interface PermissionInfo {
   part: string[];
   status: string;
   byUse: boolean;
+  /** Nobody is asked: what is done under it stays inside the app. */
+  contained: boolean;
+  /** When `contained`: why, in the host's words. */
+  notAsked?: string;
   required: boolean;
   personal: boolean;
   answerable: boolean;
@@ -782,6 +786,14 @@ export interface StartOptions {
   allowFailure?: boolean;
   /** Start with no network connection (`env.online` false; services fail as unreachable). Default: online. */
   online?: boolean;
+  /**
+   * Give without asking what the host's own providers keep inside the app
+   * (sample data, demonstration services, notices shown in the app), as the
+   * reference host does (`RunOptions.keptInside`). Default false here: these
+   * tests try how each app behaves where its permissions are asked, as on a
+   * host whose services are real. Code is never asked either way.
+   */
+  keptInside?: boolean;
   /** Capabilities to leave unbound, by alias (or `part.alias`), as on a device that lacks them. */
   without?: string[];
   /** Offer the developer parts of App info (the resolution report). Default false. */
@@ -973,6 +985,7 @@ export async function start(t: TestLike, options: StartOptions): Promise<Driven>
     ...(clock === undefined ? {} : { clock }),
     ...(options.agent === undefined ? {} : { agent: options.agent }),
     ...(options.online === undefined ? {} : { online: options.online }),
+    keptInside: options.keptInside === true,
     ...(options.without === undefined ? {} : { without: options.without }),
     ...(options.developer === undefined ? {} : { developer: options.developer }),
     // A session ends as soon as its person's last page goes, so a test that closes a page sees it closed.

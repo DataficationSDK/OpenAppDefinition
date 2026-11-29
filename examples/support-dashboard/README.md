@@ -13,7 +13,7 @@ Both the counts and the list refresh every hour while the dashboard is open. The
 
 ## What it asks for
 
-One permission, asked when the app first opens: reading the help desk's tickets, at most 600 reads an hour. If you allow fewer, a refresh beyond your limit is put off until the limit allows it: the page keeps the last counts and the last page of tickets and shows no error. Nothing else is asked, then or later.
+One permission: reading the help desk's tickets, at most 600 reads an hour. A host with a real help desk asks for it when the app first opens; the sample tickets are nobody's, so the reference hosts give it without asking. If you allow fewer, a refresh beyond your limit is put off until the limit allows it: the page keeps the last counts and the last page of tickets and shows no error. Nothing else is asked, then or later.
 
 ## Run it
 

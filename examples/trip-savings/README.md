@@ -19,9 +19,9 @@ Amounts name their currency (`currency: "USD"` on every money format), so they n
 
 ## What it asks for
 
-One permission when the app first opens: seeing deposits into savings accounts (only money coming in, only savings accounts), at most 24 reads a day, for a year. If you allow fewer, a read that falls due beyond your limit is put off until the limit allows it: the page keeps the figures of the last read and shows no error, and the read is made then.
+One permission: seeing deposits into savings accounts (only money coming in, only savings accounts), at most 24 reads a day, for a year. A host with a real bank asks for it when the app first opens; the reference hosts answer from a demonstration bank, whose data is nobody's, and give it without asking. If you allow fewer, a read that falls due beyond your limit is put off until the limit allows it: the page keeps the figures of the last read and shows no error, and the read is made then.
 
-Notifications are optional. They are asked of you when something you do first needs one: a cash deposit that passes the halfway mark, or a goal you change and reach. That holds when your agent does it for you while you have the app open. What you or your agent did waits for your answer and then goes on: allowed, the notice is sent; declined, it is not, and you are not asked again; closed without an answer, it is not sent this time, and you are asked again the next time something you do needs one. A notice that time brings on its own, such as the weekly warning after a bank read, asks nobody: until you allow notifications it is not sent, the page says that notifications are not reaching you, and you turn them on in App info. Declining them changes nothing else.
+Notifications are optional. The reference hosts show them inside the app and give them without asking. A host that asks for them asks when something you do first needs one: a cash deposit that passes the halfway mark, or a goal you change and reach. That holds when your agent does it for you while you have the app open. What you or your agent did waits for your answer and then goes on: allowed, the notice is sent; declined, it is not, and you are not asked again; closed without an answer, it is not sent this time, and you are asked again the next time something you do needs one. A notice that time brings on its own, such as the weekly warning after a bank read, asks nobody: until you allow notifications it is not sent, the page says that notifications are not reaching you, and you turn them on in App info. Declining them changes nothing else.
 
 ## Run it
 
@@ -31,7 +31,7 @@ From the repository's root:
 node packages/cli/bin/oad.js run examples/trip-savings/trip-savings.oad.json --agent
 ```
 
-It prints the address to open, where the agent is served and a client configuration for it. Leave out `--agent` to use the app alone. The page first asks for the bank permission; the figures come from `sample-data.json`.
+It prints the address to open, where the agent is served and a client configuration for it. Leave out `--agent` to use the app alone. The page opens at once; the figures come from `sample-data.json`.
 
 ## What it exercises
 

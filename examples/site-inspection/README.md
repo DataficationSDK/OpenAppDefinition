@@ -13,9 +13,9 @@ What a person sees, in two sections:
 
 ## What it asks for
 
-One permission when the app first opens: filing new inspection reports, at most 60 a day; the app cannot read, change or delete existing reports.
+One permission: filing new inspection reports, at most 60 a day; the app cannot read, change or delete existing reports. A host with a real report service asks for it when the app first opens; with the sample's reports, kept for this app alone, the reference hosts give it without asking, and the same holds for the location the sample gives.
 
-The location is asked the first time an inspection is started, in a small prompt beside the Start button. Declined, it is not tried when an inspection starts: the start form asks for the site's address instead, and you turn the location on in App info. Taking a photo is the person's own act and asks nothing.
+On a host that reads the device's location, it is asked the first time an inspection is started, in a small prompt beside the Start button. Declined, it is not tried when an inspection starts: the start form asks for the site's address instead, and you turn the location on in App info. Taking a photo is the person's own act and asks nothing.
 
 Sending waiting reports while the app is closed is optional. It is asked of you when something you do first needs it: finishing an inspection whose report could not be sent, when the app asks to be woken in 15 minutes to try again. Finish waits for your answer and then goes on. Allowed, the app wakes every 15 minutes while a report waits, also when it is closed, until the report is sent; declined, no wake is set and you are not asked again; closed without an answer, no wake is set this time and you are asked again the next time a report is left waiting. The retry every 15 minutes while the app is open needs no permission and asks nobody. Until you allow it, a waiting report is sent only while the app is open, and the page lists it as waiting; turned on in App info, it takes effect at the next retry.
 

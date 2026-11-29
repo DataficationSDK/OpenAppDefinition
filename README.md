@@ -30,13 +30,13 @@ The smallest complete app is at the start of the guide for writing apps, [`packa
 
 ## More to try
 
-Run an example that asks for permissions, with an agent endpoint on the same running app:
+Run an example that uses outside services, with an agent endpoint on the same running app:
 
 ```sh
 node packages/cli/bin/oad.js run examples/trip-savings/trip-savings.oad.json --agent --open
 ```
 
-The command prints the address to open and a client configuration for the agent. The page first asks which of the app's permissions to allow. Without live services behind them, the examples answer from the `sample-data.json` beside each definition. What an agent does shows up in the page as it happens, and an action marked as needing confirmation is put to the person in the page, never to the agent.
+The command prints the address to open and a client configuration for the agent. Without live services behind them, the examples answer from the `sample-data.json` beside each definition. Sample data is nobody's, so the host does not ask for permission to use it; App info lists what the app was given without asking, and a permission that reaches something real, such as another person, is asked in the page before the app opens. What an agent does shows up in the page as it happens, and an action marked as needing confirmation is put to the person in the page, never to the agent.
 
 Have a model write an app for you, in a chat product that starts tool servers itself, such as the Claude desktop app:
 

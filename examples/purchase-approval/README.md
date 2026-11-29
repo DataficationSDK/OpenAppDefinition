@@ -15,7 +15,7 @@ Amounts are shown in the currency the team's settings name (US dollars to start)
 
 ## What it asks for
 
-Three permissions, all when the app first opens, answered once by the person who installs it for the team: looking people up in the directory (managers and finance, never a search by name), sending notifications to other people, and running the three-day escalation while nobody has the app open. They are asked together on purpose: several people share the app and only its owner can answer, so a permission asked later would leave everyone else's requests stuck without anyone noticing. Nothing is asked later.
+Three permissions, all when the app first opens, answered once by the person who installs it for the team: looking people up in the directory (managers and finance, never a search by name), sending notifications to other people, and running the three-day escalation while nobody has the app open. With the sample's people, who are nobody real, the reference hosts give the directory without asking and ask for the other two. They are asked together on purpose: several people share the app and only its owner can answer, so a permission asked later would leave everyone else's requests stuck without anyone noticing. Nothing is asked later.
 
 ## Run it
 
