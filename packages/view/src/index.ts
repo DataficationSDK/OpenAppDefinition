@@ -14,8 +14,8 @@ export { choiceForm, choiceKey, choiceOptions, choiceRole, optionMark, paletteMi
 export type { ChoiceForm, ChoiceOption, ChoiceValue, PaletteMiss } from './choice.ts';
 export { SLOT_ONCE, filledOnce } from './slots.ts';
 export { coreModels, CHART_HORIZONTAL_BARS, CORE_CATALOG_ID, DIAGRAM_LIMITS, compareCells, itemIds, safeLinkAddress, TABLE_AUTO_PAGE_ABOVE, TABLE_AUTO_PAGE_SIZE } from './core-models.ts';
-export { CANVAS_DEPTH, CANVAS_LIMITS, GIVEN_COLOR, MOTION_LONGEST, SceneCounter, drawnPoint, isContainer, motionMs, motionOf, symbolTable, unplaced } from './canvas-scene.ts';
-export type { CanvasMotion, SceneCount, SymbolTable } from './canvas-scene.ts';
+export { CANVAS_DEPTH, CANVAS_LIMITS, GIVEN_COLOR, GRADIENT_STOPS, MOTION_LONGEST, SHADOW_LEVELS, SceneCounter, drawnPoint, gradientOf, isContainer, motionMs, motionOf, plainFill, shadowOf, symbolTable, unplaced } from './canvas-scene.ts';
+export type { CanvasMotion, FillGradient, GradientStop, SceneCount, ShadowLevel, SymbolTable } from './canvas-scene.ts';
 export { FORMATTED_TEXT_LIMITS, readFormattedText } from './formatted.ts';
 export type { FormattedBlock, FormattedLimits, FormattedRun, FormattedText } from './formatted.ts';
 export { DEFAULT_DESIGN, DEFAULT_DESIGN_ID, DEFAULT_DESIGN_RANGE } from './default-design.ts';
@@ -57,6 +57,7 @@ export type {
   DoneMessage,
   ShownView,
   SlotInstance,
+  ShadowStyle,
   TypeStyle,
   ViewDiagnostic,
   HostDiagnostic,

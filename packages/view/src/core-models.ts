@@ -714,6 +714,11 @@ function withGiven(s: Json, given: { color: string | undefined }, table: SymbolT
   if (!isObject(s)) return s;
   const out: Record<string, Json> = { ...s };
   for (const f of ['fill', 'stroke']) if (s[f] === GIVEN_COLOR) out[f] = given.color ?? (f === 'fill' && s['kind'] !== 'text' ? 'accent' : 'text');
+  const fill = s['fill'];
+  if (isObject(fill) && Array.isArray(fill['stops']) && fill['stops'].some((c) => c === GIVEN_COLOR || (isObject(c) && c['color'] === GIVEN_COLOR))) {
+    const color = given.color ?? (s['kind'] !== 'text' ? 'accent' : 'text');
+    out['fill'] = { ...fill, stops: fill['stops'].map((c) => (c === GIVEN_COLOR ? color : isObject(c) && c['color'] === GIVEN_COLOR ? { ...c, color } : c)) };
+  }
   if (s['kind'] === 'use') {
     if (unplaced(table, s, within) === 'circle') return undefined;
     const c = placementColor(s, given);
@@ -728,7 +733,7 @@ function withGiven(s: Json, given: { color: string | undefined }, table: SymbolT
  * The shapes of a list at `level` that are drawn within the budget, in
  * drawing order: a shape that fits whole is kept as it is; the one that
  * crosses a limit keeps what it draws before it, a placement of a symbol
- * then written out as a group of the same place, size, turn and opacity.
+ * then written out as a group of the same place, size, turn, opacity and shadow.
  */
 function cutList(shapes: readonly Json[], level: number, b: Budget, counter: SceneCounter, within: string | undefined, given: { color: string | undefined } | null): Json[] {
   const out: Json[] = [];
@@ -763,7 +768,7 @@ function cutList(shapes: readonly Json[], level: number, b: Budget, counter: Sce
       out.push(g);
     } else if (kind === 'use' && level < CANVAS_DEPTH && unplaced(counter.table, s, within) === undefined) {
       const g: Record<string, Json> = { kind: 'group' };
-      for (const k of ['id', 'x', 'y', 'scale', 'rotation', 'opacity', 'motion']) if (Object.hasOwn(s, k)) g[k] = s[k]!;
+      for (const k of ['id', 'x', 'y', 'scale', 'rotation', 'opacity', 'motion', 'shadow']) if (Object.hasOwn(s, k)) g[k] = s[k]!;
       const name = s['symbol'] as string;
       g['shapes'] = cutList(counter.table.shapes.get(name) ?? [], level + 1, b, counter, name, { color: placementColor(s, given) });
       out.push(g);
@@ -849,6 +854,14 @@ const canvas: ControlModel = {
     eachShape(node.props, (s, prop, at, inSymbol) => {
       // A shape of a symbol that names the given color takes its placement's.
       for (const f of ['fill', 'stroke']) if (typeof s[f] === 'string' && !(inSymbol && s[f] === GIVEN_COLOR)) out.push({ group: 'color', name: s[f] as string, prop, path: `${at}/${f}`, fallback: f === 'fill' && s['kind'] !== 'text' ? 'accent' : 'text' });
+      // Each color a gradient runs through, where it is written: a stop is a color name, or an object whose color is one.
+      const fill = s['fill'];
+      if (isObject(fill) && Array.isArray(fill['stops'])) {
+        fill['stops'].forEach((c, k) => {
+          const name = typeof c === 'string' ? c : isObject(c) && typeof c['color'] === 'string' ? c['color'] : undefined;
+          if (name !== undefined && !(inSymbol && name === GIVEN_COLOR)) out.push({ group: 'color', name, prop, path: `${at}/fill/stops/${k}${typeof c === 'string' ? '' : '/color'}`, fallback: s['kind'] !== 'text' ? 'accent' : 'text' });
+        });
+      }
       if (s['kind'] === 'use' && typeof s['color'] === 'string' && !(inSymbol && s['color'] === GIVEN_COLOR)) out.push({ group: 'color', name: s['color'], prop, path: `${at}/color`, fallback: 'accent' });
       motion(prop, `${at}/motion`, s['motion']);
     });

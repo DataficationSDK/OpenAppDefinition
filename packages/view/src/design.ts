@@ -7,10 +7,10 @@
 import type { Design, Linked, Registry } from '@openappdefinition/core';
 import { DEFAULT_DESIGN, DEFAULT_DESIGN_ID, DEFAULT_DESIGN_RANGE } from './default-design.ts';
 import { define, isObject, own } from './json.ts';
-import type { DesignTokens, ResolvedDesign, TypeStyle, ViewDiagnostic } from './types.ts';
+import type { DesignTokens, ResolvedDesign, ShadowStyle, TypeStyle, ViewDiagnostic } from './types.ts';
 
 export type TokenGroup = keyof DesignTokens;
-export const TOKEN_GROUPS: readonly TokenGroup[] = ['color', 'space', 'type', 'radius', 'motion'];
+export const TOKEN_GROUPS: readonly TokenGroup[] = ['color', 'space', 'type', 'radius', 'motion', 'shadow'];
 
 const NAME = /^[a-z][a-zA-Z0-9]*$/;
 const COLOR = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/;
@@ -37,11 +37,19 @@ function tokenValue(group: TokenGroup, value: unknown): unknown {
       }
       return out;
     }
+    case 'shadow': {
+      if (!isObject(value)) return undefined;
+      const { offset, blur, opacity } = value;
+      const size = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1000;
+      if (!size(offset) || !size(blur) || typeof opacity !== 'number' || !Number.isFinite(opacity) || opacity < 0 || opacity > 1) return undefined;
+      const out: ShadowStyle = { offset, blur, opacity };
+      return out;
+    }
   }
 }
 
 function emptyTokens(): DesignTokens {
-  return { color: {}, space: {}, type: {}, radius: {}, motion: {} };
+  return { color: {}, space: {}, type: {}, radius: {}, motion: {}, shadow: {} };
 }
 
 /** Copies the valid tokens of `source` over `into`, reporting the invalid ones. */
@@ -55,7 +63,7 @@ function overlay(into: DesignTokens, source: unknown, label: string, diags: View
         diags.push({ code: 'view.design', message: `${label} token ${JSON.stringify(`${group}.${name.slice(0, 64)}`)} is not a valid ${group} token and is ignored` });
         continue;
       }
-      define(into[group] as Record<string, unknown>, name, v);
+      define((into[group] ??= {}) as Record<string, unknown>, name, v);
     }
   }
 }
@@ -77,8 +85,8 @@ function offeredModes(design: Design): string[] {
 function changedFrom(tokens: DesignTokens, base: DesignTokens): DesignTokens {
   const out = emptyTokens();
   for (const group of TOKEN_GROUPS) {
-    for (const [name, value] of Object.entries(tokens[group])) {
-      if (JSON.stringify(value) !== JSON.stringify((base[group] as Record<string, unknown>)[name])) define(out[group] as Record<string, unknown>, name, value);
+    for (const [name, value] of Object.entries(tokens[group] ?? {})) {
+      if (JSON.stringify(value) !== JSON.stringify(((base[group] ?? {}) as Record<string, unknown>)[name])) define((out[group] ??= {}) as Record<string, unknown>, name, value);
     }
   }
   return out;
@@ -103,7 +111,7 @@ export function designInMode(design: ResolvedDesign, mode: string | null): { mod
   for (const group of TOKEN_GROUPS) {
     const from = own(base, group);
     const over = own(changed, group);
-    Object.assign(tokens[group], isObject(from) ? from : {}, isObject(over) ? over : {});
+    Object.assign((tokens[group] ??= {}), isObject(from) ? from : {}, isObject(over) ? over : {});
   }
   return { mode, tokens };
 }
@@ -151,14 +159,14 @@ export class DesignContext {
     const mine = emptyTokens();
     overlay(mine, this.chosen.tokens, 'the design system', diagnostics);
     if (active !== null) overlay(mine, own(this.chosen.modes, active), `the design system's ${active} mode`, diagnostics);
-    for (const group of TOKEN_GROUPS) Object.assign(tokens[group], mine[group]);
+    for (const group of TOKEN_GROUPS) Object.assign((tokens[group] ??= {}), mine[group]);
     return { tokens, own: mine };
   }
 
   /** Whether a token is the chosen design system's own (`own`), comes from the default one (`default`), or exists in neither. */
   token(group: TokenGroup, name: string): 'own' | 'default' | 'none' {
-    if (Object.hasOwn(this.own[group], name)) return 'own';
-    if (Object.hasOwn(this.resolved.tokens[group], name)) return 'default';
+    if (Object.hasOwn(this.own[group] ?? {}, name)) return 'own';
+    if (Object.hasOwn(this.resolved.tokens[group] ?? {}, name)) return 'default';
     return 'none';
   }
 

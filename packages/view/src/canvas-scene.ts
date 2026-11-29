@@ -206,6 +206,106 @@ export class SceneCounter {
   }
 }
 
+/** The levels of a shadow, from the least lifted to the most. */
+export const SHADOW_LEVELS: readonly ShadowLevel[] = Object.freeze(['low', 'medium', 'high']);
+
+/** How far a shape, a group or a placement seems lifted from the canvas; the design system says what each level looks like. */
+export type ShadowLevel = 'low' | 'medium' | 'high';
+
+/** A shadow as a scene writes it, or undefined when it is absent or not one of the levels. */
+export function shadowOf(v: Json | undefined): ShadowLevel | undefined {
+  return v === 'low' || v === 'medium' || v === 'high' ? v : undefined;
+}
+
+/** The fewest and the most stops a gradient runs through. */
+export const GRADIENT_STOPS = Object.freeze({ fewest: 2, most: 8 });
+
+/** One color of a gradient, where it sits along the gradient from 0 to 1, and how opaque it is there. */
+export interface GradientStop {
+  readonly color: string;
+  readonly opacity: number;
+  readonly at: number;
+}
+
+/**
+ * A fill that runs between colors: `linear` across the shape's box along
+ * `angle`, in degrees clockwise (0 from left to right, 90 from top to
+ * bottom), or `radial` from the middle of the box out to its farthest edge.
+ */
+export interface FillGradient {
+  readonly gradient: 'linear' | 'radial';
+  readonly angle: number;
+  readonly stops: readonly GradientStop[];
+}
+
+const clamp01 = (n: number): number => Math.min(1, Math.max(0, n));
+const finiteNumber = (v: Json | undefined): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** The color name, opacity and place a stop writes, or undefined when it names no color. */
+function stopOf(v: Json): { color: string; opacity: number; at: number | undefined } | undefined {
+  if (typeof v === 'string') return v === '' ? undefined : { color: v, opacity: 1, at: undefined };
+  if (!isObject(v) || typeof v['color'] !== 'string' || v['color'] === '') return undefined;
+  return { color: v['color'], opacity: finiteNumber(v['opacity']) ? clamp01(v['opacity']) : 1, at: finiteNumber(v['at']) ? clamp01(v['at']) : undefined };
+}
+
+/**
+ * Where each stop sits: a stop that says where keeps it, but never before
+ * the stop ahead of it; the first that says nothing sits at 0, the last at 1,
+ * and those between two places are spread evenly between them.
+ */
+function placeStops(stops: readonly { color: string; opacity: number; at: number | undefined }[]): GradientStop[] {
+  const at = stops.map((s) => s.at);
+  if (at[0] === undefined) at[0] = 0;
+  if (at[at.length - 1] === undefined) at[at.length - 1] = 1;
+  let most = 0;
+  for (let i = 0; i < at.length; i++) {
+    if (at[i] === undefined) continue;
+    most = Math.max(most, at[i]!);
+    at[i] = most;
+  }
+  for (let i = 1; i < at.length; i++) {
+    if (at[i] !== undefined) continue;
+    let j = i;
+    while (at[j] === undefined) j++;
+    const from = at[i - 1]!;
+    const step = (at[j]! - from) / (j - i + 1);
+    for (let k = i; k < j; k++) at[k] = from + step * (k - i + 1);
+  }
+  return stops.map((s, i) => ({ color: s.color, opacity: s.opacity, at: at[i]! }));
+}
+
+/**
+ * A gradient as a scene writes it in `fill`: `{ gradient, stops, angle }`
+ * with `linear` or `radial`, two to eight stops, each a color name or
+ * `{ color, opacity, at }`, and for `linear` an angle (90 by default).
+ * Undefined when the value is not such a gradient.
+ */
+export function gradientOf(v: Json | undefined): FillGradient | undefined {
+  if (!isObject(v) || (v['gradient'] !== 'linear' && v['gradient'] !== 'radial') || !Array.isArray(v['stops'])) return undefined;
+  const raw = v['stops'];
+  if (raw.length < GRADIENT_STOPS.fewest || raw.length > GRADIENT_STOPS.most) return undefined;
+  const stops: { color: string; opacity: number; at: number | undefined }[] = [];
+  for (const s of raw) {
+    const read = stopOf(s);
+    if (read === undefined) return undefined;
+    stops.push(read);
+  }
+  const angle = v['gradient'] === 'linear' && finiteNumber(v['angle']) ? v['angle'] : 90;
+  return { gradient: v['gradient'], angle, stops: placeStops(stops) };
+}
+
+/**
+ * The plain fill a host draws for a fill it cannot draw as written: a color
+ * name is itself; a gradient, and any other object whose first stop names a
+ * color, gives that first stop's color at its opacity. Undefined for no fill.
+ */
+export function plainFill(v: Json | undefined): { color: string; opacity: number } | undefined {
+  if (typeof v === 'string') return { color: v, opacity: 1 };
+  if (!isObject(v) || !Array.isArray(v['stops']) || v['stops'].length === 0) return undefined;
+  const first = stopOf(v['stops'][0]!);
+  return first === undefined ? undefined : { color: first.color, opacity: first.opacity };
+}
+
 /** How a shape that stays in the scene gets from its old values to its new ones. */
 export type CanvasMotion =
   | { readonly kind: 'none' }

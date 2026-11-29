@@ -123,6 +123,17 @@ export interface TypeStyle {
   lineHeight?: number;
 }
 
+/**
+ * A level of shadow: how far down it falls (`offset`) and how soft it is
+ * (`blur`, the blur radius), in density-independent units, and how opaque it
+ * is at its darkest (`opacity`, from 0 to 1).
+ */
+export interface ShadowStyle {
+  offset: number;
+  blur: number;
+  opacity: number;
+}
+
 /** Design tokens in the specification's own shape (contracts.md section 6). */
 export interface DesignTokens {
   color: Record<string, string>;
@@ -130,6 +141,8 @@ export interface DesignTokens {
   type: Record<string, TypeStyle>;
   radius: Record<string, number>;
   motion: Record<string, number>;
+  /** The levels of shadow; a design that names none has the default design's. Absent from a surface made without it. */
+  shadow?: Record<string, ShadowStyle>;
 }
 
 export interface ResolvedDesign {

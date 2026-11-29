@@ -102,6 +102,11 @@ export const DEFAULT_DESIGN: Design = {
       "quick": 120,
       "standard": 200,
       "slow": 320
+    },
+    "shadow": {
+      "low": { "offset": 1, "blur": 3, "opacity": 0.2 },
+      "medium": { "offset": 3, "blur": 8, "opacity": 0.18 },
+      "high": { "offset": 8, "blur": 18, "opacity": 0.2 }
     }
   },
   "modes": {
@@ -130,6 +135,11 @@ export const DEFAULT_DESIGN: Design = {
         "category6": "#4fa866",
         "category7": "#8c7de0",
         "category8": "#da6660"
+      },
+      "shadow": {
+        "low": { "offset": 1, "blur": 3, "opacity": 0.5 },
+        "medium": { "offset": 3, "blur": 8, "opacity": 0.5 },
+        "high": { "offset": 8, "blur": 18, "opacity": 0.55 }
       }
     }
   },
