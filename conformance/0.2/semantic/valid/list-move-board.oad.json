@@ -1,0 +1,154 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-move-board",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A board of lists whose items move between them: one list for each status, repeated with each, sharing a moveGroup."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "types": {
+    "Task": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "Column": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "tasks": {
+      "type": "Task[]",
+      "initial": [
+        {
+          "id": "t1",
+          "title": "Write the plan",
+          "status": "todo"
+        }
+      ]
+    },
+    "columns": {
+      "type": "Column[]",
+      "initial": [
+        {
+          "id": "todo",
+          "label": "To do"
+        },
+        {
+          "id": "doing",
+          "label": "Doing"
+        },
+        {
+          "id": "done",
+          "label": "Done"
+        }
+      ]
+    }
+  },
+  "actions": {
+    "moveTask": {
+      "description": "Moves a task to another status.",
+      "input": {
+        "id": {
+          "type": "string",
+          "description": "The task."
+        },
+        "status": {
+          "type": "string",
+          "description": "Its new status."
+        }
+      },
+      "steps": [
+        {
+          "patch": "state.tasks",
+          "where": "item.id == input.id",
+          "with": {
+            "status": "=input.status"
+          }
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "core:grid",
+            "props": {
+              "columns": 3
+            },
+            "children": [
+              {
+                "control": "core:list",
+                "each": {
+                  "in": "state.columns",
+                  "as": "col"
+                },
+                "props": {
+                  "label": "=col.label",
+                  "moveGroup": "tasks",
+                  "items": "=state.tasks.filter(t, t.status == col.id)"
+                },
+                "on": {
+                  "move": {
+                    "run": "moveTask",
+                    "with": {
+                      "id": "=event.item.id",
+                      "status": "=col.id"
+                    }
+                  }
+                },
+                "slots": {
+                  "item": {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=item.title"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

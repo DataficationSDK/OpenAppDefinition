@@ -733,6 +733,7 @@ class DefinitionChecker {
     this.exportChecks();
     this.surfaceChecks();
     this.viewHeadings();
+    this.moveGroups();
     this.coverage();
     this.requiresCoverage();
     this.egress();
@@ -2722,6 +2723,58 @@ class DefinitionChecker {
         if (match.name !== 'stack') break;
         node = asArray(node['children'])[0];
         pointer = `${pointer}/children/0`;
+      }
+    }
+  }
+
+  /**
+   * Lists whose items move between them. A `core:list` takes part when it
+   * names a `moveGroup` and handles `move`, and takes items from the other
+   * lists of its view that share the group, which hosts name by their
+   * `label`. A group written as an expression may be any group, so it is
+   * shared with every list; a list that `each` repeats, or that sits in a
+   * slot drawn once per item, shares its group with its own repetitions.
+   */
+  private moveGroups(): void {
+    for (const [name, view] of entriesOf(this.views)) {
+      const lists: { pointer: string; props: Obj; group: unknown; handles: boolean; repeated: boolean }[] = [];
+      const visit = (node: unknown, pointer: string, repeated: boolean, depth: number): void => {
+        if (!isObject(node) || depth > MAX_DOCUMENT_DEPTH) return;
+        const here = repeated || Object.hasOwn(node, 'each');
+        const match = contract(this.linked, asString(node['control']) ?? '');
+        const props = asObject(node['props']);
+        if (match !== undefined && own(match.catalog, 'id') === CORE_CATALOG_ID && match.name === 'list') {
+          lists.push({ pointer, props, group: props['moveGroup'], handles: Object.hasOwn(asObject(node['on']), 'move'), repeated: here });
+        }
+        asArray(node['children']).forEach((child, i) => visit(child, `${pointer}/children/${i}`, here, depth + 1));
+        for (const [slot, template] of entriesOf(asObject(node['slots']))) {
+          const scope = own(own(own(match?.contract.interface, 'slots'), slot), 'scope');
+          visit(template, joinPointer(`${pointer}/slots`, slot), here || (isObject(scope) && Object.keys(scope).length > 0), depth + 1);
+        }
+        visit(node['fallback'], `${pointer}/fallback`, here, depth + 1);
+      };
+      visit(own(view, 'body'), joinPointer('/surfaces/visual/views', name, 'body'), false, 0);
+      const literal = (group: unknown): string | undefined => {
+        const s = staticValue(group);
+        return s === undefined ? undefined : typeof s.value === 'string' ? s.value : '';
+      };
+      for (const l of lists) {
+        const named = l.group !== undefined;
+        if (named && !l.handles) {
+          this.add('prop.moveGroupUnhandled', `${l.pointer}/props/moveGroup`, 'the list names a moveGroup but does not handle move, so its items cannot be moved; handle move by changing the field the lists filter their items on, or remove moveGroup');
+        }
+        if (!named && l.handles) {
+          this.add('event.moveWithoutGroup', `${l.pointer}/on/move`, 'the list handles move but names no moveGroup, so no item is ever moved onto it; give it the moveGroup of the lists it takes items from');
+        }
+        if (!named || !l.handles) continue;
+        const group = literal(l.group);
+        const shared = l.repeated || group === undefined || lists.some((o) => o !== l && o.group !== undefined && (literal(o.group) === undefined || literal(o.group) === group));
+        if (!shared) {
+          this.add('prop.moveGroupAlone', `${l.pointer}/props/moveGroup`, `no other list of view ${name} has the moveGroup ${JSON.stringify(group)}, so the items of this list have nowhere to go; give the lists that items move between the same moveGroup`);
+        }
+        if (!namesSomething(l.props['label'])) {
+          this.add('prop.moveListUnnamed', l.pointer, 'the list takes items from the other lists of its moveGroup but has no label, and hosts name a list by its label where they offer to move an item to it; give it a label');
+        }
       }
     }
   }

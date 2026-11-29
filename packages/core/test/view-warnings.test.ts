@@ -161,3 +161,68 @@ test('every core control names its props in full, and a control with more than s
   const none = app({ home: { title: 'Plant', body: { control: 'wide:bare', props: { label: 'x' } } } });
   assert.equal(diagnostics(none).find((x) => x.code === 'prop.unknown')?.message, 'wide:bare has no prop label; it has no props of its own');
 });
+
+// Lists whose items move between them
+
+const MOVES = ['prop.moveGroupUnhandled', 'event.moveWithoutGroup', 'prop.moveGroupAlone', 'prop.moveListUnnamed'];
+
+/** A list of the tasks with one status; `group` and `handles` say whether it names a moveGroup and handles move. */
+function mover(status: string, options: { label?: string | null; group?: string | null; handles?: boolean; each?: Doc } = {}): Doc {
+  const { label = status, group = 'tasks', handles = true, each } = options;
+  return {
+    control: 'core:list',
+    ...(each === undefined ? {} : { each }),
+    props: { ...(label === null ? {} : { label }), ...(group === null ? {} : { moveGroup: group }), items: `=state.tasks.filter(t, t.status == '${status}')` },
+    ...(handles ? { on: { move: { run: 'moveTask', with: { id: '=event.item.id', status } } } } : {}),
+    slots: { item: text('=item.title') },
+  };
+}
+
+function board(views: Record<string, Doc>): Doc {
+  return app(views, {
+    types: { Task: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string' } }, required: ['id', 'title', 'status'], additionalProperties: false } },
+    state: { name: { type: 'string', initial: 'Ada' }, tasks: { type: 'Task[]', initial: [] }, statuses: { type: 'string[]', initial: ['todo', 'done'] } },
+    actions: { moveTask: { description: 'Moves a task.', input: { id: { type: 'string', description: 'The task.' }, status: { type: 'string', description: 'Its status.' } }, steps: [{ patch: 'state.tasks', where: 'item.id == input.id', with: { status: '=input.status' } }] } },
+  });
+}
+
+function moveWarnings(doc: Doc): string[] {
+  return diagnostics(doc).filter((d) => MOVES.includes(d.code)).map((d) => `${d.code} ${d.pointer}`);
+}
+
+test('a board whose lists share a moveGroup, handle move and have labels checks clean, as written by hand or repeated with each', () => {
+  const column = { control: 'core:list', each: { in: 'state.statuses', as: 's' }, props: { label: '=s', moveGroup: 'tasks', items: '=state.tasks.filter(t, t.status == s)' }, on: { move: { run: 'moveTask', with: { id: '=event.item.id', status: '=s' } } }, slots: { item: text('=item.title') } };
+  const doc = board({
+    byHand: { body: stack(mover('todo'), mover('done')) },
+    repeated: { body: { control: 'core:grid', props: { columns: 2 }, children: [column] } },
+    // A group written as an expression may be any group.
+    computed: { body: stack(mover('todo', { group: '=state.name' }), mover('done', { group: 'other' })) },
+    // A list drawn once per item of another list is repeated too.
+    nested: { body: { control: 'core:list', props: { label: 'Boards', items: '=state.statuses' }, slots: { item: mover('todo') } } },
+  });
+  assert.deepEqual(diagnostics(doc), []);
+});
+
+test('a list that names a moveGroup without handling move, handles move without a moveGroup, is alone in its group, or has no label is warned about', () => {
+  const doc = board({
+    unhandled: { body: stack(mover('todo'), mover('done', { handles: false })) },
+    ungrouped: { body: stack(mover('todo', { group: null, handles: false }), mover('done', { group: null })) },
+    alone: { body: stack(mover('todo'), mover('done', { group: 'other' })) },
+    unnamed: { body: stack(mover('todo', { label: null }), mover('done', { label: ' ' })) },
+    // A list of the same group in another view does not share it.
+    elsewhere: { body: mover('todo') },
+  });
+  assert.deepEqual(moveWarnings(doc).sort(), [
+    'event.moveWithoutGroup /surfaces/visual/views/ungrouped/body/children/1/on/move',
+    'prop.moveGroupAlone /surfaces/visual/views/alone/body/children/0/props/moveGroup',
+    'prop.moveGroupAlone /surfaces/visual/views/alone/body/children/1/props/moveGroup',
+    'prop.moveGroupAlone /surfaces/visual/views/elsewhere/body/props/moveGroup',
+    'prop.moveGroupUnhandled /surfaces/visual/views/unhandled/body/children/1/props/moveGroup',
+    'prop.moveListUnnamed /surfaces/visual/views/unnamed/body/children/0',
+    'prop.moveListUnnamed /surfaces/visual/views/unnamed/body/children/1',
+  ]);
+  for (const d of diagnostics(doc)) assert.equal(d.severity, 'warning', d.code);
+  assert.deepEqual(diagnostics(doc).filter((d) => !MOVES.includes(d.code)), []);
+  const alone = diagnostics(doc).find((d) => d.code === 'prop.moveGroupAlone')!;
+  assert.match(alone.message, /no other list of view alone has the moveGroup "tasks"/);
+});

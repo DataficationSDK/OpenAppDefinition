@@ -588,6 +588,30 @@
     "violates": "A plain text holds a value written in Markdown."
   },
   {
+    "file": "list-move-group-unhandled.oad.json",
+    "code": "prop.moveGroupUnhandled",
+    "pointer": "/surfaces/visual/views/home/body/children/1/props/moveGroup",
+    "violates": "A list names a moveGroup but does not handle move."
+  },
+  {
+    "file": "list-move-without-group.oad.json",
+    "code": "event.moveWithoutGroup",
+    "pointer": "/surfaces/visual/views/home/body/children/1/on/move",
+    "violates": "A list handles move but names no moveGroup."
+  },
+  {
+    "file": "list-move-group-alone.oad.json",
+    "code": "prop.moveGroupAlone",
+    "pointer": "/surfaces/visual/views/home/body/children/0/props/moveGroup",
+    "violates": "The only list of a view with its moveGroup takes part in moving items."
+  },
+  {
+    "file": "list-move-unnamed.oad.json",
+    "code": "prop.moveListUnnamed",
+    "pointer": "/surfaces/visual/views/home/body/children/1",
+    "violates": "A list that takes part in moving items has no label."
+  },
+  {
     "file": "icon-name-not-known.oad.json",
     "code": "value.notKnown",
     "pointer": "/surfaces/visual/views/home/body/children/1/props/name",

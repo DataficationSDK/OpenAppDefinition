@@ -408,6 +408,54 @@ function registry(): Record<string, Doc> {
 
 // Valid definitions: no diagnostic at all, not even a warning
 
+/** Tasks with a status, and the action that moves one to another status. */
+const tasks: Doc = {
+  types: { Task: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string' } }, required: ['id', 'title', 'status'], additionalProperties: false } },
+  state: { tasks: { type: 'Task[]', initial: [{ id: 't1', title: 'Write the plan', status: 'todo' }] } },
+  actions: {
+    moveTask: {
+      description: 'Moves a task to another status.',
+      input: { id: { type: 'string', description: 'The task.' }, status: { type: 'string', description: 'Its new status.' } },
+      steps: [{ patch: 'state.tasks', where: 'item.id == input.id', with: { status: '=input.status' } }],
+    },
+  },
+};
+
+/** A core:list of the tasks of one status; it has a label, names the moveGroup tasks and handles move unless told otherwise. */
+function mover(status: string, leave: { label?: false; group?: false; handles?: false } = {}): Doc {
+  return {
+    control: 'core:list',
+    props: {
+      ...(leave.label === false ? {} : { label: status === 'todo' ? 'To do' : 'Done' }),
+      ...(leave.group === false ? {} : { moveGroup: 'tasks' }),
+      items: `=state.tasks.filter(t, t.status == '${status}')`,
+    },
+    ...(leave.handles === false ? {} : { on: { move: { run: 'moveTask', with: { id: '=event.item.id', status } } } }),
+    slots: { item: { control: 'core:text', props: { value: '=item.title' } } },
+  };
+}
+
+/** A board of one list for each status, repeated with each and sharing a moveGroup. */
+function moveBoard(): Doc {
+  return definition('com.example.semantic-move-board', 'A board of lists whose items move between them: one list for each status, repeated with each, sharing a moveGroup.', {
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
+    types: { ...(tasks['types'] as Doc), Column: { type: 'object', properties: { id: { type: 'string' }, label: { type: 'string' } }, required: ['id', 'label'], additionalProperties: false } },
+    state: { ...(tasks['state'] as Doc), columns: { type: 'Column[]', initial: [{ id: 'todo', label: 'To do' }, { id: 'doing', label: 'Doing' }, { id: 'done', label: 'Done' }] } },
+    actions: tasks['actions'],
+    surfaces: view({
+      control: 'core:grid',
+      props: { columns: 3 },
+      children: [{
+        control: 'core:list',
+        each: { in: 'state.columns', as: 'col' },
+        props: { label: '=col.label', moveGroup: 'tasks', items: '=state.tasks.filter(t, t.status == col.id)' },
+        on: { move: { run: 'moveTask', with: { id: '=event.item.id', status: '=col.id' } } },
+        slots: { item: { control: 'core:text', props: { value: '=item.title' } } },
+      }],
+    }),
+  });
+}
+
 function valid(): Record<string, Doc> {
   return {
     'minimal.oad.json': {
@@ -438,6 +486,7 @@ function valid(): Record<string, Doc> {
     'static-types-undeclared-output.oad.json': undeclaredOutput(),
     'person-waits.oad.json': personWaits(),
     'action-says-done.oad.json': saysDone(),
+    'list-move-board.oad.json': moveBoard(),
   };
 }
 
@@ -1560,6 +1609,12 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
     ...core,
     surfaces: view({ control: 'core:text', props: { value: 'Water them **every Monday**.' } }),
   }));
+  // Lists whose items move between them: one list of the tasks of each status.
+  const board = (description: string, children: Doc[]): Doc => fixture(description, { ...core, ...tasks, surfaces: view({ control: 'core:stack', props: { direction: 'horizontal' }, children }) });
+  bad('list-move-group-unhandled.oad.json', 'prop.moveGroupUnhandled', '/surfaces/visual/views/home/body/children/1/props/moveGroup', board('A list names a moveGroup but does not handle move.', [mover('todo'), mover('done', { handles: false })]));
+  bad('list-move-without-group.oad.json', 'event.moveWithoutGroup', '/surfaces/visual/views/home/body/children/1/on/move', board('A list handles move but names no moveGroup.', [mover('todo', { group: false, handles: false }), mover('done', { group: false })]));
+  bad('list-move-group-alone.oad.json', 'prop.moveGroupAlone', '/surfaces/visual/views/home/body/children/0/props/moveGroup', board('The only list of a view with its moveGroup takes part in moving items.', [mover('todo'), mover('done', { group: false, handles: false })]));
+  bad('list-move-unnamed.oad.json', 'prop.moveListUnnamed', '/surfaces/visual/views/home/body/children/1', board('A list that takes part in moving items has no label.', [mover('todo'), mover('done', { label: false })]));
   bad('icon-name-not-known.oad.json', 'value.notKnown', '/surfaces/visual/views/home/body/children/1/props/name', fixture('An icon names a symbol outside the icon vocabulary, beside one that names a symbol in it; the definition is valid and the check warns.', {
     ...core,
     surfaces: view({ control: 'core:stack', props: { direction: 'horizontal' }, children: [

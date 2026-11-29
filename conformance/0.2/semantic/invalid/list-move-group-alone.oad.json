@@ -1,0 +1,132 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "The only list of a view with its moveGroup takes part in moving items."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "types": {
+    "Task": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "status"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "tasks": {
+      "type": "Task[]",
+      "initial": [
+        {
+          "id": "t1",
+          "title": "Write the plan",
+          "status": "todo"
+        }
+      ]
+    }
+  },
+  "actions": {
+    "moveTask": {
+      "description": "Moves a task to another status.",
+      "input": {
+        "id": {
+          "type": "string",
+          "description": "The task."
+        },
+        "status": {
+          "type": "string",
+          "description": "Its new status."
+        }
+      },
+      "steps": [
+        {
+          "patch": "state.tasks",
+          "where": "item.id == input.id",
+          "with": {
+            "status": "=input.status"
+          }
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "core:stack",
+            "props": {
+              "direction": "horizontal"
+            },
+            "children": [
+              {
+                "control": "core:list",
+                "props": {
+                  "label": "To do",
+                  "moveGroup": "tasks",
+                  "items": "=state.tasks.filter(t, t.status == 'todo')"
+                },
+                "on": {
+                  "move": {
+                    "run": "moveTask",
+                    "with": {
+                      "id": "=event.item.id",
+                      "status": "todo"
+                    }
+                  }
+                },
+                "slots": {
+                  "item": {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=item.title"
+                    }
+                  }
+                }
+              },
+              {
+                "control": "core:list",
+                "props": {
+                  "label": "Done",
+                  "items": "=state.tasks.filter(t, t.status == 'done')"
+                },
+                "slots": {
+                  "item": {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=item.title"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
