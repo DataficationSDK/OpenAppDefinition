@@ -654,12 +654,28 @@ function drawnPoint(p: Json): boolean {
   return isObject(p) && typeof p['x'] === 'number' && Number.isFinite(p['x']) && typeof p['y'] === 'number' && Number.isFinite(p['y']);
 }
 
+const CONTROL_FIELDS = ['cx', 'cy', 'c1x', 'c1y', 'c2x', 'c2y'] as const;
+const finiteField = (p: Record<string, Json>, k: string): boolean => typeof p[k] === 'number' && Number.isFinite(p[k]);
+
+/**
+ * Whether a drawn point of a path names control points that make no curve:
+ * it has a control field, but neither `c1x`, `c1y`, `c2x` and `c2y` (a cubic
+ * curve) nor `cx` and `cy` (a quadratic one) all as finite numbers. The
+ * segment that ends at it is drawn straight.
+ */
+function looseBend(p: Json): boolean {
+  if (!isObject(p) || !CONTROL_FIELDS.some((k) => Object.hasOwn(p, k))) return false;
+  return !(finiteField(p, 'c1x') && finiteField(p, 'c1y') && finiteField(p, 'c2x') && finiteField(p, 'c2y')) && !(finiteField(p, 'cx') && finiteField(p, 'cy'));
+}
+
 /**
  * A canvas's scene as it is drawn: its first `CANVAS_LIMITS.shapes` shapes,
  * and the points of its paths up to `CANVAS_LIMITS.points` in all, a path
  * past that keeping the points before it and a later path none. A point a
  * host passes over counts toward nothing, and such points are counted and
- * reported too. The scene is passed on as it is when it is within both.
+ * reported too, as are points whose control fields make no curve. A point
+ * that bends counts once, as every point does. The scene is passed on as it
+ * is when it is within both.
  */
 function prepareCanvas(ctx: PrepareContext): Prepared {
   const scene = ctx.node.props['scene'];
@@ -670,17 +686,23 @@ function prepareCanvas(ctx: PrepareContext): Prepared {
   let pointsOver = 0;
   let firstCut = -1;
   let passed = 0;
+  let loose = 0;
   for (let i = 0; i < end; i++) {
     const s = scene[i];
     if (!isObject(s) || s['kind'] !== 'path' || !Array.isArray(s['points'])) continue;
     let n = 0;
-    for (const p of s['points']) if (drawnPoint(p)) n++;
+    for (const p of s['points']) {
+      if (!drawnPoint(p)) continue;
+      n++;
+      if (looseBend(p)) loose++;
+    }
     passed += s['points'].length - n;
     if (n > left && firstCut < 0) firstCut = i;
     pointsOver += Math.max(0, n - left);
     left = Math.max(0, left - n);
   }
   const notPoints = passed === 0 ? [] : [`${passed} of the points of a path ${passed === 1 ? 'is not an object' : 'are not objects'} with two numbers, x and y, and ${passed === 1 ? 'is' : 'are'} not drawn`];
+  if (loose > 0) notPoints.push(`${loose} of the points of a path ${loose === 1 ? 'has' : 'have'} control fields that make no curve (cx and cy, or c1x, c1y, c2x and c2y, each a number), and the segment${loose === 1 ? '' : 's'} ending there ${loose === 1 ? 'is' : 'are'} drawn straight`);
   for (const words of notPoints) ctx.diagnose('view.prop', words);
   if (shapesOver === 0 && pointsOver === 0) return notPoints.length === 0 ? {} : { degraded: notPoints };
   const drawn: Json[] = scene.slice(0, end);

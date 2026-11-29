@@ -3,7 +3,9 @@
  * it and can be the target of a pointer event; a scene beyond the shapes
  * and path points a canvas draws is cut to what is drawn, counted, and the
  * canvas reported as degraded in words that say how much was left out; the
- * text outline says how many paths and points a scene holds.
+ * text outline says how many paths and points a scene holds. The shapes and
+ * fields that draw curves pass through as written, a curved point counts as
+ * one, and control fields that make no curve are told.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -90,4 +92,40 @@ test('a scene within the limits is passed on as written and the canvas is not de
   assert.deepEqual(scene(cv), exactly);
   assert.deepEqual(cv.degraded, []);
   assert.ok(!session.current().diagnostics.some((x) => x.code === 'view.limit'));
+});
+
+test('rounded corners, an ellipse, an arc, curves and stroke styles pass through as written, and their colors fall back as any shape\'s do', async () => {
+  const tile = { kind: 'rect', id: 'tile', x: 0.1, y: 0.1, width: 0.3, height: 0.3, radius: 0.04, fill: 'surface', stroke: 'border', dash: 'dashed', cap: 'round', join: 'bevel' };
+  const curve = { kind: 'path', id: 'curve', points: [{ x: 0.1, y: 0.8 }, { x: 0.5, y: 0.8, cx: 0.3, cy: 0.5 }, { x: 0.9, y: 0.8, c1x: 0.6, c1y: 1, c2x: 0.8, c2y: 0.5 }], stroke: 'accent' };
+  const label = { kind: 'text', x: 0.5, y: 0.5, text: '68%', weight: 'emphasis' };
+  const egg = { kind: 'ellipse', id: 'egg', x: 0.7, y: 0.3, radiusX: 0.1, radiusY: 0.06, rotation: 20, fill: 'no such color' };
+  const gauge = { kind: 'arc', id: 'gauge', x: 0.5, y: 0.5, radius: 0.2, from: 135, to: 300, stroke: 'no such color either', strokeWidth: 0.02 };
+  const { session } = await open(viewDef(canvas([tile, curve, label, egg, gauge])));
+  const cv = find(session.current(), 'cv');
+  assert.deepEqual(scene(cv).slice(0, 3), [tile, curve, label]);
+  assert.deepEqual(scene(cv)[3], { ...egg, fill: 'accent' }, 'the fill of an ellipse falls back to accent');
+  assert.deepEqual(scene(cv)[4], { ...gauge, stroke: 'text' }, 'the line of an arc falls back to text');
+  assert.deepEqual(cv.degraded, ['a color token a prop names does not exist; accent is used instead', 'a color token a prop names does not exist; text is used instead']);
+});
+
+test(`a curved point counts as one point: ${CANVAS_LIMITS.points} curved points are drawn whole, and the outline counts each once`, async () => {
+  const curved = (n: number): Rec[] => Array.from({ length: n }, (_, i) => ({ x: (i % 100) / 100, y: 0.5, c1x: 0.1, c1y: 0.2, c2x: 0.3, c2y: 0.4 }));
+  const { session } = await open(viewDef(canvas([{ kind: 'path', points: curved(CANVAS_LIMITS.points - 2) }, { kind: 'path', points: [{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.2, cx: 0.3, cy: 0.1 }] }])));
+  const surface = session.current();
+  const cv = find(surface, 'cv');
+  assert.deepEqual(cv.degraded, [], 'within the limit');
+  assert.equal((scene(cv)[1]!['points'] as unknown[]).length, 2);
+  assert.ok(renderText(surface).includes(`2 shape(s), 2 path(s) through ${CANVAS_LIMITS.points} point(s)`), renderText(surface));
+  const { session: over } = await open(viewDef(canvas([{ kind: 'path', points: curved(CANVAS_LIMITS.points + 1) }])));
+  assert.deepEqual(find(over.current(), 'cv').degraded, ['1 path point is not drawn: a canvas draws at most 5000 shapes and 50000 path points']);
+});
+
+test('a point whose control fields make no curve is drawn straight and told, and a whole curve is not', async () => {
+  const points = [{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.2, cx: 0.3 }, { x: 0.3, y: 0.3, c1x: 0.1, c1y: 0.1, c2x: 0.2 }, { x: 0.4, y: 0.4, cx: 0.5, cy: 0.5, c1x: 0.1 }, { x: 0.5, y: 0.5, cx: 0.4, cy: 0.6 }, { x: 0.6, y: 0.6, cx: 0.4, cy: 0.6, c1x: 0.1, c1y: 0.1, c2x: 0.2, c2y: 0.2 }];
+  const { session } = await open(viewDef(canvas([{ kind: 'path', points }])));
+  const cv = find(session.current(), 'cv');
+  assert.deepEqual(scene(cv)[0]!['points'], points, 'the points are passed on as written');
+  assert.deepEqual(cv.degraded, ['2 of the points of a path have control fields that make no curve (cx and cy, or c1x, c1y, c2x and c2y, each a number), and the segments ending there are drawn straight']);
+  const { session: whole } = await open(viewDef(canvas([{ kind: 'path', points: points.slice(3) }])));
+  assert.deepEqual(find(whole.current(), 'cv').degraded, [], 'a quadratic curve given with part of a cubic one is a whole curve');
 });
