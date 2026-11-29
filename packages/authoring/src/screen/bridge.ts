@@ -121,6 +121,8 @@ export const OPEN_LINK_WAIT_MS = 120_000;
 export const TOOL_CALL_WAIT_MS = 65_000;
 /** Most requests of the page waiting for an answer at once. */
 export const MAX_PENDING = 8;
+/** The longest an `app_view` without a message may ask the tools to hold its answer, in milliseconds. */
+export const MAX_VIEW_WAIT_MS = 5000;
 /** Most requests of the host the page owes an answer at once. */
 export const MAX_OWED = 16;
 /** Longest address the page opens or shows. */
@@ -204,6 +206,8 @@ export interface ViewArgs {
   start?: true;
   /** Whole milliseconds the page measured for its previous call. */
   took?: number;
+  /** Without a message: how long, in whole milliseconds, the tools may hold the answer until there is something new to show. */
+  wait?: number;
 }
 
 /** The answer to a request: its result, or that it failed or was not answered; `unsent` when it never left the page, because the rules above do not allow it or the host could not be reached. */
@@ -548,7 +552,7 @@ export function createBridge(options: BridgeOptions): Bridge {
     const only = (allowedKeys: readonly string[]): boolean => keys.every((k) => allowedKeys.includes(k));
     switch (tool) {
       case 'app_view': {
-        if (!only(['handle', 'key', 'since', 'message', 'start', 'from', 'took', 'can'])) return false;
+        if (!only(['handle', 'key', 'since', 'message', 'start', 'from', 'took', 'can', 'wait'])) return false;
         if (hasOwn(args, 'can') && (viewsSent > 0 || !sameList(args['can'], declaredAbilities(capabilities, context)))) return false;
         const since = args['since'];
         if (typeof since !== 'number' || !Number.isSafeInteger(since) || since < -1) return false;
@@ -556,6 +560,7 @@ export function createBridge(options: BridgeOptions): Bridge {
         if (hasOwn(args, 'start') && (args['start'] !== true || (viewsSent > 0 && (startPressedAt === undefined || clock.now() - startPressedAt > ANSWER_WINDOW_MS)))) return false;
         if (hasOwn(args, 'from') && (viewsSent > 0 || args['from'] !== handleFrom)) return false;
         if (hasOwn(args, 'took') && (typeof args['took'] !== 'number' || !Number.isSafeInteger(args['took']) || args['took'] < 0 || args['took'] > 600_000)) return false;
+        if (hasOwn(args, 'wait') && (typeof args['wait'] !== 'number' || !Number.isSafeInteger(args['wait']) || args['wait'] < 0 || args['wait'] > MAX_VIEW_WAIT_MS || hasOwn(args, 'message'))) return false;
         return true;
       }
       case 'app_answer': {
@@ -924,6 +929,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       if (viewsSent === 0 && handleFrom !== undefined) a['from'] = handleFrom;
       if (viewsSent === 0) a['can'] = declaredAbilities(capabilities, context);
       if (args.took !== undefined) a['took'] = args.took;
+      if (args.wait !== undefined) a['wait'] = args.wait;
       const answer = await request('tools/call', { name: 'app_view', arguments: a }, waitMs);
       if (answer.ok) noteRequests(answer.result);
       return answer;

@@ -674,6 +674,8 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const close = (): Promise<void> => {
     closing ??= (async () => {
       stopping = true;
+      // Every question a page holds is answered now, with nothing new.
+      pageTools?.close();
       await road?.close();
       await runs.closeAll();
       await server.close().catch(() => {});

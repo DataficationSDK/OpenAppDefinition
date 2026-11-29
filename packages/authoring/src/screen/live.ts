@@ -8,13 +8,24 @@
  * (`LiveTransport` below), as the browser page does over HTTP.
  *
  * The tools cannot call the page, so the page asks (`app_view` with no
- * message): once a second while it can be seen and something happened in
- * the last two minutes, every five seconds otherwise, every thirty seconds
- * while the app is paused (one answer that says paused while the app ran
- * is asked again after a second, and only a second one shows the pause),
- * never while the document is hidden, the frame
- * is out of view or the page is folded, and at once when it is seen
- * again. A page nobody is looking at asks for nothing: a frame that is out
+ * message). While it can be seen and something happened in the last two
+ * minutes, its question says that it may wait at the tools, up to
+ * `HELD_QUESTION_MS`: the tools answer it once there is something new to
+ * show (a tree, something the host said, a request, the app's end), or
+ * with nothing new once the wait is over, and the page asks again as soon
+ * as it has the answer. So what the app changes by itself is drawn soon
+ * after it happens, at most about ten times a second, the least gap the
+ * tools keep between two trees they give a page. Where the chat product
+ * does not let a call wait (such a question fails, is refused, or comes
+ * back early with nothing new `EARLY_ANSWERS` times in a row), the page
+ * asks once a second instead, for the rest of its life, and says nothing of
+ * it; a press the chat product refused at once beside such a question is
+ * sent again once the question was answered. Otherwise the page asks every
+ * five seconds, every thirty seconds while the app is paused (one answer
+ * that says paused while the app ran is asked again after a second, and
+ * only a second one shows the pause), never while the document is hidden,
+ * the frame is out of view or the page is folded, and at once when it is
+ * seen again. A page nobody is looking at asks for nothing: a frame that is out
  * of view when it starts makes its first call, which may start the app,
  * only once it comes into view (or the person presses or types in it), and
  * shows nothing but its strip until then. At most one such call is in
@@ -114,7 +125,7 @@ import {
 export const FIRST_CALL_WAIT_MS = 20_000;
 /** How long the page waits for the answer to any later call before it says the app stopped answering. */
 export const CALL_WAIT_MS = 30_000;
-/** How often the page asks while it can be seen and something happened lately. */
+/** How often the page asks while it can be seen and something happened lately, where the chat product does not let its question wait. */
 export const FAST_POLL_MS = 1000;
 /** How often the page asks otherwise. */
 export const SLOW_POLL_MS = 5000;
@@ -122,6 +133,30 @@ export const SLOW_POLL_MS = 5000;
 export const ACTIVE_MS = 120_000;
 /** How often the page asks while the app is paused. */
 export const ASLEEP_POLL_MS = 30_000;
+/**
+ * How long, in milliseconds, a question asked at the fast pace may wait at
+ * the tools for something new to show: the most the tools hold one
+ * (`MAX_HOLD_MS`). Well under `CALL_WAIT_MS`, so that an answer that never
+ * comes is still told apart from one that is held.
+ */
+export const HELD_QUESTION_MS = 5000;
+/**
+ * How many answers in a row to a question that may wait, each with nothing
+ * new and in under half of `HELD_QUESTION_MS`, make the page take it that
+ * the chat product does not let a call wait: from then on it asks once a
+ * second. The tools answer such a question early with nothing new only when
+ * a newer question of the same page took its place, or as they close.
+ */
+export const EARLY_ANSWERS = 3;
+/**
+ * A message whose call failed this soon, while a question that may wait was
+ * in flight, is taken as refused by a chat product that runs one call of a
+ * page at a time: it never reached the tools, and is sent again once that
+ * question was answered.
+ */
+export const REFUSED_AT_ONCE_MS = 1000;
+/** What `call` returns for a message to be sent again once the question in flight was answered. */
+const AFTER_QUESTION = '\u0000after the question';
 /**
  * How long after one answer that says the app is paused, while it ran,
  * the page asks again: only when that answer says paused too does it take
@@ -384,7 +419,7 @@ class Live implements LiveApp {
   private primed: Plain | undefined;
   private took: number | undefined;
   /** The session messages that wait for their turn, oldest first, with the session they belong to and how often the tools refused them as busy. */
-  private readonly outbox: { text: string; generation: number; busy: number }[] = [];
+  private readonly outbox: { text: string; generation: number; busy: number; order: number }[] = [];
   /** How many session messages of the current session are on their way now. */
   private onTheWay = 0;
   /** Set while a message refused as busy waits to be sent again. */
@@ -415,6 +450,21 @@ class Live implements LiveApp {
   private timer: unknown;
   private timerAt = Infinity;
   private polling = false;
+  /** Whether the question in flight may wait at the tools. */
+  private holding = false;
+  /** Set for good once a question that may wait failed, was refused, or came back early with nothing new too often: the page asks once a second, as it would without. */
+  private waitLost = false;
+  /** Answers in a row to a question that may wait that came back early with nothing new. */
+  private early = 0;
+  /** Whether the last answer to a question that may wait was one for a running app, and one with nothing new in it. */
+  private runningAnswer = false;
+  private emptyAnswer = false;
+  /** Whether the next question goes out at once: the last one that may wait was answered with news or at the end of its wait. */
+  private askNow = false;
+  /** Set while messages wait for the question in flight to be answered before they are sent again. */
+  private outboxAfterQuestion = false;
+  /** Order of the messages handed to the outbox. */
+  private nextMessage = 0;
   private lastActivity: number;
   private hidden = false;
   private outOfView = false;
@@ -520,15 +570,28 @@ class Live implements LiveApp {
    * answer. With `busy`, a refusal as busy is not taken: its words are
    * returned, and the caller decides.
    */
-  private async call(args: { message?: string; start?: true }, generation: number, busy = false): Promise<string | undefined> {
+  private async call(args: { message?: string; start?: true; wait?: number }, generation: number, busy = false): Promise<string | undefined> {
     if (this.stopped) return;
     const sentAt = this.o.clock.now();
     const since = this.held;
+    const held = args.wait !== undefined;
+    // Whether a question that may wait was in flight as this call went out.
+    const beside = this.holding;
     const answer = await this.o.bridge.view({ since, ...args, ...(this.took !== undefined ? { took: this.took } : {}) }, CALL_WAIT_MS);
     this.calls++;
     if (this.stopped) return;
     this.took = Math.max(0, Math.round(this.o.clock.now() - sentAt));
     const id = args.message === undefined ? undefined : messageId(args.message);
+    if (!answer.ok && held) {
+      // The chat product did not let the question wait: the page asks once a second from now on, and says nothing.
+      this.waitLost = true;
+      return;
+    }
+    if (!answer.ok && id !== undefined && answer.unsent !== true && (beside || this.holding) && this.o.clock.now() - sentAt < REFUSED_AT_ONCE_MS) {
+      // Refused at once beside a question that waits: a chat product that runs one call at a time. Sent again after it.
+      this.waitLost = true;
+      return AFTER_QUESTION;
+    }
     if (!answer.ok) {
       this.pauseDoubted = false;
       this.notAnswering = true;
@@ -537,6 +600,15 @@ class Live implements LiveApp {
       return;
     }
     const read = readViewAnswer(answer.result);
+    if (held && (read.kind === 'unreadable' || (read.kind === 'refused' && read.code === 'bad-message'))) {
+      // Tools that do not take a question that may wait: asked once a second from now on.
+      this.waitLost = true;
+      return;
+    }
+    if (held) {
+      this.runningAnswer = read.kind === 'running';
+      this.emptyAnswer = read.kind === 'running' && read.sc['tree'] === undefined && read.sc['host'] === undefined;
+    }
     if (read.kind !== 'asleep') this.pauseDoubted = false;
     if (read.kind === 'unreadable') {
       this.notAnswering = true;
@@ -816,13 +888,13 @@ class Live implements LiveApp {
       if (id !== undefined) this.fail(id, LIVE_NOT_SENT);
       return;
     }
-    this.outbox.push({ text, generation, busy: 0 });
+    this.outbox.push({ text, generation, busy: 0, order: this.nextMessage++ });
     this.pump();
   }
 
   /** Sends the messages that wait, oldest first, while fewer than `MESSAGES_ON_THE_WAY` are on their way. */
   private pump(): void {
-    while (!this.stopped && this.outboxTimer === undefined && this.onTheWay < MESSAGES_ON_THE_WAY && this.outbox.length > 0) {
+    while (!this.stopped && this.outboxTimer === undefined && !this.outboxAfterQuestion && this.onTheWay < MESSAGES_ON_THE_WAY && this.outbox.length > 0) {
       const m = this.outbox.shift()!;
       // A session the page left has nothing more to say.
       if (m.generation !== this.generation) continue;
@@ -830,6 +902,15 @@ class Live implements LiveApp {
       const answered = (busy: string | undefined): void => {
         // A session the page left no longer counts: the new one's messages never wait for the old one's calls.
         if (m.generation === this.generation) this.onTheWay--;
+        if (busy === AFTER_QUESTION) {
+          if (this.stopped || m.generation !== this.generation) return;
+          // In its place among those that wait, which it was sent before.
+          const at = this.outbox.findIndex((o) => o.order > m.order);
+          this.outbox.splice(at < 0 ? this.outbox.length : at, 0, m);
+          if (this.polling) this.outboxAfterQuestion = true;
+          else this.pump();
+          return;
+        }
         if (busy !== undefined && !this.stopped && m.generation === this.generation) {
           // Refused before it reached the app: it is sent again after a pause, ahead of what waits behind it.
           m.busy++;
@@ -1322,6 +1403,16 @@ class Live implements LiveApp {
     if (this.timer !== undefined && this.timerAt - this.o.clock.now() > FAST_POLL_MS) this.schedule();
   }
 
+  /**
+   * Whether the next question may wait at the tools: only at the fast pace
+   * (it can be seen, something happened lately, the app is not paused) and
+   * while the chat product has let a question wait.
+   */
+  private mayHold(): boolean {
+    if (this.waitLost || this.stopped || this.folded || this.hidden || this.outOfView || this.pauseDoubted || this.asleep) return false;
+    return this.o.clock.now() - this.lastActivity < ACTIVE_MS;
+  }
+
   /** How long until the next question, or undefined when the page must not ask now. */
   private pace(): number | undefined {
     if (this.stopped || this.folded || this.hidden || this.outOfView) return undefined;
@@ -1346,8 +1437,14 @@ class Live implements LiveApp {
   private schedule(): void {
     this.clearTimer();
     if (this.polling) return;
-    const wait = this.pace();
-    if (wait === undefined) return;
+    const pace = this.pace();
+    if (pace === undefined) return;
+    // After a question that waited was answered, the next one goes out at once.
+    if (this.askNow && this.mayHold()) {
+      this.poll();
+      return;
+    }
+    const wait = pace;
     this.timerAt = this.o.clock.now() + wait;
     this.timer = this.o.clock.setTimeout(() => {
       this.timer = undefined;
@@ -1361,8 +1458,27 @@ class Live implements LiveApp {
     if (this.polling || this.pace() === undefined) return;
     this.clearTimer();
     this.polling = true;
-    void this.call({}, this.generation).then(() => {
+    const hold = this.mayHold();
+    this.holding = hold;
+    this.runningAnswer = false;
+    this.emptyAnswer = false;
+    this.askNow = false;
+    const sentAt = this.o.clock.now();
+    void this.call(hold ? { wait: HELD_QUESTION_MS } : {}, this.generation).then(() => {
       this.polling = false;
+      this.holding = false;
+      if (hold && !this.waitLost) {
+        // An answer with nothing new long before the wait was over: the chat product may have cut the call short.
+        const early = this.emptyAnswer && this.o.clock.now() - sentAt < HELD_QUESTION_MS / 2;
+        this.early = early ? this.early + 1 : 0;
+        if (this.early >= EARLY_ANSWERS) this.waitLost = true;
+        // A refusal is asked about again at the usual pace, as before.
+        this.askNow = !early && this.runningAnswer;
+      }
+      if (this.outboxAfterQuestion) {
+        this.outboxAfterQuestion = false;
+        this.pump();
+      }
       this.schedule();
     });
   }

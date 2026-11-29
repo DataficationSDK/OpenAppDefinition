@@ -38,8 +38,10 @@ export interface Relayed {
   args: Record<string, unknown>;
   sentAt: number;
   ms: number;
-  /** The chat product refused it: the tool is not marked for the page. */
+  /** The chat product refused it: the tool is not marked for the page, or (with `oneAtATime`) another call of the frame was under way. */
   refusedByChat: boolean;
+  /** The chat product ended it with an error after `cutAfterMs`, whatever the tools did with it. */
+  cutByChat?: boolean;
   result?: ToolResult;
   error?: string;
 }
@@ -135,9 +137,13 @@ export interface Chat {
    * one the chat product kept from before. With `latencyMs`, the chat product
    * takes that long to carry each call of a frame to the tools, as a chat
    * product on the internet does, and passes the calls on in the order they
-   * came.
+   * came. With `cutAfterMs`, a call that has no answer that long after the
+   * frame made it ends with an error, as a chat product that keeps a call
+   * open only so long does. With `oneAtATime`, a call a frame makes while
+   * another of its calls is under way is refused with an error, as a chat
+   * product that runs one call of a page at a time does.
    */
-  conversation(u: Served, options?: { page?: string; latencyMs?: number }): Promise<Conversation>;
+  conversation(u: Served, options?: { page?: string; latencyMs?: number; cutAfterMs?: number; oneAtATime?: boolean }): Promise<Conversation>;
   /** Opens an address in a tab of the same browser, as the person's browser opens a link. */
   tab(url: string): Promise<Tab>;
   /** The person goes back to the chat: its tab comes to the front. */
@@ -399,6 +405,8 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
         fetched.length = 0;
         opened.length = 0;
         const relayed: Relayed[] = [];
+        // Calls of each frame under way, for `oneAtATime`.
+        const underWay = new Map<number, number>();
         relay = async (frame, params) => {
           const name = String(params['name']);
           const args = (params['arguments'] ?? {}) as Record<string, unknown>;
@@ -409,10 +417,27 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
             entry.error = 'This tool is not for the page.';
             return { error: entry.error };
           }
+          if (options.oneAtATime === true && (underWay.get(frame) ?? 0) > 0) {
+            entry.refusedByChat = true;
+            entry.error = 'Another call of this page is under way.';
+            return { error: entry.error };
+          }
+          underWay.set(frame, (underWay.get(frame) ?? 0) + 1);
           try {
-            if (options.latencyMs !== undefined) await sleep(options.latencyMs);
-            const a = await u.request('tools/call', { name, arguments: args }, 70_000);
+            const carried = (async () => {
+              if (options.latencyMs !== undefined) await sleep(options.latencyMs);
+              return u.request('tools/call', { name, arguments: args }, 70_000);
+            })();
+            const cut = options.cutAfterMs;
+            const a = cut === undefined ? await carried : await Promise.race([carried, sleep(cut).then(() => 'cut' as const)]);
             entry.ms = Date.now() - entry.sentAt;
+            if (a === 'cut') {
+              // What the tools answer later is dropped.
+              void carried.catch(() => undefined);
+              entry.cutByChat = true;
+              entry.error = 'The call took too long.';
+              return { error: entry.error };
+            }
             if (a.error !== undefined) {
               entry.error = a.error.message;
               return { error: a.error.message };
@@ -423,6 +448,8 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
             entry.ms = Date.now() - entry.sentAt;
             entry.error = (e as Error).message;
             return { error: 'The tool did not answer.' };
+          } finally {
+            underWay.set(frame, (underWay.get(frame) ?? 1) - 1);
           }
         };
         const visit = `?visit=${++visits}`;

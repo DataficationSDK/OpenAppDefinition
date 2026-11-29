@@ -31,11 +31,23 @@
  *
  * Every result carries `structuredContent` with `oadApp: 1` and a short
  * text that holds nothing a page sent, no key, no handle and no address.
+ *
+ * A page's question (`app_view` with no message) may say how long it is
+ * willing to wait (`wait`, at most `MAX_HOLD_MS`). It is answered at once
+ * when there is something the page was not given (a tree newer than the one
+ * it holds, something the host said, a request it was not shown), and
+ * otherwise held until the app's link takes something new or ends, or until
+ * the time is over, and then answered. A held question takes no place among
+ * the calls under way and no turn of its page while it waits: it takes a
+ * place only to read what there is. At most one question of a page (its
+ * handle) is held: a newer one ends the older, which is answered with
+ * nothing new; so does `close`. One with a tree is answered no sooner than
+ * `HELD_ANSWER_GAP_MS` after the page was last given one.
  */
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { MAX_BODY_CHARS, MAX_MESSAGE_CHARS } from './app-road.ts';
 import { createTurns } from './app-road.ts';
-import type { AppRoad, RoadRefusal, Turn } from './app-road.ts';
+import type { AppRoad, LinkMark, RoadRefusal, Turn } from './app-road.ts';
 import { MAX_DOCUMENT_BYTES } from './drafts.ts';
 import { MAX_HANDLE_CHARS, PAGE_KEY_CHARS } from './page-handle.ts';
 import type { PageHandles } from './page-handle.ts';
@@ -50,6 +62,26 @@ export const MAX_PAGE_CALLS = 16;
 export const MAX_TOOK_MS = 3_600_000;
 /** The longest id of a request of the host, in characters. */
 export const MAX_REQUEST_ID = 100;
+/**
+ * The longest a page's question waits at the tools for something new, in
+ * milliseconds. Well under the 30 seconds the road and the page wait for an
+ * answer (`CALL_WAIT_MS`), and under the 30 seconds a chat product was seen
+ * to keep a call of a page open, so that a held question is always answered
+ * before anything along the way gives up on it; and long enough that an app
+ * at rest costs the page one question every five seconds, as its slow pace
+ * does.
+ */
+export const MAX_HOLD_MS = 5000;
+/**
+ * The least time, in milliseconds, between the last answer that gave a page
+ * a tree and a held question's answer with another. An app that changes its
+ * picture twenty times a second then costs a page at most about ten
+ * questions a second, each with the newest picture; what changed between
+ * two of them is in the one that is sent.
+ */
+export const HELD_ANSWER_GAP_MS = 100;
+/** Questions held at once on one connection, at most; one beyond them is answered at once. */
+export const MAX_HELD_VIEWS = 32;
 /** The longest uri of a stored file, in characters. */
 export const MAX_FILE_URI = 1024;
 /**
@@ -123,6 +155,7 @@ export const PAGE_INPUT_SCHEMAS: Record<PageToolName, Record<string, unknown>> =
       from: { enum: ['meta', 'content'], description: 'Where the page found its handle; on its first call only.' },
       took: { type: 'integer', minimum: 0, maximum: MAX_TOOK_MS, description: 'Whole milliseconds the page measured for its previous call.' },
       can: { type: 'array', maxItems: HOST_ABILITIES.length, uniqueItems: true, items: { enum: [...HOST_ABILITIES] }, description: 'What the chat product said it can do; on the first call only.' },
+      wait: { type: 'integer', minimum: 0, maximum: MAX_HOLD_MS, description: 'Without a message: how long, in milliseconds, the answer may wait for something new to show.' },
     },
     required: ['key', 'handle', 'since'],
     additionalProperties: false,
@@ -230,7 +263,7 @@ function checkArgs(tool: PageToolName, raw: unknown): Checked {
   if (!isObj(raw)) return bad;
   const schema = PAGE_INPUT_SCHEMAS[tool] as { properties: Record<string, unknown>; required: readonly string[] };
   const keys = Object.keys(raw);
-  if (keys.length > 8 || keys.some((k) => !Object.hasOwn(schema.properties, k))) return bad;
+  if (keys.length > Object.keys(schema.properties).length || keys.some((k) => !Object.hasOwn(schema.properties, k))) return bad;
   if (schema.required.some((k) => !Object.hasOwn(raw, k))) return bad;
   const text = (v: unknown, max: number, min = 0): boolean => typeof v === 'string' && v.length >= min && v.length <= max;
   if (!text(raw['key'], PAGE_KEY_CHARS, PAGE_KEY_CHARS)) return bad;
@@ -248,6 +281,8 @@ function checkArgs(tool: PageToolName, raw: unknown): Checked {
       const took = raw['took'];
       if (took !== undefined && (typeof took !== 'number' || !Number.isSafeInteger(took) || took < 0 || took > MAX_TOOK_MS)) return bad;
       if (raw['can'] !== undefined && hostAbilities(raw['can']) === undefined) return bad;
+      const wait = raw['wait'];
+      if (wait !== undefined && (typeof wait !== 'number' || !Number.isSafeInteger(wait) || wait < 0 || wait > MAX_HOLD_MS || raw['message'] !== undefined)) return bad;
       break;
     }
     case 'app_answer':
@@ -285,7 +320,22 @@ export interface PageTools {
    * permission.
    */
   closeAnswers(): void;
+  /** Answers every held question with nothing new, and holds none from then on. */
+  close(): void;
 }
+
+/** The timers a held question is timed by. */
+export interface HoldClock {
+  now(): number;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(timer: unknown): void;
+}
+
+const SYSTEM_CLOCK: HoldClock = {
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+};
 
 /** A draft's definition file as `Drafts.documentFile` gives it. */
 export type DocumentFile = { ok: true; text: string; digest: string; version: string } | { ok: false; code: string; message: string };
@@ -297,13 +347,34 @@ export interface PageToolsOptions {
   documents?: (name: string) => Promise<DocumentFile>;
   /** Whether the person may answer in the chat's page. Default `ANSWERS_IN_CHAT`. */
   answersInChat?: boolean;
+  /** The timers of held questions; for a test that moves its own clock. */
+  clock?: HoldClock;
+}
+
+/**
+ * One reading of `app_view` for a held question: the call's answer, where
+ * the link stood, whether it gives the page a tree, and whether it gives
+ * anything else the page was not given (or is a refusal), which is answered
+ * at once.
+ */
+interface ViewRead {
+  call: PageCall;
+  mark?: LinkMark;
+  picture: boolean;
+  urgent: boolean;
 }
 
 /** The page's tools of one connection: the gate of `app_answer` holds for this connection alone. */
 export function createPageTools(options: PageToolsOptions): PageTools {
   const { road, handles } = options;
   const answersInChat = options.answersInChat ?? ANSWERS_IN_CHAT;
+  const clock = options.clock ?? SYSTEM_CLOCK;
   let inFlight = 0;
+  let closed = false;
+  // The question each page holds now, by handle.
+  const holds = new Map<string, AbortController>();
+  // When each page was last given a tree, by handle, most recently given last.
+  const pictured = new Map<string, number>();
   // Whether this connection carried a call of a model's tool: then it never takes an answer.
   let answersClosed = false;
   // The requests of the host each handle's `app_view` was shown, most recently used last.
@@ -333,6 +404,115 @@ export function createPageTools(options: PageToolsOptions): PageTools {
   // The messages each handle's page sends are handed to its app in the order its calls came on this connection.
   const turns = createTurns();
 
+  /** An answer of `app_view` for the app `app`, named by `handle`, as the page is to be given it. */
+  const viewOf = async (app: string, handle: string, newest: boolean, args: Record<string, unknown>, turn: Turn | undefined): Promise<ViewRead> => {
+    const message = args['message'] as string | undefined;
+    const v = await road.view(app, { since: args['since'] as number, ...(message === undefined ? {} : { message }), ...(args['start'] === undefined ? {} : { start: args['start'] as boolean }) }, turn);
+    if (!v.ok) return { call: { result: fromRoad(v), app, idle: false }, picture: false, urgent: true };
+    if (v.state === 'asleep') return { call: { result: answered('The app is not open.', { state: 'asleep', newest }), app, idle: message === undefined }, picture: false, urgent: true };
+    const { ok: _ok, tree, mark, ...shown } = v;
+    const rest = { ...shown, answers: answersHere() ? 'here' : 'browser' };
+    if (!boundedJson(rest, MAX_VIEW_REST_CHARS)) return { call: { result: refused('too-large', 'This is too large to show here. Open the app in your browser to see it.'), app, idle: false }, picture: false, urgent: true };
+    // Something the host said, or a request this page was not shown yet, is news to the page; a request it was shown is listed again.
+    const shownBefore = watched.get(handle);
+    const heard = (v.host ?? []).some((m) => !isObj(m) || m['type'] !== 'request' || typeof m['id'] !== 'string' || shownBefore?.has(m['id']) !== true);
+    watch(handle, v.host);
+    const idle = message === undefined && args['can'] === undefined && v.tree === undefined && v.host === undefined && v.started === undefined && v.id === undefined;
+    const call: PageCall = { result: answered('The app as it is now is in the data of this result.', { ...rest, ...(tree === undefined ? {} : { tree }), newest }), app, idle };
+    return { call, mark, picture: tree !== undefined, urgent: heard || v.started !== undefined || v.id !== undefined };
+  };
+
+  /** The call of a reading, as it is given to the page `handle`: when it holds a tree, the time is kept. */
+  const give = (handle: string, r: ViewRead): PageCall => {
+    if (r.picture) {
+      pictured.delete(handle);
+      pictured.set(handle, clock.now());
+      while (pictured.size > MAX_WATCHED_HANDLES) pictured.delete(pictured.keys().next().value!);
+    }
+    return r.call;
+  };
+
+  /** Runs `fn` in a place among the calls under way, when there is one. */
+  const placed = async <T>(fn: () => Promise<T>, failed: (result: CallToolResult) => T): Promise<T> => {
+    if (inFlight >= MAX_PAGE_CALLS) return failed(refused('busy', 'The app is still busy with earlier steps. Try again in a moment.'));
+    inFlight++;
+    try {
+      return await fn();
+    } catch {
+      return failed(refused('unreachable', 'The app cannot be reached just now. Try again in a moment.'));
+    } finally {
+      inFlight--;
+    }
+  };
+
+  /** Waits `ms` of the clock; false when `signal` was aborted first. */
+  const pause = (ms: number, signal: AbortSignal): Promise<boolean> =>
+    new Promise((resolve) => {
+      if (signal.aborted) return resolve(false);
+      const onAbort = (): void => {
+        clock.clearTimeout(timer);
+        resolve(false);
+      };
+      const timer = clock.setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(true);
+      }, ms);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+
+  /**
+   * A page's question that may wait `wait` milliseconds for something new.
+   * It takes a place among the calls under way only while it reads.
+   */
+  const hold = async (raw: Record<string, unknown>): Promise<PageCall> => {
+    const checked = checkArgs('app_view', raw);
+    if (!checked.ok) return { result: refused(checked.code, checked.message), idle: false };
+    const args = checked.args;
+    const handle = args['handle'] as string;
+    const wait = args['wait'] as number;
+    const named = await handles.check(handle);
+    if (!named.ok) return { result: refused('bad-handle', BAD_HANDLE), idle: false };
+    const app = named.name;
+    const read = (): Promise<ViewRead> => placed(() => viewOf(app, handle, named.newest, args, undefined), (result) => ({ call: { result, app, idle: false }, picture: false, urgent: true }));
+    const first = await read();
+    const mark = first.mark;
+    if (mark === undefined || wait === 0 || closed || first.urgent) return give(handle, first);
+    // A tree no sooner than the least time after the last one this page was given, by any call.
+    const gapLeft = (): number => (pictured.get(handle) ?? -Infinity) + HELD_ANSWER_GAP_MS - clock.now();
+    if (first.picture && gapLeft() <= 0) return give(handle, first);
+    if (!first.picture && !holds.has(handle) && holds.size >= MAX_HELD_VIEWS) return give(handle, first);
+    // A newer question of the same page ends the one it held.
+    holds.get(handle)?.abort();
+    const mine = new AbortController();
+    holds.set(handle, mine);
+    try {
+      let found = first;
+      if (!first.picture) {
+        let timedOut = false;
+        const timer = clock.setTimeout(() => {
+          timedOut = true;
+          mine.abort();
+        }, wait);
+        let woke: 'changed' | 'aborted';
+        try {
+          woke = await road.changed(app, mark, mine.signal);
+        } finally {
+          clock.clearTimeout(timer);
+        }
+        // Time is over: the app as it is now, nothing new in it. Ended by a newer question or by `close`: nothing new.
+        if (woke === 'aborted') return timedOut && !closed ? give(handle, await read()) : give(handle, first);
+        found = await read();
+        if (found.urgent || !found.picture) return give(handle, found);
+      }
+      const gap = gapLeft();
+      if (gap <= 0 || !(await pause(gap, mine.signal))) return give(handle, found);
+      // The newest tree once the gap is over, with whatever changed meanwhile.
+      return give(handle, await read());
+    } finally {
+      if (holds.get(handle) === mine) holds.delete(handle);
+    }
+  };
+
   const work = async (tool: PageToolName, raw: unknown, turn: Turn | undefined): Promise<PageCall> => {
     const checked = checkArgs(tool, raw);
     if (!checked.ok) return { result: refused(checked.code, checked.message), idle: false };
@@ -342,18 +522,8 @@ export function createPageTools(options: PageToolsOptions): PageTools {
     if (!named.ok) return { result: refused('bad-handle', BAD_HANDLE), idle: false };
     const app = named.name;
     switch (tool) {
-      case 'app_view': {
-        const message = args['message'] as string | undefined;
-        const v = await road.view(app, { since: args['since'] as number, ...(message === undefined ? {} : { message }), ...(args['start'] === undefined ? {} : { start: args['start'] as boolean }) }, turn);
-        if (!v.ok) return { result: fromRoad(v), app, idle: false };
-        if (v.state === 'asleep') return { result: answered('The app is not open.', { state: 'asleep', newest: named.newest }), app, idle: message === undefined };
-        const { ok: _ok, tree, ...shown } = v;
-        const rest = { ...shown, answers: answersHere() ? 'here' : 'browser' };
-        if (!boundedJson(rest, MAX_VIEW_REST_CHARS)) return { result: refused('too-large', 'This is too large to show here. Open the app in your browser to see it.'), app, idle: false };
-        watch(handle, v.host);
-        const idle = message === undefined && args['can'] === undefined && v.tree === undefined && v.host === undefined && v.started === undefined && v.id === undefined;
-        return { result: answered('The app as it is now is in the data of this result.', { ...rest, ...(tree === undefined ? {} : { tree }), newest: named.newest }), app, idle };
-      }
+      case 'app_view':
+        return give(handle, await viewOf(app, handle, named.newest, args, turn));
       case 'app_answer': {
         const id = args['id'] as string;
         if (!answersHere()) return { result: refused('not-here', NOT_HERE), app, idle: false };
@@ -398,15 +568,15 @@ export function createPageTools(options: PageToolsOptions): PageTools {
         // The page key before anything else: a caller without it is told only what a wrong handle is told.
         const keyed = isObj(raw) && (await handles.checkKey(raw['key']).catch(() => false));
         if (!keyed) return { result: refused('bad-handle', BAD_HANDLE), idle: false };
-        if (inFlight >= MAX_PAGE_CALLS) return { result: refused('busy', 'The app is still busy with earlier steps. Try again in a moment.'), idle: false };
-        inFlight++;
-        try {
-          return await work(tool, raw, turn);
-        } catch {
-          return { result: refused('unreachable', 'The app cannot be reached just now. Try again in a moment.'), idle: false };
-        } finally {
-          inFlight--;
+        // A question that may wait holds a place only while it reads.
+        if (tool === 'app_view' && raw['wait'] !== undefined && raw['message'] === undefined && raw['start'] === undefined) {
+          try {
+            return await hold(raw);
+          } catch {
+            return { result: refused('unreachable', 'The app cannot be reached just now. Try again in a moment.'), idle: false };
+          }
         }
+        return await placed(() => work(tool, raw, turn), (result) => ({ result, idle: false }));
       } finally {
         turn?.done();
       }
@@ -414,6 +584,11 @@ export function createPageTools(options: PageToolsOptions): PageTools {
     closeAnswers: () => {
       answersClosed = true;
       watched.clear();
+    },
+    close: () => {
+      closed = true;
+      for (const h of [...holds.values()]) h.abort();
+      holds.clear();
     },
   };
 }

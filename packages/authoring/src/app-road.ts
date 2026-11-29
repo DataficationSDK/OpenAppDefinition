@@ -72,8 +72,16 @@ export type ViewAnswer =
       host?: unknown[];
       /** True when this call started the app. */
       started?: true;
+      /** Where the link stood when this answer was made, for `changed`; never sent to the page. */
+      mark?: LinkMark;
     }
   | { ok: true; state: 'asleep' };
+
+/** Which link an answer was read from, and how many changes it had taken then. */
+export interface LinkMark {
+  readonly link: number;
+  readonly changes: number;
+}
 
 /**
  * A place in the order in which the messages of one page are passed on to
@@ -132,6 +140,14 @@ export interface AppRoad {
   upload(name: string, file: { name: string; mediaType: string; data: string }): Promise<{ ok: true; value: unknown } | RoadRefusal>;
   /** The address of the owner's browser page. Starts the app when nothing runs it. */
   browserAddress(name: string): Promise<{ ok: true; url: string; started: boolean } | RoadRefusal>;
+  /**
+   * Waits, holding no place of the draft's, until its link is no longer
+   * where `mark` says: it took a tree or something the host said, it ended,
+   * or another link took its place ('changed'), or until `signal` is aborted
+   * ('aborted'). Settles at once when that is so already, and when the road
+   * is closed; nothing is left waiting once it settled.
+   */
+  changed(name: string, mark: LinkMark, signal: AbortSignal): Promise<'changed' | 'aborted'>;
   /** How many drafts the road keeps a state for now: each with a link or a call under way, at most `MAX_ROAD_STATES`. */
   states(): number;
   /** Ends every link of this process. The apps it runs are closed by `DraftRuns`. */
@@ -322,6 +338,10 @@ function hostWords(body: Buffer): string {
  */
 class Link {
   readonly chat: string;
+  /** Tells this link from every other link of the road. */
+  readonly serial: number;
+  /** Rises with each tree and each entry of the host the link takes, and when it ends. */
+  changes = 0;
   run = 0;
   connection = '';
   ended = false;
@@ -333,13 +353,21 @@ class Link {
   private readonly endWaiters = new Set<() => void>();
   /** Told when the host puts a step of the person's own to them (an interaction request) on this link. */
   private readonly stepWaiters = new Set<() => void>();
+  /** Told at each change (`changes`). */
+  readonly changeWaiters = new Set<() => void>();
   private nextId = 1;
   private req: ReturnType<typeof request> | undefined;
   private readonly waitMs: number;
 
-  constructor(chat: string, waitMs: number) {
+  constructor(chat: string, waitMs: number, serial: number) {
     this.chat = chat;
     this.waitMs = waitMs;
+    this.serial = serial;
+  }
+
+  private changed(): void {
+    this.changes++;
+    for (const w of [...this.changeWaiters]) w();
   }
 
   /** Opens the stream and waits for its first event, which must carry `mark`. 503 means "not yet"; anything else ends it. */
@@ -461,6 +489,7 @@ class Link {
       const tree = text.slice(TREE_PREFIX.length, -1);
       this.tree = { revision, text: cut || tree.length > MAX_TREE_CHARS ? undefined : tree };
       for (const w of [...this.treeWaiters]) w();
+      this.changed();
       return;
     }
     if (cut) return;
@@ -502,11 +531,13 @@ class Link {
       for (const w of [...this.treeWaiters]) w();
       // A step of the person's own may be what a call under way waits on: that call is answered now.
       if (m['kind'] === 'interaction') for (const w of [...this.stepWaiters]) w();
+      this.changed();
       return;
     }
     if (m['type'] === 'withdrawn' && id !== undefined) this.waiting.delete(id);
     this.said.push(m);
     if (this.said.length > MAX_HOST_ENTRIES) this.said.splice(0, this.said.length - MAX_HOST_ENTRIES);
+    this.changed();
   }
 
   /** Waits at most `ms` for a tree, when none came yet and nothing waits for the person. */
@@ -572,6 +603,7 @@ class Link {
     this.ended = true;
     this.req?.destroy();
     for (const w of [...this.endWaiters]) w();
+    this.changed();
   }
 }
 
@@ -611,6 +643,7 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
   const waitMs = options.callWaitMs ?? CALL_WAIT_MS;
   const states = new Map<string, DraftState>();
   let closed = false;
+  let links = 0;
 
   /** The state of a draft that is known to be one: made when there is none, and refused (undefined) while every one of `MAX_ROAD_STATES` has a call under way. */
   const stateOf = (name: string): DraftState | undefined => {
@@ -708,7 +741,7 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
       // Between an app and the one started in its place, its address answers 503 for a moment.
       const end = Date.now() + REACH_MS;
       for (;;) {
-        const link = new Link(at.chat, waitMs);
+        const link = new Link(at.chat, waitMs, ++links);
         const opened = await link.open(at.mark);
         if (opened === 'ok') {
           if (closed) {
@@ -789,6 +822,7 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
         ...(id === undefined ? {} : step ? { id, waitsOnStep: true as const } : { id, result }),
         ...(give ? { tree: JSON.parse(tree.text!) as unknown, revision: tree.revision } : {}),
         ...(started ? { started: true as const } : {}),
+        mark: { link: link.serial, changes: link.changes },
       };
       const host = hostOf(link);
       if (host !== undefined) answer.host = host;
@@ -899,6 +933,24 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
       return start(name);
     });
 
+  const changed = (name: string, mark: LinkMark, signal: AbortSignal): Promise<'changed' | 'aborted'> => {
+    if (signal.aborted) return Promise.resolve('aborted');
+    // Read without counting as a use: a wait keeps nothing alive.
+    const link = states.get(name)?.link;
+    if (closed || link === undefined || link.ended || link.serial !== mark.link || link.changes !== mark.changes) return Promise.resolve('changed');
+    return new Promise((resolve) => {
+      const done = (v: 'changed' | 'aborted'): void => {
+        link.changeWaiters.delete(onChange);
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      };
+      const onChange = (): void => done('changed');
+      const onAbort = (): void => done('aborted');
+      link.changeWaiters.add(onChange);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  };
+
   return {
     view,
     answer,
@@ -906,6 +958,7 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
     file,
     upload,
     browserAddress,
+    changed,
     states: () => states.size,
     async close(): Promise<void> {
       closed = true;
