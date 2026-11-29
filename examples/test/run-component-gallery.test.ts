@@ -4,16 +4,17 @@
  * control of the core catalog is drawn on one page or another, the charts
  * say what their numbers are, the formatted text on Words and figures is read
  * into every construct of its subset, the sketch offers the settings of the
- * chosen tool and draws new marks at the size set, its pen draws a line
- * where the pointer is dragged, its rectangle spans a drag and its eraser
- * removes what a drag passes over, and the form adds a note
- * only when it has a title.
+ * chosen tool and draws new marks at the size set, its pen draws one path
+ * through the points the pointer is dragged through, its rectangle spans a
+ * drag and its eraser removes the mark under the pointer, and the form adds
+ * a note only when it has a title.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hitTest } from '@openappdefinition/web';
 import { start, visibleNodes } from './drive.ts';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -95,7 +96,7 @@ test('the sketch offers the settings of the chosen tool, and a new mark takes th
   await app.page.waitFor((p) => p.get(penSize).props['value'] === 10, 'the new pen size');
   await press(0.4, 0.3);
   await app.page.waitFor(() => scene().length === 2, 'the second mark');
-  assert.deepEqual(scene().map((s) => [s['kind'], s['r']]), [['circle', 0.012], ['circle', 0.02]], 'the first dot keeps its size, the second takes the new one');
+  assert.deepEqual(scene().map((s) => [s['kind'], (s['points'] as unknown[]).length, s['strokeWidth']]), [['path', 1, 0.024], ['path', 1, 0.04]], 'the first dot keeps its size, the second takes the new one');
 
   // The rectangle draws its outline at the pen size; a press without a drag leaves one of a set size around the press.
   await app.page.input(tool, 'rectangle');
@@ -104,7 +105,7 @@ test('the sketch offers the settings of the chosen tool, and a new mark takes th
   await press(0.6, 0.3);
   await app.page.waitFor(() => scene().length === 3, 'the rectangle mark');
   assert.equal(scene()[2]!['strokeWidth'], 0.01);
-  assert.deepEqual(rounded(scene()[2]!, ['x', 'y', 'width', 'height']), [0.56, 0.22, 0.08, 0.16]);
+  assert.deepEqual(corners(scene()[2]!), [[0.56, 0.22], [0.64, 0.22], [0.64, 0.38], [0.56, 0.38]]);
 
   // The text tool: the text size is offered instead, and new text takes it.
   await app.page.input(tool, 'text');
@@ -124,18 +125,28 @@ test('the sketch offers the settings of the chosen tool, and a new mark takes th
   assert.equal(app.page.find(penSize), undefined);
 });
 
+/** The points of a path, each rounded to four places. */
+function corners(shape: Record<string, unknown>): number[][] {
+  return (shape['points'] as Record<string, unknown>[]).map((p) => rounded(p, ['x', 'y']));
+}
+
 /** The named fields of a shape, rounded to four places as a pointer's positions are. */
 function rounded(shape: Record<string, unknown>, fields: string[]): number[] {
   return fields.map((f) => Math.round((shape[f] as number) * 10000) / 10000);
 }
 
-/** The gallery's Canvas page with a way to press, drag and release on the sketch, and to read what it draws. */
+/**
+ * The gallery's Canvas page with a way to press, drag and release on the
+ * sketch, and to read what it draws. Each pointer event names the shape
+ * under it as the web host finds it on the sketch's surface.
+ */
 async function sketchOf(t: Parameters<typeof start>[0]) {
   const app = await start(t, { example: EXAMPLE, approve: 'none' });
   await app.page.chooseSection('Canvas');
   const sketch = { control: 'canvas', text: 'Sketch' };
-  const pointer = (phase: string, [x, y]: number[]): Promise<unknown> => app.page.event(sketch, 'pointer', { phase, x, y, target: null });
   const scene = (): Record<string, unknown>[] => app.page.get(sketch).props['scene'] as Record<string, unknown>[];
+  const aspect = (): number => app.page.get(sketch).props['aspect'] as number;
+  const pointer = (phase: string, [x, y]: number[]): Promise<unknown> => app.page.event(sketch, 'pointer', { phase, x, y, target: hitTest(scene(), x!, y!, aspect()) });
   const kinds = (): string => scene().map((s) => s['kind']).join(' ');
   const chooseTool = async (name: string): Promise<void> => {
     await app.page.input({ control: 'choice', text: 'Tool' }, name);
@@ -150,67 +161,90 @@ async function sketchOf(t: Parameters<typeof start>[0]) {
   return { app, pointer, scene, kinds, chooseTool, drag };
 }
 
-test('the pen draws a line through the points the pointer is dragged through, while dragging and after, and a press alone leaves a dot', async (t) => {
+test('the pen draws one path through the points the pointer is dragged through, while dragging and after, and a press alone leaves a dot', async (t) => {
   const { app, pointer, scene, kinds, drag } = await sketchOf(t);
   const path = [[0.2, 0.2], [0.3, 0.25], [0.4, 0.35], [0.5, 0.3]];
-  const segments = [[0.2, 0.2, 0.3, 0.25], [0.3, 0.25, 0.4, 0.35], [0.4, 0.35, 0.5, 0.3]];
+  const points = (s: Record<string, unknown>): number[][] => (s['points'] as Record<string, number>[]).map((p) => rounded(p, ['x', 'y']));
 
   // While the pointer is down, the stroke is drawn as far as it has come, in the chosen ink and at the pen size.
   await drag(path.slice(0, 2), false);
-  await app.page.waitFor(() => kinds() === 'circle line', 'the stroke after one move');
+  await app.page.waitFor(() => kinds() === 'path' && points(scene()[0]!).length === 2, 'the stroke after one move');
   await pointer('move', path[2]!);
   await pointer('move', path[3]!);
-  await app.page.waitFor(() => kinds() === 'circle line line line', 'the stroke after three moves');
-  assert.deepEqual(rounded(scene()[0]!, ['x', 'y', 'r']), [0.2, 0.2, 0.012], 'a round start at the press');
-  assert.deepEqual(scene().slice(1).map((s) => rounded(s, ['x', 'y', 'x2', 'y2'])), segments, 'one line from each point to the next');
-  assert.ok(scene().every((s) => s['fill'] === 'accent' || s['stroke'] === 'accent'), 'in the chosen ink');
-  assert.ok(scene().slice(1).every((s) => s['strokeWidth'] === 0.024), 'as wide as the start is round');
+  await app.page.waitFor(() => points(scene()[0]!).length === 4, 'the stroke after three moves');
+  assert.equal(kinds(), 'path', 'one shape for the whole stroke');
+  assert.deepEqual(points(scene()[0]!), path, 'through each point in turn');
+  assert.equal(scene()[0]!['stroke'], 'accent', 'in the chosen ink');
+  assert.equal(scene()[0]!['strokeWidth'], 0.024, 'at the pen size');
+  assert.equal(typeof scene()[0]!['id'], 'string', 'named, for the eraser');
   assert.equal(app.page.shows('0 marks, drawing with the pen.'), true, 'the stroke is a mark once the pointer comes up');
 
   // The release keeps the stroke as one mark.
   await pointer('up', path[3]!);
   await app.page.waitFor((p) => p.shows('1 marks, drawing with the pen.'), 'the stroke as a mark');
-  assert.deepEqual(scene().slice(1).map((s) => rounded(s, ['x', 'y', 'x2', 'y2'])), segments, 'the stroke is kept as it was drawn');
+  assert.deepEqual(points(scene()[0]!), path, 'the stroke is kept as it was drawn');
 
-  // A press without a move leaves a dot; undo takes it away, and then the whole stroke.
+  // A move shorter than the pen's step adds no point.
+  await drag([[0.6, 0.6], [0.601, 0.601], [0.65, 0.6]]);
+  await app.page.waitFor((p) => p.shows('2 marks, drawing with the pen.'), 'the second stroke');
+  assert.deepEqual(points(scene()[1]!), [[0.6, 0.6], [0.65, 0.6]]);
+
+  // A press without a move leaves a path of one point, drawn as a dot; undo takes it away, and then each whole stroke.
   await drag([[0.7, 0.7]]);
-  await app.page.waitFor((p) => p.shows('2 marks, drawing with the pen.'), 'the dot');
-  assert.equal(kinds(), 'circle line line line circle');
+  await app.page.waitFor((p) => p.shows('3 marks, drawing with the pen.'), 'the dot');
+  assert.equal(kinds(), 'path path path');
+  assert.deepEqual(points(scene()[2]!), [[0.7, 0.7]]);
+  assert.equal(new Set(scene().map((s) => s['id'])).size, 3, 'each mark has an id of its own');
   await app.page.press({ control: 'button', text: 'Undo' });
-  await app.page.waitFor(() => kinds() === 'circle line line line', 'the dot undone');
+  await app.page.waitFor(() => kinds() === 'path path', 'the dot undone');
   await app.page.press({ control: 'button', text: 'Undo' });
-  await app.page.waitFor(() => scene().length === 0, 'the stroke undone as a whole');
+  await app.page.press({ control: 'button', text: 'Undo' });
+  await app.page.waitFor(() => scene().length === 0, 'the strokes undone each as a whole');
 });
 
 test('the rectangle is dragged from one corner to the opposite one, in either direction', async (t) => {
   const { app, pointer, scene, chooseTool, drag } = await sketchOf(t);
   await chooseTool('rectangle');
   await drag([[0.1, 0.6], [0.2, 0.7], [0.3, 0.9]], false);
-  await app.page.waitFor(() => scene().length === 1 && rounded(scene()[0]!, ['width'])[0] === 0.2, 'the rectangle while it is dragged');
-  assert.deepEqual(rounded(scene()[0]!, ['x', 'y', 'width', 'height']), [0.1, 0.6, 0.2, 0.3]);
+  await app.page.waitFor(() => scene().length === 1 && corners(scene()[0]!)[2]?.[0] === 0.3, 'the rectangle while it is dragged');
+  assert.deepEqual(corners(scene()[0]!), [[0.1, 0.6], [0.3, 0.6], [0.3, 0.9], [0.1, 0.9]]);
+  assert.deepEqual([scene()[0]!['kind'], scene()[0]!['closed'], scene()[0]!['fill']], ['path', true, undefined], 'a closed path without a fill, which is under the pointer at its outline only');
+  const id = scene()[0]!['id'];
+  assert.equal(typeof id, 'string', 'named, for the eraser');
   await pointer('up', [0.3, 0.9]);
+  assert.equal(scene()[0]!['id'], id, 'the rectangle keeps its name while it is dragged');
   await drag([[0.9, 0.5], [0.7, 0.1]]);
   await app.page.waitFor((p) => p.shows('2 marks, drawing with the rectangle.'), 'both rectangles');
-  assert.deepEqual(scene().map((s) => [s['kind'], ...rounded(s, ['x', 'y', 'width', 'height'])]), [['rect', 0.1, 0.6, 0.2, 0.3], ['rect', 0.7, 0.1, 0.2, 0.4]]);
+  assert.deepEqual(scene().map(corners), [[[0.1, 0.6], [0.3, 0.6], [0.3, 0.9], [0.1, 0.9]], [[0.9, 0.5], [0.7, 0.5], [0.7, 0.1], [0.9, 0.1]]]);
 });
 
-test('the eraser dragged across the sketch removes what it passes over: a stroke at any of its points, a rectangle at its outline', async (t) => {
+test('the eraser takes away the mark under the pointer, by the name of its shape: a stroke where its line is, a rectangle at its outline, text where it is', async (t) => {
   const { app, scene, kinds, chooseTool, drag } = await sketchOf(t);
   await drag([[0.1, 0.5], [0.2, 0.5], [0.3, 0.5], [0.4, 0.5]]);
   await drag([[0.8, 0.2]]);
   await chooseTool('rectangle');
   await drag([[0.6, 0.6], [0.9, 0.9]]);
-  await app.page.waitFor((p) => p.shows('3 marks, drawing with the rectangle.'), 'a stroke, a dot and a rectangle');
+  await chooseTool('text');
+  await drag([[0.2, 0.85]]);
+  await app.page.waitFor((p) => p.shows('4 marks, drawing with the text tool.'), 'a stroke, a dot, a rectangle and text');
   await chooseTool('eraser');
-  // Down across the middle of the stroke and on into the middle of the rectangle, which its outline does not reach: the stroke goes, the rest stays.
-  await drag([[0.3, 0.3], [0.3, 0.48], [0.3, 0.6], [0.75, 0.75]]);
-  await app.page.waitFor((p) => p.shows('2 marks, drawing with the eraser.'), 'the stroke erased');
-  assert.equal(kinds(), 'circle rect');
-  assert.deepEqual(rounded(scene()[0]!, ['x', 'y']), [0.8, 0.2], 'the dot is left');
-  // Across the rectangle's lower edge.
-  await drag([[0.75, 0.8], [0.75, 0.88], [0.75, 0.95]]);
-  await app.page.waitFor((p) => p.shows('1 marks, drawing with the eraser.'), 'the rectangle erased');
-  assert.equal(kinds(), 'circle');
+  // A drag over empty space takes nothing away; one down across the stroke takes the stroke and only it.
+  await drag([[0.3, 0.1], [0.3, 0.3], [0.5, 0.4]]);
+  assert.equal(kinds(), 'path path path text', 'nothing is under the pointer');
+  await drag([[0.3, 0.3], [0.3, 0.42], [0.3, 0.49], [0.3, 0.56], [0.3, 0.7]]);
+  await app.page.waitFor((p) => p.shows('3 marks, drawing with the eraser.'), 'the stroke erased');
+  assert.equal(kinds(), 'path path text');
+  assert.deepEqual(rounded((scene()[0]!['points'] as Record<string, number>[])[0]!, ['x', 'y']), [0.8, 0.2], 'the dot is left');
+  // Inside the rectangle nothing is under the pointer, so a stroke drawn in it could be erased alone; a drag across its lower side takes it away.
+  await drag([[0.75, 0.75]]);
+  assert.equal(kinds(), 'path path text', 'the inside of the rectangle is not the rectangle');
+  await drag([[0.75, 0.8], [0.75, 0.895], [0.75, 0.95]]);
+  await app.page.waitFor((p) => p.shows('2 marks, drawing with the eraser.'), 'the rectangle erased');
+  // A press on the text.
+  assert.equal(kinds(), 'path text');
+  await drag([[0.2, 0.85]]);
+  await app.page.waitFor((p) => p.shows('1 marks, drawing with the eraser.'), 'the text erased');
+  assert.equal(kinds(), 'path');
 });
 
 test('the form adds a note only once it has a title', async (t) => {

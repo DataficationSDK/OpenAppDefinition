@@ -3233,11 +3233,11 @@
             "marks": {
               "type": "any[]",
               "initial": [],
-              "description": "What was drawn on the sketch, one mark for each press: its tool and the shapes it draws."
+              "description": "What was drawn on the sketch, one mark for each press: its tool and the shape it draws, named by an id, which the eraser takes the mark away by."
             },
             "drawing": {
               "type": "any",
-              "description": "The mark being drawn while the pointer is down, or null, with the point the next line of a stroke starts from or the corner a rectangle is dragged from. It joins the marks when the pointer comes up."
+              "description": "The mark being drawn while the pointer is down, or null, with the corner a rectangle is dragged from. It joins the marks when the pointer comes up."
             },
             "ink": {
               "type": "string",
@@ -3382,20 +3382,16 @@
                       "summary": "=`A sketch of ${size(view.marks)} marks.`",
                       "aspect": 1.5,
                       "background": "surface",
-                      "scene": "=flatten((view.marks + (view.drawing == null ? [] : [view.drawing])).map(m, m.shapes))"
+                      "scene": "=(view.marks + (view.drawing == null ? [] : [view.drawing])).map(m, m.shape)"
                     },
                     "on": {
                       "pointer": [
                         {
-                          "if": "view.tool == 'eraser' && event.phase in ['down', 'move']",
+                          "if": "view.tool == 'eraser' && event.phase in ['down', 'move'] && event.target != null",
                           "then": [
                             {
                               "remove": "view.marks",
-                              "where": "item.tool != 'rectangle' && item.shapes.exists(s, abs(s.x - event.x) < 0.03 && abs(s.y - event.y) < 0.045)"
-                            },
-                            {
-                              "remove": "view.marks",
-                              "where": "item.tool == 'rectangle' && let(r, item.shapes[0], ((abs(event.x - r.x) < 0.03 || abs(event.x - r.x - r.width) < 0.03) && event.y > r.y - 0.045 && event.y < r.y + r.height + 0.045) || ((abs(event.y - r.y) < 0.045 || abs(event.y - r.y - r.height) < 0.045) && event.x > r.x - 0.03 && event.x < r.x + r.width + 0.03))"
+                              "where": "item.shape.id == event.target"
                             }
                           ]
                         },
@@ -3406,11 +3402,13 @@
                               "set": "view.drawing",
                               "to": {
                                 "tool": "pen",
-                                "from": {
-                                  "x": "=event.x",
-                                  "y": "=event.y"
-                                },
-                                "shapes": "=[{kind: 'circle', x: event.x, y: event.y, r: view.penSize * 0.002, fill: view.ink}]"
+                                "shape": {
+                                  "kind": "path",
+                                  "id": "=uuid()",
+                                  "points": "=[{x: event.x, y: event.y}]",
+                                  "stroke": "=view.ink",
+                                  "strokeWidth": "=view.penSize * 0.004"
+                                }
                               }
                             }
                           ]
@@ -3426,7 +3424,7 @@
                                   "x": "=event.x",
                                   "y": "=event.y"
                                 },
-                                "shapes": "=[{kind: 'rect', x: event.x - 0.04, y: event.y - 0.08, width: 0.08, height: 0.16, stroke: view.ink, strokeWidth: view.penSize * 0.001}]"
+                                "shape": "={kind: 'path', id: uuid(), closed: true, points: [{x: event.x - 0.04, y: event.y - 0.08}, {x: event.x + 0.04, y: event.y - 0.08}, {x: event.x + 0.04, y: event.y + 0.08}, {x: event.x - 0.04, y: event.y + 0.08}], stroke: view.ink, strokeWidth: view.penSize * 0.001}"
                               }
                             }
                           ]
@@ -3438,29 +3436,17 @@
                               "set": "view.drawing",
                               "to": {
                                 "tool": "text",
-                                "shapes": "=[{kind: 'text', x: event.x, y: event.y, text: 'Aa', size: view.textSize * 0.0025, fill: view.ink}]"
+                                "shape": "={kind: 'text', id: uuid(), x: event.x, y: event.y, text: 'Aa', size: view.textSize * 0.0025, fill: view.ink}"
                               }
                             }
                           ]
                         },
                         {
-                          "if": "event.phase == 'move' && view.drawing != null && view.drawing.tool == 'pen' && abs(event.x - view.drawing.from.x) + abs(event.y - view.drawing.from.y) > 0.004",
+                          "if": "event.phase == 'move' && view.drawing != null && view.drawing.tool == 'pen' && let(p, last(view.drawing.shape.points), abs(event.x - p.x) + abs(event.y - p.y) > 0.004)",
                           "then": [
                             {
-                              "append": "view.drawing.shapes",
+                              "append": "view.drawing.shape.points",
                               "value": {
-                                "kind": "line",
-                                "x": "=view.drawing.from.x",
-                                "y": "=view.drawing.from.y",
-                                "x2": "=event.x",
-                                "y2": "=event.y",
-                                "stroke": "=view.ink",
-                                "strokeWidth": "=view.penSize * 0.004"
-                              }
-                            },
-                            {
-                              "set": "view.drawing.from",
-                              "to": {
                                 "x": "=event.x",
                                 "y": "=event.y"
                               }
@@ -3471,8 +3457,8 @@
                           "if": "event.phase == 'move' && view.drawing != null && view.drawing.tool == 'rectangle'",
                           "then": [
                             {
-                              "set": "view.drawing.shapes",
-                              "to": "=[{kind: 'rect', x: min(view.drawing.from.x, event.x), y: min(view.drawing.from.y, event.y), width: abs(event.x - view.drawing.from.x), height: abs(event.y - view.drawing.from.y), stroke: view.ink, strokeWidth: view.penSize * 0.001}]"
+                              "set": "view.drawing.shape",
+                              "to": "=let(a, view.drawing.from, {kind: 'path', id: view.drawing.shape.id, closed: true, points: [a, {x: event.x, y: a.y}, {x: event.x, y: event.y}, {x: a.x, y: event.y}], stroke: view.ink, strokeWidth: view.penSize * 0.001})"
                             }
                           ]
                         },
