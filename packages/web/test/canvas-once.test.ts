@@ -27,7 +27,7 @@ function random(seed: number): () => number {
   return () => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648;
 }
 
-/** Scenes of every kind of shape, paths open, closed, filled and of one point, some far outside the canvas. */
+/** Scenes of every kind of shape, paths open, closed, filled, curved and of one point, some far outside the canvas. */
 function scenes(): Raw[][] {
   const rnd = random(11);
   const out: Raw[][] = [];
@@ -35,12 +35,20 @@ function scenes(): Raw[][] {
     const scene: Raw[] = [];
     const spread = n % 4 === 3 ? 1e6 : n % 4 === 2 ? 4 : 1;
     for (let i = 0; i < 14; i++) {
-      const k = Math.floor(rnd() * 6);
-      const points = Array.from({ length: 1 + Math.floor(rnd() * (i % 3 === 0 ? 1 : 30)) }, () => ({ x: (rnd() - 0.2) * spread, y: (rnd() - 0.2) * spread }));
+      const k = Math.floor(rnd() * 9);
+      const at = (): number => (rnd() - 0.2) * spread;
+      // Some points bend the segment that ends at them, toward one control point or two.
+      const points = Array.from({ length: 1 + Math.floor(rnd() * (i % 3 === 0 ? 1 : 30)) }, () => {
+        const bend = n % 2 === 1 ? rnd() : 1;
+        return bend < 0.3 ? { x: at(), y: at(), cx: at(), cy: at() } : bend < 0.6 ? { x: at(), y: at(), c1x: at(), c1y: at(), c2x: at(), c2y: at() } : { x: at(), y: at() };
+      });
       if (k <= 2) scene.push({ kind: 'path', id: `p${i}`, points, strokeWidth: rnd() * 0.05, ...(k === 1 ? { closed: true } : {}), ...(k === 2 ? { fill: 'accent', ...(rnd() < 0.5 ? { stroke: 'text' } : {}) } : {}) });
       else if (k === 3) scene.push({ kind: 'line', id: `l${i}`, x: rnd(), y: rnd(), x2: rnd(), y2: rnd(), strokeWidth: 0.01 });
       else if (k === 4) scene.push({ kind: 'circle', id: `c${i}`, x: rnd(), y: rnd(), r: rnd() * 0.1 });
-      else scene.push({ kind: 'rect', id: `r${i}`, x: rnd(), y: rnd(), width: rnd() * 0.3, height: rnd() * 0.3, rotation: rnd() * 90 });
+      else if (k === 5) scene.push({ kind: 'rect', id: `r${i}`, x: rnd(), y: rnd(), width: rnd() * 0.3, height: rnd() * 0.3, rotation: rnd() * 90 });
+      else if (k === 6) scene.push({ kind: 'rect', id: `q${i}`, x: rnd(), y: rnd(), width: rnd() * 0.3, height: rnd() * 0.3, radius: rnd() * 0.2, rotation: rnd() * 90 });
+      else if (k === 7) scene.push({ kind: 'ellipse', id: `e${i}`, x: rnd(), y: rnd(), radiusX: rnd() * 0.2, radiusY: rnd() * 0.2, rotation: rnd() * 180 });
+      else scene.push({ kind: 'arc', id: `a${i}`, x: rnd(), y: rnd(), radius: rnd() * 0.3, from: rnd() * 720 - 360, to: rnd() * 720 - 360, strokeWidth: rnd() * 0.05, ...(rnd() < 0.5 ? { fill: 'accent', ...(rnd() < 0.5 ? { stroke: 'text' } : {}) } : {}) });
     }
     out.push(scene);
   }

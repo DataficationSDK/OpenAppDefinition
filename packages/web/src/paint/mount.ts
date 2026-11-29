@@ -739,6 +739,12 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         const t = Object.hasOwn(types, token) ? types[token] : undefined;
         return familyValue(isPlain(t) ? t['family'] : undefined) ?? 'system-ui, sans-serif';
       },
+      fontWeight(token) {
+        const types = isPlain(current?.design?.tokens?.type) ? (current!.design.tokens.type as Record<string, unknown>) : {};
+        const t = Object.hasOwn(types, token) ? types[token] : undefined;
+        const w = isPlain(t) ? t['weight'] : undefined;
+        return typeof w === 'number' && Number.isInteger(w) && w >= 1 && w <= 1000 ? w : token === 'emphasis' ? 600 : 400;
+      },
       icon: (name, label) => iconElement(e, name, label),
       id: (prefix) => uniqueId(prefix.replace(/[^a-z0-9-]/gi, '').slice(0, 24) || 'n'),
       overlays,

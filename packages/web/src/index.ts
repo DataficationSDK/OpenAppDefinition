@@ -39,7 +39,7 @@ export { CORE_CONTROLS, coreRenderers, webControls } from './controls/index.ts';
 export { columnDigits } from './controls/common.ts';
 export { ICON_NAMES, hasIcon, iconElement } from './controls/icons.ts';
 export { hitTest, shapesOf } from './controls/canvas.ts';
-export type { CanvasShape } from './controls/canvas.ts';
+export type { CanvasPoint, CanvasShape } from './controls/canvas.ts';
 export { parseLocaleNumber } from './controls/inputs.ts';
 export { createShell, createShellRouter, appInfoFromApp, declinedPermissions, fileAccessFor, mountLocalApp, mountRemoteApp, sectionsOf } from './shell.ts';
 export type { AppIdentity, FrameSection, LocalApp, LocalAppOptions, LocalInfoOptions, RemoteAppOptions, RemoteOpen, Shell, ShellOptions, ShellRouter, TurnedOffPermission } from './shell.ts';

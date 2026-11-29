@@ -61,44 +61,100 @@ function held(fn: () => void): void {
   }
 }
 
+/**
+ * A point of a path as it is drawn. The segment that ends at it is straight,
+ * or bends toward one control point (`cx`, `cy`: a quadratic curve) or two
+ * (`c1x`, `c1y`, `c2x`, `c2y`: a cubic curve), placed as every position of a
+ * scene. Only a curve's own fields are kept.
+ */
+export interface CanvasPoint {
+  x: number;
+  y: number;
+  cx?: number;
+  cy?: number;
+  c1x?: number;
+  c1y?: number;
+  c2x?: number;
+  c2y?: number;
+}
+
 export interface CanvasShape {
-  kind: 'rect' | 'circle' | 'line' | 'path' | 'text' | 'image';
+  kind: 'rect' | 'circle' | 'ellipse' | 'arc' | 'line' | 'path' | 'text' | 'image';
   id: string | undefined;
   x: number;
   y: number;
   width: number;
   height: number;
   r: number;
+  /** A rectangle's corner radius, or an arc's radius, in units of the canvas width. */
+  radius: number;
+  radiusX: number;
+  radiusY: number;
+  /** Where an arc begins and ends, in degrees clockwise from pointing right. */
+  from: number;
+  to: number;
   x2: number;
   y2: number;
   /** A path's points that are drawn, each with two finite numbers; empty for every other kind. */
-  points: { x: number; y: number }[];
+  points: CanvasPoint[];
+  /** Whether a segment of the path that is drawn bends. */
+  curved: boolean;
   closed: boolean;
   fill: string | undefined;
   stroke: string | undefined;
   strokeWidth: number | undefined;
+  dash: 'solid' | 'dashed' | 'dotted';
+  cap: 'round' | 'flat' | 'square';
+  join: 'round' | 'sharp' | 'bevel';
   rotation: number;
   opacity: number;
   text: string;
   size: number;
   align: 'start' | 'center' | 'end';
+  weight: 'body' | 'emphasis';
   source: string | undefined;
 }
 
-const KINDS: ReadonlySet<unknown> = new Set(['rect', 'circle', 'line', 'path', 'text', 'image']);
+const KINDS: ReadonlySet<unknown> = new Set(['rect', 'circle', 'ellipse', 'arc', 'line', 'path', 'text', 'image']);
+
+/** The end of a line where the shape leaves it out: a line, a path and an arc have round ends, the outline of a closed shape flat ones. */
+const ROUND_ENDS: ReadonlySet<unknown> = new Set(['line', 'path', 'arc']);
+/** The corners of a line where the shape leaves it out: a path and an arc have round corners, the others sharp ones. */
+const ROUND_CORNERS: ReadonlySet<unknown> = new Set(['path', 'arc']);
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 /** A path's points with two finite numbers each, in order, at most `max` of them; the others are passed over. */
-function pointsOf(raw: unknown, max: number): { x: number; y: number }[] {
-  const out: { x: number; y: number }[] = [];
+function pointsOf(raw: unknown, max: number): CanvasPoint[] {
+  const out: CanvasPoint[] = [];
   if (!Array.isArray(raw)) return out;
   for (const p of raw) {
     if (out.length >= max) break;
     if (!isPlain(p)) continue;
     const x = p['x'];
     const y = p['y'];
-    if (typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) out.push({ x, y });
+    if (!finite(x) || !finite(y)) continue;
+    const { c1x, c1y, c2x, c2y, cx, cy } = p;
+    if (finite(c1x) && finite(c1y) && finite(c2x) && finite(c2y)) out.push({ x, y, c1x, c1y, c2x, c2y });
+    else if (finite(cx) && finite(cy)) out.push({ x, y, cx, cy });
+    else out.push({ x, y });
   }
   return out;
+}
+
+/** Whether the segment that ends at a point bends. */
+const bends = (p: CanvasPoint): boolean => p.cx !== undefined || p.c1x !== undefined;
+
+/** Whether a drawn segment of a path bends: one that ends at a point after the first, or the closing one, which ends at the first. A path of one point is a dot. */
+function curvedPath(points: readonly CanvasPoint[], closed: boolean): boolean {
+  if (points.length < 2) return false;
+  for (let i = 1; i < points.length; i++) if (bends(points[i]!)) return true;
+  return closed && bends(points[0]!);
+}
+
+/** The part of a turn an arc covers, in degrees: from 0 when `to` is not past `from`, to 360 for a whole turn or more. */
+function sweepOf(s: Pick<CanvasShape, 'from' | 'to'>): number {
+  return Math.min(360, Math.max(0, s.to - s.from));
 }
 
 /**
@@ -111,6 +167,9 @@ function shapeOf(raw: unknown, keepSource: boolean, maxPoints: number): CanvasSh
   if (!KINDS.has(kind)) return undefined;
   const n = (k: string, d = 0): number => fieldNum(raw, k) ?? d;
   const align = raw['align'];
+  const { dash, cap, join, weight } = raw;
+  const points = kind === 'path' ? pointsOf(raw['points'], maxPoints) : [];
+  const closed = kind === 'path' && raw['closed'] === true;
   return {
     kind: kind as CanvasShape['kind'],
     id: fieldStr(raw, 'id'),
@@ -119,18 +178,28 @@ function shapeOf(raw: unknown, keepSource: boolean, maxPoints: number): CanvasSh
     width: Math.max(0, n('width')),
     height: Math.max(0, n('height')),
     r: Math.max(0, n('r')),
+    radius: Math.max(0, n('radius')),
+    radiusX: Math.max(0, n('radiusX')),
+    radiusY: Math.max(0, n('radiusY')),
+    from: n('from'),
+    to: n('to'),
     x2: n('x2'),
     y2: n('y2'),
-    points: kind === 'path' ? pointsOf(raw['points'], maxPoints) : [],
-    closed: kind === 'path' && raw['closed'] === true,
+    points,
+    curved: curvedPath(points, closed),
+    closed,
     fill: fieldStr(raw, 'fill'),
     stroke: fieldStr(raw, 'stroke'),
     strokeWidth: fieldNum(raw, 'strokeWidth'),
-    rotation: kind === 'path' ? 0 : n('rotation'),
+    dash: dash === 'dashed' || dash === 'dotted' ? dash : 'solid',
+    cap: cap === 'round' || cap === 'flat' || cap === 'square' ? cap : ROUND_ENDS.has(kind) ? 'round' : 'flat',
+    join: join === 'round' || join === 'sharp' || join === 'bevel' ? join : ROUND_CORNERS.has(kind) ? 'round' : 'sharp',
+    rotation: kind === 'path' || kind === 'arc' ? 0 : n('rotation'),
     opacity: Math.min(1, Math.max(0, n('opacity', 1))),
     text: clean(fieldStr(raw, 'text') ?? '', 500),
     size: Math.max(0, n('size', 0.05)),
     align: align === 'start' || align === 'end' ? align : 'center',
+    weight: weight === 'emphasis' ? 'emphasis' : 'body',
     source: kind === 'image' && keepSource ? fieldStr(raw, 'source') : undefined,
   };
 }
@@ -226,7 +295,11 @@ function toSegment(px: number, py: number, ax: number, ay: number, bx: number, b
   return Math.hypot(px - (ax + t * (bx - ax)), py - (ay + t * (by - ay)));
 }
 
-/** The box around the points of a path, kept with a shape that is frozen (made once, `shapeOnce`). */
+/**
+ * The box around the points of a path and their control points, kept with a
+ * shape that is frozen (made once, `shapeOnce`). A curve lies within the
+ * points that make it, so the whole line lies in the box.
+ */
 const boxes = new WeakMap<CanvasShape, { minX: number; maxX: number; minY: number; maxY: number; most: number }>();
 
 function boxOf(s: CanvasShape): { minX: number; maxX: number; minY: number; maxY: number; most: number } | undefined {
@@ -237,11 +310,19 @@ function boxOf(s: CanvasShape): { minX: number; maxX: number; minY: number; maxY
     let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
+    const take = (x: number, y: number): void => {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    };
     for (const p of s.points) {
-      if (p.x < minX) minX = p.x;
-      if (p.x > maxX) maxX = p.x;
-      if (p.y < minY) minY = p.y;
-      if (p.y > maxY) maxY = p.y;
+      take(p.x, p.y);
+      if (p.cx !== undefined) take(p.cx, p.cy!);
+      if (p.c1x !== undefined) {
+        take(p.c1x, p.c1y!);
+        take(p.c2x!, p.c2y!);
+      }
     }
     box = { minX, maxX, minY, maxY, most: Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minY), Math.abs(maxY)) };
     boxes.set(s, box);
@@ -266,11 +347,74 @@ function outsideBox(s: CanvasShape, px: number, py: number, aspect: number): boo
   return px < box.minX - margin || px > box.maxX + margin || py < minY - margin || py > maxY + margin;
 }
 
+/**
+ * The points along the curve from `a` to `b` that bends as `b` says, `b`
+ * included and `a` not, appended to `out`: close enough together that the
+ * straight lines between them stray from the curve by less than a
+ * ten-thousandth of the canvas (Wang's bound on the second differences of
+ * the control polygon), with at most 64 lines for one curve.
+ */
+function alongCurve(a: CanvasPoint, b: CanvasPoint, out: CanvasPoint[]): void {
+  const TOLERANCE = 1e-4;
+  if (b.c1x !== undefined) {
+    const x1 = b.c1x;
+    const y1 = b.c1y!;
+    const x2 = b.c2x!;
+    const y2 = b.c2y!;
+    const m = Math.max(Math.hypot(a.x - 2 * x1 + x2, a.y - 2 * y1 + y2), Math.hypot(x1 - 2 * x2 + b.x, y1 - 2 * y2 + b.y));
+    const n = Math.min(64, Math.max(1, Math.ceil(Math.sqrt((0.75 * m) / TOLERANCE))));
+    for (let i = 1; i < n; i++) {
+      const t = i / n;
+      const u = 1 - t;
+      out.push({ x: u * u * u * a.x + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * b.x, y: u * u * u * a.y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * b.y });
+    }
+  } else if (b.cx !== undefined) {
+    const x1 = b.cx;
+    const y1 = b.cy!;
+    const m = Math.hypot(a.x - 2 * x1 + b.x, a.y - 2 * y1 + b.y);
+    const n = Math.min(64, Math.max(1, Math.ceil(Math.sqrt((0.25 * m) / TOLERANCE))));
+    for (let i = 1; i < n; i++) {
+      const t = i / n;
+      const u = 1 - t;
+      out.push({ x: u * u * a.x + 2 * u * t * x1 + t * t * b.x, y: u * u * a.y + 2 * u * t * y1 + t * t * b.y });
+    }
+  }
+  out.push({ x: b.x, y: b.y });
+}
+
+/** A curved path as straight lines: `line` the open line its stroke follows, the closing segment included, and `ring` the outline its fill covers, closed by a straight line where the path does not bend its closing segment. */
+const flattened = new WeakMap<CanvasShape, { line: CanvasPoint[]; ring: CanvasPoint[] }>();
+
+function flatten(s: CanvasShape): { line: CanvasPoint[]; ring: CanvasPoint[] } {
+  const kept = flattened.get(s);
+  if (kept !== undefined) return kept;
+  const pts = s.points;
+  const first = pts[0]!;
+  const line: CanvasPoint[] = [{ x: first.x, y: first.y }];
+  for (let i = 1; i < pts.length; i++) alongCurve(pts[i - 1]!, pts[i]!, line);
+  let ring = line;
+  if (s.closed) {
+    const open = line.length;
+    alongCurve(pts[pts.length - 1]!, first, line);
+    // The fill follows a bent closing segment; a straight one it closes by itself.
+    ring = bends(first) ? line.slice(0, -1) : line.slice(0, open);
+  }
+  const made = { line, ring };
+  if (Object.isFrozen(s)) flattened.set(s, made);
+  return made;
+}
+
+/** Whether a path's fill is drawn when it has one: it has three points or more, or it bends, and so can hold an inside. */
+const filled = (s: CanvasShape): boolean => s.points.length > 2 || s.curved;
+
 /** Whether (px, py) is on a path's line, or inside it when it has a fill (by the nonzero rule its fill is drawn with, as if the last point joined the first); y is in units of the width. */
 function onPath(s: CanvasShape, px: number, py: number, aspect: number): boolean {
-  const pts = s.points;
-  if (pts.length === 0) return false;
+  if (s.points.length === 0) return false;
   if (outsideBox(s, px, py, aspect)) return false;
+  // A curved path is tried as the straight lines that follow its curves; its closing segment is then part of its line.
+  const flat = s.curved ? flatten(s) : undefined;
+  const pts = flat?.line ?? s.points;
+  const closed = flat === undefined && s.closed;
   const stroked = s.stroke !== undefined || s.fill === undefined;
   const r = reach(s);
   if (stroked) {
@@ -278,7 +422,7 @@ function onPath(s: CanvasShape, px: number, py: number, aspect: number): boolean
     let ax = first.x;
     let ay = first.y / aspect;
     if (pts.length === 1 && Math.hypot(px - ax, py - ay) <= r) return true;
-    const last = s.closed ? pts.length : pts.length - 1;
+    const last = closed ? pts.length : pts.length - 1;
     for (let i = 1; i <= last; i++) {
       const p = pts[i % pts.length] as { x: number; y: number };
       const bx = p.x;
@@ -288,12 +432,13 @@ function onPath(s: CanvasShape, px: number, py: number, aspect: number): boolean
       ay = by;
     }
   }
-  if (s.fill === undefined || pts.length < 3) return false;
+  if (s.fill === undefined || !filled(s)) return false;
+  const ring = flat?.ring ?? s.points;
   // How many times the outline winds around the point: any number but zero is inside.
   let winding = 0;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const a = pts[j] as { x: number; y: number };
-    const b = pts[i] as { x: number; y: number };
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[j] as { x: number; y: number };
+    const b = ring[i] as { x: number; y: number };
     const ay = a.y / aspect;
     const by = b.y / aspect;
     const side = (b.x - a.x) * (py - ay) - (px - a.x) * (by - ay);
@@ -302,6 +447,70 @@ function onPath(s: CanvasShape, px: number, py: number, aspect: number): boolean
     } else if (by <= py && side < 0) winding--;
   }
   return winding !== 0;
+}
+
+/** A rectangle's corner radius as it is drawn, in the units of its sides: never more than half the shorter side. */
+function cornerOf(radius: number, w: number, h: number): number {
+  return Math.max(0, Math.min(radius, w / 2, h / 2));
+}
+
+/**
+ * Whether (px, py) is on an arc: on its line, with the reach of a line, ends
+ * included, when it is stroked; inside its wedge when it has a fill, and on
+ * the outline of the wedge when that is stroked too. y is in units of the width.
+ */
+function onArc(s: CanvasShape, px: number, py: number, aspect: number): boolean {
+  const sweep = sweepOf(s);
+  if (sweep === 0) return false;
+  const cx = s.x;
+  const cy = s.y / aspect;
+  const dx = px - cx;
+  const dy = py - cy;
+  const d = Math.hypot(dx, dy);
+  const turn = (((Math.atan2(dy, dx) * 180) / Math.PI - s.from) % 360 + 360) % 360;
+  const within = sweep === 360 || turn <= sweep;
+  if (s.fill !== undefined && within && d <= s.radius) return true;
+  if (s.stroke === undefined && s.fill !== undefined) return false;
+  const r = reach(s);
+  if (within && Math.abs(d - s.radius) <= r) return true;
+  if (sweep === 360) return false;
+  const end = (deg: number): [number, number] => [cx + s.radius * Math.cos((deg * Math.PI) / 180), cy + s.radius * Math.sin((deg * Math.PI) / 180)];
+  const [ax, ay] = end(s.from);
+  const [bx, by] = end(s.from + sweep);
+  // An arc alone is hit at its ends; a wedge along its two sides from the center.
+  if (s.fill === undefined) return Math.hypot(px - ax, py - ay) <= r || Math.hypot(px - bx, py - by) <= r;
+  return toSegment(px, py, cx, cy, ax, ay) <= r || toSegment(px, py, cx, cy, bx, by) <= r;
+}
+
+/**
+ * Sets the line a shape is stroked with: its width, its ends, its corners,
+ * and its dashes, whose lengths follow the width as the context took it. A
+ * dash is three widths long and a dot one width, with a gap of two widths
+ * after a dash and of one after a dot, whatever the ends: a round or square
+ * end reaches half a width past each end of a dash, so the dash is drawn that
+ * much shorter.
+ */
+function pen(g: CanvasRenderingContext2D, s: CanvasShape, lw: number): void {
+  g.lineWidth = lw;
+  g.lineCap = s.cap === 'flat' ? 'butt' : s.cap;
+  g.lineJoin = s.join === 'sharp' ? 'miter' : s.join;
+  if (s.dash === 'solid') return;
+  const w = g.lineWidth;
+  const ends = s.cap === 'flat' ? 0 : w;
+  const [on, off] = s.dash === 'dashed' ? [3 * w, 2 * w] : [w, w];
+  g.setLineDash([Math.max(0, on - ends), off + ends]);
+}
+
+/** Begins the path of a rectangle whose corners are rounded with radius r, from its top left corner, clockwise. */
+function roundedRect(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const q = Math.PI / 2;
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arc(x + w - r, y + r, r, -q, 0);
+  g.arc(x + w - r, y + h - r, r, 0, q);
+  g.arc(x + r, y + h - r, r, q, 2 * q);
+  g.arc(x + r, y + r, r, 2 * q, 3 * q);
+  g.closePath();
 }
 
 /** `hitTest` over shapes `shapesOf` already prepared, as the canvas itself asks on every pointer event. */
@@ -327,6 +536,13 @@ function hitShapes(shapes: readonly CanvasShape[], x: number, y: number, aspect:
         const h = s.height / aspect;
         const c = rot(s.x + w / 2, s.y / aspect + h / 2);
         inside = Math.abs(c.u) <= w / 2 && Math.abs(c.v) <= h / 2;
+        // A rounded corner leaves out what lies beyond the quarter circle that rounds it.
+        const r = s.kind === 'rect' ? cornerOf(s.radius, w, h) : 0;
+        if (inside && r > 0) {
+          const qx = Math.abs(c.u) - (w / 2 - r);
+          const qy = Math.abs(c.v) - (h / 2 - r);
+          inside = qx <= 0 || qy <= 0 || qx * qx + qy * qy <= r * r;
+        }
         break;
       }
       case 'circle': {
@@ -335,6 +551,15 @@ function hitShapes(shapes: readonly CanvasShape[], x: number, y: number, aspect:
         inside = dx * dx + dy * dy <= s.r * s.r;
         break;
       }
+      case 'ellipse': {
+        if (s.radiusX === 0 || s.radiusY === 0) break;
+        const c = rot(s.x, s.y / aspect);
+        inside = (c.u / s.radiusX) ** 2 + (c.v / s.radiusY) ** 2 <= 1;
+        break;
+      }
+      case 'arc':
+        inside = onArc(s, px, py, aspect);
+        break;
       case 'line':
         inside = toSegment(px, py, s.x, s.y / aspect, s.x2, s.y2 / aspect) <= reach(s);
         break;
@@ -367,7 +592,12 @@ function sameShape(a: CanvasShape, b: CanvasShape): boolean {
   const q = b.points;
   if (p === q) return true;
   if (p.length !== q.length) return false;
-  for (let i = 0; i < p.length; i++) if (!Object.is(p[i]!.x, q[i]!.x) || !Object.is(p[i]!.y, q[i]!.y)) return false;
+  for (let i = 0; i < p.length; i++) {
+    const a1 = p[i]!;
+    const b1 = q[i]!;
+    if (!Object.is(a1.x, b1.x) || !Object.is(a1.y, b1.y)) return false;
+    if ((bends(a1) || bends(b1)) && !(Object.is(a1.cx, b1.cx) && Object.is(a1.cy, b1.cy) && Object.is(a1.c1x, b1.c1x) && Object.is(a1.c1y, b1.c1y) && Object.is(a1.c2x, b1.c2x) && Object.is(a1.c2y, b1.c2y))) return false;
+  }
   return true;
 }
 
@@ -534,6 +764,13 @@ export const canvas: ControlRenderer = (ctx) => {
     else queueMicrotask(run);
   };
 
+  /** The font a text shape is drawn in on a surface W pixels wide: the design's weight of the type it names, its size, the family given. */
+  const fontOf = (s: CanvasShape, W: number, family: string): string => {
+    const size = Math.round(Math.max(1, s.size * W));
+    const weight = ctx.fontWeight(s.weight);
+    return weight === 400 ? `${size}px ${family}` : `${weight} ${size}px ${family}`;
+  };
+
   /** Draws one shape as the scene says, on a surface W by H pixels, each shape from the same state of the context. */
   const drawShape = (g: CanvasRenderingContext2D, s: CanvasShape, W: number, H: number, family: string): void => {
     g.save();
@@ -545,6 +782,18 @@ export const canvas: ControlRenderer = (ctx) => {
       g.translate(-cx, -cy);
     };
     const lw = (s.strokeWidth ?? 0.004) * W;
+    /** Fills the path begun, then strokes it, as the shape has a fill and a stroke. */
+    const paint = (): void => {
+      if (s.fill !== undefined) {
+        g.fillStyle = ctx.colorValue(s.fill, 'accent');
+        g.fill();
+      }
+      if (s.stroke !== undefined) {
+        g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+        pen(g, s, lw);
+        g.stroke();
+      }
+    };
     switch (s.kind) {
       case 'rect': {
         const x = s.x * W;
@@ -552,13 +801,19 @@ export const canvas: ControlRenderer = (ctx) => {
         const w = s.width * W;
         const hh = s.height * H;
         rotate(x + w / 2, y + hh / 2);
+        const r = cornerOf(s.radius * W, w, hh);
+        if (r > 0) {
+          roundedRect(g, x, y, w, hh, r);
+          paint();
+          break;
+        }
         if (s.fill !== undefined) {
           g.fillStyle = ctx.colorValue(s.fill, 'accent');
           g.fillRect(x, y, w, hh);
         }
         if (s.stroke !== undefined) {
           g.strokeStyle = ctx.colorValue(s.stroke, 'text');
-          g.lineWidth = lw;
+          pen(g, s, lw);
           g.strokeRect(x, y, w, hh);
         }
         break;
@@ -566,15 +821,40 @@ export const canvas: ControlRenderer = (ctx) => {
       case 'circle': {
         g.beginPath();
         g.arc(s.x * W, s.y * H, s.r * W, 0, Math.PI * 2);
+        paint();
+        break;
+      }
+      case 'ellipse': {
+        g.beginPath();
+        g.ellipse(s.x * W, s.y * H, s.radiusX * W, s.radiusY * W, (s.rotation * Math.PI) / 180, 0, Math.PI * 2);
+        paint();
+        break;
+      }
+      case 'arc': {
+        const sweep = sweepOf(s);
+        if (sweep === 0) break;
+        const cx = s.x * W;
+        const cy = s.y * H;
+        const r = s.radius * W;
+        const a0 = (s.from * Math.PI) / 180;
+        const a1 = sweep === 360 ? a0 + Math.PI * 2 : ((s.from + sweep) * Math.PI) / 180;
+        /** The arc alone, or with a fill the wedge it makes with the center; a whole turn is a disk. */
+        const trace = (wedge: boolean): void => {
+          g.beginPath();
+          if (wedge && sweep < 360) g.moveTo(cx, cy);
+          g.arc(cx, cy, r, a0, a1);
+          if (wedge) g.closePath();
+        };
         if (s.fill !== undefined) {
+          trace(true);
           g.fillStyle = ctx.colorValue(s.fill, 'accent');
           g.fill();
+          if (s.stroke === undefined) break;
         }
-        if (s.stroke !== undefined) {
-          g.strokeStyle = ctx.colorValue(s.stroke, 'text');
-          g.lineWidth = lw;
-          g.stroke();
-        }
+        trace(s.fill !== undefined);
+        g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+        pen(g, s, lw);
+        g.stroke();
         break;
       }
       case 'line': {
@@ -582,20 +862,32 @@ export const canvas: ControlRenderer = (ctx) => {
         g.moveTo(s.x * W, s.y * H);
         g.lineTo(s.x2 * W, s.y2 * H);
         g.strokeStyle = ctx.colorValue(s.stroke, 'text');
-        g.lineWidth = lw;
-        g.lineCap = 'round';
+        pen(g, s, lw);
         g.stroke();
         break;
       }
       case 'path': {
         const pts = s.points;
         if (pts.length === 0) break;
-        const first = pts[0] as { x: number; y: number };
-        if (s.fill !== undefined && pts.length > 2) {
+        const first = pts[0] as CanvasPoint;
+        /** The segment from the point before to `p`, straight or bent as `p` says. */
+        const segment = (p: CanvasPoint): void => {
+          if (p.c1x !== undefined) g.bezierCurveTo(p.c1x * W, p.c1y! * H, p.c2x! * W, p.c2y! * H, p.x * W, p.y * H);
+          else if (p.cx !== undefined) g.quadraticCurveTo(p.cx * W, p.cy! * H, p.x * W, p.y * H);
+          else g.lineTo(p.x * W, p.y * H);
+        };
+        /** The line through the points; closed, its closing segment bent as the first point says. */
+        const trace = (close: boolean): void => {
           g.beginPath();
           g.moveTo(first.x * W, first.y * H);
-          for (let i = 1; i < pts.length; i++) g.lineTo((pts[i] as { x: number }).x * W, (pts[i] as { y: number }).y * H);
-          g.closePath();
+          for (let i = 1; i < pts.length; i++) segment(pts[i] as CanvasPoint);
+          if (close) {
+            if (s.closed && bends(first)) segment(first);
+            g.closePath();
+          }
+        };
+        if (s.fill !== undefined && filled(s)) {
+          trace(true);
           g.fillStyle = ctx.colorValue(s.fill, 'accent');
           g.fill();
         }
@@ -609,19 +901,13 @@ export const canvas: ControlRenderer = (ctx) => {
           g.fill();
           break;
         }
-        g.beginPath();
-        g.moveTo(first.x * W, first.y * H);
-        for (let i = 1; i < pts.length; i++) g.lineTo((pts[i] as { x: number }).x * W, (pts[i] as { y: number }).y * H);
-        if (s.closed) g.closePath();
-        g.lineWidth = lw;
-        g.lineCap = 'round';
-        g.lineJoin = 'round';
+        trace(s.closed);
+        pen(g, s, lw);
         g.stroke();
         break;
       }
       case 'text': {
-        const size = Math.max(1, s.size * W);
-        g.font = `${Math.round(size)}px ${family}`;
+        g.font = fontOf(s, W, family);
         g.textAlign = s.align === 'start' ? 'left' : s.align === 'end' ? 'right' : 'center';
         g.textBaseline = 'middle';
         rotate(s.x * W, s.y * H);
@@ -853,7 +1139,7 @@ export const canvas: ControlRenderer = (ctx) => {
     const g = context();
     if (g === null) return undefined;
     const W = board.width || 1;
-    g.font = `${Math.round(Math.max(1, s.size * W))}px ${ctx.fontFamily('body')}`;
+    g.font = fontOf(s, W, ctx.fontFamily('body'));
     return g.measureText(s.text).width / W;
   };
   // Pointer and key events are sent only when the author handles them; otherwise the canvas is a picture.
