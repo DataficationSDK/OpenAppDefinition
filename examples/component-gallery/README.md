@@ -14,7 +14,7 @@ An overview and eight pages, listed as the app's main sections, each showing a g
 - **Charts**: bar, line, area, pie and scatter charts over sales, traffic and study data, and a ranking of bars on their side with a unit and named axes. The first chart has an action of its own at the end of its header, and the line chart shows a monthly target as a goal.
 - **Diagrams**: a web shop drawn by layer, with a choice in its header that shows one path strongly and boxes that can be picked, and a flow without groups. The app gives boxes and connections; the host lays them out.
 - **Layout**: stacks, grids, groups at each emphasis, tabs and dividers.
-- **Canvas**: a scene of shapes drawn from state, which answers the pointer and a few keys, three cards drawn with curves (a gauge, a ring of slices and a smooth line over a dashed goal), and a sketch drawn by dragging the pointer, with its tools and inks in a strip beside the surface and the settings of the chosen tool (a pen size, a text size) in a bar under it.
+- **Canvas**: a scene of shapes drawn from state, which answers the pointer and a few keys, three cards drawn with curves (a gauge, a ring of slices and a smooth line over a dashed goal), five pieces placed from one symbol in five colors beside a marker that glides to the next stop when Next stop is pressed, and a sketch drawn by dragging the pointer, with its tools and inks in a strip beside the surface and the settings of the chosen tool (a pen size, a text size) in a bar under it.
 
 ## What it asks for
 

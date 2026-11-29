@@ -3216,6 +3216,11 @@
         "canvas": {
           "title": "Canvas",
           "state": {
+            "stop": {
+              "type": "integer",
+              "initial": 0,
+              "description": "Which of the five stops the marker is at, from 0."
+            },
             "x": {
               "type": "number",
               "initial": 0.5,
@@ -3719,6 +3724,64 @@
                           "strokeWidth": 0.002
                         }
                       ]
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Symbols and motion",
+                  "description": "One drawing made once as a symbol and placed five times, each in a color of its own, one turned and one larger; and a marker that glides to the next stop when Next stop is pressed, as the canvas's motion says. The app only says where the marker is."
+                },
+                "children": [
+                  {
+                    "control": "core:canvas",
+                    "props": {
+                      "label": "Pieces and a marker",
+                      "summary": "=`Five pieces in five colors, one turned and one larger; a marker at stop ${view.stop + 1} of 5.`",
+                      "aspect": 2.4,
+                      "background": "surface",
+                      "motion": "slow",
+                      "symbols": {
+                        "piece": [
+                          {
+                            "kind": "rect",
+                            "x": -0.5,
+                            "y": -0.5,
+                            "width": 1,
+                            "height": 1,
+                            "radius": 0.22,
+                            "fill": "given"
+                          },
+                          {
+                            "kind": "circle",
+                            "x": 0,
+                            "y": 0,
+                            "r": 0.22,
+                            "stroke": "surfaceSunken",
+                            "strokeWidth": 0.09,
+                            "opacity": 0.9
+                          }
+                        ]
+                      },
+                      "scene": "=[{kind: 'rect', x: 0.025, y: 0.07, width: 0.465, height: 0.86, radius: 0.018, fill: 'surfaceSunken', stroke: 'border', strokeWidth: 0.0015}, {kind: 'rect', x: 0.51, y: 0.07, width: 0.465, height: 0.86, radius: 0.018, fill: 'surfaceSunken', stroke: 'border', strokeWidth: 0.0015}, {kind: 'text', x: 0.05, y: 0.17, text: 'One drawing, five colors', size: 0.019, align: 'start', fill: 'textMuted'}, {kind: 'use', symbol: 'piece', x: 0.09, y: 0.53, scale: 0.058, color: 'category1'}, {kind: 'use', symbol: 'piece', x: 0.17, y: 0.53, scale: 0.058, color: 'category2'}, {kind: 'use', symbol: 'piece', x: 0.255, y: 0.53, scale: 0.058, rotation: 45, color: 'category3'}, {kind: 'use', symbol: 'piece', x: 0.34, y: 0.53, scale: 0.058, color: 'category5'}, {kind: 'use', symbol: 'piece', x: 0.43, y: 0.53, scale: 0.076, color: 'category7'}, {kind: 'text', x: 0.05, y: 0.83, text: 'Placed five times, one turned, one larger', size: 0.017, align: 'start', fill: 'textMuted'}, {kind: 'text', x: 0.535, y: 0.17, text: 'Glides to the next stop', size: 0.019, align: 'start', fill: 'textMuted'}, {kind: 'line', x: 0.575, y: 0.6, x2: 0.91, y2: 0.6, stroke: 'border', strokeWidth: 0.006}, {kind: 'circle', x: 0.575, y: 0.6, r: 0.007, fill: 'outline'}, {kind: 'circle', x: 0.65875, y: 0.6, r: 0.007, fill: 'outline'}, {kind: 'circle', x: 0.7425, y: 0.6, r: 0.007, fill: 'outline'}, {kind: 'circle', x: 0.82625, y: 0.6, r: 0.007, fill: 'outline'}, {kind: 'circle', x: 0.91, y: 0.6, r: 0.007, fill: 'outline'}, {kind: 'line', id: 'trail', x: 0.575, y: 0.6, x2: 0.575 + view.stop * 0.08375, y2: 0.6, stroke: 'accent', strokeWidth: 0.006}, {kind: 'use', id: 'marker', symbol: 'piece', x: 0.575 + view.stop * 0.08375, y: 0.6, scale: 0.042, color: 'accent'}, {kind: 'text', x: 0.535, y: 0.83, text: `Stop ${view.stop + 1} of 5`, size: 0.017, align: 'start', fill: 'textMuted'}]"
+                    },
+                    "slots": {
+                      "actions": {
+                        "control": "core:button",
+                        "props": {
+                          "label": "Next stop",
+                          "icon": "forward",
+                          "emphasis": "low"
+                        },
+                        "on": {
+                          "press": {
+                            "set": "view.stop",
+                            "to": "=(view.stop + 1) % 5"
+                          }
+                        }
+                      }
                     }
                   }
                 ]

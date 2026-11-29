@@ -257,3 +257,32 @@ test('the form adds a note only once it has a title', async (t) => {
   await app.page.waitFor((p) => p.shows('Ask about the venue'), 'the note in the list');
   assert.equal(app.page.shows('No notes yet. Add one with the form above.'), false);
 });
+
+test('the pieces are placements of one symbol in five colors, and Next stop moves the marker, which the canvas glides there', async (t) => {
+  const app = await start(t, { example: EXAMPLE, approve: 'none' });
+  await app.page.chooseSection('Canvas');
+  const board = { control: 'canvas', text: 'Pieces and a marker' };
+  const props = (): Record<string, unknown> => app.page.get(board).props;
+  const scene = (): Record<string, unknown>[] => props()['scene'] as Record<string, unknown>[];
+  const marker = (): Record<string, unknown> => scene().find((s) => s['id'] === 'marker')!;
+  assert.equal(props()['motion'], 'slow');
+  assert.deepEqual(Object.keys(props()['symbols'] as object), ['piece']);
+  const pieces = scene().filter((s) => s['kind'] === 'use' && s['id'] === undefined);
+  assert.deepEqual(pieces.map((s) => s['color']), ['category1', 'category2', 'category3', 'category5', 'category7']);
+  assert.deepEqual(pieces.map((s) => s['rotation'] ?? 0), [0, 0, 45, 0, 0], 'one is turned');
+  assert.equal(new Set(pieces.map((s) => s['scale'])).size, 2, 'one is larger');
+  assert.deepEqual(app.page.get(board).degraded, []);
+  assert.equal(marker()['x'], 0.575);
+  const x = marker()['x'] as number;
+  const y = marker()['y'] as number;
+  assert.equal(hitTest(scene(), x, y, 2.4, undefined, props()['symbols']), 'marker', 'the marker is found where the scene puts it');
+  for (const [presses, at] of [[1, 0.65875], [4, 0.91], [5, 0.575]] as const) {
+    while ((((marker()['x'] as number) - 0.575) / 0.08375).toFixed(0) !== String(presses % 5)) {
+      const before = marker()['x'];
+      await app.page.press({ control: 'button', text: 'Next stop' });
+      await app.page.waitFor(() => marker()['x'] !== before, 'the marker moves');
+    }
+    assert.ok(Math.abs((marker()['x'] as number) - at) < 1e-9, `after ${presses} presses the marker is at ${at}`);
+    assert.ok(scene().some((s) => s['text'] === `Stop ${(presses % 5) + 1} of 5`), 'the words under the line say the stop');
+  }
+});
