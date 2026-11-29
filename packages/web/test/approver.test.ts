@@ -6,7 +6,7 @@ import { Host } from '@openappdefinition/runtime';
 import type { ApprovalRequest } from '@openappdefinition/runtime';
 import { changeWords, createApprover, createHostRoot, isNarrowing, requestTags, requestWords, shorterDurations, shortTitle } from '../src/index.ts';
 import type { HostRoot } from '../src/index.ts';
-import { alice, app, capRequest, choose, codeRequest, dom, example, helper, key, linked, loadFor, registry, sampleProviders, ticks } from './helpers.ts';
+import { alice, app, capRequest, choose, codeRequest, dom, example, helper, key, linked, loadFor, registry, askedProviders, sampleProviders, ticks } from './helpers.ts';
 
 const d = dom();
 after(() => d.close());
@@ -344,7 +344,7 @@ test('the runtime loads an example through the sheet, with a part’s request an
   const reg = registry();
   const root = createHostRoot(d.container);
   const approver = createApprover(root, { activationDelayMs: 0, describeApp: () => ({ name: definition.meta.name, description: definition.meta.description }) });
-  const host = new Host({ registry: reg, providers: sampleProviders(linked(definition, reg), sample), approver });
+  const host = new Host({ registry: reg, providers: askedProviders(sampleProviders(linked(definition, reg), sample)), approver });
   const loading = loadFor(t, host, definition, { principal: alice });
   for (let i = 0; i < 50 && root.layer.querySelector('dialog') === null; i++) await ticks(1);
   const s = sheet(root);
@@ -369,7 +369,7 @@ test('Not now keeps the app closed, allows nothing and asks again next time', as
   const { definition, sample } = example('support-dashboard');
   const reg = registry();
   const root = createHostRoot(d.container);
-  const host = new Host({ registry: reg, providers: sampleProviders(linked(definition, reg), sample), approver: createApprover(root, { activationDelayMs: 0 }) });
+  const host = new Host({ registry: reg, providers: askedProviders(sampleProviders(linked(definition, reg), sample)), approver: createApprover(root, { activationDelayMs: 0 }) });
   const loading = loadFor(t, host, definition, { principal: alice, instance: 'desk' });
   for (let i = 0; i < 50 && root.layer.querySelector('dialog') === null; i++) await ticks(1);
   sheet(root).button('decline').click();

@@ -9,7 +9,7 @@ import { ManualClock } from '@openappdefinition/runtime';
 import type { App, Host, LoadOptions, LoadResult } from '@openappdefinition/runtime';
 import type { TestContext } from 'node:test';
 import type { Definition, Linked } from '@openappdefinition/core';
-import type { ApprovalRequest, CapabilityProvider, Principal } from '@openappdefinition/runtime';
+import type { ApprovalRequest, CapabilityProvider, Principal, ProviderInstance } from '@openappdefinition/runtime';
 
 export const here = dirname(fileURLToPath(import.meta.url));
 export const pkg = resolve(here, '..');
@@ -86,6 +86,27 @@ export function linked(definition: Definition, reg = registry()): Linked {
 export function sampleProviders(l: Linked, sample: Record<string, unknown>, clock: ManualClock = new ManualClock('2026-11-13T09:00:00Z')): CapabilityProvider[] {
   let n = 0;
   return providersFor(l, { sample: sample as never, clock, newId: () => `id-${++n}` }).providers;
+}
+
+/**
+ * The same providers, as a host whose services are real would bind them:
+ * no connection promises to keep anything inside the app, so every request
+ * on them that is not given by use is put to the person.
+ */
+export function askedProviders(providers: readonly CapabilityProvider[]): CapabilityProvider[] {
+  return providers.map((p) => ({
+    id: p.id,
+    ...(p.name === undefined ? {} : { name: p.name }),
+    contract: p.contract,
+    version: p.version,
+    ...(p.pricing === undefined ? {} : { pricing: p.pricing }),
+    async connect(config, ctx) {
+      const inner = await p.connect(config, ctx);
+      const out: ProviderInstance = { call: (operation, input, c) => inner.call(operation, input, c), dispose: () => inner.dispose?.() };
+      if (typeof inner.subscribe === 'function') out.subscribe = (event, listener) => inner.subscribe!(event, listener);
+      return out;
+    },
+  }));
 }
 
 /**

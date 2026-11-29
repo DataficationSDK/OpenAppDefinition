@@ -264,6 +264,8 @@ export async function run(o: RunOptions): Promise<Running> {
     interactions,
     newId: () => `pg-${Date.now().toString(36)}-${++n}`,
     directory: { people: o.people.map((p) => ({ id: p.id, name: p.name })) },
+    // Notifications are shown in the windows of this page and go nowhere else.
+    notify: { shownInside: true },
     http: {
       fetch: (url: string) => {
         let origin = url;

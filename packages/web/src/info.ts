@@ -41,6 +41,10 @@ export interface PermissionEntry {
   status: 'held' | 'declined' | 'unanswered' | 'declinedByParent' | 'unavailable';
   /** Every scope is given by use: the person's act each time is the consent. */
   byUse: boolean;
+  /** What is done under it stays inside the app, so nobody is asked (`RequestView.contained`). Absent counts as false. */
+  contained?: boolean;
+  /** When `contained`: why, a phrase in the host's words that completes "Not asked: ...". */
+  notAsked?: string;
   required: boolean;
   personal: boolean;
   /** Whether this person may turn it off or on. */
@@ -165,10 +169,18 @@ export function limitPhrases(request: ApprovalRequest | undefined): string[] {
   return out;
 }
 
+/** The host's phrase for why nobody is asked, cleaned, without a closing stop; a phrase that is not plain text gives the plain reason. */
+function notAskedWords(phrase: unknown): string {
+  const text = typeof phrase === 'string' ? clean(phrase, 120).replace(/[.\s]+$/u, '') : '';
+  return text === '' ? 'it stays inside the app' : text;
+}
+
 function statusWords(p: PermissionEntry, ownerName: (p: PermissionEntry) => string): string {
   if (p.byUse) return 'You choose each time, so there is nothing to allow.';
   switch (p.status) {
     case 'held': {
+      // Nobody was asked: the host says why, in its own words.
+      if (p.contained === true) return `Not asked: ${notAskedWords(p.notAsked)}.`;
       const who = p.allowedBy === undefined || p.allowedBy === null ? '' : p.allowedBy.you ? ' by you' : ` by ${clean(p.allowedBy.name, 80)}`;
       const when = typeof p.allowedAt === 'string' && p.allowedAt !== '' ? (new Date(p.allowedAt).toDateString() === new Date().toDateString() ? ' today' : ` on ${shortTime(p.allowedAt)}`) : '';
       return `Allowed${who}${when}.`;
@@ -271,6 +283,7 @@ function activityPhrase(e: Elements, entry: AuditEntry | AuditView, you: string 
       const request = str('request');
       if (request === undefined) return null;
       if (data['byUse'] === true) return phrase('Given by use: ', idText(e, request, 60));
+      if (data['contained'] === true) return phrase('Given without asking: ', idText(e, request, 60));
       return outline ? phrase(idText(e, request, 60), ' was allowed') : phrase(`${who} allowed `, idText(e, request, 60));
     }
     case 'grant.revoke': {

@@ -1167,7 +1167,7 @@ export function appInfoFromApp(app: App, host: Host, options: LocalInfoOptions =
       return app.grants().map((r) => {
         const by = r.allowedBy;
         const allowedBy: PermissionEntry['allowedBy'] = by === undefined ? null : { id: by.id, name: options.nameOf?.(by.id) ?? by.name, you: by.you };
-        return { key: r.key, name: r.name, part: r.part, status: r.status, byUse: r.byUse, required: r.required, personal: r.personal, answerable: r.answerable, ...(r.request === undefined ? {} : { request: r.request }), allowedBy, allowedAt: r.allowedAt ?? null };
+        return { key: r.key, name: r.name, part: r.part, status: r.status, byUse: r.byUse, contained: r.contained, ...(r.notAsked === undefined ? {} : { notAsked: r.notAsked }), required: r.required, personal: r.personal, answerable: r.answerable, ...(r.request === undefined ? {} : { request: r.request }), allowedBy, allowedAt: r.allowedAt ?? null };
       });
     },
     async setPermission(key, on) {

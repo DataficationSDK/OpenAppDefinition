@@ -7,7 +7,7 @@ import { createSession } from '@openappdefinition/view';
 import type { ResolvedSurface } from '@openappdefinition/view';
 import { NOT_CONFIRMED_WORDS, createApprover, createConfirm, createHostRoot, createShell, mount, webControls } from '../src/index.ts';
 import type { HostRoot, Shell } from '../src/index.ts';
-import { alice, dom, example, helper, key, linked, loadFor, registry, sampleProviders, ticks } from './helpers.ts';
+import { alice, dom, example, helper, key, linked, loadFor, registry, askedProviders, sampleProviders, ticks } from './helpers.ts';
 import { ScriptedSession, node, question, settle, view } from './paint-helpers.ts';
 
 const d = dom();
@@ -83,7 +83,7 @@ test('the runtime runs a confirm action only after approval through the dialog',
   const root = createHostRoot(d.container);
   const approvals = createHostRoot(d.container, { dialogs: 'contained' });
   const approver = createApprover(approvals, { activationDelayMs: 0 });
-  const host = new Host({ registry: reg, providers: sampleProviders(linked(definition, reg), sample), approver });
+  const host = new Host({ registry: reg, providers: askedProviders(sampleProviders(linked(definition, reg), sample)), approver });
   const loading = loadFor(t, host, definition, { principal: alice });
   for (let i = 0; i < 50 && approvals.layer.querySelector('dialog') === null; i++) await ticks(1);
   for (const r of Array.from(approvals.layer.querySelectorAll<HTMLInputElement>('input[type="radio"][value="allow"]'))) {

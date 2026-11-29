@@ -82,14 +82,8 @@ async function pressIn(b: Browser, what: string, finder: string, i = 0, settle =
 }
 
 /** Approves the permission sheet in an element's window, as a person does, after its activation delay. */
-async function approve(b: Browser, i = 0): Promise<void> {
-  await b.waitFor('the sheet', `(() => { const a = window.__one.app(${i}); return !!(a && a.querySelector('dialog[open]')); })()`, 30_000);
-  const button = `window.__one.app(${i}).querySelector('dialog[open] [data-action=confirm], dialog[open] [data-action=approve]')`;
-  await pressIn(b, 'the approving button', button, i, 700);
-  // A press that brings the focus to a window from another (two apps on one page) is answered with "press again", as the sheet's guard says: a person presses again.
-  await new Promise((r) => setTimeout(r, 700));
-  if ((await b.value(`!!${button}`)) === true) await pressIn(b, 'the approving button again', button, i, 100);
-}
+/** Whether a window shows a sheet. */
+const sheetIn = (i = 0): string => `(() => { const a = window.__one.app(${i}); return !!(a && a.querySelector('dialog[open]')); })()`;
 
 test('the gallery on its own: the app and nothing of the playground, named for the app, the address untouched, every page opened under the strict policy', { skip: SKIP }, async () => {
   const b = browser as Browser;
@@ -243,8 +237,8 @@ test('the attributes: another sample or view starts without a reload, and a name
   await b.value(`window.__one.el().setAttribute('view', 'charts')`);
   await b.waitFor('the charts', "window.__one.state() === 'ready' && window.__one.root().dataset.view === 'charts'", 20_000);
   await b.value(`window.__one.el().setAttribute('example', 'trip-savings'); window.__one.el().removeAttribute('view')`);
-  await approve(b);
   await b.waitFor('trip savings', "window.__one.state() === 'ready' && window.__one.root().getAttribute('aria-label') === 'Trip savings'", 20_000);
+  assert.equal(await b.value(sheetIn()), false, 'its bank is a demonstration service, so nothing is asked');
   await b.value(`window.__one.el().setAttribute('example', 'no-such-sample')`);
   await b.waitFor('the sentence', "window.__one.state() === 'said'", 20_000);
   assert.equal(await b.value('window.__one.said()'), 'There is no sample named “no-such-sample” here.');
@@ -265,9 +259,8 @@ test('two on one page are independent, and share their files with the full playg
   const s = server as Served;
   s.asked.length = 0;
   await openPage(b, '/site/pair/');
-  await approve(b, 0);
-  await approve(b, 1);
   await b.waitFor('both', "window.__one.state(0) === 'ready' && window.__one.state(1) === 'ready'", 30_000);
+  assert.deepEqual([await b.value(sheetIn(0)), await b.value(sheetIn(1))], [false, false], 'neither asks: what they use is sample data');
   // Cash added in the first does not reach the second: each element runs an app, and data, of its own. Its bank books deposits on the real clock, so its figures are not compared.
   await pressIn(b, 'Add cash', "window.__one.button('Add cash', 0)", 0);
   const field = (label: string): string => `(() => { const a = window.__one.app(0); const l = a && [...a.querySelectorAll('label')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); const id = l && l.getAttribute('for'); return id ? a.getElementById(id) : null; })()`;

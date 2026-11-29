@@ -56,12 +56,11 @@ test('the owner’s steps: a sample still asking is left for another, and its sh
   await b.press('Inputs', "window.__pg.appButton('Inputs')");
   await pick(b, 'purchase-approval');
   await sheetOf(b, 'Purchase approvals');
+  // Trip savings asks nothing (its bank is a demonstration service): it opens, and the question left goes with its sample.
   await pick(b, 'trip-savings');
-  await sheetOf(b, 'Trip savings');
-  assert.equal(await b.value(SHELLS), 1, 'one shell is drawn: the trip savings one, asking');
-  assert.equal(await b.value(LIVE), 0, 'no app is open while the question stands');
-  await b.approve();
   await b.waitFor('trip savings', "window.__pg.state() === 'ready'", 20_000);
+  assert.equal(await b.value('!!window.__pg.dialog()'), false, 'no sheet is left standing');
+  assert.equal(await b.value(SHELLS), 1, 'one shell is drawn: the trip savings one');
   assert.match(String(await b.value("window.__pg.ui().querySelector('.oadpg-current-name').textContent")), /Trip savings/);
   assert.equal(await b.value(LIVE), 1, 'exactly one app is open');
   // The question left unanswered is asked afresh when that sample is opened again: nothing was granted, nothing remembered as declined.

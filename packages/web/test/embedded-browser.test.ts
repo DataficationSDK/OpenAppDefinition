@@ -28,8 +28,9 @@ before(async () => {
   if (SKIP !== false) return;
   dir = buildInto();
   server = await serve(dir, FOLDER, {
-    '/docs/long/': { body: page(`<div class="tall">A long page.</div>${ONE('trip-savings')}`) },
-    '/docs/pair/': { body: page(`<div class="pair">${ONE('trip-savings')}${ONE('trip-savings')}</div>`) },
+    // Purchase approvals asks before it opens: it notifies other people and runs while nobody is present.
+    '/docs/long/': { body: page(`<div class="tall">A long page.</div>${ONE('purchase-approval')}`) },
+    '/docs/pair/': { body: page(`<div class="pair">${ONE('purchase-approval')}${ONE('purchase-approval')}</div>`) },
     '/docs/one/': { body: page(ONE('component-gallery')) },
   });
   browser = await Browser.start(CHROME as string, 1280, 800);
@@ -123,7 +124,11 @@ test('a sheet that arrives while the focus is in the app, and one reached by a p
   // A press on the waiting sheet: modal from the press, and that one press answers it.
   await pressOnce(b, 'window.__e.approving()');
   await b.waitFor('the sheet to be answered by the press', '!window.__e.sheet()', 5_000);
-  // With the focus in the app, another app started in the same element asks at once, modal, with the focus in the sheet.
+  // With the focus in the app, another start in the same element asks at once, modal, with the focus in the sheet:
+  // after a sample that asks nothing, the first one again, which starts afresh and so asks afresh.
+  assert.equal(await b.value('window.__e.focusIn()'), true);
+  await b.value(`window.__e.el().setAttribute('example', 'trip-savings')`);
+  await b.waitFor('trip savings', `(() => { const a = window.__e.app(); return !!a && /Trip savings/.test(a.textContent) && !window.__e.sheet(); })()`, 40_000);
   assert.equal(await b.value('window.__e.focusIn()'), true);
   await b.value(`window.__e.el().setAttribute('example', 'purchase-approval')`);
   await b.waitFor('the new sheet', `!!window.__e.sheet() && window.__e.app().querySelector('dialog[open]').textContent.includes('Purchase')`, 40_000);

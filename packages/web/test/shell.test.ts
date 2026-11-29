@@ -572,6 +572,53 @@ test('App info: one host button opens a panel of the host with What it does, Per
   t.shell.dispose();
 });
 
+test('App info: a permission nobody is asked for says why, keeps its limits and its switch, and its giving reads as given without asking', async () => {
+  const turned: [string, boolean][] = [];
+  const code = { key: 'wordList', name: 'wordList', part: [], target: { code: 'findWords' }, reason: 'Find the words.', rate: { count: 120, per: 'PT1H' }, required: true, askedOf: { id: 'alice', kind: 'person' }, personal: false, replaces: false, sensitivity: 'high', traits: { background: false, egress: false }, code: true } as const;
+  const source: AppInfoSource = {
+    ...INFO,
+    permissions: () => [
+      { key: 'wordList', name: 'wordList', part: [], status: 'held', byUse: false, contained: true, notAsked: 'it runs in a sandbox, with no network and no access to your files', required: true, personal: false, answerable: true, allowedBy: { name: 'Alice', you: true }, allowedAt: '2026-11-22T10:42:00Z', request: code as never },
+      { key: 'readTickets', name: 'readTickets', part: [], status: 'held', byUse: false, contained: true, notAsked: 'sample data, not a real service.', required: false, personal: false, answerable: true },
+      { key: 'nudge', name: 'nudge', part: [], status: 'declined', byUse: false, contained: true, notAsked: 'notices are shown inside this app', required: false, personal: true, answerable: true },
+    ],
+    activity: () => ({
+      records: [{ id: 'a1', at: '2026-11-22T10:40:00Z', app: null, kind: 'grant.issue', principal: { id: 'alice', kind: 'person' }, data: { check: 'issue', request: 'wordList', contained: true }, outcome: 'ok' }],
+      next: null,
+    }),
+    async setPermission(key, on) {
+      turned.push([key, on]);
+      return { ok: true };
+    },
+  };
+  const t = setup(view(node('text', { value: 'x' }, { key: '1:/' })), source);
+  await settle();
+  t.q<HTMLButtonElement>('button[data-action="app-info"]').click();
+  await settle(12);
+  const dialog = t.root.layer.querySelector('dialog') as HTMLElement;
+  const tabs = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  tabs[1]?.click();
+  await settle();
+  const rows = Array.from(dialog.querySelectorAll('[role="tabpanel"][data-part="permissions"] .oad-info-row'));
+  assert.equal(rows.length, 3);
+  const notes = (row: Element | undefined): string[] => Array.from(row?.querySelectorAll('.oad-info-row-note') ?? []).map((x) => x.textContent ?? '');
+  assert.equal(rows[0]?.querySelector('.oad-info-row-title')?.textContent, 'Run its own code');
+  assert.deepEqual(notes(rows[0]), ['Not asked: it runs in a sandbox, with no network and no access to your files.', 'At most 120 times an hour.']);
+  assert.equal(rows[0]?.getAttribute('data-status'), 'held');
+  assert.ok(rows[0]?.querySelector('button[data-turn="off"]') !== null, 'it can be turned off');
+  assert.deepEqual(notes(rows[1]), ['Not asked: sample data, not a real service.'], 'the host’s phrase, with one closing stop');
+  assert.deepEqual(notes(rows[2]), ['Off. You can turn it on again.']);
+  (rows[1]?.querySelector('button[data-turn="off"]') as HTMLButtonElement).click();
+  (rows[2]?.querySelector('button[data-turn="on"]') as HTMLButtonElement).click();
+  await settle();
+  assert.deepEqual(turned, [['readTickets', false], ['nudge', true]]);
+  tabs[3]?.click();
+  await settle();
+  const events = Array.from(dialog.querySelectorAll('[data-part="activity"] .oad-info-event')).map((x) => x.textContent ?? '');
+  assert.match(events[0] ?? '', /Given without asking: wordList/);
+  t.shell.dispose();
+});
+
 test('the person’s own steps: each says which app asked, never completes by itself, and cancelling declines', async () => {
   const w = new Window({ url: 'http://localhost/' });
   windows.push(w);
@@ -665,12 +712,10 @@ test('a runtime in the page: the support desk fixture with its sections, and a s
   const b = doc.createElement('div');
   doc.body.append(a, b);
   const loadingA = mountLocalApp(a, { host, router, definition, load: { principal: alice, instance: 'team' }, files: set.files, registry: reg, activationDelayMs: 0, mode: 'light' });
-  for (let i = 0; i < 50 && a.querySelector('.oad-host')?.shadowRoot?.querySelector('dialog') === null; i++) await settle(1);
-  const sheetA = a.querySelector('.oad-host')?.shadowRoot?.querySelector('dialog') as HTMLElement;
-  assert.ok(sheetA !== null, 'the sheet is drawn in the first person’s shell');
-  (sheetA.querySelector('[data-action="confirm"]') as HTMLButtonElement).click();
   const first = await loadingA;
   assert.ok(first.app !== undefined, 'the app opened');
+  // Its tickets are sample data, kept inside the app, so nothing was asked before it opened.
+  assert.equal(a.querySelector('.oad-host')?.shadowRoot?.querySelector('dialog[open]') ?? null, null, 'no sheet is drawn');
   await first.session?.settled();
   await settle();
   const shadowA = first.shell.root.shadow as ShadowRoot;
