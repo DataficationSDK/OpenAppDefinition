@@ -4,14 +4,16 @@
  * host's one control, App info, is drawn by the shell. The script connects
  * to the host process that runs the app (server-sent events from the host,
  * POST requests back) and carries over that channel the view session
- * protocol, App info as this person reads it, and what the host asks this
- * person: the permission sheet and the person's own steps (choosing a file,
- * saving one, a capture, sharing). In the address of its stream the page
- * tells the host which of the device's position, copying and pasting its
- * browser lets it do, and it answers the host's questions to the device
- * through the shell (`shell.device`). It also says there that it shows the
- * host's notifications, which the shell draws (`shell.notices`); opening,
- * dismissing and what the person saw go back to the host.
+ * protocol, whose messages go one after another in the order the
+ * session gave them (`inOrder`), App info as this person reads it, and
+ * what the host asks this person: the permission sheet and the person's
+ * own steps (choosing a file, saving one, a capture, sharing). In the
+ * address of its stream the page tells the host which of the device's
+ * position, copying and pasting its browser lets it do, and it answers the
+ * host's questions to the device through the shell (`shell.device`). It
+ * also says there that it shows the host's notifications, which the shell
+ * draws (`shell.notices`); opening, dismissing and what the person saw go
+ * back to the host.
  *
  * Every address is relative to the page, whose path carries this person's
  * token, so no request leaves without it and none can name another origin
@@ -27,7 +29,8 @@ import { FONT_FILES, createShell, declinedPermissions, quotedName } from '@opena
 import type { AppInfoSource, NoticePage, NotificationSource, Shell } from '@openappdefinition/web';
 import type { DeclinedAtLoad } from '@openappdefinition/runtime';
 import { refusalText, refusalWords } from './refusal.ts';
-import { askPage, pageLife, pageSender, reopenAllowing } from './rejoin.ts';
+import { askPage, inOrder, pageLife, pageSender, reopenAllowing } from './rejoin.ts';
+import type { InOrder } from './rejoin.ts';
 
 interface PageData {
   name: string;
@@ -196,6 +199,8 @@ let connection: string | undefined;
 let ready = false;
 let session: RemoteSession | undefined;
 let deliver: ((text: string) => void) | undefined;
+/** The session's messages to the host, sent one after another in the order the session gave them. */
+let outgoing: InOrder | undefined;
 /** Requests to turn on that the person already pressed for, so they are not offered again. */
 const tried: string[] = [];
 
@@ -203,15 +208,17 @@ function stopSession(): void {
   void session?.dispose();
   session = undefined;
   deliver = undefined;
+  outgoing?.stop();
+  outgoing = undefined;
 }
 
 function startSession(): void {
   if (!ready || connection === undefined || session !== undefined) return;
   const id = connection;
+  const out = inOrder((text) => post(`view/${encodeURIComponent(id)}`, text));
+  outgoing = out;
   const transport: ViewTransport = {
-    send: (text) => {
-      void post(`view/${encodeURIComponent(id)}`, text).catch(() => {});
-    },
+    send: (text) => out.send(text),
     listen: (handler) => {
       deliver = handler;
       return () => {

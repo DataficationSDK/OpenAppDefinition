@@ -335,6 +335,60 @@ export function pageSender(life: Pick<PageLife, 'proved'>, fetchFn: typeof fetch
   };
 }
 
+/** Most texts `inOrder` keeps waiting for their turn; one beyond them is not sent, as a request the page could not make. */
+export const MAX_WAITING_SENDS = 256;
+
+export interface InOrder {
+  /** Sends the text once every text given before it was sent and answered. */
+  send(text: string): void;
+  /** Drops what waits; nothing more is sent. */
+  stop(): void;
+}
+
+/**
+ * Sends texts one at a time, each once the request of the one before it was
+ * answered, so that they reach the host in the order they were given: the
+ * browser may carry requests made at once over connections of their own,
+ * and the host takes each message as its request arrives. The host answers
+ * a message's request as soon as it handed the message on, so the wait is
+ * one round trip and not the work the message asks for. A request that
+ * fails or is refused does not hold back the ones after it.
+ */
+export function inOrder(send: (text: string) => Promise<unknown>, max = MAX_WAITING_SENDS): InOrder {
+  const waiting: string[] = [];
+  let busy = false;
+  let stopped = false;
+  const next = (): void => {
+    if (busy || stopped) return;
+    const text = waiting.shift();
+    if (text === undefined) return;
+    busy = true;
+    let sent: Promise<unknown>;
+    try {
+      sent = Promise.resolve(send(text));
+    } catch {
+      sent = Promise.resolve();
+    }
+    void sent
+      .catch(() => {})
+      .then(() => {
+        busy = false;
+        next();
+      });
+  };
+  return {
+    send(text) {
+      if (stopped || waiting.length >= max) return;
+      waiting.push(text);
+      next();
+    },
+    stop() {
+      stopped = true;
+      waiting.length = 0;
+    },
+  };
+}
+
 /**
  * The press that turns permissions on and opens the app: sends the keys
  * with `send` (the page's `POST reopen`) and records them in `tried` once
