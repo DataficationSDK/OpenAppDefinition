@@ -47,6 +47,8 @@ Things to know:
 { "control": "core:choice", "props": { "label": "Pen", "options": [ { "value": "black", "label": "Black", "swatch": "text" }, { "value": "teal", "label": "Teal", "swatch": "accent" } ] } }
 ```
 
+- **Drawing along a drag.** A canvas's `pointer` event has a `phase`: `down` at the press, `move` for each move while pressed, then `up`, or `cancel` when the gesture is lost. For a pen, start a mark in view state at `down`, append a `line` from its last point to `event.x`, `event.y` at each `move`, and add the mark to the list at `up` or `cancel`. Let the scene draw the list and the mark in progress, so the line shows while it is drawn. A pen that answers only `down` leaves one dot per press.
+
 - **Charts.** Say what the numbers are: `unit` for what they count (`"hours"`, `"kg"`; money and percentages take `format` instead) and `valueLabel` for what they are, with `categoryLabel` for the categories. For a ranking or long category names, lay bars on their side with `"orientation": "horizontal"`. Show a target on a bar, line or area chart with `"goal": { "value": 40, "label": "Weekly target" }`.
 - **Tables.** With `complete` true (the default) the host sorts and pages `items` itself. `selected` holds the `itemKey` values of picked rows. A column shows its field as it is. For a stored code in words, give each element the words in a field of their own (see `flows`), or draw them in the `cell` slot of a `"format": "custom"` column, as the reading list does.
 - **Images.** `core:image` `source` and a canvas `image` shape are remote props: a web address there needs a grant (see `capabilities`).
