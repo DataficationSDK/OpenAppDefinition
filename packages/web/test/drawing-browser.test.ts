@@ -1,6 +1,7 @@
 /**
- * A choice drawn as a palette and a canvas drawn as one card with its title
- * bar and its tools, measured in a real browser: the painter is bundled with
+ * A choice drawn as a palette, a canvas drawn as one card with its title
+ * bar and its tools, and the path shapes of a scene, measured in a real
+ * browser: the painter is bundled with
  * the page, hand-built trees are drawn in headless Chrome, their boxes are
  * read back, and keys and presses are sent as a person sends them. Runs only
  * when OAD_CHROME holds the path of a Chrome binary.
@@ -509,4 +510,34 @@ test('a color dot stands out from what is behind it: black, white and the surfac
       assert.equal(ring, 'solid 2px 2px', `${mode}, ${picked} picked`);
     }
   }
+});
+
+test('a path is drawn as one line through its points with round joins, one point as a dot, closed and filled, and points that are not points passed over; a press on it names it', { skip: SKIP, timeout: 60_000 }, async () => {
+  const scene = [
+    { kind: 'path', id: 'zig', points: [{ x: 0.05, y: 0.2 }, { x: 0.15, y: 0.4 }, { x: 0.25, y: 0.2 }], stroke: 'danger', strokeWidth: 0.01 },
+    { kind: 'path', points: [{ x: 0.05, y: 0.6 }, 'a point', { x: 0.1 }, { x: 0.2, y: null }, { x: 0.25, y: 0.6 }], strokeWidth: 0.01 },
+    { kind: 'path', points: [{ x: 0.4, y: 0.3 }], stroke: 'rose', strokeWidth: 0.04 },
+    { kind: 'path', id: 'tri', points: [{ x: 0.55, y: 0.2 }, { x: 0.75, y: 0.2 }, { x: 0.65, y: 0.8 }], closed: true, fill: 'accent', stroke: 'text', strokeWidth: 0.01 },
+    { kind: 'path', points: [{ x: 0.8, y: 0.2 }, { x: 0.95, y: 0.2 }, { x: 0.95, y: 0.8 }], fill: 'danger' },
+  ];
+  const board = node('canvas', { label: 'Board', aspect: 2, scene: scene as Json }, { key: '/p', events: ['pointer'], handled: ['pointer'] });
+  await show(1280, [board]);
+  const pixels = (points: number[][]): Promise<number[][]> => evaluate<number[][]>(`(() => { const c = window.__q('/p').querySelector('canvas'); const g = c.getContext('2d'); return ${JSON.stringify(points)}.map(([x, y]) => [...g.getImageData(Math.round(x * (c.width - 1)), Math.round(y * (c.height - 1)), 1, 1).data].slice(0, 3)); })()`);
+  const [surface, text, accent, danger, rose] = [[255, 255, 255], [22, 24, 29], [15, 110, 110], [156, 47, 20], [194, 24, 91]];
+  // The zigzag: both segments and the joint, and nothing inside its bend.
+  assert.deepEqual(await pixels([[0.1, 0.3], [0.2, 0.3], [0.15, 0.39], [0.15, 0.25]]), [danger, danger, danger, surface]);
+  // Points that are not points are passed over: a straight line from the first good point to the last, in the text color.
+  assert.deepEqual(await pixels([[0.08, 0.6], [0.15, 0.6], [0.22, 0.6], [0.1, 0.55]]), [text, text, text, surface]);
+  // One point is a round dot as wide as the line: 0.04 of the width across, so 0.02 from its middle.
+  assert.deepEqual(await pixels([[0.4, 0.3], [0.41, 0.3], [0.4, 0.33], [0.43, 0.3], [0.4, 0.38]]), [rose, rose, rose, surface, surface]);
+  // Closed and filled: the inside filled, the line drawn along the side that joins the last point to the first.
+  assert.deepEqual(await pixels([[0.65, 0.4], [0.6, 0.5], [0.7, 0.5], [0.65, 0.2]]), [accent, text, text, text]);
+  // A fill alone: the inside is filled up to the edge it would close, and no line is drawn.
+  assert.deepEqual(await pixels([[0.92, 0.35], [0.875, 0.21], [0.85, 0.6]]), [danger, danger, surface]);
+  // A press on the line of a path, inside a filled path, and between them.
+  const at = await box('/p', 'canvas');
+  await clear();
+  for (const [x, y] of [[0.1, 0.3], [0.65, 0.4], [0.15, 0.25]] as const) await click(at.left + x * at.width, at.top + y * at.height);
+  const targets = (await sent()).filter((e) => e.name === 'pointer' && e.payload?.['phase'] === 'down').map((e) => e.payload?.['target']);
+  assert.deepEqual(targets, ['zig', 'tri', null]);
 });

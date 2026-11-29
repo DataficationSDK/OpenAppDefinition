@@ -413,6 +413,29 @@ test('canvas: after a cancel the waiting move is dropped, and a canvas taken awa
   await r.p.close();
 });
 
+test('canvas: a pointer event names the path under it, on its line or inside its fill', async () => {
+  const paths = [
+    { kind: 'path', id: 'stroke', points: [{ x: 0.1, y: 0.2 }, { x: 0.4, y: 0.2 }] },
+    { kind: 'path', id: 'patch', points: [{ x: 0.6, y: 0.2 }, { x: 0.9, y: 0.2 }, { x: 0.75, y: 0.8 }], fill: 'accent' },
+  ];
+  const p = paint(view(node('canvas', { label: 'Board', aspect: 2, scene: paths as never }, { key: '/c', events: ['pointer'], handled: ['pointer'] })));
+  const board = p.el('/c').querySelector('canvas') as HTMLCanvasElement;
+  const pointer = (type: string, x: number, y: number) => board.dispatchEvent(new p.window.PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: 1 }) as unknown as Event);
+  pointer('pointerdown', 0.25, 0.2);
+  pointer('pointerup', 0.25, 0.2);
+  await settle();
+  pointer('pointerdown', 0.75, 0.4);
+  pointer('pointerup', 0.25, 0.5);
+  await settle();
+  assert.deepEqual(p.session.requests.map((c) => c.payload), [
+    { phase: 'down', x: 0.25, y: 0.2, target: 'stroke' },
+    { phase: 'up', x: 0.25, y: 0.2, target: 'stroke' },
+    { phase: 'down', x: 0.75, y: 0.4, target: 'patch' },
+    { phase: 'up', x: 0.25, y: 0.5, target: null },
+  ]);
+  await p.close();
+});
+
 test('canvas: hit testing follows drawing order, rotation and the aspect; blocked image sources are never kept', () => {
   const shapes = shapesOf(node('canvas', { scene: scene as never }, { blocked: [{ prop: 'scene', path: '/3/source', code: 'egress.denied' }] }));
   assert.equal(shapes[3]?.source, undefined);

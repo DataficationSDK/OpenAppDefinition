@@ -4,7 +4,8 @@
  * gallery. Nothing of the playground around the app, the address left
  * alone, the editor never fetched, two on one page independent, a name
  * and a way in and out for the keyboard, the whole gallery under the
- * strict policy, and a drag of the mouse on its sketch drawn as one line.
+ * strict policy, and a drag of the mouse on its sketch drawn as one line,
+ * a long one of several thousand moves to its end.
  * In a real browser.
  */
 import { after, before, test } from 'node:test';
@@ -188,6 +189,49 @@ test('the gallery’s sketch draws one unbroken line along a drag of the pen, wh
   await b.waitFor('the stroke as one mark', caption.replace('0 marks', '1 marks'), 10_000);
   assert.equal(await b.value(all), true, 'the line is kept as it was drawn');
   assert.deepEqual(await b.value(`window.__sketch.inked(${JSON.stringify([[0.4, 0.3], [0.6, 0.6], [0.5, 0.9], [0.1, 0.8]])})`), [false, false, false, false], 'nothing is drawn away from the path');
+  assert.deepEqual(b.problems, [], 'no exception and no console error');
+});
+
+test('a long stroke of several thousand moves of the mouse is drawn on the sketch to its end, as one mark, and the canvas draws all of it', { skip: SKIP, timeout: 100_000 }, async () => {
+  const b = browser as Browser;
+  b.problems.length = 0;
+  await openPage(b, '/site/gallery/');
+  await b.waitFor('the gallery to run', "window.__one.state() === 'ready'", 40_000);
+  await pressIn(b, 'Canvas', `window.__one.button('Canvas')`);
+  await b.waitFor('the sketch', `!!window.__one.app().querySelector('canvas[aria-label="Sketch"]')`, 15_000);
+  await b.value(SKETCH);
+  await b.value(`window.__sketch.board().scrollIntoView({ block: 'center' })`);
+  const box = (await b.value('window.__sketch.box()')) as { left: number; top: number; width: number; height: number };
+  const at = ([x, y]: number[]): { x: number; y: number } => ({ x: box.left + (x as number) * box.width, y: box.top + (y as number) * box.height });
+  const mouse = (type: string, p: number[], buttons: number): Promise<unknown> => b.send('Input.dispatchMouseEvent', { type, ...at(p), button: 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 });
+
+  // Back and forth across the surface in four waving rows joined at their ends, one move about two pixels long.
+  const rows = [0.2, 0.4, 0.6, 0.8];
+  const along: number[][] = [];
+  rows.forEach((row, r) => {
+    for (let k = 0; k <= 900; k++) {
+      const f = k / 900;
+      const x = r % 2 === 0 ? 0.08 + 0.84 * f : 0.92 - 0.84 * f;
+      along.push([x, row + 0.04 * Math.sin(f * Math.PI * 6)]);
+    }
+    const next = rows[r + 1];
+    if (next !== undefined) for (let k = 1; k < 60; k++) along.push([r % 2 === 0 ? 0.92 : 0.08, row + ((next - row) * k) / 60]);
+  });
+  await mouse('mouseMoved', along[0] as number[], 0);
+  await mouse('mousePressed', along[0] as number[], 1);
+  // Sent twenty at a time, each answered once the page has taken it, as a quick hand's moves arrive.
+  for (let i = 1; i < along.length; i += 20) await Promise.all(along.slice(i, i + 20).map((p) => mouse('mouseMoved', p, 1)));
+  await mouse('mouseReleased', along[along.length - 1] as number[], 0);
+
+  const caption = `[...window.__one.app().querySelectorAll('*')].some((n) => n.children.length === 0 && n.textContent.trim() === '1 marks, drawing with the pen.')`;
+  await b.waitFor('the stroke as one mark', caption, 30_000);
+  // Every fiftieth point of the way is inked, and so is the very end.
+  const samples = [...along.filter((_, i) => i % 50 === 0), along[along.length - 1] as number[]];
+  const inked = (await b.value(`window.__sketch.inked(${JSON.stringify(samples)})`)) as boolean[];
+  assert.equal(along.length, 3781);
+  assert.deepEqual(inked.map((v, i) => (v ? -1 : i)).filter((i) => i >= 0), [], 'no point of the way is left blank');
+  assert.deepEqual(await b.value(`window.__sketch.inked(${JSON.stringify([[0.5, 0.3], [0.5, 0.5], [0.5, 0.7], [0.5, 0.92]])})`), [false, false, false, false], 'nothing is drawn between the rows');
+  assert.equal(await b.value(`window.__sketch.board().closest('[data-oad-degraded]') === null`), true, 'the canvas draws the whole scene');
   assert.deepEqual(b.problems, [], 'no exception and no console error');
 });
 

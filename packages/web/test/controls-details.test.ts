@@ -124,6 +124,46 @@ test('grid: five or six columns are marked, and keep a rule of their own that le
   await p.close();
 });
 
+test('a path keeps its points that are two finite numbers, in order, and the scene keeps to the limit of points in all', () => {
+  const [path] = shapesOf(node('canvas', { scene: [{ kind: 'path', id: 'p', points: [{ x: 0.1, y: 0.2 }, { x: 0.3 }, 'a point', null, { x: 0.4, y: Number.NaN }, { x: 0.5, y: 0.6, t: 3 }], closed: true, rotation: 45 }] as never }));
+  assert.deepEqual(path?.points, [{ x: 0.1, y: 0.2 }, { x: 0.5, y: 0.6 }]);
+  assert.equal(path?.closed, true);
+  assert.equal(path?.rotation, 0, 'a path has no rotation');
+  assert.deepEqual(shapesOf(node('canvas', { scene: [{ kind: 'path', points: 'none' }] as never }))[0]?.points, []);
+  // 30000 points, then 30000 more: the second path keeps the 20000 that fit, and a third keeps none.
+  const line = (n: number) => ({ kind: 'path', points: Array.from({ length: n }, (_, i) => ({ x: i / n, y: 0.5 })) });
+  const drawn = shapesOf(node('canvas', { scene: [line(30000), line(30000), { kind: 'circle', x: 0.5, y: 0.5, r: 0.1 }, line(5)] as never }));
+  assert.deepEqual(drawn.map((s) => s.points.length), [30000, 20000, 0, 0]);
+  assert.equal(drawn.length, 4, 'shapes after the limit of points are still drawn');
+});
+
+test('hitTest: a path is hit on its line, with the reach of a line, and inside its fill when it has one', () => {
+  const scene = [
+    { kind: 'path', id: 'stroke', points: [{ x: 0.1, y: 0.1 }, { x: 0.3, y: 0.1 }, { x: 0.3, y: 0.3 }] },
+    { kind: 'path', id: 'ring', points: [{ x: 0.5, y: 0.5 }, { x: 0.7, y: 0.5 }, { x: 0.7, y: 0.7 }, { x: 0.5, y: 0.7 }], closed: true, strokeWidth: 0.04 },
+    { kind: 'path', id: 'patch', points: [{ x: 0.1, y: 0.6 }, { x: 0.3, y: 0.6 }, { x: 0.2, y: 0.9 }], fill: 'accent' },
+    { kind: 'path', id: 'dot', points: [{ x: 0.9, y: 0.1 }], strokeWidth: 0.02 },
+    { kind: 'path', id: 'empty', points: [] },
+  ];
+  assert.equal(hitTest(scene, 0.2, 0.1, 1), 'stroke', 'on the line');
+  assert.equal(hitTest(scene, 0.3, 0.2, 1), 'stroke', 'on its second segment');
+  assert.equal(hitTest(scene, 0.2, 0.111, 1), 'stroke', 'within the reach of a line');
+  assert.equal(hitTest(scene, 0.2, 0.2, 1), null, 'an open path without a fill is not hit inside its bend');
+  assert.equal(hitTest(scene, 0.5, 0.6, 1), 'ring', 'a closed path is hit on the segment that joins its last point to its first');
+  assert.equal(hitTest(scene, 0.6, 0.6, 1), null, 'nor inside it without a fill');
+  assert.equal(hitTest(scene, 0.2, 0.7, 1), 'patch', 'a filled path is hit inside');
+  assert.equal(hitTest(scene, 0.2, 0.6, 1), 'patch', 'and on its line');
+  assert.equal(hitTest(scene, 0.35, 0.95, 1), null);
+  assert.equal(hitTest(scene, 0.905, 0.1, 1), 'dot', 'one point is hit as the dot it is drawn as');
+  assert.equal(hitTest(scene, 0.95, 0.1, 1), null);
+  // The aspect: y is a fraction of the height, the reach a fraction of the width.
+  assert.equal(hitTest(scene, 0.2, 0.12, 2), 'stroke', 'on a canvas twice as wide as tall the reach covers twice the fraction of the height');
+  assert.equal(hitTest(scene, 0.2, 0.13, 2), null);
+  // Prepared shapes answer the same.
+  const prepared = shapesOf(node('canvas', { scene: scene as never }));
+  for (const [x, y] of [[0.2, 0.1], [0.2, 0.2], [0.5, 0.6], [0.6, 0.6], [0.2, 0.7], [0.905, 0.1]] as const) assert.equal(hitTest(prepared, x, y, 1), hitTest(scene, x, y, 1));
+});
+
 test('hitTest: a scene\'s shapes as an app wrote them, with the fields it leaves out, are hit as the canvas draws them', () => {
   const scene = [
     { kind: 'rect', id: 'board', x: 0, y: 0, width: 1, height: 1 },

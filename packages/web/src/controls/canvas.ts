@@ -29,6 +29,10 @@
  * has less than `NARROW_WIDTH` of width the strip is a bar between the title
  * bar and the surface, whose controls wrap onto more lines.
  *
+ * A scene draws at most `CANVAS_LIMITS.shapes` shapes and
+ * `CANVAS_LIMITS.points` path points in all, in scene order, as the
+ * presenter's model of a canvas says; what is beyond them is not drawn.
+ *
  * Image shapes load only an `http` or `https` address the presenter let
  * through, or an address the host gives for its own reference, and never a
  * source listed in `blocked`. Images are loaded with the element helper and
@@ -38,7 +42,7 @@ import { clean, safeUrl, setAttr, setStyle } from '../dom.ts';
 import type { Json, ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer } from '../paint/types.ts';
 import { bool, fieldNum, fieldStr, isPlain, list, num, slot, str } from '../paint/tree.ts';
-import { choiceForm, choiceOptions } from '@openappdefinition/view';
+import { CANVAS_LIMITS, choiceForm, choiceOptions } from '@openappdefinition/view';
 import { CORE, labelOf, setText } from './common.ts';
 import { labelHeadline } from './header.ts';
 import { hasIcon } from './icons.ts';
@@ -53,7 +57,7 @@ function held(fn: () => void): void {
 }
 
 export interface CanvasShape {
-  kind: 'rect' | 'circle' | 'line' | 'text' | 'image';
+  kind: 'rect' | 'circle' | 'line' | 'path' | 'text' | 'image';
   id: string | undefined;
   x: number;
   y: number;
@@ -62,6 +66,9 @@ export interface CanvasShape {
   r: number;
   x2: number;
   y2: number;
+  /** A path's points that are drawn, each with two finite numbers; empty for every other kind. */
+  points: { x: number; y: number }[];
+  closed: boolean;
   fill: string | undefined;
   stroke: string | undefined;
   strokeWidth: number | undefined;
@@ -73,17 +80,34 @@ export interface CanvasShape {
   source: string | undefined;
 }
 
-const MAX_SHAPES = 5000;
+const KINDS: ReadonlySet<unknown> = new Set(['rect', 'circle', 'line', 'path', 'text', 'image']);
 
-/** One shape of a scene as an app wrote it, with every field filled, or undefined when it is not a shape the canvas draws. `keepSource` is false for an image whose source was blocked. */
-function shapeOf(raw: unknown, keepSource: boolean): CanvasShape | undefined {
+/** A path's points with two finite numbers each, in order, at most `max` of them; the others are passed over. */
+function pointsOf(raw: unknown, max: number): { x: number; y: number }[] {
+  const out: { x: number; y: number }[] = [];
+  if (!Array.isArray(raw)) return out;
+  for (const p of raw) {
+    if (out.length >= max) break;
+    if (!isPlain(p)) continue;
+    const x = p['x'];
+    const y = p['y'];
+    if (typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) out.push({ x, y });
+  }
+  return out;
+}
+
+/**
+ * One shape of a scene as an app wrote it, with every field filled, or undefined when it is not a shape the canvas draws.
+ * `keepSource` is false for an image whose source was blocked; a path keeps at most `maxPoints` of its points.
+ */
+function shapeOf(raw: unknown, keepSource: boolean, maxPoints: number): CanvasShape | undefined {
   if (!isPlain(raw)) return undefined;
   const kind = raw['kind'];
-  if (kind !== 'rect' && kind !== 'circle' && kind !== 'line' && kind !== 'text' && kind !== 'image') return undefined;
+  if (!KINDS.has(kind)) return undefined;
   const n = (k: string, d = 0): number => fieldNum(raw, k) ?? d;
   const align = raw['align'];
   return {
-    kind,
+    kind: kind as CanvasShape['kind'],
     id: fieldStr(raw, 'id'),
     x: n('x'),
     y: n('y'),
@@ -92,10 +116,12 @@ function shapeOf(raw: unknown, keepSource: boolean): CanvasShape | undefined {
     r: Math.max(0, n('r')),
     x2: n('x2'),
     y2: n('y2'),
+    points: kind === 'path' ? pointsOf(raw['points'], maxPoints) : [],
+    closed: kind === 'path' && raw['closed'] === true,
     fill: fieldStr(raw, 'fill'),
     stroke: fieldStr(raw, 'stroke'),
     strokeWidth: fieldNum(raw, 'strokeWidth'),
-    rotation: n('rotation'),
+    rotation: kind === 'path' ? 0 : n('rotation'),
     opacity: Math.min(1, Math.max(0, n('opacity', 1))),
     text: clean(fieldStr(raw, 'text') ?? '', 500),
     size: Math.max(0, n('size', 0.05)),
@@ -104,16 +130,23 @@ function shapeOf(raw: unknown, keepSource: boolean): CanvasShape | undefined {
   };
 }
 
+/** The shapes of a scene the canvas draws, within `CANVAS_LIMITS`: a path past the limit of points keeps the points before it, and a later path none. */
+function drawable(scene: readonly unknown[], keepSource: (i: number) => boolean): CanvasShape[] {
+  const out: CanvasShape[] = [];
+  let points: number = CANVAS_LIMITS.points;
+  const end = Math.min(scene.length, CANVAS_LIMITS.shapes);
+  for (let i = 0; i < end; i++) {
+    const shape = shapeOf(scene[i], keepSource(i), points);
+    if (shape === undefined) continue;
+    points -= shape.points.length;
+    out.push(shape);
+  }
+  return out;
+}
+
 export function shapesOf(node: ViewNode): CanvasShape[] {
   const blocked = new Set(node.blocked.filter((b) => b.prop === 'scene').map((b) => b.path));
-  const out: CanvasShape[] = [];
-  list(node.props, 'scene')
-    .slice(0, MAX_SHAPES)
-    .forEach((raw, i) => {
-      const shape = shapeOf(raw, !blocked.has(`/${i}/source`));
-      if (shape !== undefined) out.push(shape);
-    });
-  return out;
+  return drawable(list(node.props, 'scene'), (i) => !blocked.has(`/${i}/source`));
 }
 
 /**
@@ -124,12 +157,56 @@ export function shapesOf(node: ViewNode): CanvasShape[] {
  * draw is passed over.
  */
 export function hitTest(shapes: readonly unknown[], x: number, y: number, aspect: number, measure?: (s: CanvasShape) => number | undefined): string | null {
-  const drawn: CanvasShape[] = [];
-  for (const raw of shapes.slice(0, MAX_SHAPES)) {
-    const shape = shapeOf(raw, true);
-    if (shape !== undefined) drawn.push(shape);
+  return hitShapes(drawable(shapes, () => true), x, y, aspect, measure);
+}
+
+/** How far from a line, or from the line of a path, the pointer still hits it, in units of the canvas width. */
+function reach(s: CanvasShape): number {
+  return Math.max((s.strokeWidth ?? 0.004) / 2, 0.012);
+}
+
+/** The distance from (px, py) to the segment from (ax, ay) to (bx, by). */
+function toSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const len2 = (bx - ax) ** 2 + (by - ay) ** 2;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / len2));
+  return Math.hypot(px - (ax + t * (bx - ax)), py - (ay + t * (by - ay)));
+}
+
+/** Whether (px, py) is on a path's line, or inside it when it has a fill (by the nonzero rule its fill is drawn with, as if the last point joined the first); y is in units of the width. */
+function onPath(s: CanvasShape, px: number, py: number, aspect: number): boolean {
+  const pts = s.points;
+  if (pts.length === 0) return false;
+  const stroked = s.stroke !== undefined || s.fill === undefined;
+  const r = reach(s);
+  if (stroked) {
+    const first = pts[0] as { x: number; y: number };
+    let ax = first.x;
+    let ay = first.y / aspect;
+    if (pts.length === 1 && Math.hypot(px - ax, py - ay) <= r) return true;
+    const last = s.closed ? pts.length : pts.length - 1;
+    for (let i = 1; i <= last; i++) {
+      const p = pts[i % pts.length] as { x: number; y: number };
+      const bx = p.x;
+      const by = p.y / aspect;
+      if (toSegment(px, py, ax, ay, bx, by) <= r) return true;
+      ax = bx;
+      ay = by;
+    }
   }
-  return hitShapes(drawn, x, y, aspect, measure);
+  if (s.fill === undefined || pts.length < 3) return false;
+  // How many times the outline winds around the point: any number but zero is inside.
+  let winding = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[j] as { x: number; y: number };
+    const b = pts[i] as { x: number; y: number };
+    const ay = a.y / aspect;
+    const by = b.y / aspect;
+    const side = (b.x - a.x) * (py - ay) - (px - a.x) * (by - ay);
+    if (ay <= py) {
+      if (by > py && side > 0) winding++;
+    } else if (by <= py && side < 0) winding--;
+  }
+  return winding !== 0;
 }
 
 /** `hitTest` over shapes `shapesOf` already prepared, as the canvas itself asks on every pointer event. */
@@ -163,17 +240,12 @@ function hitShapes(shapes: readonly CanvasShape[], x: number, y: number, aspect:
         inside = dx * dx + dy * dy <= s.r * s.r;
         break;
       }
-      case 'line': {
-        const ax = s.x;
-        const ay = s.y / aspect;
-        const bx = s.x2;
-        const by = s.y2 / aspect;
-        const len2 = (bx - ax) ** 2 + (by - ay) ** 2;
-        const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / len2));
-        const d = Math.hypot(px - (ax + t * (bx - ax)), py - (ay + t * (by - ay)));
-        inside = d <= Math.max((s.strokeWidth ?? 0.004) / 2, 0.012);
+      case 'line':
+        inside = toSegment(px, py, s.x, s.y / aspect, s.x2, s.y2 / aspect) <= reach(s);
         break;
-      }
+      case 'path':
+        inside = onPath(s, px, py, aspect);
+        break;
       case 'text': {
         const w = measure?.(s) ?? s.size * 0.6 * [...s.text].length;
         const h = s.size;
@@ -391,6 +463,38 @@ export const canvas: ControlRenderer = (ctx) => {
           g.strokeStyle = ctx.colorValue(s.stroke, 'text');
           g.lineWidth = lw;
           g.lineCap = 'round';
+          g.stroke();
+          break;
+        }
+        case 'path': {
+          const pts = s.points;
+          if (pts.length === 0) break;
+          const first = pts[0] as { x: number; y: number };
+          if (s.fill !== undefined && pts.length > 2) {
+            g.beginPath();
+            g.moveTo(first.x * W, first.y * H);
+            for (let i = 1; i < pts.length; i++) g.lineTo((pts[i] as { x: number }).x * W, (pts[i] as { y: number }).y * H);
+            g.closePath();
+            g.fillStyle = ctx.colorValue(s.fill, 'accent');
+            g.fill();
+          }
+          if (s.stroke === undefined && s.fill !== undefined) break;
+          g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+          g.fillStyle = g.strokeStyle;
+          if (pts.length === 1) {
+            // One point is a round dot as wide as the line.
+            g.beginPath();
+            g.arc(first.x * W, first.y * H, lw / 2, 0, Math.PI * 2);
+            g.fill();
+            break;
+          }
+          g.beginPath();
+          g.moveTo(first.x * W, first.y * H);
+          for (let i = 1; i < pts.length; i++) g.lineTo((pts[i] as { x: number }).x * W, (pts[i] as { y: number }).y * H);
+          if (s.closed) g.closePath();
+          g.lineWidth = lw;
+          g.lineCap = 'round';
+          g.lineJoin = 'round';
           g.stroke();
           break;
         }
