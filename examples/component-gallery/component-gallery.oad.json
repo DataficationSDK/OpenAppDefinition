@@ -3233,7 +3233,11 @@
             "marks": {
               "type": "any[]",
               "initial": [],
-              "description": "What was drawn on the sketch, one mark for each press."
+              "description": "What was drawn on the sketch, one mark for each press: its tool and the shapes it draws."
+            },
+            "drawing": {
+              "type": "any",
+              "description": "The mark being drawn while the pointer is down, or null, with the point the next line of a stroke starts from or the corner a rectangle is dragged from. It joins the marks when the pointer comes up."
             },
             "ink": {
               "type": "string",
@@ -3368,7 +3372,7 @@
                 "control": "core:group",
                 "props": {
                   "title": "Canvas with tools",
-                  "description": "A canvas's tools slot: the tools and inks in a strip beside the surface, the settings of the chosen tool in a bar under it, and its actions in a bar above it. Press the surface to draw with the tool, ink and size picked."
+                  "description": "A canvas's tools slot: the tools and inks in a strip beside the surface, the settings of the chosen tool in a bar under it, and its actions in a bar above it. Drag on the surface to draw with the tool, ink and size picked."
                 },
                 "children": [
                   {
@@ -3378,35 +3382,114 @@
                       "summary": "=`A sketch of ${size(view.marks)} marks.`",
                       "aspect": 1.5,
                       "background": "surface",
-                      "scene": "=view.marks.map(m, m.tool == 'rectangle' ? {kind: 'rect', x: m.x - 0.04, y: m.y - 0.08, width: 0.08, height: 0.16, stroke: m.ink, strokeWidth: m.size * 0.001} : (m.tool == 'text' ? {kind: 'text', x: m.x, y: m.y, text: 'Aa', size: m.size * 0.0025, fill: m.ink} : {kind: 'circle', x: m.x, y: m.y, r: m.size * 0.002, fill: m.ink}))"
+                      "scene": "=flatten((view.marks + (view.drawing == null ? [] : [view.drawing])).map(m, m.shapes))"
                     },
                     "on": {
-                      "pointer": {
-                        "if": "event.phase == 'down'",
-                        "then": [
-                          {
-                            "if": "view.tool == 'eraser'",
-                            "then": [
-                              {
-                                "set": "view.marks",
-                                "to": "=view.marks.filter(m, abs(m.x - event.x) > 0.05 || abs(m.y - event.y) > 0.1)"
-                              }
-                            ],
-                            "else": [
-                              {
-                                "append": "view.marks",
-                                "value": {
+                      "pointer": [
+                        {
+                          "if": "view.tool == 'eraser' && event.phase in ['down', 'move']",
+                          "then": [
+                            {
+                              "remove": "view.marks",
+                              "where": "item.tool != 'rectangle' && item.shapes.exists(s, abs(s.x - event.x) < 0.03 && abs(s.y - event.y) < 0.045)"
+                            },
+                            {
+                              "remove": "view.marks",
+                              "where": "item.tool == 'rectangle' && let(r, item.shapes[0], ((abs(event.x - r.x) < 0.03 || abs(event.x - r.x - r.width) < 0.03) && event.y > r.y - 0.045 && event.y < r.y + r.height + 0.045) || ((abs(event.y - r.y) < 0.045 || abs(event.y - r.y - r.height) < 0.045) && event.x > r.x - 0.03 && event.x < r.x + r.width + 0.03))"
+                            }
+                          ]
+                        },
+                        {
+                          "if": "view.tool == 'pen' && event.phase == 'down'",
+                          "then": [
+                            {
+                              "set": "view.drawing",
+                              "to": {
+                                "tool": "pen",
+                                "from": {
                                   "x": "=event.x",
-                                  "y": "=event.y",
-                                  "tool": "=view.tool",
-                                  "ink": "=view.ink",
-                                  "size": "=view.tool == 'text' ? view.textSize : view.penSize"
-                                }
+                                  "y": "=event.y"
+                                },
+                                "shapes": "=[{kind: 'circle', x: event.x, y: event.y, r: view.penSize * 0.002, fill: view.ink}]"
                               }
-                            ]
-                          }
-                        ]
-                      }
+                            }
+                          ]
+                        },
+                        {
+                          "if": "view.tool == 'rectangle' && event.phase == 'down'",
+                          "then": [
+                            {
+                              "set": "view.drawing",
+                              "to": {
+                                "tool": "rectangle",
+                                "from": {
+                                  "x": "=event.x",
+                                  "y": "=event.y"
+                                },
+                                "shapes": "=[{kind: 'rect', x: event.x - 0.04, y: event.y - 0.08, width: 0.08, height: 0.16, stroke: view.ink, strokeWidth: view.penSize * 0.001}]"
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "if": "view.tool == 'text' && event.phase == 'down'",
+                          "then": [
+                            {
+                              "set": "view.drawing",
+                              "to": {
+                                "tool": "text",
+                                "shapes": "=[{kind: 'text', x: event.x, y: event.y, text: 'Aa', size: view.textSize * 0.0025, fill: view.ink}]"
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "if": "event.phase == 'move' && view.drawing != null && view.drawing.tool == 'pen' && abs(event.x - view.drawing.from.x) + abs(event.y - view.drawing.from.y) > 0.004",
+                          "then": [
+                            {
+                              "append": "view.drawing.shapes",
+                              "value": {
+                                "kind": "line",
+                                "x": "=view.drawing.from.x",
+                                "y": "=view.drawing.from.y",
+                                "x2": "=event.x",
+                                "y2": "=event.y",
+                                "stroke": "=view.ink",
+                                "strokeWidth": "=view.penSize * 0.004"
+                              }
+                            },
+                            {
+                              "set": "view.drawing.from",
+                              "to": {
+                                "x": "=event.x",
+                                "y": "=event.y"
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "if": "event.phase == 'move' && view.drawing != null && view.drawing.tool == 'rectangle'",
+                          "then": [
+                            {
+                              "set": "view.drawing.shapes",
+                              "to": "=[{kind: 'rect', x: min(view.drawing.from.x, event.x), y: min(view.drawing.from.y, event.y), width: abs(event.x - view.drawing.from.x), height: abs(event.y - view.drawing.from.y), stroke: view.ink, strokeWidth: view.penSize * 0.001}]"
+                            }
+                          ]
+                        },
+                        {
+                          "if": "event.phase in ['up', 'cancel'] && view.drawing != null",
+                          "then": [
+                            {
+                              "append": "view.marks",
+                              "value": "=view.drawing"
+                            },
+                            {
+                              "set": "view.drawing",
+                              "to": null
+                            }
+                          ]
+                        }
+                      ]
                     },
                     "slots": {
                       "actions": {
