@@ -3789,6 +3789,203 @@
               {
                 "control": "core:group",
                 "props": {
+                  "title": "Gradients and shadows",
+                  "description": "Three tiles lifted to the three levels of shadow the design system gives, a block whose fill runs between two colors under a sheen that fades to nothing, and a bar whose fill runs along its length. A host that draws neither shows each fill in its first color and no shadows."
+                },
+                "children": [
+                  {
+                    "control": "core:canvas",
+                    "props": {
+                      "label": "Lifted tiles and a lit block",
+                      "summary": "Three tiles lifted low, medium and high; a teal block whose color runs from top to bottom under a sheen, and a bar whose color runs from left to right.",
+                      "aspect": 2.4,
+                      "background": "surface",
+                      "scene": [
+                        {
+                          "kind": "rect",
+                          "x": 0.025,
+                          "y": 0.07,
+                          "width": 0.465,
+                          "height": 0.86,
+                          "radius": 0.018,
+                          "fill": "surfaceSunken",
+                          "stroke": "border",
+                          "strokeWidth": 0.0015
+                        },
+                        {
+                          "kind": "rect",
+                          "x": 0.51,
+                          "y": 0.07,
+                          "width": 0.465,
+                          "height": 0.86,
+                          "radius": 0.018,
+                          "fill": "surfaceSunken",
+                          "stroke": "border",
+                          "strokeWidth": 0.0015
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.05,
+                          "y": 0.17,
+                          "text": "Lifted by three levels",
+                          "size": 0.019,
+                          "align": "start",
+                          "fill": "textMuted"
+                        },
+                        {
+                          "kind": "rect",
+                          "x": 0.0775,
+                          "y": 0.38,
+                          "width": 0.09,
+                          "height": 0.216,
+                          "radius": 0.01,
+                          "fill": "surface",
+                          "shadow": "low"
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.1225,
+                          "y": 0.78,
+                          "text": "low",
+                          "size": 0.017,
+                          "align": "center",
+                          "fill": "textMuted"
+                        },
+                        {
+                          "kind": "rect",
+                          "x": 0.21250000000000002,
+                          "y": 0.38,
+                          "width": 0.09,
+                          "height": 0.216,
+                          "radius": 0.01,
+                          "fill": "surface",
+                          "shadow": "medium"
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.2575,
+                          "y": 0.78,
+                          "text": "medium",
+                          "size": 0.017,
+                          "align": "center",
+                          "fill": "textMuted"
+                        },
+                        {
+                          "kind": "rect",
+                          "x": 0.34750000000000003,
+                          "y": 0.38,
+                          "width": 0.09,
+                          "height": 0.216,
+                          "radius": 0.01,
+                          "fill": "surface",
+                          "shadow": "high"
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.3925,
+                          "y": 0.78,
+                          "text": "high",
+                          "size": 0.017,
+                          "align": "center",
+                          "fill": "textMuted"
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.535,
+                          "y": 0.17,
+                          "text": "A fill between two colors, and a sheen",
+                          "size": 0.019,
+                          "align": "start",
+                          "fill": "textMuted"
+                        },
+                        {
+                          "kind": "rect",
+                          "x": 0.565,
+                          "y": 0.38,
+                          "width": 0.09,
+                          "height": 0.216,
+                          "radius": 0.01,
+                          "fill": {
+                            "gradient": "linear",
+                            "stops": [
+                              "category1",
+                              "accent"
+                            ]
+                          },
+                          "shadow": "low"
+                        },
+                        {
+                          "kind": "rect",
+                          "x": 0.565,
+                          "y": 0.38,
+                          "width": 0.09,
+                          "height": 0.1,
+                          "radius": 0.01,
+                          "fill": {
+                            "gradient": "linear",
+                            "stops": [
+                              {
+                                "color": "surface",
+                                "opacity": 0.3
+                              },
+                              {
+                                "color": "surface",
+                                "opacity": 0
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.61,
+                          "y": 0.78,
+                          "text": "two colors and a sheen",
+                          "size": 0.017,
+                          "align": "center",
+                          "fill": "textMuted"
+                        },
+                        {
+                          "kind": "rect",
+                          "x": 0.705,
+                          "y": 0.45,
+                          "width": 0.215,
+                          "height": 0.075,
+                          "radius": 0.02,
+                          "fill": "border"
+                        },
+                        {
+                          "kind": "rect",
+                          "x": 0.705,
+                          "y": 0.45,
+                          "width": 0.15,
+                          "height": 0.075,
+                          "radius": 0.02,
+                          "fill": {
+                            "gradient": "linear",
+                            "angle": 0,
+                            "stops": [
+                              "category1",
+                              "accent"
+                            ]
+                          }
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.8125,
+                          "y": 0.78,
+                          "text": "along a bar",
+                          "size": 0.017,
+                          "align": "center",
+                          "fill": "textMuted"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
                   "title": "Canvas with tools",
                   "description": "A canvas's tools slot: the tools and inks in a strip beside the surface, the settings of the chosen tool in a bar under it, and its actions in a bar above it. Drag on the surface to draw with the tool, ink and size picked."
                 },
