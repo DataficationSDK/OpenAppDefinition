@@ -1330,11 +1330,11 @@ function askedOf(held: Held): { list: AskedRequest[]; beyond: number; unasked: s
     else list.push(a);
   };
   const wasAsked = (key: string): AskedRequest | undefined => host.asked.find((a) => a.key === clean(key, 200));
-  // Optional requests nobody was asked, leaving out those given by use, which nobody is ever asked.
+  // Optional requests nobody was asked, leaving out those given by use or contained, which nobody is ever asked.
   const unasked: string[] = [];
-  const unanswered = (key: string, required: boolean, byUse: boolean): void => {
+  const unanswered = (key: string, required: boolean, never: boolean): void => {
     const k = clean(key, 200);
-    if (!required && !byUse && wasAsked(key) === undefined && !unasked.includes(k)) unasked.push(k);
+    if (!required && !never && wasAsked(key) === undefined && !unasked.includes(k)) unasked.push(k);
   };
   // Every person's session lists the instance's requests and that person's own.
   let views: RequestView[] | undefined;
@@ -1348,13 +1348,13 @@ function askedOf(held: Held): { list: AskedRequest[]; beyond: number; unasked: s
   }
   if (Array.isArray(views)) {
     for (const v of views) {
-      unanswered(v.key, v.required === true, v.byUse === true);
+      unanswered(v.key, v.required === true, v.byUse === true || v.contained === true);
       add(
         wasAsked(v.key) ?? {
           key: clean(v.key, 200),
           required: v.required === true,
-          text: [v.request === undefined ? '' : wording(v.request), v.byUse ? 'Given when it is used: choosing or using it is the consent, so nobody is asked.' : ''].filter((x) => x !== '').join('\n'),
-          answer: 'not asked',
+          text: [v.request === undefined ? '' : wording(v.request), v.byUse ? 'Given when it is used: choosing or using it is the consent, so nobody is asked.' : v.contained === true ? `Not asked: ${clean(v.notAsked ?? 'it stays inside the app', 200)}.` : ''].filter((x) => x !== '').join('\n'),
+          answer: v.contained === true && v.status === 'held' ? 'given without asking' : 'not asked',
         },
       );
     }

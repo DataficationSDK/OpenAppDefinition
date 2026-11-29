@@ -103,7 +103,7 @@ export function safetyApp(): Record<string, unknown> {
     },
     grants: {
       weather: { capability: 'web', scopes: ['http.read'], reason: 'Reads the weather.' },
-      tellMe: { capability: 'notify', scopes: ['notify.self'], reason: 'Tells you when it is done.', required: false },
+      tellMe: { capability: 'notify', scopes: ['notify.self', 'notify.others'], reason: 'Tells you when it is done.', required: false },
       wakeMe: { capability: 'clock', scopes: ['scheduler.background'], reason: 'Reminds you in an hour.', required: false },
       myFiles: { capability: 'files', scopes: ['files.pick'], reason: 'Keeps a file you choose.' },
     },

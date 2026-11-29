@@ -160,7 +160,7 @@ export interface LookResult {
     rolesBeyond?: number;
   };
   /** Every request the definition declares, each in the words the permission sheet uses, and how this look answered it: `not asked` when nothing the look did needed it. */
-  asked: { key: string; required: boolean; text: string; answer: 'allowed' | 'declined' | 'not asked' }[];
+  asked: { key: string; required: boolean; text: string; answer: 'allowed' | 'declined' | 'not asked' | 'given without asking' }[];
   /**
    * The main sections offered as the app opened, in order: each by its id and label, the heading of the group it is in when it is in
    * one (each at most 200 characters), and how many things wait in it then, when that is above zero. Which one is chosen is said

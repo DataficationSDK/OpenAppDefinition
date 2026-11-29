@@ -12,7 +12,8 @@ export function asking(): Record<string, unknown> {
     meta: { name: 'To-do', description: 'A to-do list.' },
     uses: { catalogs: { core: CORE } },
     capabilities: { notify: { contract: 'core:notify', description: 'Tells you about your list.', required: false } },
-    grants: { tellMe: { capability: 'notify', scopes: ['notify.self'], reason: 'Tells you when the list is done.', required: true } },
+    // Notifying other people reaches beyond the app, so the host asks for it; a notice to the person alone it would not ask for.
+    grants: { tellMe: { capability: 'notify', scopes: ['notify.self', 'notify.others'], reason: 'Tells you, and the people you share it with, when the list is done.', required: true } },
     types: { Todo: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, done: { type: 'boolean' } }, required: ['id', 'title', 'done'], additionalProperties: false } },
     state: {
       todos: { type: 'Todo[]', initial: [], description: 'Every thing to do.' },

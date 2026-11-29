@@ -59,6 +59,8 @@ A web address in a remote prop, such as an image's `source`, makes the host fetc
 | The request | Is asked |
 | --- | --- |
 | Every scope "given by use" (choosing a file, taking a photo, sharing) | Never: the person's own act each time is the consent. |
+| A code module (`"code"`) | Never: it runs in the host's sandbox and reaches nothing. A host may ask all the same. |
+| A capability the host serves from sample data, or keeps inside the app | Never, on that host: a demonstration service, or a service the host keeps inside the app, is not asked for. Never count on it: another host asks. |
 | `"required": true` (the default) | When the app is first opened, before it opens. |
 | `"required": false` | When something the person does first needs it. When several people share the app, the reference host asks the owner as the app opens instead, for every request the owner answers. |
 
@@ -67,7 +69,7 @@ With one person, an optional request that nothing a person does needs is never a
 So:
 
 - **Leave a request required unless the app is useful without it.**
-- **When it is optional, give the person a control whose action uses it**, shown only while the request is unanswered. The plant care app asks for its schedule when the first plant is added (`addPlant` calls `wakeAt`), and for notifications when the person presses "Turn on reminders", whose action sends a first notification. No step asks for a permission on its own: the question comes with a call that needs it.
+- **When it is optional, give the person a control whose action uses it**, shown only while the request is unanswered. The plant care app asks for its schedule when the first plant is added (`addPlant` calls `wakeAt`), and for notifications when the person presses "Turn on reminders", whose action sends a first notification. No step asks for a permission on its own: the question comes with a call that needs it. A host that shows notifications only inside the app gives them without asking, and the button never shows there.
 
 ```json example=plants#/surfaces/visual/views/home/body/children/1
 {

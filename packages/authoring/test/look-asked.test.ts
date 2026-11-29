@@ -41,7 +41,7 @@ function nagApp(): Record<string, unknown> {
       clock: { contract: 'core:scheduler', description: 'Runs the app while it is closed.' },
     },
     grants: {
-      tellMe: { capability: 'notify', scopes: ['notify.self'], reason: 'Tells you each day.', required: false },
+      tellMe: { capability: 'notify', scopes: ['notify.self', 'notify.others'], reason: 'Tells you each day.', required: false },
       unattended: { capability: 'clock', scopes: ['scheduler.background'], reason: 'Reminds you while the app is closed.' },
     },
     state: { n: { type: 'integer', initial: 0, scope: 'shared', description: 'Days counted.' } },
@@ -102,7 +102,7 @@ test('one act that asks more requests than the host keeps answers for says the f
   const steps: unknown[] = [];
   for (let i = 1; i <= n; i++) {
     capabilities[`n${i}`] = { contract: 'core:notify', description: 'Tells you things.' };
-    grants[`g${i}`] = { capability: `n${i}`, scopes: ['notify.self'], reason: 'Tells you.', required: false };
+    grants[`g${i}`] = { capability: `n${i}`, scopes: ['notify.self', 'notify.others'], reason: 'Tells you.', required: false };
     steps.push({ call: `n${i}.send`, with: { title: 'Hi' }, onError: [] });
   }
   const app = {
@@ -126,7 +126,7 @@ test('one act that asks more requests than the host keeps answers for says the f
 test('the lines about permissions of one screen are bounded, with a line that counts the rest', async (t) => {
   // Two requests that cover the one capability a rule needs, nobody there to ask: a line each, or one and the count when the bound is 1.
   const app = minuteApp();
-  (app['grants'] as Record<string, unknown>)['tellMeToo'] = { capability: 'notify', scopes: ['notify.self'], reason: 'Tells you too.', required: false };
+  (app['grants'] as Record<string, unknown>)['tellMeToo'] = { capability: 'notify', scopes: ['notify.self', 'notify.others'], reason: 'Tells you too.', required: false };
   const path = writeApp(t, app);
   const both = await look({ definition: path }, { now: NOW, acts: [{ wait: 'PT1M' }] });
   assert.deepEqual(lines(both.screens[1]!.text), [NOBODY, NOBODY.replace('tellMe', 'tellMeToo')]);
@@ -142,7 +142,7 @@ test('what the opening needed of a request it did not ask is said on the first s
     meta: { name: 'Opening', description: 'Calls notify as it opens.' },
     uses: { catalogs: { core: CORE } },
     capabilities: { notify: { contract: 'core:notify', description: 'Tells you things.' } },
-    grants: { tellMe: { capability: 'notify', scopes: ['notify.self'], reason: 'Tells you.', required: false } },
+    grants: { tellMe: { capability: 'notify', scopes: ['notify.self', 'notify.others'], reason: 'Tells you.', required: false } },
     state: { refused: { type: 'string', initial: 'no', description: 'Whether the call was refused.' } },
     rules: { atOpen: { description: 'As it opens.', when: { lifecycle: 'open' }, do: [{ call: 'notify.send', with: { title: 'Hi' }, onError: [{ set: 'state.refused', to: '=error.code' }] }] } },
     surfaces: { visual: { start: 'home', views: { home: { title: 'Opening', body: { control: 'core:text', props: { value: '=`refused ${state.refused}`' } } } } } },

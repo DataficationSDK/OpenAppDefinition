@@ -74,7 +74,7 @@ export interface AskedRequest {
   key: string;
   required: boolean;
   text: string;
-  answer: 'allowed' | 'declined' | 'not asked';
+  answer: 'allowed' | 'declined' | 'not asked' | 'given without asking';
 }
 
 /** Answers of the approver a look keeps, at most. */
@@ -367,6 +367,7 @@ export class Gate {
 /** An instance whose operations wait for the gate before they are answered. */
 function heldInstance(inner: ProviderInstance, gate: Gate, alias: string): ProviderInstance {
   const out: ProviderInstance = {
+    ...(inner.contained === undefined ? {} : { contained: inner.contained }),
     async call(operation, input, ctx) {
       await gate.pass(alias);
       return inner.call(operation, input, ctx);
@@ -396,6 +397,7 @@ function offlineProviders(providers: readonly CapabilityProvider[], covers: (ali
         if (reachesNetwork(p.contract)) return unreachableInstance(key, failed);
         const inner = await p.connect(config, ctx);
         const wrapped: ProviderInstance = {
+          ...(inner.contained === undefined ? {} : { contained: inner.contained }),
           call(operation, input, callCtx) {
             if (reachesNetwork(p.contract, operation) && !inMemory(p.contract, String(operation))) {
               failed(`${key}.${String(operation)}`);
@@ -478,7 +480,8 @@ export function memoryHost(source: MemorySource, options: MemoryHostOptions): Me
     interactions: steps,
     http: { fetch: options.fetch ?? NO_NETWORK },
     // Kept in memory and delivered to nobody; only the people of the look may be named.
-    notify: { canNotify: (to: string, from: { id: string }) => to === from.id || people.includes(to) },
+    // Notifications go to an outbox in memory and the page shows them: none leaves the app.
+    notify: { canNotify: (to: string, from: { id: string }) => to === from.id || people.includes(to), shownInside: true },
     // The directory lists the people of the look, and nobody else, as the reference host lists the people it was started with.
     directory: { people: directoryPeople(source) },
     ...(source.sample === undefined ? {} : { sample: source.sample }),

@@ -57,13 +57,16 @@ for (const example of guideExamples()) for (const online of [true, false]) {
 
 // When a permission is asked, as the capabilities and mistakes topics say:
 // for one person, an optional request is asked when the person's own act
-// first needs it, and one that nothing a person does needs is never asked,
-// so what only the clock causes fails quietly; with several people, the
-// app's optional requests are put to the owner as it opens.
+// first needs it; with several people, the app's optional requests are put
+// to the owner as it opens. The reference host shows notifications only
+// inside the app, so it gives the plants' reminders without asking, and
+// the reminder the clock causes is sent.
 
-test('for one person, an optional permission is asked at first use, and one nothing a person does needs is never asked', async (t) => {
-  const app = await start(t, { definition: guideExamplePath('plants'), sample: false, clock: '2026-11-13T12:00:00Z', approve: 'all' });
+test('for one person, an optional permission is asked at first use, and notifications kept inside the app are given without asking', async (t) => {
+  const app = await start(t, { definition: guideExamplePath('plants'), sample: false, clock: '2026-11-13T12:00:00Z', approve: 'all', keptInside: true });
   assert.deepEqual(app.reviewed.map((r) => r.key), [], 'nothing optional is asked as the app opens');
+  const reminders = (await app.page.permissions()).find((p) => p.key === 'reminders');
+  assert.equal(reminders?.status, 'held', 'notifications were given as the app opened');
   await app.page.input({ control: 'textInput' }, 'Fern');
   assert.equal((await app.page.submit()).ok, true);
   assert.deepEqual(app.page.prompted.map((r) => r.key), ['wakeUp'], 'adding a plant asks for the schedule, and only for it');
@@ -71,14 +74,12 @@ test('for one person, an optional permission is asked at first use, and one noth
   app.advance('PT1M');
   const records = await app.waitForAudit((rs) => rs.some((r) => r.kind === 'rule' && (r.data as { phase?: string }).phase === 'result'), 'the reminder rule to run');
   const sends = operations(records, 'notify.send');
-  assert.ok(sends.length > 0 && sends.every((r) => r.error?.code === 'grant.denied'), 'the reminder is refused, not sent');
-  const reminders = (await app.page.permissions()).find((p) => p.key === 'reminders');
-  assert.equal(reminders?.status, 'unanswered', 'nobody was asked for notifications');
+  assert.ok(sends.length > 0 && sends.every((r) => r.error === undefined), 'the reminder is sent');
 });
 
 test('with several people, the optional permissions of the app are asked of the owner as it opens', async (t) => {
-  const app = await start(t, { definition: guideExamplePath('plants'), sample: false, clock: '2026-11-13T12:00:00Z', approve: 'all', people: [{ id: 'olga', name: 'Olga' }, { id: 'sam', name: 'Sam' }] });
-  assert.deepEqual(app.reviewed.map((r) => r.key).sort(), ['reminders', 'wakeUp']);
+  const app = await start(t, { definition: guideExamplePath('plants'), sample: false, clock: '2026-11-13T12:00:00Z', approve: 'all', keptInside: true, people: [{ id: 'olga', name: 'Olga' }, { id: 'sam', name: 'Sam' }] });
+  assert.deepEqual(app.reviewed.map((r) => r.key).sort(), ['wakeUp'], 'the schedule is asked; the notifications are not');
 });
 
 // The form in steps of the views topic: each step's inputs are checked before

@@ -79,7 +79,8 @@ test('at most 10 notifications are said, cleaned and cut, with a count of the re
 
 test('optional requests nobody was asked are named in one note that says when they would be asked', async (t) => {
   const quiet = await look({ definition: CONVERTER }, { now: NOW, acts: [] });
-  const note = 'the optional requests rateAlerts, checkWhileClosed were never asked: nothing done in this look needed them; only something a person does brings the question; what a rule or a schedule would do with them is refused until then';
+  // Its alerts are notices shown inside the app, given without asking; running while it is closed is asked.
+  const note = 'the optional request checkWhileClosed was never asked: nothing done in this look needed it; only something a person does brings the question; what a rule or a schedule would do with it is refused until then';
   assert.ok(quiet.notes.includes(note), quiet.notes.join('\n'));
   const asked = await look({ definition: CONVERTER }, { now: NOW, acts: [{ set: 'Alert me above (euros per dollar)', value: 0.95 }, { press: 'Set alert' }] });
   assert.ok(!asked.notes.some((n) => n.includes('never asked')), asked.notes.join('\n'));
@@ -104,7 +105,7 @@ function nagApp(): Record<string, unknown> {
       web: { contract: 'core:http', description: 'A weather service.', config: { origin: 'https://api.example.com' } },
     },
     grants: {
-      tellMe: { capability: 'notify', scopes: ['notify.self'], reason: 'Tells you each day.', required: false },
+      tellMe: { capability: 'notify', scopes: ['notify.self', 'notify.others'], reason: 'Tells you each day.', required: false },
       unattended: { capability: 'clock', scopes: ['scheduler.background'], reason: 'Reminds you while the app is closed.' },
       weather: { capability: 'web', scopes: ['http.read'], reason: 'Reads the weather.', required: false },
     },

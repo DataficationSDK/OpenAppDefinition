@@ -37,11 +37,12 @@ test('the first screen of trip savings, as one text', async () => {
   assert.equal(lines[2], 'looking as: local-user "You", the owner, who holds every role');
   assert.equal(lines[3], `clock: ${NOW}, time zone UTC, moved only by a wait act`);
   assert.equal(lines[4], 'asked:');
-  assert.equal(lines[5], '  readSavingsDeposits (required): allowed');
+  // The bank answers from sample data and the notices stay in the app: neither is asked.
+  assert.equal(lines[5], '  readSavingsDeposits (required): given without asking');
   // The bank's catalog is not the core catalog: its words are quoted, and the request is titled by its name in the definition.
   assert.equal(lines[6], '    "Read Savings Deposits" ("Bank", as the app calls it)');
   assert.match(lines[7]!, /^ {4}In the words of its catalog: "See transactions on your connected accounts[^"]*"$/);
-  assert.ok(lines.includes('  progressNotices (optional): not asked'), 'nothing on the first screen needs the optional request');
+  assert.ok(lines.includes('  progressNotices (optional): given without asking'), 'notices shown inside the app are given as it opens');
   assert.ok(lines.includes('sections: none'));
   const at = lines.indexOf('screen 1: opened');
   assert.deepEqual(lines.slice(at + 1, at + 4), ['  view home "Your savings"', '  design org.openappdefinition.design.default 0.2.0', '  - generic (stack)']);
@@ -49,17 +50,35 @@ test('the first screen of trip savings, as one text', async () => {
   assert.ok(text.endsWith('\n'));
 });
 
-test('declining an optional request shows the app without it; declining a required one keeps it closed', async () => {
-  const without = await look(tripSavingsWithFixedBank(), { now: NOW, decline: ['progressNotices'], allowOptional: 'at once' });
-  assert.equal(without.ok, true);
-  assert.deepEqual(without.asked.map((a) => [a.key, a.required, a.answer]), [['readSavingsDeposits', true, 'allowed'], ['progressNotices', false, 'declined']]);
-  assert.deepEqual(without.screens[0]!.problems, []);
-  assert.match(without.screens[0]!.text, /"Saved so far" value 2039\.52/);
+/** An app with a required request and an optional one that are both asked: running while it is closed, and notifying other people. */
+function askingApp(): Record<string, unknown> {
+  return {
+    oad: '0.2',
+    id: 'com.example.look-declines',
+    version: '1.0.0',
+    meta: { name: 'Reminders', description: 'Reminds people.' },
+    uses: { catalogs: { core: CORE } },
+    capabilities: { notify: { contract: 'core:notify', description: 'Tells people things.', required: false }, clock: { contract: 'core:scheduler', description: 'Runs the app while it is closed.' } },
+    grants: {
+      unattended: { capability: 'clock', scopes: ['scheduler.background'], reason: 'Reminds people while the app is closed.' },
+      tellOthers: { capability: 'notify', scopes: ['notify.self', 'notify.others'], reason: 'Tells you and the others.', required: false },
+    },
+    surfaces: { visual: { start: 'home', views: { home: { title: 'Reminders', body: { control: 'core:text', props: { value: '=grants.tellOthers.held ? "Telling others" : "Telling nobody"' } } } } } },
+  };
+}
 
-  const closed = await look({ definition: exampleDefinition('trip-savings') }, { now: NOW, decline: ['readSavingsDeposits', 'noSuchRequest'] });
+test('declining an optional request shows the app without it; declining a required one keeps it closed', async (t) => {
+  const path = writeApp(t, askingApp());
+  const without = await look({ definition: path }, { now: NOW, decline: ['tellOthers'], allowOptional: 'at once' });
+  assert.equal(without.ok, true);
+  assert.deepEqual(without.asked.map((a) => [a.key, a.required, a.answer]), [['unattended', true, 'allowed'], ['tellOthers', false, 'declined']]);
+  assert.deepEqual(without.screens[0]!.problems, []);
+  assert.match(without.screens[0]!.text, /"Telling nobody"/);
+
+  const closed = await look({ definition: path }, { now: NOW, decline: ['unattended', 'noSuchRequest'] });
   assert.equal(closed.ok, false);
   assert.match(closed.failure!, /^The app could not be loaded: /);
-  assert.deepEqual(closed.asked.map((a) => [a.key, a.answer]), [['readSavingsDeposits', 'declined'], ['progressNotices', 'not asked']]);
+  assert.deepEqual(closed.asked.map((a) => [a.key, a.answer]), [['unattended', 'declined'], ['tellOthers', 'not asked']]);
   assert.deepEqual(closed.screens, []);
   assert.ok(closed.notes.includes('decline names noSuchRequest, which this app does not ask for'));
 });

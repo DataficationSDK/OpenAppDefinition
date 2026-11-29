@@ -142,6 +142,8 @@ export interface Chat {
   tab(url: string): Promise<Tab>;
   /** The person goes back to the chat: its tab comes to the front. */
   backToChat(): Promise<void>;
+  /** The chat page as it is drawn now, as a PNG. */
+  screenshot(): Promise<Buffer>;
 }
 
 interface CdpMessage {
@@ -382,6 +384,10 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
     };
 
     await fn({
+      async screenshot() {
+        const r = await send('Page.captureScreenshot', { format: 'png' });
+        return Buffer.from(String(r['data']), 'base64');
+      },
       async conversation(u, options = {}) {
         const listed = await u.list();
         const forPage = pageTools(listed);

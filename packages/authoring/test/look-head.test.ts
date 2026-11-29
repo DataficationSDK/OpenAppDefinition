@@ -20,7 +20,7 @@ function askingApp(): Record<string, unknown> {
     uses: { catalogs: { core: CORE } },
     roles: { organizer: { description: 'Sets things up.' } },
     capabilities: { notify: { contract: 'core:notify', description: 'Tells you things.' } },
-    grants: { tellMe: { capability: 'notify', scopes: ['notify.self'], reason: 'Tells you when something changes.' } },
+    grants: { tellMe: { capability: 'notify', scopes: ['notify.self', 'notify.others'], reason: 'Tells you when something changes.' } },
     surfaces: { visual: { start: 'home', views: { home: { title: 'Asks', body: { control: 'core:text', props: { value: 'hello' } } } } } },
   };
 }

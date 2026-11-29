@@ -31,7 +31,7 @@ const saver = (): Definition =>
     meta: { name: 'Saver', description: 'Saves a note.' },
     uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
     capabilities: { files: { contract: 'core:files', description: 'Save files.' }, notify: { contract: 'core:notify', description: 'Remind you.' } },
-    grants: { save: { capability: 'files', scopes: ['files.save'], reason: 'Save a note.', required: false }, remind: { capability: 'notify', scopes: ['notify.self'], reason: 'Remind you.', required: true } },
+    grants: { save: { capability: 'files', scopes: ['files.save'], reason: 'Save a note.', required: false }, remind: { capability: 'notify', scopes: ['notify.self', 'notify.others'], reason: 'Remind you.', required: true } },
     state: { said: { type: 'string', initial: 'Nothing yet.' } },
     actions: { saveOne: { description: 'Save a note.', steps: [{ call: 'files.save', with: { name: 'note.txt', content: 'hello', as: 'text' } }, { set: 'state.said', to: 'Saved.' }] } },
     surfaces: { visual: { start: 'home', views: { home: { title: 'Saver', body: { control: 'core:text', props: { value: '=state.said' } } } } } },
