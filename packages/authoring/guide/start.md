@@ -66,7 +66,7 @@ What each part does:
 - `uses` names the core catalog under the alias `core`, which every `core:` name needs.
 - `state` holds the values: `goal`, `glasses` and `countedOn` are stored and start at their `initial`; `today` is derived, worked out again when what it reads changes.
 - `actions` holds what the app can do: `drink` has a `description` (required) and `steps` that write state.
-- `surfaces.visual` is the screen: `start` names the first view, whose `body` is a tree of nodes, each a `control` with `props`. The button's `on.press` runs the action.
+- `surfaces.visual` is the screen: `start` names the first view, whose `body` is a tree of nodes, each a `control` with `props`. The button's `on.press` runs the action. An app with one view and no `navigation`, like this one, is drawn as one card headed by the view's `title`, with no app bar; any other app is a page (see `views`).
 
 **The `=` rule.** In a prop, a step's `to`, a `with` or an `initial`, a string that starts with `=` is an expression and any other string is text: `"=state.today"` is a number, `"state.today"` is the words "state.today". Fields that are always expressions (`derive`, `when`, `if`, `allow`, `where`, `becomes`, a `require` entry's `that`) take no `=`. An input field's `default` is neither: a plain value, never an expression.
 

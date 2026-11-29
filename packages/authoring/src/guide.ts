@@ -42,7 +42,7 @@ const TOPICS: readonly { id: string; title: string; summary: string }[] = [
   { id: 'state', title: 'State', summary: 'Stored, derived and sourced values, their types, where each value lives (scope) and who sees it.' },
   { id: 'expressions', title: 'Expressions', summary: 'The expression language: where the leading = goes, operators, functions, dates and times, list macros, and the habits from other languages that break here.' },
   { id: 'actions', title: 'Actions and steps', summary: 'Actions with input, allow, require and confirm, every step kind, handling failures, and doing an outside effect once.' },
-  { id: 'views', title: 'Views', summary: 'The visual surface: views, nodes, props, bindings, handlers, view state, forms, navigation and main sections.' },
+  { id: 'views', title: 'Views', summary: 'The visual surface: views, nodes, props, bindings, handlers, view state, forms, navigation and main sections, and the card an app of one view is drawn as.' },
   { id: 'controls', title: 'Controls', summary: 'Every core control with its props, events and slots, generated from the core catalog, with advice on which to use.' },
   { id: 'capabilities', title: 'Capabilities and grants', summary: 'Using the outside world through a capability contract, asking for permission with a grant request, when each request is asked, and every core capability with its operations, generated from the core catalog.' },
   { id: 'sample-data', title: 'Sample data', summary: 'How a sample document answers for a service so an app runs without one, and how to write it.' },
