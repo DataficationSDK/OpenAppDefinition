@@ -83,7 +83,7 @@
     },
     "tokens": {
       "title": "tokens",
-      "description": "Token groups. The group names in 0.2 are color, space, type, radius and motion. color and space are required and define a common minimum.",
+      "description": "Token groups. The group names in 0.2 are color, space, type, radius, motion and shadow. color and space are required and define a common minimum.",
       "type": "object",
       "properties": {
         "color": {
@@ -111,6 +111,12 @@
           "type": "object",
           "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
           "additionalProperties": { "$ref": "#/$defs/motionValue" }
+        },
+        "shadow": {
+          "description": "Levels of shadow a canvas draws under a shape, by name: low, medium and high. A design that names none has the default design system's.",
+          "type": "object",
+          "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/shadowStyle" }
         }
       },
       "additionalProperties": false,
@@ -150,6 +156,12 @@
           "type": "object",
           "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
           "additionalProperties": { "$ref": "#/$defs/motionValue" }
+        },
+        "shadow": {
+          "description": "Levels of shadow a canvas draws under a shape, by name: low, medium and high. A design that names none has the default design system's.",
+          "type": "object",
+          "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/shadowStyle" }
         }
       },
       "additionalProperties": false
@@ -279,6 +291,18 @@
       "description": "A duration in milliseconds.",
       "type": "number",
       "minimum": 0
+    },
+    "shadowStyle": {
+      "title": "shadow",
+      "description": "A level of shadow: how far down it falls and how soft it is, in density-independent units, and how opaque it is at its darkest. Its color is the design's ink.",
+      "type": "object",
+      "required": ["offset", "blur", "opacity"],
+      "properties": {
+        "offset": { "description": "How far down the shadow falls.", "$ref": "#/$defs/size" },
+        "blur": { "description": "How soft its edge is: the blur radius, as a CSS box shadow's.", "$ref": "#/$defs/size" },
+        "opacity": { "description": "How opaque the shadow is at its darkest, from 0 to 1.", "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "additionalProperties": false
     },
     "typeStyle": {
       "title": "type style",
