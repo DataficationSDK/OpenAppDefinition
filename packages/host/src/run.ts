@@ -42,7 +42,7 @@ import { egressOrigins } from '@openappdefinition/inspect';
 import { createAgentServer } from '@openappdefinition/mcp';
 import type { AgentServer, EndReason } from '@openappdefinition/mcp';
 import type { App, ApprovalContext, ApprovalRequest, Approver, Clock, DeclinedAtLoad, Decision, HostConfig, LoadResult, Principal, Surface } from '@openappdefinition/runtime';
-import { createSession, serveSession } from '@openappdefinition/view';
+import { createSession, serveSession, surfaceForm } from '@openappdefinition/view';
 import type { LocalSession, SessionServer, ViewTransport } from '@openappdefinition/view';
 import { sectionsOf } from '@openappdefinition/web';
 import { agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
@@ -777,7 +777,7 @@ class AppServer {
         // A seat's token and mark are made together, each from its own random bytes, and travel together.
         const keys = takeover?.tokens.get(seatKey(person.id, device)) ?? { token: newSecret(), mark: newSecret() };
         const token = keys.token;
-        const data: PageData = { name: typeof meta.name === 'string' ? meta.name : '', icon, sections, you: person.id, developer: this.developer, run: this.run, mark: keys.mark };
+        const data: PageData = { name: typeof meta.name === 'string' ? meta.name : '', icon, sections, form: surfaceForm(this.source.definition), you: person.id, developer: this.developer, run: this.run, mark: keys.mark };
         this.seats.push({
           person,
           device,

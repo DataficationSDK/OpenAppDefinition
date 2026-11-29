@@ -33,6 +33,7 @@ interface PageData {
   name: string;
   icon: string | null;
   sections: { view: string; label?: string | null; icon?: string | null }[];
+  form: 'card' | 'page';
   you: string;
   developer: boolean;
   /** The run of the host that served this page; not a secret. */
@@ -48,9 +49,9 @@ const doc = document;
 function readData(): PageData {
   try {
     const v = JSON.parse(doc.getElementById('oad-app')?.textContent ?? '{}') as Partial<PageData>;
-    return { name: String(v.name ?? ''), icon: typeof v.icon === 'string' ? v.icon : null, sections: Array.isArray(v.sections) ? v.sections : [], you: String(v.you ?? ''), developer: v.developer === true, run: typeof v.run === 'number' ? v.run : null, mark: typeof v.mark === 'string' ? v.mark : null };
+    return { name: String(v.name ?? ''), icon: typeof v.icon === 'string' ? v.icon : null, sections: Array.isArray(v.sections) ? v.sections : [], form: v.form === 'card' ? 'card' : 'page', you: String(v.you ?? ''), developer: v.developer === true, run: typeof v.run === 'number' ? v.run : null, mark: typeof v.mark === 'string' ? v.mark : null };
   } catch {
-    return { name: '', icon: null, sections: [], you: '', developer: false, run: null, mark: null };
+    return { name: '', icon: null, sections: [], form: 'page', you: '', developer: false, run: null, mark: null };
   }
 }
 
@@ -139,6 +140,7 @@ const shell: Shell = createShell(container, {
   notifications,
   app: { name: data.name, icon: data.icon },
   sections: data.sections,
+  form: data.form,
   developer: data.developer,
   paint: {
     assets: './oad/',

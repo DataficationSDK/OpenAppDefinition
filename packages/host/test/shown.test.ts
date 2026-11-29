@@ -79,7 +79,7 @@ class StackSession implements ViewSession {
   private readonly stack: ShownView[] = ['a', 'b', 'c'].map((view, position) => ({ visit: position + 1, position, view, title: view, root: null, modal: null }));
 
   constructor() {
-    this.tree = { ...emptySurface(), revision: 1, depth: 3, canGoBack: true, views: this.stack.slice(-1), shown: 1 };
+    this.tree = { ...emptySurface(), form: 'page', revision: 1, depth: 3, canGoBack: true, views: this.stack.slice(-1), shown: 1 };
   }
 
   current(): ResolvedSurface {

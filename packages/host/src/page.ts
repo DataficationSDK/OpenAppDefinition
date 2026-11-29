@@ -201,6 +201,8 @@ export interface PageData {
   icon: string | null;
   /** The app's main sections, so the frame does not change when the first tree arrives. */
   sections: { view: string; label?: string | null; icon?: string | null }[];
+  /** How the app is drawn, as the presenter decides it from the definition (`surfaceForm`), so the first frame is already the app's. */
+  form: 'card' | 'page';
   /** The id of the person whose page this is. */
   you: string;
   /** Whether App info offers the developer parts. */
