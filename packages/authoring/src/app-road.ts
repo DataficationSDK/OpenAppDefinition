@@ -75,8 +75,53 @@ export type ViewAnswer =
     }
   | { ok: true; state: 'asleep' };
 
+/**
+ * A place in the order in which the messages of one page are passed on to
+ * its app. `ready` settles once every earlier turn of the same page is done;
+ * `done` ends this one, and may be called more than once.
+ */
+export interface Turn {
+  readonly ready: Promise<void>;
+  done(): void;
+}
+
+/**
+ * Hands out turns, one queue per page: a page's calls may be under way at
+ * once and may take their own time to reach the app, while what they carry
+ * is passed on in the order the calls came. A turn is taken as a call comes,
+ * before anything is waited for, and done once its message was handed to
+ * the app, or when the call ends without it. Nothing is kept for a page
+ * that has no turn outstanding.
+ */
+export function createTurns(): (page: string) => Turn {
+  const tails = new Map<string, Promise<void>>();
+  return (page) => {
+    const ready = tails.get(page) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((r) => {
+      release = r;
+    });
+    // This turn is the page's last until another is taken; once done, and still the last, the page is forgotten.
+    const tail = ready.then(() => mine);
+    tails.set(page, tail);
+    let ended = false;
+    return {
+      ready,
+      done: () => {
+        if (ended) return;
+        ended = true;
+        release();
+        void tail.then(() => {
+          if (tails.get(page) === tail) tails.delete(page);
+        });
+      },
+    };
+  };
+}
+
 export interface AppRoad {
-  view(name: string, input: ViewInput): Promise<ViewAnswer | RoadRefusal>;
+  /** A call of the page's `app_view`. With `turn`, a message is handed to the app only once the turn is ready, and the turn is done once it was. */
+  view(name: string, input: ViewInput, turn?: Turn): Promise<ViewAnswer | RoadRefusal>;
   /** The person's answer to a request the host put to them (`POST /answer` of the browser page). */
   answer(name: string, id: unknown, answer: unknown): Promise<{ ok: true } | RoadRefusal>;
   /** A part of App info, read as the owner (`POST /info`). */
@@ -485,9 +530,11 @@ class Link {
    * result: 'ended' when the link ended first, and 'step' when the host put a
    * step of the person's own to them first. What was sent then waits on that
    * step, which may take the person minutes: the app is acting on it, and its
-   * result, when it comes, is not waited for.
+   * result, when it comes, is not waited for. `handed` is told once the
+   * host answered the message's request, which it does once it handed the
+   * message to the session.
    */
-  async send(message: Record<string, unknown>): Promise<{ result: unknown } | 'ended' | 'step' | 'no-answer' | 'refused' | 'too-large'> {
+  async send(message: Record<string, unknown>, handed?: () => void): Promise<{ result: unknown } | 'ended' | 'step' | 'no-answer' | 'refused' | 'too-large'> {
     if (this.ended) return 'ended';
     const id = this.nextId++;
     const text = JSON.stringify({ v: 2, ...message, id });
@@ -511,6 +558,8 @@ class Link {
       this.endWaiters.add(onEnd);
       this.stepWaiters.add(onStep);
       void call(`${this.chat}view/${encodeURIComponent(this.connection)}`, 'POST', text, 4096).then((r) => {
+        // The host answers the message's request once it handed the message to the session, before its result.
+        handed?.();
         if (r === undefined || r === 'too-large') finish(this.ended ? 'ended' : 'no-answer');
         else if (r.status === 413) finish('too-large');
         else if (r.status !== 204) finish(r.status === 404 ? 'ended' : 'refused');
@@ -683,7 +732,7 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
     return all.length === 0 ? undefined : all;
   };
 
-  const view = (name: string, input: ViewInput): Promise<ViewAnswer | RoadRefusal> =>
+  const view = (name: string, input: ViewInput, turn?: Turn): Promise<ViewAnswer | RoadRefusal> =>
     counted(name, async (s) => {
       if (input === null || typeof input !== 'object') return refuse('bad-message');
       const since = input.since;
@@ -713,7 +762,9 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
         // The person acted in the app: it counts as used, so that a start that needs room closes another first.
         if (at.here) runs.noteUse(name);
         const { id: theirs, type, ...fields } = message;
-        const sent = await link.send({ type, ...fields });
+        // The messages of one page reach its app in the order the page sent them.
+        if (turn !== undefined) await turn.ready;
+        const sent = await link.send({ type, ...fields }, turn?.done);
         if (sent === 'ended') return cutShort(name);
         if (sent === 'no-answer') return refuse('no-answer');
         if (sent === 'too-large') return refuse('too-large', 'That was too large to send to the app.');

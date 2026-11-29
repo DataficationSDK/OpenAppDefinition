@@ -34,7 +34,8 @@
  */
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { MAX_BODY_CHARS, MAX_MESSAGE_CHARS } from './app-road.ts';
-import type { AppRoad, RoadRefusal } from './app-road.ts';
+import { createTurns } from './app-road.ts';
+import type { AppRoad, RoadRefusal, Turn } from './app-road.ts';
 import { MAX_DOCUMENT_BYTES } from './drafts.ts';
 import { MAX_HANDLE_CHARS, PAGE_KEY_CHARS } from './page-handle.ts';
 import type { PageHandles } from './page-handle.ts';
@@ -329,7 +330,10 @@ export function createPageTools(options: PageToolsOptions): PageTools {
   // Where the person answers what the app asks them, as `app_answer` would hold it on this connection now.
   const answersHere = (): boolean => answersInChat && !answersClosed;
 
-  const work = async (tool: PageToolName, raw: unknown): Promise<PageCall> => {
+  // The messages each handle's page sends are handed to its app in the order its calls came on this connection.
+  const turns = createTurns();
+
+  const work = async (tool: PageToolName, raw: unknown, turn: Turn | undefined): Promise<PageCall> => {
     const checked = checkArgs(tool, raw);
     if (!checked.ok) return { result: refused(checked.code, checked.message), idle: false };
     const args = checked.args;
@@ -340,7 +344,7 @@ export function createPageTools(options: PageToolsOptions): PageTools {
     switch (tool) {
       case 'app_view': {
         const message = args['message'] as string | undefined;
-        const v = await road.view(app, { since: args['since'] as number, ...(message === undefined ? {} : { message }), ...(args['start'] === undefined ? {} : { start: args['start'] as boolean }) });
+        const v = await road.view(app, { since: args['since'] as number, ...(message === undefined ? {} : { message }), ...(args['start'] === undefined ? {} : { start: args['start'] as boolean }) }, turn);
         if (!v.ok) return { result: fromRoad(v), app, idle: false };
         if (v.state === 'asleep') return { result: answered('The app is not open.', { state: 'asleep', newest: named.newest }), app, idle: message === undefined };
         const { ok: _ok, tree, ...shown } = v;
@@ -388,17 +392,23 @@ export function createPageTools(options: PageToolsOptions): PageTools {
 
   return {
     call: async (tool, raw) => {
-      // The page key before anything else: a caller without it is told only what a wrong handle is told.
-      const keyed = isObj(raw) && (await handles.checkKey(raw['key']).catch(() => false));
-      if (!keyed) return { result: refused('bad-handle', BAD_HANDLE), idle: false };
-      if (inFlight >= MAX_PAGE_CALLS) return { result: refused('busy', 'The app is still busy with earlier steps. Try again in a moment.'), idle: false };
-      inFlight++;
+      // A message's place in its page's order is taken as the call comes, before anything is waited for.
+      const turn = tool === 'app_view' && isObj(raw) && typeof raw['message'] === 'string' && typeof raw['handle'] === 'string' && raw['handle'].length <= MAX_HANDLE_CHARS ? turns(raw['handle']) : undefined;
       try {
-        return await work(tool, raw);
-      } catch {
-        return { result: refused('unreachable', 'The app cannot be reached just now. Try again in a moment.'), idle: false };
+        // The page key before anything else: a caller without it is told only what a wrong handle is told.
+        const keyed = isObj(raw) && (await handles.checkKey(raw['key']).catch(() => false));
+        if (!keyed) return { result: refused('bad-handle', BAD_HANDLE), idle: false };
+        if (inFlight >= MAX_PAGE_CALLS) return { result: refused('busy', 'The app is still busy with earlier steps. Try again in a moment.'), idle: false };
+        inFlight++;
+        try {
+          return await work(tool, raw, turn);
+        } catch {
+          return { result: refused('unreachable', 'The app cannot be reached just now. Try again in a moment.'), idle: false };
+        } finally {
+          inFlight--;
+        }
       } finally {
-        inFlight--;
+        turn?.done();
       }
     },
     closeAnswers: () => {

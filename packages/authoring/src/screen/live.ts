@@ -18,11 +18,17 @@
  * of view when it starts makes its first call, which may start the app,
  * only once it comes into view (or the person presses or types in it), and
  * shows nothing but its strip until then. At most one such call is in
- * flight; a press is sent at once,
- * whatever is in flight. Answers may come back in any order: a tree is
+ * flight. What the person does is sent whatever is in flight, in the order
+ * they did it, each session message in a call of its own: at most
+ * `MESSAGES_ON_THE_WAY` of them are on their way at once, and the next
+ * waits its turn, up to `MAX_WAITING_MESSAGES` of them. A message the tools
+ * refused as busy, which never reached the app, is sent again after
+ * `BUSY_RETRY_MS`, ahead of those that wait behind it. Answers may come
+ * back in any order: a tree is
  * drawn only when it is newer than the one drawn, each result goes to the
  * request it answers, and an answer from a run of the app the page has
- * left is dropped.
+ * left is dropped. What waits to be sent for a session the page left, or
+ * once the page stopped, is dropped.
  *
  * What the host asks the person comes in the answers (`host`). A permission
  * request is put to the person with the web package's sheet, and its answer
@@ -125,6 +131,25 @@ export const ASLEEP_POLL_MS = 30_000;
 export const PAUSE_CHECK_MS = 1000;
 /** How long the page waits to be told whether its frame is in view before it takes it as in view. */
 export const SIGHT_WAIT_MS = 1000;
+/**
+ * Most of the page's session messages on their way to the app at once. The
+ * bridge lets eight requests of the page wait for an answer, and the tools
+ * take eight calls for one app at once: four leave room for the page's own
+ * question, the person's answers and the pictures it loads.
+ */
+export const MESSAGES_ON_THE_WAY = 4;
+/**
+ * Most of the page's session messages waiting for their turn behind those on
+ * their way; one beyond them is not sent, and fails as one that did not
+ * reach the app. At the pace the tools answer through a chat this is some
+ * seconds of a person's quickest acts; a key held down adds few, since the
+ * painter sends a repeat only while few of the board's keys are unanswered.
+ */
+export const MAX_WAITING_MESSAGES = 64;
+/** How long a message the tools refused as busy waits before it is sent again. */
+export const BUSY_RETRY_MS = 200;
+/** How many times a message the tools refused as busy is sent again before the refusal is shown. */
+export const BUSY_RETRIES = 10;
 /** Longest tree, written as JSON, the page draws. */
 export const MAX_TREE_CHARS = 4_000_000;
 /** Deepest a tree the page draws may be nested. */
@@ -358,6 +383,12 @@ class Live implements LiveApp {
   /** A tree an answer brought for the session about to begin, given in answer to its hello. */
   private primed: Plain | undefined;
   private took: number | undefined;
+  /** The session messages that wait for their turn, oldest first, with the session they belong to and how often the tools refused them as busy. */
+  private readonly outbox: { text: string; generation: number; busy: number }[] = [];
+  /** How many session messages of the current session are on their way now. */
+  private onTheWay = 0;
+  /** Set while a message refused as busy waits to be sent again. */
+  private outboxTimer: unknown;
   calls = 0;
   private stopped = false;
   // What the page shows besides the app.
@@ -459,6 +490,9 @@ class Live implements LiveApp {
     if (this.stopped) return;
     this.stopped = true;
     this.clearTimer();
+    this.outbox.length = 0;
+    if (this.outboxTimer !== undefined) this.o.clock.clearTimeout(this.outboxTimer);
+    this.outboxTimer = undefined;
     for (const s of this.sheets.splice(0)) s.abort.abort();
     this.sheetOpen?.abort.abort();
     for (const c of this.cleanups.splice(0)) {
@@ -481,8 +515,12 @@ class Live implements LiveApp {
 
   // Calls.
 
-  /** Sends one `app_view` call for the session `generation` and takes its answer. */
-  private async call(args: { message?: string; start?: true }, generation: number): Promise<void> {
+  /**
+   * Sends one `app_view` call for the session `generation` and takes its
+   * answer. With `busy`, a refusal as busy is not taken: its words are
+   * returned, and the caller decides.
+   */
+  private async call(args: { message?: string; start?: true }, generation: number, busy = false): Promise<string | undefined> {
     if (this.stopped) return;
     const sentAt = this.o.clock.now();
     const since = this.held;
@@ -509,6 +547,8 @@ class Live implements LiveApp {
       this.renewing = true;
       if (id !== undefined && generation === this.generation) this.fail(id, LIVE_NOT_SENT);
       if (generation === this.generation) this.begin(undefined);
+    } else if (read.kind === 'refused' && read.code === 'busy' && busy) {
+      return read.message;
     } else if (read.kind === 'refused') {
       this.notAnswering = false;
       this.renewing = false;
@@ -739,6 +779,7 @@ class Live implements LiveApp {
     if (shell === undefined || this.stopped) return;
     const old = this.current;
     this.generation++;
+    this.onTheWay = 0;
     this.held = -1;
     this.deliver = undefined;
     this.primed = tree;
@@ -770,7 +811,42 @@ class Live implements LiveApp {
       return;
     }
     this.activity();
-    void this.call({ message: text }, generation);
+    if (this.outbox.length >= MAX_WAITING_MESSAGES) {
+      const id = messageId(text);
+      if (id !== undefined) this.fail(id, LIVE_NOT_SENT);
+      return;
+    }
+    this.outbox.push({ text, generation, busy: 0 });
+    this.pump();
+  }
+
+  /** Sends the messages that wait, oldest first, while fewer than `MESSAGES_ON_THE_WAY` are on their way. */
+  private pump(): void {
+    while (!this.stopped && this.outboxTimer === undefined && this.onTheWay < MESSAGES_ON_THE_WAY && this.outbox.length > 0) {
+      const m = this.outbox.shift()!;
+      // A session the page left has nothing more to say.
+      if (m.generation !== this.generation) continue;
+      this.onTheWay++;
+      const answered = (busy: string | undefined): void => {
+        // A session the page left no longer counts: the new one's messages never wait for the old one's calls.
+        if (m.generation === this.generation) this.onTheWay--;
+        if (busy !== undefined && !this.stopped && m.generation === this.generation) {
+          // Refused before it reached the app: it is sent again after a pause, ahead of what waits behind it.
+          m.busy++;
+          this.outbox.unshift(m);
+          if (this.outboxTimer === undefined) {
+            this.outboxTimer = this.o.clock.setTimeout(() => {
+              this.outboxTimer = undefined;
+              this.pump();
+            }, BUSY_RETRY_MS);
+          }
+          return;
+        }
+        this.pump();
+      };
+      // A call that failed without an answer gives its place back all the same, so what waits behind it is still sent.
+      void this.call({ message: m.text }, m.generation, m.busy < BUSY_RETRIES).then(answered, () => answered(undefined));
+    }
   }
 
   private paintOptions(): MountOptions {

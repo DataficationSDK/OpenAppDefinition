@@ -67,6 +67,10 @@ export interface Frame {
   moveTo(label: string): Promise<boolean>;
   /** A real press where the mouse is now, without moving it. */
   pressHere(): Promise<void>;
+  /** Where the visible button with this label is, in the chat page's viewport, after the chat page is scrolled to show it. */
+  pointAt(label: string): Promise<{ x: number; y: number }>;
+  /** A command of the browser's input to the chat page, as a keyboard or a mouse sends it. */
+  input(method: string, params: Record<string, unknown>): Promise<unknown>;
   /** The frame's whole document as markup, shadow roots included. */
   markup(): Promise<string>;
   /**
@@ -128,9 +132,12 @@ export interface Chat {
   /**
    * A conversation drawn anew, whose frames reach the tools through `u`. The
    * page is read from `u` as the chat product reads it, unless `page` gives
-   * one the chat product kept from before.
+   * one the chat product kept from before. With `latencyMs`, the chat product
+   * takes that long to carry each call of a frame to the tools, as a chat
+   * product on the internet does, and passes the calls on in the order they
+   * came.
    */
-  conversation(u: Served, options?: { page?: string }): Promise<Conversation>;
+  conversation(u: Served, options?: { page?: string; latencyMs?: number }): Promise<Conversation>;
   /** Opens an address in a tab of the same browser, as the person's browser opens a link. */
   tab(url: string): Promise<Tab>;
   /** The person goes back to the chat: its tab comes to the front. */
@@ -397,6 +404,7 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
             return { error: entry.error };
           }
           try {
+            if (options.latencyMs !== undefined) await sleep(options.latencyMs);
             const a = await u.request('tools/call', { name, arguments: args }, 70_000);
             entry.ms = Date.now() - entry.sentAt;
             if (a.error !== undefined) {
@@ -508,6 +516,11 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
                 return true;
               },
               pressHere,
+              async pointAt(label) {
+                const at = await until(`a button "${label}" in frame ${index}`, () => inFrame<{ x: number; y: number } | null>(FIND(label)), 8000);
+                return toPage(at);
+              },
+              input: (method, params) => send(method, params),
               markup: () => inFrame<string>(MARKUP),
               async explain(since) {
                 const at = (t: number) => `${t - since}`;
