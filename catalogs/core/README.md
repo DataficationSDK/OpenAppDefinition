@@ -825,6 +825,7 @@ A drawing surface for casual games and custom visuals. The app describes what is
 | `summary` | `string` | optional | A short description of what is currently on the canvas, for people who cannot see it, such as Score 12, snake heading left. |
 | `aspect` | `number 0.1..10` | `1` | Width divided by height. The host fits the canvas into the available space keeping this shape. |
 | `background` | `string` | optional | Color token name for the canvas background. When absent the design system's surface color is used; an unknown name falls back to the host's nearest default and the canvas is reported as degraded. |
+| `mode` | `"light" \| "dark"` | optional | Keeps the scene in one mode of the design system: its background and every color its shapes name are drawn in that mode's values whatever the page's mode, for a drawing whose colors mean something by themselves, such as one that must print as it shows. When absent the scene follows the page's mode, as every other control does. A design system without that mode gives its base values. The card around the canvas, its title, tools and settings follow the page. |
 | `keys` | `string[]` | `[]` | Keys the canvas should receive while it has focus, using W3C UI Events key values with Space for the space bar (for example ArrowLeft, Space, a). Other keys keep their usual meaning. Tab is never captured. |
 
 **Events**
