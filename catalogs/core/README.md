@@ -47,7 +47,7 @@ Reference a contract from a definition through a catalog alias, for example `cor
 | [`form`](#form) | control | Gather related inputs into one unit that is submitted together, and report whether every input is acceptable. |
 | [`button`](#button) | control | Let a person start something: save, send, add, delete, start a game. |
 | [`link`](#link) | control | Take a person somewhere: another view of this app, or a web address outside it. |
-| [`list`](#list) | control | Show a collection of items one after another, each drawn by the item template, and let a person pick one. |
+| [`list`](#list) | control | Show a collection of items one after another, each drawn by the item template, and let a person pick one, or move one to another list. |
 | [`table`](#table) | control | Show records as rows with named columns so people can compare, sort, select and page through them. |
 | [`chart`](#chart) | control | Show how numbers compare or change, drawn from a list of records. |
 | [`canvas`](#canvas) | control | A drawing surface for casual games and custom visuals. |
@@ -705,7 +705,7 @@ Take a person somewhere: another view of this app, or a web address outside it. 
 
 ### list
 
-Show a collection of items one after another, each drawn by the item template, and let a person pick one. Use for feeds, inboxes and simple records. Pass the items as a prop; repeating the node itself with each would make several lists.
+Show a collection of items one after another, each drawn by the item template, and let a person pick one, or move one to another list. Use for feeds, inboxes, simple records and the columns of a board. Pass the items as a prop; repeating the node itself with each would make several lists.
 
 **Props**
 
@@ -715,12 +715,14 @@ Show a collection of items one after another, each drawn by the item template, a
 | `itemKey` | `string` | `"id"` | Name of the field that identifies each item, so the host can keep track of items as the list changes. |
 | `label` | `string` | optional | Optional name of the list, announced to assistive technology. |
 | `empty` | `string` | optional | What to show when there are no items, such as No deposits yet. When absent the host shows its own empty state. |
+| `moveGroup` | `string` | optional | A name the app chooses for lists whose items a person may move between, such as tasks. Lists of one view that share it and handle move take items from each other: the host lets the person drag an item onto another list of the group and offers, from each item, a way to move it to each other list without dragging, naming each by its label. An item moves only by its itemKey; one without a key of its own stays where it is. |
 
 **Events**
 
 | Event | Payload | Description |
 | --- | --- | --- |
 | `select` | `{ item: any, index: integer }` | The person picked an item. |
+| `move` | `{ item: any }` | The person moved an item here from another list of the same moveGroup, by dragging it or by choosing this list. It is raised by the list the item lands in, so the handler reads this list's names, and usually changes the field the lists filter their items on. Where the item lands inside the list means nothing; the app orders its lists itself. |
 
 **Slots**
 
@@ -731,7 +733,7 @@ Show a collection of items one after another, each drawn by the item template, a
 
 **Children:** none.
 
-**Surfaces:** visual full: Long lists scroll; the host may load rows as they come into view. With actions, the label is shown as the list's title. voice degraded: Read a few items at a time; the person can ask for more or pick one by name or number. Its actions are offered after the list is named, by their labels.
+**Surfaces:** visual full: Long lists scroll; the host may load rows as they come into view. With actions, the label is shown as the list's title. With moveGroup, each item offers to move to the other lists of its group, and the host may let the person drag it. voice degraded: Read a few items at a time; the person can ask for more or pick one by name or number. Its actions are offered after the list is named, by their labels. With moveGroup, the person can move an item to another list of its group by that list's label.
 
 **Accessibility:** role `list` (the host may use `listbox` for another presentation), name from `label`. Keyboard: ArrowDown: Moves to the next item; ArrowUp: Moves to the previous item; Enter: Picks the focused item.
 

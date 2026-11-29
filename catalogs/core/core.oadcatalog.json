@@ -1416,14 +1416,15 @@
     },
     "list": {
       "kind": "control",
-      "intent": "Show a collection of items one after another, each drawn by the item template, and let a person pick one. Use for feeds, inboxes and simple records. Pass the items as a prop; repeating the node itself with each would make several lists.",
+      "intent": "Show a collection of items one after another, each drawn by the item template, and let a person pick one, or move one to another list. Use for feeds, inboxes, simple records and the columns of a board. Pass the items as a prop; repeating the node itself with each would make several lists.",
       "since": "0.1.0",
       "interface": {
         "props": {
           "items": { "type": "any[]", "description": "The items to show, in order, each drawn with the item template." },
           "itemKey": { "type": "string", "description": "Name of the field that identifies each item, so the host can keep track of items as the list changes.", "default": "id" },
           "label": { "type": "string", "description": "Optional name of the list, announced to assistive technology.", "required": false },
-          "empty": { "type": "string", "description": "What to show when there are no items, such as No deposits yet. When absent the host shows its own empty state.", "required": false }
+          "empty": { "type": "string", "description": "What to show when there are no items, such as No deposits yet. When absent the host shows its own empty state.", "required": false },
+          "moveGroup": { "type": "string", "description": "A name the app chooses for lists whose items a person may move between, such as tasks. Lists of one view that share it and handle move take items from each other: the host lets the person drag an item onto another list of the group and offers, from each item, a way to move it to each other list without dragging, naming each by its label. An item moves only by its itemKey; one without a key of its own stays where it is.", "required": false }
         },
         "events": {
           "select": {
@@ -1431,6 +1432,12 @@
             "payload": {
               "item": { "type": "any", "description": "The element of items at the picked position, exactly as the app passed it, so a handler can read any of its fields." },
               "index": { "type": "integer", "description": "Its position among items, counting from 0." }
+            }
+          },
+          "move": {
+            "description": "The person moved an item here from another list of the same moveGroup, by dragging it or by choosing this list. It is raised by the list the item lands in, so the handler reads this list's names, and usually changes the field the lists filter their items on. Where the item lands inside the list means nothing; the app orders its lists itself.",
+            "payload": {
+              "item": { "type": "any", "description": "The element of items of the list it came from, exactly as the app passed it there, so a handler can read any of its fields." }
             }
           }
         },
@@ -1441,8 +1448,8 @@
         "children": "none"
       },
       "surfaces": {
-        "visual": { "support": "full", "note": "Long lists scroll; the host may load rows as they come into view. With actions, the label is shown as the list's title." },
-        "voice": { "support": "degraded", "note": "Read a few items at a time; the person can ask for more or pick one by name or number. Its actions are offered after the list is named, by their labels." }
+        "visual": { "support": "full", "note": "Long lists scroll; the host may load rows as they come into view. With actions, the label is shown as the list's title. With moveGroup, each item offers to move to the other lists of its group, and the host may let the person drag it." },
+        "voice": { "support": "degraded", "note": "Read a few items at a time; the person can ask for more or pick one by name or number. Its actions are offered after the list is named, by their labels. With moveGroup, the person can move an item to another list of its group by that list's label." }
       },
       "accessibility": {
         "role": "list",
