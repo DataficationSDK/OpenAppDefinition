@@ -6,7 +6,7 @@
  * every error carries a message that is safe to show to a person.
  */
 import type { Clock } from '@openappdefinition/runtime';
-import type { AppRef, PersonRef, Principal } from '@openappdefinition/runtime';
+import type { AppRef, CapabilityProvider, PersonRef, Principal, ProviderInstance } from '@openappdefinition/runtime';
 
 /** The catalog every reference provider implements a contract of. */
 export const CORE_CATALOG = 'org.openappdefinition.core';
@@ -32,6 +32,58 @@ export const DEFAULT_PROVIDER_NAMES = {
   clipboard: 'A clipboard kept by this host',
   sample: 'Sample data, not a real service',
 } as const;
+
+/**
+ * Why nobody is asked for a capability answered from sample data or by a
+ * demonstration provider, completing "Not asked: ..." (`ProviderInstance.contained`).
+ */
+export const SAMPLE_NOT_ASKED = 'sample data, not a real service';
+
+/** Why nobody is asked to let an app notify the person, when the host shows its notices inside the app and by itself passes none on. */
+export const NOTICES_NOT_ASKED = 'notices are shown inside this app';
+
+/**
+ * The promise that everything done under each of these scopes stays inside
+ * the app, with one phrase for all of them, as `ProviderInstance.contained`
+ * says it. Frozen.
+ */
+export function containedScopes(scopes: Iterable<string>, phrase: string): Readonly<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const s of scopes) out[s] = phrase;
+  return Object.freeze(out);
+}
+
+/**
+ * A connection that answers as `inner` does and makes the promise that
+ * everything done under every scope of its contract stays inside the app:
+ * for a capability a host answers from sample data that is nobody's.
+ */
+export function keptInside(inner: ProviderInstance, scopes: Iterable<string>, phrase: string): ProviderInstance {
+  const out: ProviderInstance = {
+    contained: containedScopes(scopes, phrase),
+    call: (operation, input, ctx) => inner.call(operation, input, ctx),
+    dispose: () => inner.dispose?.(),
+  };
+  if (typeof inner.subscribe === 'function') (out as { subscribe?: ProviderInstance['subscribe'] }).subscribe = (event, listener) => inner.subscribe!(event, listener);
+  return out;
+}
+
+/**
+ * The same providers, as a host whose services are real would bind them: no
+ * connection promises that anything stays inside the app.
+ */
+export function withoutPromises(providers: readonly CapabilityProvider[]): CapabilityProvider[] {
+  return providers.map((p) => {
+    const out = Object.create(p) as CapabilityProvider;
+    out.connect = async (config, ctx) => {
+      const inner = await p.connect(config, ctx);
+      const instance: ProviderInstance = { call: (operation, input, c) => inner.call(operation, input, c), dispose: () => inner.dispose?.() };
+      if (typeof inner.subscribe === 'function') (instance as { subscribe?: ProviderInstance['subscribe'] }).subscribe = (event, listener) => inner.subscribe!(event, listener);
+      return instance;
+    };
+    return out;
+  });
+}
 
 /** Most characters of a provider's name. */
 export const MAX_PROVIDER_NAME = 80;

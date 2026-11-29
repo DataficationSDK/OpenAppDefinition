@@ -73,7 +73,7 @@ import { RECORD_STORE_DEFAULTS, isRecordId } from './records.ts';
 import { peopleProblems } from './directory.ts';
 import { askPerson } from './interactions.ts';
 import type { Interaction, InteractionHost } from './interactions.ts';
-import { guarded, BoundedLog, CORE_CATALOG, Connection, DEFAULT_PROVIDER_NAMES, ProviderError, jsonSize, durationMs, fail, hasOwn, isObject, limitOption, plainJson, providerName, readConnect, readOnce, readPerson, readSignal, throwIfAborted, untilAborted } from './util.ts';
+import { guarded, BoundedLog, CORE_CATALOG, Connection, DEFAULT_PROVIDER_NAMES, ProviderError, SAMPLE_NOT_ASKED, containedScopes, jsonSize, durationMs, fail, hasOwn, isObject, limitOption, plainJson, providerName, readConnect, readOnce, readPerson, readSignal, throwIfAborted, untilAborted } from './util.ts';
 
 /**
  * `{ "<alias>": { "<operation>": <output> } }`, with answers for one person
@@ -381,7 +381,10 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
       });
       const operations = contract.interface.operations ?? {};
       const events = contract.interface.events ?? {};
+      // Answered from the sample alone, nothing leaves the app; a handler is the host's own code and promises nothing.
+      const handled = hasHandlers(keyFor(alias, part)) || hasHandlers(alias);
       return guarded({
+        ...(handled ? {} : { contained: containedScopes(Object.keys(contract.interface.scopes ?? {}), SAMPLE_NOT_ASKED) }),
         async call(operation, input, callCtx) {
           me.conn.check();
           const signal = readSignal(callCtx);

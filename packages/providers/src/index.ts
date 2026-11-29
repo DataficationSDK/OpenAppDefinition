@@ -36,7 +36,7 @@ export { DEMO_KINDS, demoKindFor } from './demos.ts';
 export { SAMPLE_AS_OF, asOfProblem, daysToMove, moveDates } from './dates.ts';
 export { CORE_CONTRACTS, providersFor } from './choose.ts';
 export type { CoreContract, ProviderSet, ProvidersForOptions, ReferenceProviders } from './choose.ts';
-export { CORE_CATALOG, CORE_VERSION, DEFAULT_PROVIDER_NAMES, MAX_PROVIDER_NAME, ONCE_KEEP_MS, ProviderError } from './util.ts';
+export { CORE_CATALOG, CORE_VERSION, DEFAULT_PROVIDER_NAMES, MAX_PROVIDER_NAME, NOTICES_NOT_ASKED, ONCE_KEEP_MS, ProviderError, SAMPLE_NOT_ASKED, containedScopes, keptInside } from './util.ts';
 export type { CallContext, IdSource, ProviderErrorCode } from './util.ts';
 export { OFFLINE_MESSAGE, UNBOUND_MESSAGE, controlProviders, reachesNetwork } from './control.ts';
 export type { ControlledAnswer, ProviderControl, ProviderControlOptions } from './control.ts';

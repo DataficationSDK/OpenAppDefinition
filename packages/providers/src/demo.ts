@@ -19,7 +19,7 @@ import type { AppRef, CapabilityProvider, Clock, EventContext, ProviderInstance 
 import { daysToMove } from './dates.ts';
 import { RecordStore } from './records.ts';
 import type { CollectionOwner, RecordValue } from './records.ts';
-import { Connection, OnceLogs, clockMs, durationMs, fail, guarded, hasOwn, instanceKey, isObject, isoFromMs, jsonSize, plainJson, providerName, readConnect, readPerson, readSignal, throwIfAborted } from './util.ts';
+import { Connection, OnceLogs, SAMPLE_NOT_ASKED, clockMs, containedScopes, durationMs, fail, guarded, hasOwn, instanceKey, isObject, isoFromMs, jsonSize, plainJson, providerName, readConnect, readPerson, readSignal, throwIfAborted } from './util.ts';
 import type { Field } from '@openappdefinition/core';
 
 /** The key under a capability's alias in a sample document that holds the starting data of its demonstration provider. */
@@ -487,6 +487,8 @@ export function demoProvider(spec: DemoSpec, options: DemoOptions): DemoProvider
         for (const l of ownListeners) byEvent.get(l.event)?.delete(l.fn);
       });
       return guarded({
+        // Its data is made for the demonstration and is nobody's; nothing it does leaves the app.
+        contained: containedScopes(Object.keys(contract.interface.scopes ?? {}), SAMPLE_NOT_ASKED),
         async call(operation: string, input: unknown, callCtx: unknown) {
           conn.check();
           throwIfAborted(readSignal(callCtx));

@@ -36,6 +36,8 @@ import {
   requirePerson,
   throwIfAborted,
   DEFAULT_PROVIDER_NAMES,
+  NOTICES_NOT_ASKED,
+  containedScopes,
   providerName,
 } from './util.ts';
 import type { IdSource } from './util.ts';
@@ -94,6 +96,18 @@ export interface NotifyOptions {
    * given.
    */
   canNotify?: (to: string, from: PersonRef, app: AppRef) => boolean;
+  /**
+   * The host's word that it shows every notification inside this app, on
+   * the pages of the person it is for, and by itself passes none to
+   * anything outside it. A notification to the person themselves
+   * (`notify.self`) then stays inside the app, so nobody is asked for it
+   * (`ProviderInstance.contained`). What the person turns on themselves in
+   * the host's own interface, such as having the browser also show the
+   * notices while the page is in the background, is their choice and does
+   * not change this. A notification to another person reaches that person
+   * and is asked as before. Default false.
+   */
+  shownInside?: boolean;
   /** Whether to keep the outbox. Default true. */
   outbox?: boolean;
   /** Most notifications kept for one recipient of one instance; older ones are dropped. Default 200. */
@@ -229,6 +243,7 @@ export function notifyProvider(options: NotifyOptions = {}): NotifyProvider {
       const { app, alias, part } = readConnect(ctx);
       const conn = new Connection();
       return guarded({
+        ...(options.shownInside === true ? { contained: containedScopes(['notify.self'], NOTICES_NOT_ASKED) } : {}),
         async call(operation, input, callCtx) {
           conn.check();
           const signal = readSignal(callCtx);

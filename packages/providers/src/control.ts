@@ -161,6 +161,8 @@ export function controlProviders(linked: Linked, providers: readonly CapabilityP
     const mine = new Set<Subscription>();
     const offline = (operation?: string): boolean => !isOnline() && reachesNetwork(contractId, operation);
     const wrapped: ProviderInstance = {
+      // What the connection promises stays inside the app still does: this host only replaces answers and goes offline.
+      ...(inner.contained === undefined ? {} : { contained: inner.contained }),
       async call(operation, input, ctx) {
         throwIfAborted(readSignal(ctx));
         if (offline(operation)) throw new ProviderError(OFFLINE_MESSAGE);

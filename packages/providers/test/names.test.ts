@@ -127,7 +127,8 @@ test('names: a provider that mixes sample data with a reference provider says it
   assert.deepEqual(named(['a'], {}), [DEFAULT_PROVIDER_NAMES.records]);
 });
 
-async function askedFor(sample: unknown): Promise<ApprovalRequest[]> {
+/** What the approver was asked, and every request as the person's view shows it, asked or not. */
+async function askedFor(sample: unknown): Promise<{ asked: ApprovalRequest[]; shown: ApprovalRequest[]; contained: string[] }> {
   const { registry, definition, linked } = linkedExample();
   const clock = new ManualClock('2026-11-12T09:00:00Z');
   const set = providersFor(linked, { clock, sample });
@@ -143,21 +144,28 @@ async function askedFor(sample: unknown): Promise<ApprovalRequest[]> {
   const host = new Host({ registry, providers: set.providers, approver, clock, random: new SeededRandom(1), isHostReference: set.isHostReference });
   const r = await host.load(definition, { principal: alice });
   assert.ok(r.ok);
+  const views = r.app.grants();
+  const shown = views.flatMap((v) => (v.request === undefined ? [] : [v.request]));
+  const contained = views.filter((v) => v.contained).map((v) => v.key);
   await r.app.dispose();
-  return asked;
+  return { asked, shown, contained };
 }
 
 test('names: a permission request built by a real runtime for a sample provider carries its name', async () => {
-  const asked = await askedFor({ bank: { listTransactions: [] } });
-  const sample = asked.filter((q) => q.provider?.id.includes('.scripted.') === true);
-  assert.ok(sample.length > 0, JSON.stringify(asked.map((q) => q.provider)));
+  const { asked, shown, contained } = await askedFor({ bank: { listTransactions: [] } });
+  const sample = shown.filter((q) => q.provider?.id.includes('.scripted.') === true);
+  assert.ok(sample.length > 0, JSON.stringify(shown.map((q) => q.provider)));
   for (const q of sample) assert.equal(q.provider?.name, 'Sample data, not a real service');
-  const reference = asked.filter((q) => q.provider?.id === 'org.openappdefinition.providers.notify');
+  // Sample data is nobody's: what is answered from it is kept inside the app, and nobody is asked for it.
+  for (const q of sample) assert.ok(contained.includes(q.key) && !asked.some((a) => a.key === q.key), q.key);
+  const reference = shown.filter((q) => q.provider?.id === 'org.openappdefinition.providers.notify');
   for (const q of reference) assert.equal(q.provider?.name, DEFAULT_PROVIDER_NAMES.notify);
 });
 
 test('names: the example\'s own sample is answered by the demonstration bank, and the request says it is not a real one', async () => {
-  const asked = await askedFor(readSampleBeside(examplePath));
-  const bank = asked.filter((q) => q.name === 'readSavingsDeposits');
+  const { asked, shown, contained } = await askedFor(readSampleBeside(examplePath));
+  const bank = shown.filter((q) => q.name === 'readSavingsDeposits');
   assert.deepEqual(bank.map((q) => [q.provider?.id, q.provider?.name]), [['org.openappdefinition.providers.demo.finance', DEMO_PROVIDER_NAME]]);
+  assert.ok(contained.includes('readSavingsDeposits'), 'a demonstration bank keeps everything inside the app');
+  assert.equal(asked.some((q) => q.name === 'readSavingsDeposits'), false);
 });

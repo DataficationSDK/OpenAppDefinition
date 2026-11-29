@@ -53,7 +53,7 @@ import { schedulerProvider } from './scheduler.ts';
 import type { SchedulerOptions, SchedulerProvider } from './scheduler.ts';
 import { scriptedProviders, treeBindings } from './scripted.ts';
 import type { Scripted, ScriptedOptions } from './scripted.ts';
-import { CORE_CATALOG, CORE_VERSION, DEFAULT_PROVIDER_NAMES, MAX_PROVIDER_NAME, fail, isObject, randomIds, readConnect } from './util.ts';
+import { CORE_CATALOG, CORE_VERSION, DEFAULT_PROVIDER_NAMES, MAX_PROVIDER_NAME, SAMPLE_NOT_ASKED, fail, isObject, keptInside, randomIds, readConnect, withoutPromises } from './util.ts';
 import { daysToMove, moveRecords, recordTypeOf } from './dates.ts';
 import { DEMO_COLLECTION_PREFIX } from './demo.ts';
 import type { DemoProvider } from './demo.ts';
@@ -85,6 +85,15 @@ export interface ProvidersForOptions {
   interactions?: InteractionHost;
   /** Handlers, limits and file content for the scripted providers. They issue file references from `files`. */
   scripted?: Omit<ScriptedOptions, 'store' | 'interactions' | 'clock'>;
+  /**
+   * Whether the connections promise, where they can, that what is done
+   * under a scope stays inside the app (`ProviderInstance.contained`):
+   * sample data and demonstration services, and notifications when the host
+   * says it shows them inside the app. Default true. With false none
+   * does, as on a host whose services are real: every request that is not
+   * given by use and is not for code is asked.
+   */
+  keptInside?: boolean;
   /** The file store the files, media and share providers use. Default: a new one. */
   files?: FileStore;
   /** The record store the records provider uses. Default: a new one. */
@@ -296,6 +305,9 @@ export function providersFor(linked: Linked, options: ProvidersForOptions = {}):
       continue;
     }
     const sp = scriptedProvider;
+    // Records and people the sample gives are nobody's: what is done with them stays inside the app.
+    const scopes = Object.keys(b.contract.interface.scopes ?? {});
+    const fromSample = async (connected: ReturnType<CapabilityProvider['connect']>) => keptInside(await connected, scopes, SAMPLE_NOT_ASKED);
     providers.push({
       id: `org.openappdefinition.providers.sample.${name}`,
       // Every capability of the contract answered from the sample: the sample's name; some by the reference provider: both.
@@ -307,14 +319,15 @@ export function providersFor(linked: Linked, options: ProvidersForOptions = {}):
         // The host's part path, when it gives one, lets a dotted sample key cover one part's capability.
         const { alias, part } = readConnect(ctx);
         // Records the sample gives are answered by the reference provider, from the collection they fill.
-        if (scripted.records(alias, part) !== undefined) return ref.connect(config, ctx);
+        // A collection the host shares among instances is not inside one app, so only an instance's own is promised.
+        if (scripted.records(alias, part) !== undefined) return options.recordOptions?.hostCollection === undefined ? fromSample(ref.connect(config, ctx)) : ref.connect(config, ctx);
         // People the sample gives are answered by a reference directory over them.
         const people = scripted.people(alias, part);
-        if (people !== undefined) return sampleDirectory(alias, part, people).connect(config, ctx);
+        if (people !== undefined) return fromSample(sampleDirectory(alias, part, people).connect(config, ctx));
         return scripted.covers(alias, part) ? sp.connect(config, ctx) : ref.connect(config, ctx);
       },
     });
   }
 
-  return { providers, scripted, reference, demo, files, records, isHostReference: files.isHostReference };
+  return { providers: options.keptInside === false ? withoutPromises(providers) : providers, scripted, reference, demo, files, records, isHostReference: files.isHostReference };
 }

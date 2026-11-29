@@ -70,6 +70,19 @@ Every provider has a `name`, the host's own label for it in plain text, which th
 
 Providers that answer from sample data say so, because a person deciding about a permission must know that the service behind it is not the real one. In `providersFor`, a core contract whose capabilities the sample covers only in part is served by one provider that says both, `Sample data or <the reference provider's name>` (a default name in lower case; `Sample data or another provider of this host` when that would pass 80 characters); one whose capabilities the sample covers entirely takes the scripted providers' name. A records capability whose sample gives `$records` counts as covered, though the reference records provider answers it: what answers is still not the service the capability stands for. `controlProviders` keeps the names of the providers it wraps.
 
+## Kept inside the app
+
+A connection may promise, scope by scope, that everything done under a scope stays inside the app (`ProviderInstance.contained`, each scope with a phrase that completes "Not asked: ..."): it gives the app nothing that belongs to anyone, changes nothing outside the instance, reaches no network, program or person, costs nothing, and does nothing once the host stops the app. The runtime then asks nobody for a request whose scopes all carry it (core.md section 6, "When a request is asked"). Only the host makes the promise, through what it binds; a definition or a catalog cannot. These providers make it:
+
+| Provider | Scopes promised | Phrase |
+| --- | --- | --- |
+| demonstration (`financeDemoProvider`, `expensesDemoProvider`) | every scope of its contract | `sample data, not a real service` (`SAMPLE_NOT_ASKED`) |
+| scripted, for a capability no handler answers | every scope of its contract | the same |
+| `providersFor`: records the sample gives with `$records` (unless the host shares collections among instances with `hostCollection`) and people it gives with `$people` | every scope of the contract | the same |
+| notify, with `shownInside: true` | `notify.self` | `notices are shown inside this app` (`NOTICES_NOT_ASKED`) |
+
+No other provider of this package makes it: `http` fetches from the web, `location` reads the device, `notify.others` reaches another person, the reference `directory` lists real people, the reference `records` keeps what the host may share, `scheduler` runs the app while nobody is present, and `files`, `media` and `share` are given by use already. `keptInside(instance, scopes, phrase)` and `containedScopes(scopes, phrase)` make the promise for a host's own provider; `controlProviders` passes it on. `providersFor(linked, { keptInside: false })` makes none, as on a host whose services are real, for trying how an app behaves where it is asked.
+
 ## What every provider is told
 
 The runtime connects a provider once per instance (`connect(config, { app, alias, part })`) and disposes it when the instance stops. Each call gets a `CallContext`:
@@ -193,12 +206,13 @@ When a limit on what is kept is reached, a call that would pass it fails with a 
 
 ### notify
 
-`notifyProvider({ name?, deliver?, canNotify?, outbox?, outboxSize?, outboxBytes?, instanceBytes?, maxRecipients?, maxInstances?, clock?, newId? })`
+`notifyProvider({ name?, deliver?, canNotify?, shownInside?, outbox?, outboxSize?, outboxBytes?, instanceBytes?, maxRecipients?, maxInstances?, clock?, newId? })`
 
 - `send` notifies the person the call is made for; `sendTo` notifies the principal id in `to`, sent on that person's behalf. An agent or the app is never the current user: work that acts for no person fails.
 - **Whom `sendTo` may reach** is `canNotify(to, from, app)`, where `from` is the person sending. By default only `from` themselves, so an app cannot invent recipients; `providersFor` given a directory allows the directory's people.
 - Each notification carries `from` (the person), `agent` (the agent that started the work, or null), `to`, `view` and `viewInput` (the view to open and its input; the host opens the start view when the view does not exist or the input does not fit). It is handed to `deliver(notification, { to, signal })` and, unless `outbox: false`, kept in an outbox per recipient. The host reads it with `outbox({ to?, app? })` and hears each one with `onNotification`. Neither is reachable from an app.
 - Returns the notification id from the id source.
+- **`shownInside: true`** is the host's word that it shows every notification inside this app, on the pages of the person it is for, and by itself hands none to anything outside it. `notify.self` is then kept inside the app (see "Kept inside the app"). What the person turns on themselves in the host's own interface, such as having the browser also show the notices while the page is in the background, is their choice and does not change this. Default false.
 
 ### scheduler
 
