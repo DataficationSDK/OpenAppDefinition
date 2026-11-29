@@ -64,6 +64,8 @@ A grant must cover the event's scope, as for an operation. `once` makes sure the
 
 An `every` rule runs only while someone has the app open, once per interval in each open session. Say so with `"foreground": true` beside `every`; otherwise the check warns (`trigger.noBackground`). To run while the app is closed, ask for `core:scheduler` (see `capabilities`); to act at one time rather than repeatedly, schedule a wake with `wakeAt`, as the plant care app does.
 
+**A clock for a game.** Count time, not firings. A firing that falls due while other work runs is folded into the next one, a host may hold `every` to a longer interval, and each open window of a person fires the rule once more. So keep the moment of the last step in the state (not in `session` scope), step when `durationBetween` from it to `env.now` reaches the step's length, and keep `env.now` as the new moment. Let the rule fire a few times a step, such as `PT0.05S` for steps of a fifth of a second. What should look smooth between two steps is the canvas's `motion` (see `controls`), not a faster rule. In a chat's frame the app is drawn again about once a second and at each press, so what the clock alone moves shows there in steps.
+
 **Every day at a time of day.** A wake comes once. To act every day at one local time, the rule that follows it schedules the next, as this last step of `remind` would. A time the person chooses is kept as text `HH:MM` (see `start`); pass it to `atTime` in place of `'09:00'`:
 
 ```json quiet=plants#/rules/remind/do/2
