@@ -173,7 +173,7 @@ function typeText(type: Json | undefined): string {
   if (typeof type['$ref'] === 'string') return type['$ref'].replace('#/types/', '');
   const t = type['type'];
   if (Array.isArray(t)) return t.map((x) => String(x)).join(' \\| ');
-  if (t === 'array') return `${typeText(type['items'])}[]`;
+  if (t === 'array') return type['items'] === undefined ? 'list' : `${typeText(type['items'])}[]`;
   if (t === 'object') return 'object';
   const min = typeof type['minimum'] === 'number' ? type['minimum'] : undefined;
   const max = typeof type['maximum'] === 'number' ? type['maximum'] : undefined;
@@ -194,6 +194,17 @@ function firstSentence(text: string): string {
   return end < 0 ? text : text.slice(0, end + 1);
 }
 
+/** One variant of a type whose variants are told apart by a constant `kind`: the kind, then its other fields. */
+function variantText(variant: JsonObject): string {
+  const props = isObject(variant['properties'] ?? null) ? (variant['properties'] as Record<string, JsonObject>) : {};
+  const required = Array.isArray(variant['required']) ? (variant['required'] as string[]) : [];
+  const kind = isObject(props['kind'] ?? null) ? (props['kind'] as JsonObject)['const'] : undefined;
+  const fields = Object.entries(props)
+    .filter(([p]) => p !== 'kind')
+    .map(([p, s]) => `\`${p}\`${required.includes(p) ? '' : '?'} ${typeText(s as Json)}`);
+  return `${JSON.stringify(kind ?? null)} (${fields.join(', ')})`;
+}
+
 /** The shared types the controls use, with their members, so a prop's type can be looked up. */
 function sharedTypes(names: readonly string[]): string[] {
   const lines: string[] = [];
@@ -208,7 +219,7 @@ function sharedTypes(names: readonly string[]): string[] {
         .map(([p, s]) => `\`${p}\`${required.includes(p) ? '' : '?'} ${typeText(s as Json)}`)
         .join(', ');
     } else if (Array.isArray(t['oneOf'])) {
-      shape = 'one of several shapes; see the canvas below';
+      shape = `one of these, told apart by \`kind\`: ${(t['oneOf'] as Json[]).filter(isObject).map(variantText).join('; ')}`;
     } else {
       shape = typeText(t);
     }
@@ -217,7 +228,7 @@ function sharedTypes(names: readonly string[]): string[] {
   return lines;
 }
 
-const CONTROL_TYPES = ['Spacing', 'Emphasis', 'Tone', 'NumberFormat', 'ChoiceValue', 'ChoiceOption', 'Trend', 'TableColumn', 'SortKey', 'ChartSeries', 'ChartGoal', 'FileKind', 'FileRef'];
+const CONTROL_TYPES = ['Spacing', 'Emphasis', 'Tone', 'NumberFormat', 'ChoiceValue', 'ChoiceOption', 'Trend', 'TableColumn', 'SortKey', 'ChartSeries', 'ChartGoal', 'Shape', 'FileKind', 'FileRef'];
 
 function renderControls(): string {
   const out: string[] = [];

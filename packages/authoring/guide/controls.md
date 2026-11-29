@@ -47,7 +47,11 @@ Things to know:
 { "control": "core:choice", "props": { "label": "Pen", "options": [ { "value": "black", "label": "Black", "swatch": "text" }, { "value": "teal", "label": "Teal", "swatch": "accent" } ] } }
 ```
 
-- **Drawing along a drag.** A canvas's `pointer` event has a `phase`: `down` at the press, `move` for each move while pressed, then `up`, or `cancel` when the gesture is lost. For a pen, start a mark in view state at `down`, append a `line` from its last point to `event.x`, `event.y` at each `move`, and add the mark to the list at `up` or `cancel`. Let the scene draw the list and the mark in progress, so the line shows while it is drawn. A pen that answers only `down` leaves one dot per press.
+- **Drawing along a drag.** A canvas's `pointer` event has a `phase`: `down` at the press, `move` for each move while pressed, then `up`, or `cancel` when the gesture is lost. A pen stroke is one `path` shape. At `down` start a stroke in view state with an `id` (`uuid()`) and one point, `{x: event.x, y: event.y}`; at each `move` append the point to it; at `up` or `cancel` add the stroke to the list and clear it. Let the scene draw each stroke, and the one in progress, as one path, so the line shows while it is drawn and a press alone leaves a dot. An eraser takes away the stroke whose `id` is `event.target`, the named shape under the pointer. Never build a stroke from one `line` per move: a canvas draws at most 5000 shapes and 50000 path points and an expression has a budget, and such a stroke meets them within a minute of drawing.
+
+```expr
+(state.ink + (view.stroke == null ? [] : [view.stroke])).map(s, {kind: 'path', id: s.id, points: s.points, stroke: s.color, strokeWidth: 0.006})
+```
 
 - **Charts.** Say what the numbers are: `unit` for what they count (`"hours"`, `"kg"`; money and percentages take `format` instead) and `valueLabel` for what they are, with `categoryLabel` for the categories. For a ranking or long category names, lay bars on their side with `"orientation": "horizontal"`. Show a target on a bar, line or area chart with `"goal": { "value": 40, "label": "Weekly target" }`.
 - **Tables.** With `complete` true (the default) the host sorts and pages `items` itself. `selected` holds the `itemKey` values of picked rows. A column shows its field as it is. For a stored code in words, give each element the words in a field of their own (see `flows`), or draw them in the `cell` slot of a `"format": "custom"` column, as the reading list does.

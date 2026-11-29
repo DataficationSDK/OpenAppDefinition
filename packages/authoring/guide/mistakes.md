@@ -58,6 +58,12 @@ These are not reported: the app checks clean and looks right when you try it alo
 { "control": "core:canvas", "props": { "label": "Pen color", "aspect": 5, "scene": [ { "kind": "circle", "x": 0.1, "y": 0.5, "r": 0.08, "fill": "text" }, { "kind": "circle", "x": 0.3, "y": 0.5, "r": 0.08, "fill": "accent" } ] } }
 ```
 
+**A pen stroke drawn as one `line` per move.** A scene that makes a `line` of each pair of a stroke's points costs about 40 units of the expression budget for each point, and a canvas draws at most 5000 shapes: within a minute of drawing, the canvas is replaced by a note, its tools and actions with it, or new strokes are not drawn. Fix: one `path` for each stroke, whose cost does not grow with its points, and an eraser by `event.target` (see `controls`).
+
+```expr
+flatten(state.ink.map(s, range(size(s.points) - 1).map(i, {kind: 'line', x: s.points[i].x, y: s.points[i].y, x2: s.points[i + 1].x, y2: s.points[i + 1].y})))
+```
+
 **One section written by hand for each item of the app's data.** The navigation keeps the notebooks there were when it was written: one made later never gets a section, and one taken away keeps a section that opens an empty page. Fix: one section with `each` over the list, as the notes app does (see `views`).
 
 ```json quiet=notes#/surfaces/visual/navigation/1/sections

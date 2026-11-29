@@ -27,7 +27,7 @@ const KB = 1024;
 /** The first topic, as a reader gets it, in characters. */
 const START_LIMIT = 17800;
 /** Every topic's source together, in characters: what is written by hand, without the generated parts. */
-const GUIDE_LIMIT = 130303;
+const GUIDE_LIMIT = 131437;
 const TOPIC_LIMIT = 16 * KB;
 /** The controls and capabilities topics hold references generated from the catalog, and may be longer. */
 const CONTROLS_LIMIT = 24 * KB;
@@ -301,6 +301,12 @@ test('the reference parts are generated from the catalog and name every core con
     assert.ok(text.includes(`### core:${name}\n`), `the ${c.kind} core:${name} is missing from its topic`);
   }
   assert.ok(!readFileSync(guideTopicPath('controls'), 'utf8').includes('### core:button'), 'the controls reference is generated, not typed into the topic');
+  // A canvas's scene is a list of `Shape`: each kind is listed with its fields, so a writer need not guess them.
+  const shapes = controls.split('\n').find((l) => l.startsWith('- `Shape`: ')) ?? '';
+  const kinds = (JSON.parse(readFileSync(`${CORE_CATALOG_DIRECTORY}/core.oadcatalog.json`, 'utf8')) as { types: { Shape: { oneOf: { properties: { kind: { const: string } } }[] } } }).types.Shape.oneOf.map((v) => v.properties.kind.const);
+  assert.ok(kinds.length >= 6);
+  for (const k of kinds) assert.ok(shapes.includes(`"${k}" (`), `the kinds of a shape lack ${k}: ${shapes}`);
+  assert.ok(shapes.includes('"path" (`id`? string, `points` list, `stroke`? string, `strokeWidth`? number from 0, `fill`? string, `closed`? boolean, `opacity`? number 0 to 1)'), shapes);
   const index = capabilities.slice(capabilities.indexOf('## Every core capability'), capabilities.indexOf('### core:'));
   for (const [name, c] of Object.entries(catalog.contracts)) {
     if (c.kind === 'capability') assert.ok(index.includes(`| \`core:${name}\` |`), `the index of capabilities lacks core:${name}`);
