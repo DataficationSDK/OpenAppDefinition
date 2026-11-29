@@ -10,7 +10,7 @@ SUMMARY
 - It holds 14 values, offers 8 actions and runs 2 multi-step processes.
 - On its own: it follows 9 rules that act without being asked, some of its processes move on by themselves after a set time and it fetches items from outside services again on a schedule. It asks for permission to keep running while nobody has it open (through clock), so these can run then: the rule hourly, the timed moves of the onboarding process, the timed moves of the approval process and the timed fetch of items.
 - Outside services: store (required), alerts (required), clock (required) and images (required).
-- Permissions: it asks for 6 permissions, 1 of them for apps it includes. It declines 1 more request on an included app’s behalf.
+- Permissions: it asks for 6 permissions, 1 of them for apps it includes; 1 runs the app’s own code (scoring): nobody is asked for it, because the code runs in the host’s sandbox, with no network and no access to anyone’s files. It declines 1 more request on an included app’s behalf.
 - It can act outside the app (send, pay or publish) through: alerts (send) and the included app budget's alerts (send).
 - It can change data held by: store (save) and clock (wake).
 - People use it on 2 screens.
@@ -423,8 +423,8 @@ These are requests, not permissions already given: you or your host approve them
     - It asks to run the code module score.
     - No limit on how often is asked for.
     - No time limit is asked for.
-    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
-    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+    - Nobody is asked for it, because the code runs in the host’s sandbox: it has no network, no storage, no clock and no access to anyone’s files, so an answer would protect nothing. A host may ask for it all the same. It can be withdrawn like any other permission.
+    - Required: if it is withdrawn, the app does not load.
 
 * Send alerts (for the included app budget)
     Reason given: “Tell you when you reach the goal.”

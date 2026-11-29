@@ -10,7 +10,7 @@ SUMMARY
 - It holds 3 values and offers 3 actions.
 - On its own: it follows 1 rule that acts without being asked.
 - Outside services: none.
-- Permissions: it asks for 1 permission.
+- Permissions: it asks for 1 permission; 1 runs the app’s own code (scoring): nobody is asked for it, because the code runs in the host’s sandbox, with no network and no access to anyone’s files.
 - None of the permissions it asks for lets it change outside data or send, pay or publish anything.
 - People use it on 1 screen.
 - It can be used by voice.
@@ -112,8 +112,8 @@ These are requests, not permissions already given: you or your host approve them
     - It asks to run the code module score.
     - No limit on how often is asked for.
     - No time limit is asked for.
-    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
-    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+    - Nobody is asked for it, because the code runs in the host’s sandbox: it has no network, no storage, no clock and no access to anyone’s files, so an answer would protect nothing. A host may ask for it all the same. It can be withdrawn like any other permission.
+    - Required: if it is withdrawn, the app does not load.
 
 CODE IT RUNS (1)
 ----------------

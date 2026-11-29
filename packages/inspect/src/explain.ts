@@ -398,6 +398,8 @@ class Explainer {
     // Only the core catalog's mark holds on every host; another catalog's holds only where the host trusts that catalog.
     const byUseNames = byUse.filter(({ by }) => by?.core === true).map(({ name }) => name);
     const byTrustNames = byUse.filter(({ by }) => by?.core === false).map(({ name }) => name);
+    // A code module runs in the host's sandbox: its request is given without asking.
+    const codeNames = [...grants.map(([name, g]) => ({ name, g })), ...pgs.map((pg) => ({ name: pg.name, g: pg.grant as unknown }))].filter(({ g }) => typeof own(g, 'code') === 'string').map(({ name }) => name);
     if (total === 0) out.push(line([t('Permissions: it asks for none.')], '/grants', 'permissions'));
     else {
       let text: Text = [t(`Permissions: it asks for ${count(total, 'permission')}`)];
@@ -407,6 +409,10 @@ class Explainer {
       if (byTrustNames.length > 0) {
         const one = byTrustNames.length === 1;
         text = cat(text, `; ${num(byTrustNames.length)} ${one ? 'is' : 'are'} marked given by use by ${one ? 'its catalog' : 'their catalogs'} (`, joinList(byTrustNames.map((h) => [nm(h)])), `): a host that trusts ${one ? 'that catalog does not ask for it' : 'the catalog marking one of them does not ask for that one'} in advance, and any other host asks`);
+      }
+      if (codeNames.length > 0) {
+        const one = codeNames.length === 1;
+        text = cat(text, `; ${num(codeNames.length)} ${one ? 'runs' : 'run'} the app’s own code (`, joinList(codeNames.map((h) => [nm(h)])), `): nobody is asked for ${one ? 'it' : 'them'}, because the code runs in the host’s sandbox, with no network and no access to anyone’s files`);
       }
       if (declinedCount > 0) text = cat(text, `. It declines ${count(declinedCount, 'more request')} on an included app’s behalf`);
       out.push(line(cat(text, '.'), '/grants', 'permissions'));
@@ -1186,11 +1192,14 @@ class Explainer {
     const duration = asString(grant['duration']);
     const dw = duration !== undefined ? durationWords(duration) : undefined;
     lines.push(line([t(duration === undefined ? 'No time limit is asked for.' : dw !== undefined ? `It asks to keep this permission for at most ${dw}.` : 'It asks for a time limit that is not well formed.')], `${p}/duration`, 'duration'));
-    lines.push(this.answeredBy(byUse, personal, `${p}/capability`));
+    const code = Object.hasOwn(grant, 'code');
+    lines.push(code ? this.codeAnswered(`${p}/code`) : this.answeredBy(byUse, personal, `${p}/capability`));
     const required = grant['required'] !== false;
+    // Nobody is asked for code or for a request given by use: it can only be withdrawn.
+    const unasked = code || byUse?.core === true;
     let requiredWords: string;
-    if (!required) requiredWords = byUse?.core === true ? 'Optional: the app works without it; what it covers does not work while it is withdrawn.' : byUse !== undefined ? 'Optional: the app works without it, and what it covers does not work while it is not given.' : 'Optional: the app works without it, and what it covers does not work while it is not given. The host may ask for it later, at the latest when the person’s own work first needs it.';
-    else if (byUse?.core === true) requiredWords = personal ? 'Required: if a person withdraws it, the app does not load for them.' : 'Required: if it is withdrawn, the app does not load.';
+    if (!required) requiredWords = unasked ? 'Optional: the app works without it; what it covers does not work while it is withdrawn.' : byUse !== undefined ? 'Optional: the app works without it, and what it covers does not work while it is not given.' : 'Optional: the app works without it, and what it covers does not work while it is not given. The host may ask for it later, at the latest when the person’s own work first needs it.';
+    else if (unasked) requiredWords = personal ? 'Required: if a person withdraws it, the app does not load for them.' : 'Required: if it is withdrawn, the app does not load.';
     else if (byUse !== undefined) requiredWords = personal ? 'Required: if a person declines or withdraws it, the app does not load for them.' : 'Required: if it is declined or withdrawn, the app does not load.';
     else requiredWords = personal ? 'Required: each person is asked before the app opens for them, and if they decline it, the app does not load for them.' : 'Required: it is asked before the app opens, and if it is declined, the app does not load.';
     lines.push(line([t(requiredWords)], `${p}/required`, 'required'));
@@ -1214,6 +1223,11 @@ class Explainer {
       return line(cat('A host that trusts the catalog ', lit(byUse.catalog), ` to mark it as given by use does not ask for it in advance, ${because} Any other host asks for it: ${asked}`), pointer, 'answeredBy');
     }
     return line([t(asked.charAt(0).toUpperCase() + asked.slice(1))], pointer, 'answeredBy');
+  }
+
+  /** That nobody is asked for a request to run code, and why (see "When a request is asked" in core.md). */
+  private codeAnswered(pointer: string): Line {
+    return line([t('Nobody is asked for it, because the code runs in the host’s sandbox: it has no network, no storage, no clock and no access to anyone’s files, so an answer would protect nothing. A host may ask for it all the same. It can be withdrawn like any other permission.')], pointer, 'answeredBy');
   }
 
   private partGrantEntry(pg: PartGrant): Entry {

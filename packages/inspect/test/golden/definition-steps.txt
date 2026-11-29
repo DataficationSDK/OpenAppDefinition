@@ -10,7 +10,7 @@ SUMMARY
 - It holds 4 values, offers 6 actions and runs 1 multi-step process.
 - On its own: nothing. Everything it does starts with an action someone takes.
 - Outside services: notify (required).
-- Permissions: it asks for 2 permissions.
+- Permissions: it asks for 2 permissions; 1 runs the app’s own code (rounding): nobody is asked for it, because the code runs in the host’s sandbox, with no network and no access to anyone’s files.
 - It can act outside the app (send, pay or publish) through: notify (send).
 - It has no screens, agent tools or voice commands: other apps can only use what it shares with them.
 - It runs 1 code module of its own, in a sandbox.
@@ -188,8 +188,8 @@ These are requests, not permissions already given: you or your host approve them
     - It asks to run the code module round price.
     - No limit on how often is asked for.
     - No time limit is asked for.
-    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
-    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+    - Nobody is asked for it, because the code runs in the host’s sandbox: it has no network, no storage, no clock and no access to anyone’s files, so an answer would protect nothing. A host may ask for it all the same. It can be withdrawn like any other permission.
+    - Required: if it is withdrawn, the app does not load.
 
 CODE IT RUNS (1)
 ----------------

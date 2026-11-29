@@ -10,7 +10,7 @@ SUMMARY
 - It holds 2 values and offers 1 action.
 - On its own: it fetches shelves from outside services by itself, at the moments listed with each.
 - Outside services: alerts (required), images (required) and shelves (required).
-- Permissions: it asks for 5 permissions, 2 of them for apps it includes.
+- Permissions: it asks for 5 permissions, 2 of them for apps it includes; 1 runs the app’s own code (scoring): nobody is asked for it, because the code runs in the host’s sandbox, with no network and no access to anyone’s files.
 - It can act outside the app (send, pay or publish) through: the included app budget's alerts (send).
 - People use it on 1 screen.
 - AI agents can call 2 actions and read 2 values.
@@ -154,8 +154,8 @@ These are requests, not permissions already given: you or your host approve them
     - It asks to run the code module score.
     - No limit on how often is asked for.
     - No time limit is asked for.
-    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
-    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+    - Nobody is asked for it, because the code runs in the host’s sandbox: it has no network, no storage, no clock and no access to anyone’s files, so an answer would protect nothing. A host may ask for it all the same. It can be withdrawn like any other permission.
+    - Required: if it is withdrawn, the app does not load.
 
 CODE IT RUNS
 ------------

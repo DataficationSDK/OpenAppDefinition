@@ -637,3 +637,19 @@ test('a capability that stops being personal, a scope described differently and 
   const found = terms.permissions.find((x) => /The pricing terms of its service changed/.test(text(x)));
   assert.ok(found !== undefined && found.widens === false, terms.permissions.map(text).join('\n'));
 });
+
+test('new code, and code whose text changed, is still a change to tell the person about, as a new request given by use is', async () => {
+  const wordGame = join(repo, 'examples/word-game/word-game.oad.json');
+  const added = await change(tripSavings, (a) => {
+    a.code = { round: { description: 'Rounds.', runtime: 'js', input: { n: { type: 'number' } }, output: 'integer', source: 'export default ({ n }) => Math.round(n);' } };
+    a.grants.rounding = { code: 'round', reason: 'Round amounts.' };
+  });
+  widened(added, /It runs new code: the module round/);
+  const request = widened(added, /It asks for a new permission: rounding/);
+  assert.match(text(request), /Nobody is asked for it, because the code runs in the host’s sandbox/);
+  const changed = await change(wordGame, (a) => {
+    const mod = (a.code as Record<string, { source: string }>)['findWords']!;
+    mod.source = `${mod.source}\n// changed`;
+  });
+  widened(changed, /The code of the module find words changed/);
+});
