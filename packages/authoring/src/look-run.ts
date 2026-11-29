@@ -2443,7 +2443,7 @@ class Screens {
       }
       const scene = Array.isArray(node.props['scene']) ? (node.props['scene'] as unknown[]) : [];
       const a = typeof node.props['aspect'] === 'number' && node.props['aspect'] >= 0.1 && node.props['aspect'] <= 10 ? node.props['aspect'] : 1;
-      const run = this.presenter.event(key, 'pointer', { phase: e.phase, x: e.x, y: e.y, target: hitTest(scene, e.x, e.y, a) });
+      const run = this.presenter.event(key, 'pointer', { phase: e.phase, x: e.x, y: e.y, target: hitTest(scene, e.x, e.y, a, undefined, node.props['symbols']) });
       last = await this.untilAnswerOrQuestion(run);
       if (last === 'asked') {
         this.pending = run;

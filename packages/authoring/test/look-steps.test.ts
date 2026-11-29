@@ -76,7 +76,7 @@ function stepsApp(): Record<string, unknown> {
             body: {
               control: 'core:stack',
               children: [
-                { control: 'core:canvas', props: { label: 'Sketch', aspect: 2, scene: [{ kind: 'rect', id: 'left', x: 0, y: 0, width: 0.5, height: 1 }] }, on: { pointer: { run: 'point', with: { phase: '=event.phase', x: '=event.x', y: '=event.y', target: '=event.target' } } } },
+                { control: 'core:canvas', props: { label: 'Sketch', aspect: 2, scene: [{ kind: 'rect', id: 'left', x: 0, y: 0, width: 0.5, height: 1 }, { kind: 'use', id: 'piece', symbol: 'tile', x: 0.75, y: 0.8, scale: 0.25 }], symbols: { tile: [{ kind: 'rect', x: 0, y: 0, width: 1, height: 0.5 }] } }, on: { pointer: { run: 'point', with: { phase: '=event.phase', x: '=event.x', y: '=event.y', target: '=event.target' } } } },
                 { control: 'core:canvas', props: { label: 'Preview', scene: [] } },
                 { control: 'core:list', props: { label: 'Fruits', items: '=state.fruits' }, on: { select: { run: 'choose', with: { note: '=event.item.note' } } }, slots: { item: { control: 'core:text', props: { value: '=item.name' } } } },
                 { control: 'core:list', props: { label: 'Plain', items: '=state.fruits' }, slots: { item: { control: 'core:text', props: { value: '=item.name' } } } },
@@ -92,12 +92,12 @@ function stepsApp(): Record<string, unknown> {
   };
 }
 
-test('the pointer events of a paint step are those of a press at the middle of each cell, with the shape under it, and a drag is one gesture', async (t) => {
+test('the pointer events of a paint step are those of a press at the middle of each cell, with the shape under it (a placed symbol among them), and a drag is one gesture', async (t) => {
   const path = writeApp(t, stepsApp());
   const r = await look({ definition: path }, { now: NOW, acts: [{ paint: 'Sketch', grid: [4, 2], cells: [[0, 0], [3, 1]] }, { press: 'Undo' }, { paint: 'Sketch', grid: 4, cells: [[0, 0], [1, 1], [3, 3]], drag: true }] });
   assert.deepEqual(r.screens.map((s) => s.problems), [[], [], [], []], lookText(r));
   assert.match(r.screens[1]!.text, /"Log: down 0\.125 0\.25 left; up 0\.125 0\.25 left; down 0\.875 0\.75 none; up 0\.875 0\.75 none"/);
-  assert.match(r.screens[3]!.text, /"Log: down 0\.125 0\.125 left; move 0\.375 0\.375 left; move 0\.875 0\.875 none; up 0\.875 0\.875 none"/);
+  assert.match(r.screens[3]!.text, /"Log: down 0\.125 0\.125 left; move 0\.375 0\.375 left; move 0\.875 0\.875 piece; up 0\.875 0\.875 piece"/);
 });
 
 test('a select step on a list that takes a selection raises its select with the row\'s position, and the app shows that row', async (t) => {
