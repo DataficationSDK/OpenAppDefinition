@@ -961,3 +961,44 @@ test('a timed read that fell due while the app was stopped is not made again for
   assert.equal(reads.count('count'), 3, 'then once an hour');
   await b.dispose();
 });
+
+test('a repeating timer the event loop serves late keeps its pace: each firing is one interval after the moment the last fired for', () => {
+  // A clock that serves each timer `lateMs` after it fell due, as a busy event loop does.
+  class LateClock implements Clock {
+    ms = Date.parse('2026-03-02T09:00:00Z');
+    lateMs = 7;
+    private waiting: { fn: () => void; due: number }[] = [];
+    now(): string {
+      return new Date(this.ms).toISOString();
+    }
+    setTimer(fn: () => void, delayMs: number): unknown {
+      const t = { fn, due: this.ms + delayMs };
+      this.waiting.push(t);
+      return t;
+    }
+    clearTimer(handle: unknown): void {
+      this.waiting = this.waiting.filter((t) => t !== handle);
+    }
+    /** Serves the next timer late, and says when. */
+    serve(): number {
+      const t = this.waiting.sort((a, b) => a.due - b.due).shift()!;
+      this.ms = t.due + this.lateMs;
+      t.fn();
+      return this.ms;
+    }
+  }
+  const clock = new LateClock();
+  const start = clock.ms;
+  const t = new Timers(clock, 16);
+  const fired: number[] = [];
+  t.add({ id: 'tick', every: 'PT0.05S', gated: false, fire: (due) => fired.push(due!) });
+  for (let i = 0; i < 20; i++) clock.serve();
+  assert.deepEqual(fired, Array.from({ length: 20 }, (_, i) => start + 50 * (i + 1)), 'twenty firings for twenty intervals, each for its own moment');
+  assert.equal(t.dueOf('tick'), start + 50 * 21);
+
+  // Served an interval late or more, it starts its interval again from the moment it fired.
+  clock.lateMs = 120;
+  const at = clock.serve();
+  assert.equal(t.dueOf('tick'), at + 50);
+  t.dispose();
+});

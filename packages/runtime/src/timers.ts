@@ -10,7 +10,11 @@
  * in core.md); another repeating timer restarts its interval. A repeating
  * timer may be given the moment it falls due first (`due`, kept in storage
  * by the instance): past due it fires once at once, otherwise at that
- * moment, never more than one interval away.
+ * moment, never more than one interval away. A repeating timer that fired
+ * is set again for one interval after the moment it fired for, so that the
+ * lateness with which the event loop serves one firing does not push back
+ * every firing after it; one served an interval late or more starts its
+ * interval again from the moment it fired.
  *
  * No timer fires without the event loop turning. A timer that is already
  * due when it is set fires on a later turn of the event loop, without
@@ -29,7 +33,7 @@
  */
 import type { Clock } from './clock.ts';
 import { intervalMs } from './compile.ts';
-import { msFromIso } from './time.ts';
+import { isoFromMs, msFromIso } from './time.ts';
 
 export interface TimerSpec {
   id: string;
@@ -214,7 +218,8 @@ export class Timers {
     for (const id of [...this.entries.keys()]) if (id.startsWith(prefix)) this.remove(id);
   }
 
-  private schedule(e: Entry, fired: boolean): void {
+  /** `after`, for a repeating timer set again because it fired, is the moment in ms it fired for. */
+  private schedule(e: Entry, fired: boolean, after?: number): void {
     if (this.disposed) return;
     if (e.spec.gated && !this.activeFor(e)) {
       // A moment given from outside is the timer's only while it may run when first set, unless it catches up.
@@ -238,6 +243,13 @@ export class Timers {
         else delete e.late;
       } else {
         delay = interval;
+        // Set again because it fired: one interval after the moment it fired for, not after the moment the clock
+        // let it fire, so that a timer the event loop serves a little late keeps its pace instead of losing that
+        // lateness at every firing. One served an interval late or more starts its interval again from now.
+        if (fired && after !== undefined && Number.isFinite(after) && Number.isFinite(interval)) {
+          const next = after + intervalMs(e.spec.every, isoFromMs(after), this.minIntervalMs);
+          if (Number.isFinite(next) && next > nowMs && next - nowMs < interval) delay = next - nowMs;
+        }
       }
       if (e.floor) delay = Math.max(delay, this.minIntervalMs);
       e.floor = false;
@@ -296,7 +308,8 @@ export class Timers {
       delete e.due;
       delete e.late;
       e.given = false;
-      this.schedule(e, true);
+      // A timer that fired at once for a moment that passed takes up its pace from now.
+      this.schedule(e, true, late === undefined ? firedFor : undefined);
     }
     try {
       e.spec.fire(firedFor, late);
