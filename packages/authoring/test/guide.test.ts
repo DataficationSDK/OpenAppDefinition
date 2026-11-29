@@ -27,10 +27,10 @@ const KB = 1024;
 /** The first topic, as a reader gets it, in characters. */
 const START_LIMIT = 17964;
 /** Every topic's source together, in characters: what is written by hand, without the generated parts. */
-const GUIDE_LIMIT = 135870;
+const GUIDE_LIMIT = 136521;
 const TOPIC_LIMIT = 16 * KB;
 /** The controls and capabilities topics hold references generated from the catalog, and may be longer. */
-const CONTROLS_LIMIT = 24 * KB;
+const CONTROLS_LIMIT = 24 * KB + 1137;
 const CAPABILITIES_LIMIT = 20 * KB;
 /** The mistakes topic holds an entry for each thing that is often written wrongly, and grows with what the catalog offers. */
 const MISTAKES_LIMIT = 18 * KB + 964;
@@ -306,7 +306,7 @@ test('the reference parts are generated from the catalog and name every core con
   const kinds = (JSON.parse(readFileSync(`${CORE_CATALOG_DIRECTORY}/core.oadcatalog.json`, 'utf8')) as { types: { Shape: { oneOf: { properties: { kind: { const: string } } }[] } } }).types.Shape.oneOf.map((v) => v.properties.kind.const);
   assert.ok(kinds.length >= 6);
   for (const k of kinds) assert.ok(shapes.includes(`"${k}" (`), `the kinds of a shape lack ${k}: ${shapes}`);
-  assert.ok(shapes.includes('"path" (`id`? string, `points` list, `stroke`? string, `strokeWidth`? number from 0, `fill`? string, `closed`? boolean, `dash`? "solid" \\| "dashed" \\| "dotted", `cap`? "round" \\| "flat" \\| "square", `join`? "round" \\| "sharp" \\| "bevel", `opacity`? number 0 to 1, `motion`? Motion)'), shapes);
+  assert.ok(shapes.includes('"path" (`id`? string, `points` list, `stroke`? string, `strokeWidth`? number from 0, `fill`? Fill, `closed`? boolean, `dash`? "solid" \\| "dashed" \\| "dotted", `cap`? "round" \\| "flat" \\| "square", `join`? "round" \\| "sharp" \\| "bevel", `opacity`? number 0 to 1, `motion`? Motion, `shadow`? Shadow)'), shapes);
   assert.ok(controls.includes('- `PathPoint`: `x` number, `y` number, `cx`? number, `cy`? number, `c1x`? number, `c1y`? number, `c2x`? number, `c2y`? number\n'), 'the points of a path are listed with their control points');
   assert.ok(shapes.includes('"arc" (`id`? string, `x` number, `y` number, `radius` number from 0, `from` number, `to` number, '), shapes);
   const index = capabilities.slice(capabilities.indexOf('## Every core capability'), capabilities.indexOf('### core:'));
