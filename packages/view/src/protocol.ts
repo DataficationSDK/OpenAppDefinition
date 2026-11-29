@@ -256,6 +256,7 @@ export interface ConnectOptions {
 /** The surface before the first one arrives. */
 export function emptySurface(): ResolvedSurface {
   return deepFreeze({
+    form: 'page',
     revision: 0,
     ended: false,
     end: null,
@@ -274,6 +275,7 @@ export function emptySurface(): ResolvedSurface {
 function isSurface(v: unknown): v is ResolvedSurface {
   return (
     isObject(v) &&
+    (v['form'] === 'card' || v['form'] === 'page') &&
     typeof v['revision'] === 'number' &&
     typeof v['ended'] === 'boolean' &&
     (v['end'] === null || (isObject(v['end']) && END_REASONS.includes(v['end']['reason'] as never))) &&

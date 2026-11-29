@@ -706,6 +706,8 @@ export function renderText(surface: ResolvedSurface, drawnBy?: TextHost): string
 function outline(surface: ResolvedSurface): string {
   const out: string[] = [];
   if (surface.ended) out.push(surface.end === null ? 'session ended' : `session ended (${word(surface.end.reason)})`);
+  // An app of one view and no navigation is drawn as one card headed by the view's title.
+  if (surface.form === 'card') out.push('drawn as a card');
   if (surface.sections !== null) out.push(`sections: ${sectionsText(surface)}`);
   const views = surface.views;
   const header = (i: number): string => {

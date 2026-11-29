@@ -1,3 +1,4 @@
+drawn as a card
 view home
 design com.example.gridsketch.colours 1.0.0
 - generic (grid) 2 columns

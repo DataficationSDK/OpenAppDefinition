@@ -51,6 +51,7 @@ A presenter session is built on one runtime session handle (`App`): one principa
 
 | Field | Meaning |
 | --- | --- |
+| `form` | How the app is drawn, decided once from the definition (`surfaceForm(definition)`): `card` for a visual surface of exactly one view and no `navigation`, drawn as one card headed by the view's title (`core.md` section 12.2); `page` for every other app. |
 | `revision` | Increases by one each time the surface changes. A resolve that produces the same surface gives no new revision. |
 | `ended` | `true` once the session has ended (below). Nothing more happens after. |
 | `end` | `{ reason }` once the session has ended, with the runtime's reason (below); `null` while it goes on. |
@@ -237,7 +238,7 @@ The server half treats every message as hostile and never throws on one. It igno
 
 ## Text rendering
 
-`renderText(surface)` is a deterministic plain-text outline: `session ended (<reason>)` once the session has ended, the sections (the current one marked with `*`, a count above zero, each group's heading in square brackets before its sections, and how many more were left out), every shown view (with its place on the stack when the stack holds more than one), one line per node with its role, control, accessible name, the values that matter for that control, and state in brackets (variant, hidden, disabled, problems, blocked addresses, node errors, handled events, bound props), then waiting questions (with their input and its cut texts) and diagnostics. Tables print their columns and shown rows. A diagram prints its groups with their boxes and details, then its connections as `"A" to "B": "label"`, at most 50 of each, with what is selected and what is highlighted on its own line. Used in tests (golden files), in terminals, and to read a surface without a browser.
+`renderText(surface)` is a deterministic plain-text outline: `session ended (<reason>)` once the session has ended, `drawn as a card` for an app of that form, the sections (the current one marked with `*`, a count above zero, each group's heading in square brackets before its sections, and how many more were left out), every shown view (with its place on the stack when the stack holds more than one), one line per node with its role, control, accessible name, the values that matter for that control, and state in brackets (variant, hidden, disabled, problems, blocked addresses, node errors, handled events, bound props), then waiting questions (with their input and its cut texts) and diagnostics. Tables print their columns and shown rows. A diagram prints its groups with their boxes and details, then its connections as `"A" to "B": "label"`, at most 50 of each, with what is selected and what is highlighted on its own line. Used in tests (golden files), in terminals, and to read a surface without a browser.
 
 ## Decisions where the specification is silent
 

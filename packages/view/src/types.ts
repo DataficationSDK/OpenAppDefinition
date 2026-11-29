@@ -287,8 +287,17 @@ export interface ViewEnd {
   reason: ViewEndReason;
 }
 
+/**
+ * How the app is drawn: `card` for an app whose visual surface has exactly
+ * one view and no navigation, drawn as one card headed by the view's title;
+ * `page` for every other app, drawn as a page in the host's frame.
+ */
+export type SurfaceForm = 'card' | 'page';
+
 /** The resolved visual surface: everything a painter needs to draw, and nothing it could run. */
 export interface ResolvedSurface {
+  /** How the app is drawn, decided once from the definition (`surfaceForm`). */
+  form: SurfaceForm;
   /** Increases by one each time the surface changes. `0` before the first resolve. */
   revision: number;
   /** True once the session has ended. Nothing more happens after. */

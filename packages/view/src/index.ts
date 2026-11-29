@@ -8,6 +8,7 @@ export { createSession, LocalSession, DEFAULT_LIMITS, MAX_QUESTIONS, MAX_SHOWN }
 export { serveSession, connectSession, emptySurface, RemoteSession, PROTOCOL_VERSION, MAX_PROMPT_PENDING } from './protocol.ts';
 export type { ViewTransport, ClientMessage, ServerMessage, ServeOptions, SessionServer, ConnectOptions } from './protocol.ts';
 export { doneLine, doneOf, renderText } from './text.ts';
+export { surfaceForm } from './form.ts';
 export type { TextHost } from './text.ts';
 export { choiceForm, choiceKey, choiceOptions, choiceRole, optionMark, paletteMiss, PALETTE_LIMIT, RADIO_LIMIT } from './choice.ts';
 export type { ChoiceForm, ChoiceOption, ChoiceValue, PaletteMiss } from './choice.ts';

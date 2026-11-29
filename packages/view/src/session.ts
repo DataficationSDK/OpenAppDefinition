@@ -14,6 +14,8 @@ import { cutToFit, deepFreeze, isObject, jsonText, messageOf, own, sharedValues,
 import type { ControlModel, EventContext, EventNode, EventOutcome, ModelServices } from './model.ts';
 import { Evaluator, bindingContext, errorText, inputDefaults, resolveView } from './resolver.ts';
 import type { NodeRecord, OutputWrite } from './resolver.ts';
+import { surfaceForm } from './form.ts';
+import type { SurfaceForm } from './types.ts';
 import { resolveNavigation } from './navigation.ts';
 import type { NavigationResult } from './navigation.ts';
 import { NavigationStack } from './stack.ts';
@@ -117,6 +119,8 @@ export class LocalSession implements ViewSession {
   private readonly stops: (() => void)[] = [];
   private readonly services: ModelServices;
   private readonly stack: NavigationStack;
+  /** How the app is drawn, decided once from the definition. */
+  private readonly form: SurfaceForm;
   /** Handler failures shown at nodes, until the node's next event or a change of view. */
   private readonly errors = new Map<string, NodeError>();
   private readonly questions = new Map<string, Pending>();
@@ -158,6 +162,7 @@ export class LocalSession implements ViewSession {
     this.design = new DesignContext(app.linked, this.options.registry, this.mode);
     this.services = { acceptFiles: (files) => this.acceptFiles(files) };
     this.stack = new NavigationStack(app, this.limits.maxStack);
+    this.form = surfaceForm(app.definition);
     this.tree = deepFreeze(this.body(0, []));
     const visual = own(own(app.definition, 'surfaces'), 'visual');
     const start = this.options.start ?? (isObject(visual) && typeof visual['start'] === 'string' ? { view: visual['start'] } : undefined);
@@ -859,6 +864,7 @@ export class LocalSession implements ViewSession {
       revision,
       ended: false,
       end: null,
+      form: this.form,
       sections: null,
       navigation: null,
       views,
