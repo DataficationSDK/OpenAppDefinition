@@ -96,6 +96,8 @@ interface VersionUse {
   failed: number;
   /** When it was last started, or its first record when no start of it is kept. */
   seen: string;
+  /** The place of that record among the records read: of two versions seen at the same time, the later place is the newer. */
+  place: number;
 }
 
 /** What the record of a draft's use says, as far as it can be printed. */
@@ -250,10 +252,10 @@ export function summarize(entries: readonly unknown[], appId: string, deadline: 
     s.dropped = true;
   }
   let version = UNNAMED;
-  const versionAt = (at: string): VersionUse => {
+  const versionAt = (at: string, place: number): VersionUse => {
     let v = s.versions.get(version);
     if (v === undefined) {
-      v = { runs: 0, failed: 0, seen: at };
+      v = { runs: 0, failed: 0, seen: at, place };
       s.versions.set(version, v);
     }
     return v;
@@ -294,8 +296,11 @@ export function summarize(entries: readonly unknown[], appId: string, deadline: 
       const v = versionOf(named);
       if (v === undefined) s.unprintable++;
       version = v ?? UNNAMED;
-      const use = versionAt(at);
-      if (at > use.seen) use.seen = at;
+      const use = versionAt(at, i);
+      if (at >= use.seen) {
+        use.seen = at;
+        use.place = i;
+      }
       continue;
     }
     if (kind === 'action') {
@@ -313,7 +318,7 @@ export function summarize(entries: readonly unknown[], appId: string, deadline: 
       s.lastRun = at;
       const person = personOf(own(e, 'principal'));
       if (person !== undefined) people.add(person);
-      const use = versionAt(at);
+      const use = versionAt(at, i);
       use.runs++;
       if (outcome !== 'error') continue;
       s.failed++;
@@ -588,7 +593,7 @@ export function useReportText(name: string, read: UseRead, actions: readonly str
   lines.push(
     `In all, ${plural(s.runs, 'action', 'actions')} ran in use${s.firstRun === undefined ? '' : `, from ${s.firstRun} to ${s.lastRun}`}, by ${plural(s.people, 'person', 'people')}: ${s.failed} failed. ${plural(s.problems.length - s.failed, 'permission request was', 'permission requests were')} declined.${told}`,
   );
-  const versions = [...s.versions.entries()].filter(([, v]) => v.runs > 0).sort((a, b) => (a[1].seen < b[1].seen ? 1 : a[1].seen > b[1].seen ? -1 : 0));
+  const versions = [...s.versions.entries()].filter(([, v]) => v.runs > 0).sort((a, b) => (a[1].seen < b[1].seen ? 1 : a[1].seen > b[1].seen ? -1 : b[1].place - a[1].place));
   if (versions.length > 0) {
     lines.push('', 'Actions that ran, by version, newest first:');
     for (const [v, use] of versions.slice(0, MAX_USE_LIST)) lines.push(`- ${v === UNNAMED ? 'a version the record does not name' : `version ${v}`}: ${use.runs} ran, ${use.failed === 0 ? 'none failed' : `${use.failed} failed`}`);

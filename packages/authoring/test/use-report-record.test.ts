@@ -80,6 +80,17 @@ test('a record of real use is reported by names that fit the pattern, the host\'
   assert.ok(text.length <= MAX_USE_REPORT_CHARS);
 });
 
+test('versions started in the same millisecond are listed by their place in the record, the later one first', () => {
+  const at = '2026-11-28T10:00:00.000Z';
+  const app = { id: APP, instance: 'i' };
+  const started = (id: string, version: string): unknown => ({ id, at, app, kind: 'lifecycle', data: { event: 'load', definition: APP, version }, outcome: 'ok' });
+  const ranOnce = (id: string): unknown => ({ id, at, app, kind: 'action', data: { action: 'add', part: [], phase: 'result' }, outcome: 'ok' });
+  const report = (entries: unknown[]): string => useReportText('broken', { state: 'read', summary: summarize(entries, APP, Date.now() + 10_000) }, ['add'], undefined);
+  assert.match(report([started('a', '1.0.0'), ranOnce('b'), started('c', '1.1.0'), ranOnce('d'), ranOnce('e')]), /- version 1\.1\.0: 2 ran, none failed\n- version 1\.0\.0: 1 ran, none failed/);
+  // A version started again at that same time is the newest.
+  assert.match(report([started('a', '1.0.0'), ranOnce('b'), started('c', '1.1.0'), ranOnce('d'), started('e', '1.0.0'), ranOnce('f')]), /- version 1\.0\.0: 2 ran, none failed\n- version 1\.1\.0: 1 ran, none failed/);
+});
+
 test('names, codes, versions and times that do not fit their pattern are counted and never printed; records not of the host\'s shape are skipped and counted', async (t) => {
   const { root } = tempRoot(t);
   const dir = join(root, '.oad');
