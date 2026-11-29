@@ -125,6 +125,28 @@ export function summaryLayout(view: { width: number; title: number }, figures: r
 }
 
 /** The core controls that hold a view's figures, and the figure itself. */
+/** Controls that draw a card with a head of their own when they have a label (a group: a title). */
+const CARD_CONTROLS = new Set(['canvas', 'chart', 'table', 'list', 'diagram'].map((n) => `org.openappdefinition.core:${n}`));
+const GROUP = 'org.openappdefinition.core:group';
+const CANVAS = 'org.openappdefinition.core:canvas';
+
+/** The aspect a canvas keeps (width over height), as the canvas reads it. */
+function canvasAspect(node: ViewNode): number {
+  const a = node.props['aspect'];
+  return typeof a === 'number' && Number.isFinite(a) && a >= 0.1 && a <= 10 ? a : 1;
+}
+
+/** Whether a view's body is one control that draws a card with a head of its own, which then is the app's card. */
+function ownsCard(node: ViewNode): boolean {
+  if (node.hidden) return false;
+  if (node.control === GROUP) {
+    const t = node.props['title'];
+    return typeof t === 'string' && t.trim() !== '';
+  }
+  const l = node.accessibility?.label;
+  return typeof node.control === 'string' && CARD_CONTROLS.has(node.control) && typeof l === 'string' && l.trim() !== '';
+}
+
 const FIGURE_HOLDERS = new Set(['org.openappdefinition.core:grid', 'org.openappdefinition.core:stack']);
 const FIGURE = 'org.openappdefinition.core:stat';
 
@@ -272,6 +294,14 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   if (options.assets !== undefined) installFonts(doc, options.assets);
 
   const maxShown = options.maxShown === 1 ? 1 : 2;
+  const appName = (): string => {
+    try {
+      const n = options.appName?.();
+      return typeof n === 'string' ? n : '';
+    } catch {
+      return '';
+    }
+  };
   const panelWidth = typeof options.panelWidth === 'number' && Number.isFinite(options.panelWidth) && options.panelWidth > 0 ? options.panelWidth : 900;
   const askDelay = typeof options.activationDelayMs === 'number' && Number.isFinite(options.activationDelayMs) && options.activationDelayMs >= 0 ? options.activationDelayMs : ACTIVATION_DELAY_MS;
 
@@ -282,6 +312,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   const live = h('div', { class: 'oad-visually-hidden oad-surface-live', attrs: { role: 'status', 'aria-live': 'polite' } });
   const overlays = h('div', { class: 'oad-surface-overlays' });
   const main = h('div', { class: 'oad-surface-main' }, messages, views);
+  // The host's line under the views, at their width, when it gives one.
+  if (options.foot !== undefined && options.foot !== null && typeof options.foot === 'object') main.append(options.foot);
   const surface = h('div', { class: 'oad-surface', attrs: { 'data-oad-surface': true } }, main, live, overlays);
   const into = options.container !== undefined && options.container !== null && root.app.contains(options.container) ? options.container : root.app;
   into.appendChild(surface);
@@ -306,6 +338,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   const reported = new Set<string>();
   let seen = new Set<string>();
   let afterPaint: (() => void)[] = [];
+  /** The node that is the app's card and the title its head shows, while the app is drawn as a card whose body draws a card of its own. */
+  let cardRoot: { key: string; title: string } | null = null;
   let noteItems: SimplifiedPart[] = [];
   let simplified: readonly SimplifiedPart[] = Object.freeze([]);
   let notesShown = '[]';
@@ -730,6 +764,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
           }
         };
       },
+      card: () => (v.parent === undefined && cardRoot !== null && cardRoot.key === v.node.key ? cardRoot.title : null),
       afterPaint: (fn) => {
         afterPaint.push(fn);
       },
@@ -954,7 +989,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     let widths: number[] = [];
     let height = 0;
     try {
-      width = view.getBoundingClientRect().width;
+      // A view drawn as a card places its figures inside its padding: the room is the content's width.
+      width = (view.getAttribute('data-card') === 'view' ? col.content : view).getBoundingClientRect().width;
       // The title at its own width, not as narrow as figures placed beside it before left it; and room for the longest word of a caption under it.
       view.style.removeProperty('--oad-summary-w');
       const range = doc.createRange();
@@ -1025,12 +1061,34 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       el.style.setProperty('--oad-summary-cols', String(layout.columns));
     }
   };
+  /**
+   * A canvas that is the app's card fits the window with the line under it: the height of everything on the page
+   * that is not the canvas's surface (what is above the card, the card's head and edges, the line under it and the
+   * room below) is measured, and the styles give the surface the rest of the window's height at its aspect. Only an
+   * app that is the page itself has the window's height to fit: its frame starts at the top of the page and is as
+   * wide as the window. Drawn inside another page, the card keeps its own width.
+   */
+  const fitCard = (col: Column): void => {
+    if (!col.element.hasAttribute('data-fit')) return;
+    const win = doc.defaultView;
+    const box = (surface.closest('.oad-shell') ?? surface).getBoundingClientRect();
+    const fills = win !== null && box.top + win.scrollY <= 1 && box.left + win.scrollX <= 1 && Math.abs(box.width - doc.documentElement.clientWidth) <= 1;
+    setAttr(surface, 'data-window', fills);
+    if (!fills) return;
+    const frame = col.content.querySelector('.oad-c-canvas-frame');
+    if (frame === null) return;
+    const bottom = main.getBoundingClientRect().bottom + (doc.defaultView?.scrollY ?? 0);
+    const height = frame.getBoundingClientRect().height;
+    if (!(bottom > 0) || !(height > 0)) return;
+    col.element.style.setProperty('--oad-card-rest', `${Math.ceil(bottom - height)}px`);
+  };
   const placeSummaries = (): void => {
     if (disposed) return;
     for (const col of columns.values()) {
       try {
         placeSummary(col);
         placeFigureRows(col);
+        fitCard(col);
       } catch {
         // Placement is best effort: the figures stay where the tree put them.
       }
@@ -1046,7 +1104,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     } catch {
       width = 0;
     }
-    const want = maxShown >= 2 && width >= panelWidth ? 2 : 1;
+    // An app drawn as one card shows one view at a time: a view it opens on top takes the card's place, with its way back.
+    const want = maxShown >= 2 && width >= panelWidth && current?.form !== 'card' ? 2 : 1;
     const have = typeof current?.shown === 'number' ? current.shown : 1;
     if (want === have || want === shownAsked) return;
     shownAsked = want;
@@ -1101,6 +1160,9 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         columns.delete(visit);
       }
     }
+    const form = s.form === 'card' ? 'card' : 'page';
+    setAttr(surface, 'data-form', form === 'card' ? 'card' : null);
+    cardRoot = null;
     let cursor = views.firstChild;
     shown.forEach((sv, i) => {
       let col = columns.get(sv.visit);
@@ -1117,16 +1179,34 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       }
       col.element.setAttribute('data-position', String(sv.position));
       setAttr(col.element, 'data-panel', i > 0);
-      const title = typeof sv.title === 'string' ? clean(sv.title, 200) : '';
+      const rootNode = isPlain(sv.root) ? sv.root : null;
+      // An app of one view and no navigation is one card: its body's own card when the body draws one with a head,
+      // otherwise the view itself framed as a card. The view's title, or the app's name, heads it either way, and no
+      // page heading is drawn.
+      const asCard = form === 'card' && i === 0;
+      const own = asCard && rootNode !== null && ownsCard(rootNode);
+      const viewTitle = typeof sv.title === 'string' ? clean(sv.title, 200) : '';
+      const title = asCard && viewTitle === '' ? clean(appName(), 200) : viewTitle;
+      if (own && rootNode !== null) cardRoot = { key: rootNode.key, title };
+      setAttr(col.element, 'data-card', asCard ? (own ? 'body' : 'view') : null);
+      // A page's view is named by its title; in a card the title is the card's heading, and nothing repeats it.
+      setAttr(col.element, 'aria-labelledby', asCard ? null : col.title.id);
+      // A canvas that is the card keeps its aspect as the styles fit the card to the window (`fitCard`).
+      const fit = own && rootNode !== null && rootNode.control === CANVAS;
+      setAttr(col.element, 'data-fit', fit);
+      if (fit) col.element.style.setProperty('--oad-card-aspect', String(Number(canvasAspect(rootNode).toFixed(4))));
+      else {
+        col.element.style.removeProperty('--oad-card-aspect');
+        col.element.style.removeProperty('--oad-card-rest');
+      }
       if (col.title.textContent !== title) col.title.textContent = title;
-      setAttr(col.title, 'hidden', title === '');
+      setAttr(col.title, 'hidden', title === '' || own);
       const isTop = i === shown.length - 1;
       // One view shown: its way back is a back button. A panel beside its parent: a close button, which goes back too.
       const canBack = s.canGoBack === true;
       setAttr(col.back, 'hidden', !(shown.length === 1 && canBack));
       setAttr(col.close, 'hidden', !(i > 0 && isTop && canBack));
-      setAttr(col.bar, 'hidden', title === '' && col.back.hidden && col.close.hidden);
-      const rootNode = isPlain(sv.root) ? sv.root : null;
+      setAttr(col.bar, 'hidden', (title === '' || own) && col.back.hidden && col.close.hidden);
       reconcile(col.content, rootNode === null ? [] : [rootNode], undefined);
       setAttr(col.empty, 'hidden', rootNode !== null);
       if (col.element === cursor) cursor = cursor.nextSibling;
@@ -1198,7 +1278,11 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       const opener = opened ? undefined : openers.get(lastTop);
       if (focusWasHere) {
         if (opener !== undefined && opener.isConnected && typeof (opener as HTMLElement).focus === 'function') afterPaint.push(() => (opener as HTMLElement).focus({ preventScroll: false }));
-        else if (top.title.textContent !== '') afterPaint.push(() => top.title.focus({ preventScroll: false }));
+        else {
+          // The view's title, or the heading of the control that is the app's card.
+          const heading = top.title.hidden ? top.element.querySelector<HTMLElement>('[data-card-heading]') : top.title;
+          if (heading !== null && heading.textContent !== '') afterPaint.push(() => heading.focus({ preventScroll: false }));
+        }
       }
     }
     for (const visit of [...openers.keys()]) if (!columns.has(visit)) openers.delete(visit);

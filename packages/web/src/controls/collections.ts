@@ -8,7 +8,7 @@ import type { ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer, RenderContext } from '../paint/types.ts';
 import { field, fieldNum, fieldStr, isPlain, list, oneOf, records, slot } from '../paint/tree.ts';
 import { CORE, columnDigits, formatCell, fromInteractive, keyed, labelOf, setText, text } from './common.ts';
-import { labelHeadline } from './header.ts';
+import { labelHeadline, ownName } from './header.ts';
 
 export const listControl: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
@@ -50,8 +50,11 @@ export const listControl: ControlRenderer = (ctx) => {
     update(node) {
       selectable = ctx.can('select') && ctx.handles('select');
       const label = labelOf(node);
-      setAttr(ul, 'aria-label', label === '' ? null : label);
-      headline.update(node, label, element);
+      // As the app's card, the head shows the view's title as the page's heading; the label stays the accessible name.
+      const cardTitle = ctx.card?.() ?? null;
+      setAttr(ul, 'aria-label', ownName(label, cardTitle));
+      headline.update(node, cardTitle ?? label, element, cardTitle !== null);
+      setAttr(element, 'data-app-card', cardTitle !== null);
       const instances = slot(node, 'item');
       keyed(
         ul,
@@ -240,10 +243,13 @@ export const table: ControlRenderer = (ctx) => {
       multiple = node.props['selection'] === 'multiple';
       selectable = ctx.can('select') && (ctx.handles('select') || node.writable['selected'] === 'bound' || multiple);
       const label = labelOf(node);
+      // As the app's card, the head shows the view's title as the page's heading; the label stays the accessible name.
+      const cardTitle = ctx.card?.() ?? null;
       setText(caption, label);
-      setAttr(caption, 'hidden', label === '');
+      setAttr(caption, 'hidden', ownName(label, cardTitle) === null);
       setAttr(pager, 'aria-label', label === '' ? 'Pages' : `Pages of ${label}`);
-      headline.update(node, label, element);
+      headline.update(node, cardTitle ?? label, element, cardTitle !== null);
+      setAttr(element, 'data-app-card', cardTitle !== null);
       setAttr(element, 'data-selectable', selectable);
       setAttr(element, 'data-multiple', selectable && multiple);
       setAttr(element, 'data-disabled', node.disabled);

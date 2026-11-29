@@ -984,7 +984,10 @@ export const canvas: ControlRenderer = (ctx) => {
       setAttr(board, 'aria-label', label);
       setAttr(board, 'tabindex', interactive ? 0 : -1);
       setText(board, label);
-      headline.update(node, labelOf(node), card);
+      // As the app's card, the head shows the view's title; the canvas's label stays its accessible name.
+      const cardTitle = ctx.card?.() ?? null;
+      headline.update(node, cardTitle ?? labelOf(node), card, cardTitle !== null);
+      setAttr(card, 'data-app-card', cardTitle !== null);
       const { strip, settings: inBar } = toolLayout(node);
       const title = clean(labelOf(node), 200);
       // The settings bar is drawn from the first time the slot has a setting, and stays while the canvas is shown.

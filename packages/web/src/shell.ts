@@ -17,7 +17,7 @@
 import { explain } from '@openappdefinition/inspect';
 import type { FileRef, FileStore, InteractionHost, InteractionRequest, InteractionResult } from '@openappdefinition/providers';
 import type { App, ApprovalContext, ApprovalRequest, Approver, Decision, DeclinedAtLoad, Host, LoadOptions, LoadResult } from '@openappdefinition/runtime';
-import { connectSession, createSession } from '@openappdefinition/view';
+import { connectSession, createSession, surfaceForm } from '@openappdefinition/view';
 import type { LocalSession, NavigationSectionItem, Question, ResolvedNavigation, ResolvedSurface, Section, SessionOptions, ViewSession, ViewTransport } from '@openappdefinition/view';
 import type { Registry } from '@openappdefinition/core';
 import { clean, elements, setAttr, uniqueId } from './dom.ts';
@@ -91,6 +91,14 @@ export interface ShellOptions extends Omit<HostRootOptions, 'label'> {
    * grow and shrink with it.
    */
   bar?: 'always' | 'sections';
+  /**
+   * How the app is drawn before its surface arrives, as the presenter
+   * decides it from the definition (`surfaceForm`): `card` for an app of one
+   * view and no navigation, drawn as one card with no bar on top, its name
+   * and App info in one quiet line under the card; `page` (the default) for
+   * every other app. The surface's own `form` replaces it once it is drawn.
+   */
+  form?: 'card' | 'page';
   /**
    * Where the person's notifications are kept, for a page that shows them:
    * `Open`, dismissing and what was seen go there, and App info gains its
@@ -243,7 +251,12 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   const barOnlyForSections = options.bar === 'sections';
   const nav = h('nav', { class: 'oad-shell-nav' }, brand, menuButton, sections, withInfo ? infoButton : null);
   const main = h('div', { class: 'oad-shell-main' });
-  const frame = h('div', { class: 'oad-shell', attrs: { 'data-nav': 'top', 'data-state': 'loading', 'data-bar': barOnlyForSections ? 'sections' : null } }, nav, main);
+  // Under an app drawn as a card, in place of the bar: the app's icon and name at the start, App info at the end.
+  const footIcon = h('span', { class: 'oad-shell-foot-icon', attrs: { 'aria-hidden': 'true' } });
+  const footName = h('span', { class: 'oad-shell-foot-name', attrs: { dir: 'auto' } });
+  const foot = h('div', { class: 'oad-shell-foot oad-hosted', attrs: { hidden: true } }, h('span', { class: 'oad-shell-foot-app' }, footIcon, footName));
+  let form: 'card' | 'page' = options.form === 'card' ? 'card' : 'page';
+  const frame = h('div', { class: 'oad-shell', attrs: { 'data-nav': 'top', 'data-state': 'loading', 'data-bar': barOnlyForSections ? 'sections' : null, 'data-form': form === 'card' ? 'card' : null } }, nav, main);
   root.app.appendChild(frame);
   // While the sheet is up and while the app loads, a quiet placeholder of a view in the frame the app will have.
   main.append(
@@ -281,6 +294,8 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     const glyph = iconElement(e, identity.icon ?? 'app') ?? iconElement(e, 'app', undefined, true);
     icon.replaceChildren(glyph ?? '');
     name.textContent = identity.name;
+    footIcon.replaceChildren(iconElement(e, identity.icon ?? 'app') ?? iconElement(e, 'app', undefined, true) ?? '');
+    footName.textContent = identity.name;
     // A long name is cut with an ellipsis in the frame; the whole of it is a hover away and in App info.
     name.setAttribute('title', identity.name);
     nav.setAttribute('aria-label', identity.name);
@@ -811,8 +826,28 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   const Changes = win?.MutationObserver;
   const modeChanges = Changes === undefined ? undefined : new Changes(() => !disposed && design !== undefined && drawDesign());
   modeChanges?.observe(root.element, { attributes: true, attributeFilter: ['data-mode'] });
+  /**
+   * The frame of an app drawn as a card has no bar on top: the app's name and
+   * App info are in the line under the card, which the painter draws at the
+   * card's width. Every other app keeps the bar.
+   */
+  const drawForm = (next: 'card' | 'page'): void => {
+    form = next;
+    setAttr(frame, 'data-form', form === 'card' ? 'card' : null);
+    const card = form === 'card';
+    setAttr(foot, 'hidden', !(card && withInfo));
+    if (withInfo) {
+      if (card && infoButton.parentNode !== foot) foot.append(infoButton);
+      else if (!card && infoButton.parentNode !== nav) nav.insertBefore(infoButton, tip.parentNode === nav ? tip : null);
+    }
+    if (card) setAttr(nav, 'hidden', true);
+    else if (!barOnlyForSections) setAttr(nav, 'hidden', false);
+  };
+  drawForm(form);
   const onSurface = (s: ResolvedSurface): void => {
     if (disposed) return;
+    // The surface before the first one arrives says nothing of the app: the form given at the start stays until then.
+    if (s.revision > 0) drawForm(s.form === 'card' ? 'card' : 'page');
     design = s.design;
     drawDesign();
     drawSections(s.sections, s.navigation ?? null);
@@ -983,6 +1018,8 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       painted = mount(next, root, {
         ...opts,
         container: main,
+        appName: () => identity.name,
+        foot,
         ...(delay === undefined ? {} : { activationDelayMs: delay }),
         onSimplified: (parts) => {
           simplified = parts;
@@ -1295,6 +1332,7 @@ export async function mountLocalApp(container: Element, options: LocalAppOptions
     ...options,
     app: { name: typeof meta?.name === 'string' ? meta.name : options.app?.name, icon: typeof meta?.icon === 'string' ? meta.icon : (options.app?.icon ?? null) },
     sections: options.sections ?? sectionsOf(options.definition),
+    form: options.form ?? surfaceForm(options.definition),
     appKey: options.appKey ?? (typeof (options.definition as { id?: unknown } | null)?.id === 'string' ? (options.definition as { id: string }).id : undefined),
   });
   const personId = options.load.principal.kind === 'person' ? options.load.principal.id : undefined;

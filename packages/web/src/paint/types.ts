@@ -77,6 +77,17 @@ export interface MountOptions {
   /** Where to draw, inside the root's app region. Default the app region itself. */
   container?: HTMLElement;
   /**
+   * The app's name, for the head of an app drawn as a card whose view has no
+   * title of its own (`ResolvedSurface.form`).
+   */
+  appName?: () => string;
+  /**
+   * An element of the host drawn under the views at their width, such as the
+   * line that names the app under an app drawn as a card. The host decides
+   * when it is shown.
+   */
+  foot?: HTMLElement;
+  /**
    * Called once when the session has ended, with the presenter's reason
    * (`surface.end.reason`, `null` when it gives none). Nothing is sent after
    * it. With this callback the mounter says so in its own interface (with
@@ -218,6 +229,13 @@ export interface RenderContext {
   modal(overlay: HTMLElement): () => void;
   /** Runs once the current paint is done, for focus moves. */
   afterPaint(fn: () => void): void;
+  /**
+   * The title the head of this node shows when the node is the app's card:
+   * the app is drawn as a card (`ResolvedSurface.form`), the node is its
+   * view's body, and its control draws a card with a head of its own. `null`
+   * otherwise. The node's own label stays its accessible name.
+   */
+  card?(): string | null;
   /** The writing direction of the app region. */
   direction(): 'ltr' | 'rtl';
   /** Shows a message about this node's request in the view, as text. */

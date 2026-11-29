@@ -54,6 +54,7 @@ export function view(root: ViewNode | null, extra: SurfaceExtra = {}): ResolvedS
   const { view: name, title, modal, visit, views, ...rest } = extra;
   const shown: ShownView[] = views ?? [{ visit: visit ?? 1, position: 0, view: name ?? 'home', title: title === undefined ? 'Home' : title, root, modal: modal ?? null }];
   return {
+    form: 'page',
     revision: 1,
     ended: false,
     sections: null,

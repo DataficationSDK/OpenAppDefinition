@@ -15,7 +15,7 @@ import type { ControlRenderer, RenderContext } from '../paint/types.ts';
 import { bool, isPlain, list, oneOf, records, str } from '../paint/tree.ts';
 import { isIsoDate, isIsoStamp } from '../paint/format.ts';
 import { labelOf, setText } from './common.ts';
-import { actionNodes, headerActions, place } from './header.ts';
+import { actionNodes, cardHeading, headerActions, ownName, place } from './header.ts';
 import { CHART_HORIZONTAL_BARS } from '@openappdefinition/view';
 
 type Kind = 'bar' | 'line' | 'area' | 'pie' | 'scatter';
@@ -870,18 +870,27 @@ export const chart: ControlRenderer = (ctx) => {
     update(node) {
       data = dataOf(ctx, node);
       selectable = ctx.can('select') && ctx.handles('select');
-      const title = labelOf(node);
-      if (actionNodes(node).length > 0) {
+      const label = labelOf(node);
+      // As the app's card, the head shows the view's title as the page's heading, and the figure is only the card
+      // around it: the label stays the accessible name of the plot.
+      const cardTitle = ctx.card?.() ?? null;
+      const card = cardTitle !== null;
+      const title = cardTitle ?? label;
+      if (actionNodes(node).length > 0 || card) {
         if (titleText.parentNode !== caption) caption.replaceChildren(titleText);
         setText(titleText, title);
         setAttr(titleText, 'hidden', title === '');
       } else if (titleText.parentNode === caption) caption.replaceChildren();
+      cardHeading(titleText, card);
       const acts = actions.update(node, title);
       place(actions, caption, titleText, acts);
-      if (!acts) setText(caption, title);
+      if (!acts && !card) setText(caption, title);
       caption.classList.toggle('oad-c-headline', acts);
-      setAttr(plot, 'aria-labelledby', acts ? titleId : captionId);
-      setAttr(element, 'aria-labelledby', acts && title !== '' ? titleId : null);
+      setAttr(plot, 'aria-labelledby', card ? null : acts ? titleId : captionId);
+      setAttr(plot, 'aria-label', card ? ownName(label, cardTitle) : null);
+      setAttr(element, 'aria-labelledby', !card && acts && title !== '' ? titleId : null);
+      setAttr(element, 'role', card ? 'none' : null);
+      setAttr(element, 'data-app-card', card);
       setAttr(element, 'data-kind', data.kind);
       if (active !== undefined && (data.values[active.i]?.[active.s] === undefined)) active = undefined;
       setText(hint, data.categories.length > 0 ? (selectable ? 'Use the arrow keys to move between values and Enter to pick one.' : 'Use the arrow keys to move between values.') : '');

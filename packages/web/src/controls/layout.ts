@@ -9,7 +9,7 @@ import type { ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer } from '../paint/types.ts';
 import { bool, field, fieldNum, int, oneOf } from '../paint/tree.ts';
 import { CORE, arrowMove, keyed, labelOf, setText, text } from './common.ts';
-import { headerActions, place } from './header.ts';
+import { cardHeading, headerActions, ownName, place } from './header.ts';
 
 const SPACING = ['small', 'medium', 'large'] as const;
 const EMPHASIS = ['high', 'medium', 'low'] as const;
@@ -77,7 +77,12 @@ export const group: ControlRenderer = (ctx) => {
   return {
     element,
     update(node) {
-      const title = text(node, 'title', 300);
+      // As the app's card, the group is drawn as a card of high emphasis headed by the view's title, the page's
+      // heading; its own title stays its accessible name.
+      const cardTitle = ctx.card?.() ?? null;
+      const card = cardTitle !== null;
+      const own = text(node, 'title', 300);
+      const title = cardTitle ?? own;
       const desc = text(node, 'description', 1000);
       setText(heading, title);
       setText(description, desc);
@@ -87,11 +92,15 @@ export const group: ControlRenderer = (ctx) => {
       place(actions, head, heading, acts);
       head.classList.toggle('oad-c-headline', acts);
       setAttr(head, 'hidden', title === '' && desc === '' && !acts);
-      setAttr(element, 'aria-labelledby', title === '' ? null : headingId);
-      setAttr(element, 'role', title === '' ? 'group' : null);
-      const emphasis = groupEmphasis(node.props['emphasis'], ctx.ancestors());
+      cardHeading(heading, card);
+      const name = card ? ownName(own, cardTitle) : null;
+      setAttr(element, 'aria-labelledby', card || title === '' ? null : headingId);
+      setAttr(element, 'aria-label', name);
+      setAttr(element, 'role', !card && title === '' ? 'group' : null);
+      const emphasis = card ? 'high' : groupEmphasis(node.props['emphasis'], ctx.ancestors());
       setAttr(element, 'data-emphasis', emphasis);
-      setAttr(element, 'data-asked', oneOf(node.props['emphasis'], EMPHASIS, 'medium') === emphasis ? null : 'high');
+      setAttr(element, 'data-app-card', card);
+      setAttr(element, 'data-asked', card || oneOf(node.props['emphasis'], EMPHASIS, 'medium') === emphasis ? null : 'high');
       ctx.children(body, node.children);
     },
     dispose() {

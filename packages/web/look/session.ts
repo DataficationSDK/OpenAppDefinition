@@ -168,6 +168,7 @@ export class LookSession implements ViewSession {
     if (this.built.panel !== undefined) stack.push({ visit: 2, position: 1, view: 'panel', title: this.built.panel.title, root: this.built.panel.root, modal: null });
     const views = stack.slice(-this.shown);
     return {
+      form: 'page',
       revision: this.revision,
       ended: false,
       end: null,

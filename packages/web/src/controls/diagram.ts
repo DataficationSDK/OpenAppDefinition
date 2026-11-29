@@ -16,7 +16,7 @@ import type { ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer } from '../paint/types.ts';
 import { field, isPlain, list, records, str } from '../paint/tree.ts';
 import { labelOf, setText } from './common.ts';
-import { headerActions, place } from './header.ts';
+import { cardHeading, headerActions, ownName, place } from './header.ts';
 import { DIAGRAM_SIZES, diagramParts, layoutDiagram } from './diagram-layout.ts';
 import type { BoxKind, DiagramInput, DiagramLayout, DiagramParts, Font, LaidBox, Measure } from './diagram-layout.ts';
 
@@ -58,6 +58,8 @@ export const diagram: ControlRenderer = (ctx) => {
   const hintId = ctx.id('diagram-hint');
   const summaryId = ctx.id('diagram-summary');
   const title = h('figcaption', { class: 'oad-c-chart-title oad-c-diagram-title', attrs: { id: titleId, dir: 'auto' } });
+  // As the app's card, the title's words are the page's heading, inside the caption.
+  const heading = h('span', { attrs: { dir: 'auto' } });
   // The title's line: what a person can do with the diagram (its actions slot) is drawn at its trailing end.
   const head = h('div', { class: 'oad-c-diagram-top' }, title);
   const actions = headerActions(ctx, () => (title.hidden ? null : title));
@@ -370,9 +372,21 @@ export const diagram: ControlRenderer = (ctx) => {
       node = next;
       input = inputOf(next);
       const name = labelOf(next);
-      setText(title, name);
-      setAttr(title, 'hidden', name === '');
-      const acts = actions.update(next, name);
+      // As the app's card, the head shows the view's title as the page's heading, and the figure is only the card
+      // around it: the label stays the accessible name of the plot.
+      const cardTitle = ctx.card?.() ?? null;
+      const card = cardTitle !== null;
+      if (card) {
+        setText(heading, cardTitle);
+        if (heading.parentNode !== title) title.replaceChildren(heading);
+      } else setText(title, name);
+      cardHeading(heading, card);
+      setAttr(title, 'hidden', (cardTitle ?? name) === '');
+      setAttr(plot, 'aria-labelledby', card ? null : titleId);
+      setAttr(plot, 'aria-label', card ? ownName(name, cardTitle) : null);
+      setAttr(element, 'role', card ? 'none' : null);
+      setAttr(element, 'data-app-card', card);
+      const acts = actions.update(next, cardTitle ?? name);
       place(actions, head, title, acts);
       head.classList.toggle('oad-c-headline', acts);
       const before = selected;

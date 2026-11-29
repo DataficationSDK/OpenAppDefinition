@@ -131,9 +131,38 @@ export function place(actions: Actions, line: HTMLElement, after: Element | null
   if (el.parentNode !== line || el.previousSibling !== after) line.insertBefore(el, after === null ? line.firstChild : after.nextSibling);
 }
 
+/**
+ * Marks the element that shows a control's title as the page's heading of
+ * level 1 while the control is the app's card (`RenderContext.card`), and
+ * takes the mark away otherwise. A heading element keeps its tag and takes
+ * the level. The heading can take the focus, as a view's title can, for the
+ * moment a view opens.
+ */
+export function cardHeading(el: HTMLElement, card: boolean): void {
+  const native = /^H[1-6]$/.test(el.tagName);
+  setAttr(el, 'role', card && !native ? 'heading' : null);
+  setAttr(el, 'aria-level', card ? 1 : null);
+  setAttr(el, 'tabindex', card ? -1 : null);
+  setAttr(el, 'data-card-heading', card);
+}
+
+/**
+ * The accessible name a control that is the app's card keeps: its own label,
+ * or none where the label says what the heading just above it says, so that
+ * the same words are not heard twice in a row.
+ */
+export function ownName(label: string, cardTitle: string | null): string | null {
+  if (label === '') return null;
+  return cardTitle !== null && label.trim() === cardTitle.trim() ? null : label;
+}
+
 export interface Headline {
-  /** Draws the line at the top of `container` when the node has actions, and takes it away when it has none. */
-  update(node: ViewNode, title: string, container: HTMLElement): void;
+  /**
+   * Draws the line at the top of `container` when the node has actions, or
+   * always when `card` is set (the control is the app's card, and the title
+   * is the page's heading), and takes it away otherwise.
+   */
+  update(node: ViewNode, title: string, container: HTMLElement, card?: boolean): void;
   dispose(): void;
 }
 
@@ -149,14 +178,15 @@ export function labelHeadline(ctx: RenderContext): Headline {
   const line = h('div', { class: 'oad-c-head oad-c-headline' }, titleEl);
   const actions = headerActions(ctx, () => (titleEl.hidden ? null : titleEl));
   return {
-    update(node, title, container) {
-      const has = actionNodes(node).length > 0;
+    update(node, title, container, card = false) {
+      const has = actionNodes(node).length > 0 || card;
       if (titleEl.textContent !== title) titleEl.textContent = title;
       setAttr(titleEl, 'hidden', title === '');
+      cardHeading(titleEl, card);
       if (has && line.parentNode !== container) container.insertBefore(line, container.firstChild);
       const shown = actions.update(node, title);
       place(actions, line, titleEl, shown);
-      if (!shown && line.parentNode !== null) line.remove();
+      if (!shown && !card && line.parentNode !== null) line.remove();
     },
     dispose() {
       actions.dispose();

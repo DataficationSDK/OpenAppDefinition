@@ -122,7 +122,8 @@ test('options in a row of actions that need two lines share them evenly: the fou
   const b = browser as Browser;
   await openApp(b, 'grid-sketch', 600, 1000);
   const lines = `(() => { const a = window.__t.app(); const set = [...a.querySelectorAll('.oad-c-actions .oad-c-options')].find((o) => o.textContent.includes('Pencil')); const tops = [...set.children].map((c) => Math.round(c.getBoundingClientRect().top)); return [...new Set(tops)].map((t) => tops.filter((x) => x === t).length); })()`;
-  for (const w of [540, 600, 700]) {
+  // Where the picture's column is narrow: the app's one card in a phone's width, and beside the colors from 580 pixels on.
+  for (const w of [380, 600, 700]) {
     await b.value(`window.__t.el().style.width = '${w}px'`);
     await wait(400);
     assert.deepEqual(await b.value(lines), [2, 2], `two and two at ${w}`);
