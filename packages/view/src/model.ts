@@ -92,7 +92,7 @@ export interface FinishContext {
 
 /** A design token named by a prop, so a missing one can be reported and replaced. */
 export interface TokenRef {
-  group: 'color' | 'space';
+  group: 'color' | 'space' | 'motion';
   name: string;
   prop: string;
   /** JSON Pointer inside the prop's value; `''` for the prop itself. */

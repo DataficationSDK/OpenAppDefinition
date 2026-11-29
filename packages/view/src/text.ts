@@ -5,6 +5,7 @@
  */
 import { choiceForm, choiceOptions, choiceRole, optionMark, paletteMiss, PALETTE_LIMIT } from './choice.ts';
 import type { ChoiceForm, ChoiceOption } from './choice.ts';
+import { CANVAS_DEPTH, SceneCounter, symbolTable } from './canvas-scene.ts';
 import { isObject } from './json.ts';
 import { SLOT_ONCE } from './slots.ts';
 import type { DoneMessage, Json, NavigationSectionItem, Question, ResolvedSurface, Section, ViewNode } from './types.ts';
@@ -16,6 +17,41 @@ const CORE = 'org.openappdefinition.core:';
  * is quoted; a list or an object with its texts cut first, and named in
  * words when it is still too long, so that no quotation is left open.
  */
+/**
+ * What the groups and placed symbols of a scene hold: the groups, with the
+ * shapes inside them counted, and the placements of each symbol, with the
+ * shapes of the symbol and how many shapes the scene draws in all.
+ */
+function heldWords(scene: readonly Json[], symbols: Json | undefined): string {
+  let groups = 0;
+  let inGroups = 0;
+  const uses = new Map<string, number>();
+  const walk = (shapes: readonly Json[], depth: number, top: boolean): void => {
+    for (const s of shapes) {
+      if (!isObject(s)) continue;
+      if (!top) inGroups++;
+      if (s['kind'] === 'use' && typeof s['symbol'] === 'string') uses.set(s['symbol'], (uses.get(s['symbol']) ?? 0) + 1);
+      if (s['kind'] === 'group') {
+        groups++;
+        if (Array.isArray(s['shapes']) && depth < CANVAS_DEPTH) walk(s['shapes'], depth + 1, false);
+      }
+    }
+  };
+  walk(scene, 0, true);
+  if (groups === 0 && uses.size === 0) return '';
+  const table = symbolTable(symbols);
+  const parts: string[] = [];
+  if (groups > 0) parts.push(`${groups} group(s) holding ${inGroups} shape(s)`);
+  const names = [...uses.keys()];
+  for (const name of names.slice(0, 5)) {
+    const held = table.shapes.get(name);
+    parts.push(`${uses.get(name)} use(s) of ${q(name)}${held === undefined ? ', not a symbol' : ` of ${held.length} shape(s)`}`);
+  }
+  if (names.length > 5) parts.push(`uses of ${names.length - 5} more symbol(s)`);
+  if (uses.size > 0) parts.push(`${new SceneCounter(table).list(scene, 0).shapes} shape(s) drawn in all`);
+  return `, ${parts.join(', ')}`;
+}
+
 function q(v: Json | undefined): string {
   if (typeof v === 'string') return JSON.stringify(v.length > 200 ? `${v.slice(0, 200)}...` : v);
   if (v === undefined) return 'none';
@@ -325,7 +361,7 @@ function facts(node: ViewNode): string[] {
         paths++;
         if (Array.isArray(s['points'])) for (const pt of s['points']) if (isObject(pt) && typeof pt['x'] === 'number' && Number.isFinite(pt['x']) && typeof pt['y'] === 'number' && Number.isFinite(pt['y'])) points++;
       }
-      out.push(`${scene.length} shape(s)${paths > 0 ? `, ${paths} path(s) through ${points} point(s)` : ''}`);
+      out.push(`${scene.length} shape(s)${paths > 0 ? `, ${paths} path(s) through ${points} point(s)` : ''}${heldWords(scene, p['symbols'])}`);
       if (p['mode'] === 'light' || p['mode'] === 'dark') out.push(`drawn in ${p['mode']} mode`);
       if (typeof p['summary'] === 'string') out.push(q(p['summary']));
       break;

@@ -22,6 +22,8 @@ import {
 } from './constraints.ts';
 import { FORMATTED_TEXT_LIMITS, readFormattedText } from './formatted.ts';
 import type { FormattedText } from './formatted.ts';
+import { CANVAS_DEPTH, CANVAS_LIMITS, GIVEN_COLOR, MOTION_LONGEST, SceneCounter, drawnPoint, motionOf, symbolTable, unplaced } from './canvas-scene.ts';
+import type { SymbolTable } from './canvas-scene.ts';
 import { isObject, jsonEqual, stableText } from './json.ts';
 import type { ControlModel, EventContext, EventNode, EventOutcome, ModelNode, ModelServices, Prepared, PrepareContext, SlotRequest, TokenRef } from './model.ts';
 import type { Json, ViewProblem } from './types.ts';
@@ -635,23 +637,38 @@ const choice: ControlModel = {
   },
 };
 
-function sceneIds(node: ModelNode): Set<string> {
-  const ids = new Set<string>();
-  for (const s of list(node.props['scene'])) if (isObject(s) && typeof s['id'] === 'string') ids.add(s['id']);
-  return ids;
-}
+
+/** A JSON Pointer token for a name. */
+const pointerToken = (name: string): string => name.replace(/~/g, '~0').replace(/\//g, '~1');
+
+/** How deep a scene is read for its ids, colors and addresses; deeper than anything is drawn. */
+const READ_DEPTH = 64;
 
 /**
- * What a canvas draws at most, in scene order: shapes, and the points of its
- * paths in all. The rest is left out, counted and reported as degraded. The
- * whole scene is drawn again for each move of a drag, and a scene within
- * both is still drawn quickly enough to follow a pen.
+ * Calls `visit` for each shape of a canvas's scene and of its symbols, with
+ * its prop, its JSON Pointer in that prop and whether it is part of a
+ * symbol, through groups at any depth up to `READ_DEPTH`.
  */
-export const CANVAS_LIMITS = Object.freeze({ shapes: 5000, points: 50000 });
+function eachShape(props: Record<string, Json>, visit: (s: Record<string, Json>, prop: 'scene' | 'symbols', at: string, inSymbol: boolean) => void): void {
+  const walk = (shapes: readonly Json[], prop: 'scene' | 'symbols', base: string, inSymbol: boolean, depth: number): void => {
+    shapes.forEach((s, i) => {
+      if (!isObject(s)) return;
+      const at = `${base}/${i}`;
+      visit(s, prop, at, inSymbol);
+      if (s['kind'] === 'group' && depth < READ_DEPTH) walk(list(s['shapes']), prop, `${at}/shapes`, inSymbol, depth + 1);
+    });
+  };
+  walk(list(props['scene']), 'scene', '', false, 0);
+  const symbols = props['symbols'];
+  if (isObject(symbols)) for (const [name, v] of Object.entries(symbols)) if (Array.isArray(v)) walk(v, 'symbols', `/${pointerToken(name)}`, true, 0);
+}
 
-/** Whether a point of a path is drawn: an object with two finite numbers `x` and `y`. */
-function drawnPoint(p: Json): boolean {
-  return isObject(p) && typeof p['x'] === 'number' && Number.isFinite(p['x']) && typeof p['y'] === 'number' && Number.isFinite(p['y']);
+function sceneIds(node: ModelNode): Set<string> {
+  const ids = new Set<string>();
+  eachShape(node.props, (s) => {
+    if (typeof s['id'] === 'string') ids.add(s['id']);
+  });
+  return ids;
 }
 
 const CONTROL_FIELDS = ['cx', 'cy', 'c1x', 'c1y', 'c2x', 'c2y'] as const;
@@ -668,78 +685,172 @@ function looseBend(p: Json): boolean {
   return !(finiteField(p, 'c1x') && finiteField(p, 'c1y') && finiteField(p, 'c2x') && finiteField(p, 'c2y')) && !(finiteField(p, 'cx') && finiteField(p, 'cy'));
 }
 
+/** What is left to draw, and whether a path has already been cut short. */
+interface Budget {
+  shapes: number;
+  points: number;
+  /** Shapes drawn so far. */
+  drawn: number;
+  /** Points of the paths drawn that were left out. */
+  pointsOut: number;
+  /** Whether the points ran out: every later path then keeps only the points it draws, and none past the limit. */
+  cut: boolean;
+}
+
+/** The color of a placement: its own, or the one it is given when it names `given` inside a symbol placed with a color. */
+function placementColor(s: Record<string, Json>, given: { color: string | undefined } | null): string | undefined {
+  const c = s['color'];
+  if (c === GIVEN_COLOR && given !== null) return given.color;
+  return typeof c === 'string' ? c : undefined;
+}
+
 /**
- * A canvas's scene as it is drawn: its first `CANVAS_LIMITS.shapes` shapes,
- * and the points of its paths up to `CANVAS_LIMITS.points` in all, a path
- * past that keeping the points before it and a later path none. A point a
- * host passes over counts toward nothing, and such points are counted and
- * reported too, as are points whose control fields make no curve. A point
- * that bends counts once, as every point does. The scene is passed on as it
- * is when it is within both.
+ * A shape of a symbol, whole, as it is written into the group that draws a
+ * placement cut short: a fill or stroke `given` becomes the placement's
+ * color, or the color the field has by default; a placement inside it that
+ * closes a circle is left out, as it is not drawn.
+ */
+function withGiven(s: Json, given: { color: string | undefined }, table: SymbolTable, within: string): Json | undefined {
+  if (!isObject(s)) return s;
+  const out: Record<string, Json> = { ...s };
+  for (const f of ['fill', 'stroke']) if (s[f] === GIVEN_COLOR) out[f] = given.color ?? (f === 'fill' && s['kind'] !== 'text' ? 'accent' : 'text');
+  if (s['kind'] === 'use') {
+    if (unplaced(table, s, within) === 'circle') return undefined;
+    const c = placementColor(s, given);
+    if (c === undefined) delete out['color'];
+    else out['color'] = c;
+  }
+  if (s['kind'] === 'group' && Array.isArray(s['shapes'])) out['shapes'] = s['shapes'].map((c) => withGiven(c, given, table, within)).filter((c): c is Json => c !== undefined);
+  return out;
+}
+
+/**
+ * The shapes of a list at `level` that are drawn within the budget, in
+ * drawing order: a shape that fits whole is kept as it is; the one that
+ * crosses a limit keeps what it draws before it, a placement of a symbol
+ * then written out as a group of the same place, size, turn and opacity.
+ */
+function cutList(shapes: readonly Json[], level: number, b: Budget, counter: SceneCounter, within: string | undefined, given: { color: string | undefined } | null): Json[] {
+  const out: Json[] = [];
+  for (const s of shapes) {
+    if (b.shapes <= 0) break;
+    const c = counter.shape(s, level, within);
+    if (!b.cut && c.shapes <= b.shapes && c.points <= b.points) {
+      b.shapes -= c.shapes;
+      b.points -= c.points;
+      b.drawn += c.shapes;
+      const kept = given === null || within === undefined ? s : withGiven(s, given, counter.table, within);
+      if (kept !== undefined) out.push(kept);
+      continue;
+    }
+    b.shapes--;
+    b.drawn++;
+    if (!isObject(s)) {
+      out.push(s);
+      continue;
+    }
+    const kind = s['kind'];
+    if (kind === 'path' && Array.isArray(s['points'])) {
+      const points = s['points'].filter(drawnPoint);
+      const keep = Math.min(points.length, b.points);
+      b.pointsOut += points.length - keep;
+      b.points -= keep;
+      b.cut = true;
+      out.push(given === null || within === undefined ? { ...s, points: points.slice(0, keep) } : { ...(withGiven(s, given, counter.table, within) as Record<string, Json>), points: points.slice(0, keep) });
+    } else if (kind === 'group' && level < CANVAS_DEPTH) {
+      const g = given === null || within === undefined ? { ...s } : { ...(withGiven({ ...s, shapes: [] }, given, counter.table, within) as Record<string, Json>) };
+      g['shapes'] = cutList(list(s['shapes']), level + 1, b, counter, within, given);
+      out.push(g);
+    } else if (kind === 'use' && level < CANVAS_DEPTH && unplaced(counter.table, s, within) === undefined) {
+      const g: Record<string, Json> = { kind: 'group' };
+      for (const k of ['id', 'x', 'y', 'scale', 'rotation', 'opacity', 'motion']) if (Object.hasOwn(s, k)) g[k] = s[k]!;
+      const name = s['symbol'] as string;
+      g['shapes'] = cutList(counter.table.shapes.get(name) ?? [], level + 1, b, counter, name, { color: placementColor(s, given) });
+      out.push(g);
+    } else out.push(given === null || within === undefined ? s : (withGiven(s, given, counter.table, within) ?? s));
+  }
+  return out;
+}
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * A canvas's scene as it is drawn: in drawing order, every shape counted as
+ * often as it is drawn (a group and a placement of a symbol as one shape
+ * each, and the shapes they hold again for every placement), its first
+ * `CANVAS_LIMITS.shapes` shapes, and the points of its paths up to
+ * `CANVAS_LIMITS.points` in all, a path past that keeping the points before
+ * it and a later path none. A placement cut short is written out as a group.
+ * A point a host passes over counts toward nothing, and such points are
+ * counted and reported too, as are points whose control fields make no
+ * curve. A point that bends counts once, as every point does. Placements of
+ * a name that is not a symbol, placements that close a circle of symbols,
+ * groups and placements nested deeper than `CANVAS_DEPTH`, and motions longer
+ * than `MOTION_LONGEST` are reported. The scene is passed on as it is when it
+ * is within both limits.
  */
 function prepareCanvas(ctx: PrepareContext): Prepared {
   const scene = ctx.node.props['scene'];
   if (!Array.isArray(scene)) return {};
-  const shapesOver = Math.max(0, scene.length - CANVAS_LIMITS.shapes);
-  const end = scene.length - shapesOver;
-  let left: number = CANVAS_LIMITS.points;
-  let pointsOver = 0;
-  let firstCut = -1;
+  const counter = new SceneCounter(symbolTable(ctx.node.props['symbols']));
+  const whole = counter.list(scene, 0);
+  // The points a writer wrote wrongly, each where it is written: in the scene's first shapes that are drawn, and in each symbol once.
   let passed = 0;
   let loose = 0;
-  for (let i = 0; i < end; i++) {
-    const s = scene[i];
-    if (!isObject(s) || s['kind'] !== 'path' || !Array.isArray(s['points'])) continue;
-    let n = 0;
+  const top = motionOf(ctx.node.props['motion']);
+  let longer = top?.kind === 'over' && top.longer ? 1 : 0;
+  const firstShapes = new Set(scene.slice(0, CANVAS_LIMITS.shapes));
+  eachShape(ctx.node.props, (s, prop, at) => {
+    if (prop === 'scene' && at.lastIndexOf('/') === 0 && !firstShapes.has(s)) return;
+    const m = motionOf(s['motion']);
+    if (m?.kind === 'over' && m.longer) longer++;
+    if (s['kind'] !== 'path' || !Array.isArray(s['points'])) return;
     for (const p of s['points']) {
-      if (!drawnPoint(p)) continue;
-      n++;
-      if (looseBend(p)) loose++;
+      if (!drawnPoint(p)) passed++;
+      else if (looseBend(p)) loose++;
     }
-    passed += s['points'].length - n;
-    if (n > left && firstCut < 0) firstCut = i;
-    pointsOver += Math.max(0, n - left);
-    left = Math.max(0, left - n);
-  }
-  const notPoints = passed === 0 ? [] : [`${passed} of the points of a path ${passed === 1 ? 'is not an object' : 'are not objects'} with two numbers, x and y, and ${passed === 1 ? 'is' : 'are'} not drawn`];
-  if (loose > 0) notPoints.push(`${loose} of the points of a path ${loose === 1 ? 'has' : 'have'} control fields that make no curve (cx and cy, or c1x, c1y, c2x and c2y, each a number), and the segment${loose === 1 ? '' : 's'} ending there ${loose === 1 ? 'is' : 'are'} drawn straight`);
-  for (const words of notPoints) ctx.diagnose('view.prop', words);
-  if (shapesOver === 0 && pointsOver === 0) return notPoints.length === 0 ? {} : { degraded: notPoints };
-  const drawn: Json[] = scene.slice(0, end);
-  if (firstCut >= 0) {
-    let budget: number = CANVAS_LIMITS.points;
-    for (let i = 0; i < drawn.length; i++) {
-      const s = drawn[i];
-      if (!isObject(s) || s['kind'] !== 'path' || !Array.isArray(s['points'])) continue;
-      const points = s['points'].filter(drawnPoint);
-      if (i >= firstCut) drawn[i] = { ...s, points: points.slice(0, budget) };
-      budget = Math.max(0, budget - points.length);
-    }
-  }
-  const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+  });
+  const notes = passed === 0 ? [] : [`${passed} of the points of a path ${passed === 1 ? 'is not an object' : 'are not objects'} with two numbers, x and y, and ${passed === 1 ? 'is' : 'are'} not drawn`];
+  if (loose > 0) notes.push(`${loose} of the points of a path ${loose === 1 ? 'has' : 'have'} control fields that make no curve (cx and cy, or c1x, c1y, c2x and c2y, each a number), and the segment${loose === 1 ? '' : 's'} ending there ${loose === 1 ? 'is' : 'are'} drawn straight`);
+  if (whole.unknown > 0) notes.push(`${plural(whole.unknown, 'placement names', 'placements name')} a symbol the canvas's symbols do not hold, and ${whole.unknown === 1 ? 'is' : 'are'} not drawn`);
+  if (whole.circles > 0) notes.push(`${plural(whole.circles, 'placement of a symbol places', 'placements of a symbol place')} that symbol inside itself, directly or through other symbols, and ${whole.circles === 1 ? 'is' : 'are'} not drawn`);
+  if (whole.deep > 0) notes.push(`${plural(whole.deep, 'group or placement is', 'groups or placements are')} nested more than ${CANVAS_DEPTH} deep, and ${whole.deep === 1 ? 'is' : 'are'} not drawn`);
+  if (longer > 0) notes.push(`${plural(longer, 'motion is', 'motions are')} longer than ${MOTION_LONGEST / 1000} seconds, and ${longer === 1 ? 'is' : 'are'} drawn over ${MOTION_LONGEST / 1000} seconds`);
+  for (const words of notes) ctx.diagnose('view.prop', words);
+  if (whole.shapes <= CANVAS_LIMITS.shapes && whole.points <= CANVAS_LIMITS.points) return notes.length === 0 ? {} : { degraded: notes };
+  const b: Budget = { shapes: CANVAS_LIMITS.shapes, points: CANVAS_LIMITS.points, drawn: 0, pointsOut: 0, cut: false };
+  const drawn = cutList(scene, 0, b, counter, undefined, null);
+  const shapesOver = Math.max(0, whole.shapes - b.drawn);
+  const pointsOver = b.pointsOut;
   const over = [shapesOver > 0 ? plural(shapesOver, 'shape', 'shapes') : '', pointsOver > 0 ? plural(pointsOver, 'path point', 'path points') : ''].filter((x) => x !== '');
   const total = shapesOver + pointsOver;
   const words = `${over.join(' and ')} ${total === 1 ? 'is' : 'are'} not drawn: a canvas draws at most ${CANVAS_LIMITS.shapes} shapes and ${CANVAS_LIMITS.points} path points`;
   ctx.diagnose('view.limit', words);
-  return { props: { scene: drawn }, degraded: [...notPoints, words] };
+  return { props: { scene: drawn }, degraded: [...notes, words] };
 }
 
 const canvas: ControlModel = {
   prepare: prepareCanvas,
   addresses(prop, value) {
-    if (prop !== 'scene' || !Array.isArray(value)) return [];
+    if ((prop !== 'scene' || !Array.isArray(value)) && (prop !== 'symbols' || !isObject(value))) return [];
     const out: string[] = [];
-    value.forEach((s, i) => {
-      if (isObject(s) && s['kind'] === 'image' && Object.hasOwn(s, 'source')) out.push(`/${i}/source`);
+    eachShape({ [prop]: value }, (s, _prop, at) => {
+      if (s['kind'] === 'image' && Object.hasOwn(s, 'source')) out.push(`${at}/source`);
     });
     return out;
   },
   tokens(node) {
     const out: TokenRef[] = [];
     if (typeof node.props['background'] === 'string') out.push({ group: 'color', name: node.props['background'], prop: 'background', path: '', fallback: 'surface' });
-    list(node.props['scene']).forEach((s, i) => {
-      if (!isObject(s)) return;
-      for (const f of ['fill', 'stroke']) if (typeof s[f] === 'string') out.push({ group: 'color', name: s[f] as string, prop: 'scene', path: `/${i}/${f}`, fallback: f === 'fill' && s['kind'] !== 'text' ? 'accent' : 'text' });
+    const motion = (prop: string, path: string, v: Json | undefined): void => {
+      if (motionOf(v)?.kind === 'token') out.push({ group: 'motion', name: v as string, prop, path, fallback: 'standard' });
+    };
+    motion('motion', '', node.props['motion']);
+    eachShape(node.props, (s, prop, at, inSymbol) => {
+      // A shape of a symbol that names the given color takes its placement's.
+      for (const f of ['fill', 'stroke']) if (typeof s[f] === 'string' && !(inSymbol && s[f] === GIVEN_COLOR)) out.push({ group: 'color', name: s[f] as string, prop, path: `${at}/${f}`, fallback: f === 'fill' && s['kind'] !== 'text' ? 'accent' : 'text' });
+      if (s['kind'] === 'use' && typeof s['color'] === 'string' && !(inSymbol && s['color'] === GIVEN_COLOR)) out.push({ group: 'color', name: s['color'], prop, path: `${at}/color`, fallback: 'accent' });
+      motion(prop, `${at}/motion`, s['motion']);
     });
     return out;
   },
@@ -760,6 +871,7 @@ const canvas: ControlModel = {
     },
   },
 };
+
 
 /** What a diagram draws at most; the rest is left out, counted and reported as degraded. */
 export const DIAGRAM_LIMITS = Object.freeze({ boxes: 60, connections: 120, groups: 12 });
