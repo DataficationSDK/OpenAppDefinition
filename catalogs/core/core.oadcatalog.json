@@ -148,7 +148,7 @@
     },
     "Shape": {
       "title": "Shape",
-      "description": "One element of a canvas scene, told apart by kind. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (every radius, stroke width, text size) are fractions of the canvas width, so hit testing uses the canvas aspect. Colors are design token names; an unknown name falls back to the host's nearest default and the canvas is reported as degraded. Shapes are drawn in list order, so later shapes appear on top. A canvas draws at most the first 5000 shapes of a scene and 50000 path points in all, counted in list order; what lies beyond is not drawn, and the canvas is reported as degraded with how many shapes and path points were left out.",
+      "description": "One element of a canvas scene, told apart by kind. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom; inside a group or a symbol both are fractions of the canvas width, measured from its origin. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (every radius, stroke width, text size) are fractions of the canvas width, so hit testing uses the canvas aspect. Colors are design token names; an unknown name falls back to the host's nearest default and the canvas is reported as degraded. Shapes are drawn in list order, so later shapes appear on top. A canvas draws at most 5000 shapes and 50000 path points in all, counted in drawing order and each as often as it is drawn: a group and a placement of a symbol count as one shape each, and the shapes they hold count again for every placement; what lies beyond is not drawn, and the canvas is reported as degraded with how many shapes and path points were left out.",
       "type": "object",
       "oneOf": [
         {
@@ -170,7 +170,8 @@
             "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of each dash of the outline: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to flat." },
             "join": { "type": "string", "enum": ["round", "sharp", "bevel"], "description": "How the line turns a corner: round, sharp (pointed, and cut flat where a corner is very narrow) or bevel (cut flat). Defaults to sharp." },
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the shape's center. Defaults to 0." },
-            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
           },
           "required": ["kind", "x", "y", "width", "height"],
           "additionalProperties": false
@@ -190,7 +191,8 @@
             "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
             "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
             "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of each dash of the outline: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to flat." },
-            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
           },
           "required": ["kind", "x", "y", "r"],
           "additionalProperties": false
@@ -212,7 +214,8 @@
             "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
             "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of each dash of the outline: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to flat." },
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the center. Defaults to 0." },
-            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
           },
           "required": ["kind", "x", "y", "radiusX", "radiusY"],
           "additionalProperties": false
@@ -235,7 +238,8 @@
             "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
             "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of the line and of each of its dashes: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to round." },
             "join": { "type": "string", "enum": ["round", "sharp", "bevel"], "description": "How the line turns a corner: round, sharp (pointed, and cut flat where a corner is very narrow) or bevel (cut flat). Defaults to round." },
-            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
           },
           "required": ["kind", "x", "y", "radius", "from", "to"],
           "additionalProperties": false
@@ -255,7 +259,8 @@
             "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
             "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
             "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of the line and of each of its dashes: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to round." },
-            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
           },
           "required": ["kind", "x", "y", "x2", "y2"],
           "additionalProperties": false
@@ -275,7 +280,8 @@
             "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
             "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of the line and of each of its dashes: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to round." },
             "join": { "type": "string", "enum": ["round", "sharp", "bevel"], "description": "How the line turns a corner: round, sharp (pointed, and cut flat where a corner is very narrow) or bevel (cut flat). Defaults to round." },
-            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
           },
           "required": ["kind", "points"],
           "additionalProperties": false
@@ -295,7 +301,8 @@
             "weight": { "type": "string", "enum": ["body", "emphasis"], "description": "How heavy the letters are, as the design system's type says: body for ordinary text, emphasis for text that should stand out, as a core:text style. Defaults to body." },
             "fill": { "type": "string", "description": "Color token name for the text. Absent means the design system's text color." },
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the shape's center. Defaults to 0." },
-            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
           },
           "required": ["kind", "x", "y", "text"],
           "additionalProperties": false
@@ -313,9 +320,63 @@
             "height": { "type": "number", "minimum": 0, "description": "Height, as a fraction of the canvas height." },
             "source": { "type": "string", "description": "The uri of a file reference returned by a capability, which needs no grant, or an absolute http or https address, which the host loads only under an http.read grant for that origin. It is the only part of a scene that can cause a fetch, and the address the egress rule applies to." },
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the shape's center. Defaults to 0." },
-            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
           },
           "required": ["kind", "x", "y", "width", "height", "source"],
+          "additionalProperties": false
+        },
+        {
+          "title": "Group",
+          "description": "Shapes drawn together as one figure, placed, scaled, turned and faded as one. Its shapes are drawn in the group's own space: their positions are measured from the group's x and y, and both axes are fractions of the canvas width, the unit of strokeWidth and of every radius, so that a group can be turned and scaled without being stretched. It is the one place where y is not a fraction of the height. Groups and placements of symbols nest at most four deep in all; one nested deeper is not drawn and the canvas is reported as degraded.",
+          "type": "object",
+          "properties": {
+            "kind": { "const": "group", "description": "Always group." },
+            "id": { "type": "string", "description": "Optional name for the group. A pointer on any of its shapes is on the group: pointer events report the id of the outermost group or placement with an id that holds the shape under the pointer, or the shape's own id when none has one. With an id, the shapes inside it are matched by their own ids when the scene changes, among the shapes of this group." },
+            "x": { "type": "number", "description": "Horizontal position of the group's origin, from which its shapes are placed. Defaults to 0." },
+            "y": { "type": "number", "description": "Vertical position of the group's origin, a fraction of the height as every position outside a group is. Defaults to 0." },
+            "scale": { "type": "number", "minimum": 0, "description": "How many times its own size the group is drawn: every position and size of its shapes, measured from its origin, is multiplied by it, line widths and text sizes included. Defaults to 1." },
+            "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the group's origin. Defaults to 0." },
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shapes are, from 0 (invisible) to 1 (solid), multiplied with the opacity of each. Defaults to 1." },
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." },
+            "shapes": { "type": "array", "items": { "$ref": "#/types/Shape" }, "description": "The shapes of the group, in drawing order, in its own space." }
+          },
+          "required": ["kind", "shapes"],
+          "additionalProperties": false
+        },
+        {
+          "title": "Use",
+          "description": "One placement of a symbol of the canvas: its shapes, drawn as a group of the same x, y, scale, rotation and opacity would draw them. A shape of the symbol whose fill or stroke is given is drawn in the placement's color, so one symbol is drawn in many colors with the same light and shade. A placement of a name the canvas's symbols do not hold, or of a symbol inside itself, directly or through other symbols, is not drawn, and the canvas is reported as degraded.",
+          "type": "object",
+          "properties": {
+            "kind": { "const": "use", "description": "Always use." },
+            "symbol": { "type": "string", "description": "The name of the symbol, a key of the canvas's symbols." },
+            "id": { "type": "string", "description": "Optional name for the placement. A pointer on any of its shapes is on the placement, as on a group." },
+            "color": { "type": "string", "description": "Color token name for the shapes of the symbol whose fill or stroke is given. Absent means the color that field has by default: accent for a fill, the design system's text color for a stroke and for text. Inside a symbol, given passes on the color of the placement around it." },
+            "x": { "type": "number", "description": "Horizontal position of the placement's origin, from which its shapes are placed. Defaults to 0." },
+            "y": { "type": "number", "description": "Vertical position of the placement's origin, a fraction of the height as every position outside a group is. Defaults to 0." },
+            "scale": { "type": "number", "minimum": 0, "description": "How many times its own size the placement is drawn: every position and size of its shapes, measured from its origin, is multiplied by it, line widths and text sizes included. Defaults to 1." },
+            "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the placement's origin. Defaults to 0." },
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shapes are, from 0 (invisible) to 1 (solid), multiplied with the opacity of each. Defaults to 1." },
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
+          },
+          "required": ["kind", "symbol"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Motion": {
+      "title": "Motion",
+      "description": "How a shape that stays in a canvas's scene when it changes gets from its old values to its new ones: none, at once; the name of a motion token of the design system, such as quick, standard or slow, over that long and eased so that it starts fast and settles; or an object with over, a duration, and ease.",
+      "oneOf": [
+        { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$", "description": "none, or the name of a motion token of the design system: quick, standard or slow in the default one. An unknown name moves as standard does, and the canvas is reported as degraded." },
+        {
+          "type": "object",
+          "properties": {
+            "over": { "type": "string", "pattern": "^PT([0-9]+H)?([0-9]+M)?([0-9]+([.][0-9]+)?S)?$", "description": "How long the motion takes, an ISO 8601 duration of hours, minutes and seconds as rules write it, such as PT0.3S; at most PT5S, and a longer one is drawn over five seconds. Give the interval of the rule that moves the shape for motion that keeps pace with it." },
+            "ease": { "type": "string", "enum": ["smooth", "linear"], "description": "How the motion runs: smooth starts fast and settles; linear runs at an even speed, for a shape a rule moves step after step, such as a piece that falls one cell every 300 ms. Defaults to smooth." }
+          },
+          "required": ["over"],
           "additionalProperties": false
         }
       ]
@@ -1520,7 +1581,7 @@
     },
     "canvas": {
       "kind": "control",
-      "intent": "A drawing surface for casual games and custom visuals. The app describes what is on it as a list of simple shapes, usually derived from state, and the canvas reports where the person points and which keys they press. Motion and timing come from rules with an every trigger that update state; the canvas has no clock of its own.",
+      "intent": "A drawing surface for casual games and custom visuals. The app describes what is on it as a list of simple shapes, usually derived from state, and the canvas reports where the person points and which keys they press. Timing comes from rules with an every trigger that update state; the canvas has no clock the app sees. A figure drawn many times is a symbol placed by use shapes, and a shape that changes can glide to its new place with motion, so a rule fires only as often as the state changes.",
       "since": "0.1.0",
       "interface": {
         "props": {
@@ -1546,6 +1607,17 @@
             "type": "string[]",
             "description": "Keys the canvas should receive while it has focus, using W3C UI Events key values with Space for the space bar (for example ArrowLeft, Space, a). Other keys keep their usual meaning. Tab is never captured.",
             "default": []
+          },
+          "symbols": {
+            "type": { "type": "object", "additionalProperties": { "type": "array", "items": { "$ref": "#/types/Shape" } } },
+            "description": "Drawings made once and placed many times by use shapes, by name: each a list of shapes in the space a group gives its shapes, around its origin at 0, 0. A shape of a symbol whose fill or stroke is the name given is drawn in the color of the placement. A symbol may place other symbols, as groups nest. Use one for a figure a scene shows many times, such as a block of a game with its light and shade, a playing piece or a marker: the scene then says only where each one is and in what color. Only the source of an image shape can cause a fetch, as in scene.",
+            "required": false,
+            "remote": true
+          },
+          "motion": {
+            "type": "Motion",
+            "description": "How a shape that stays in the scene when it changes gets from its old values to its new ones. A shape stays when the scene after the change has a shape of the same kind with its id at the same level: in the scene, or among the shapes of the same group with an id; of two with one id the first is matched. What moves is every number that places or sizes the shape (x, y, x2, y2, width, height, r, radius, radiusX, radiusY, from, to, rotation, scale, opacity, strokeWidth, size) and the points of a path whose number of points stays the same; rotation takes the shorter way round. Everything else, such as colors and text, changes at once. A shape that appears or goes does so at once, a shape without an id never moves smoothly, and a change while a shape moves starts from where it is drawn. The host is the clock: the app is not told about frames, and pointer events report shapes where the scene says they are. A person who asks their system for less motion sees every change at once, and so does a canvas that is not shown. Once a motion ends the canvas shows exactly what it would without it. A shape's own motion overrides this one.",
+            "default": "none"
           }
         },
         "events": {
@@ -1574,7 +1646,7 @@
         "children": "none"
       },
       "surfaces": {
-        "visual": { "support": "full", "note": "Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms. With actions, the label is shown as the canvas's title, in a bar on top of the surface; the tools and their settings are drawn outside the surface too. None of them changes the positions a pointer event carries." },
+        "visual": { "support": "full", "note": "Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms. Groups and symbols are drawn by every host; motion is the one part a host may leave out, changing each shape at once, which is always a correct picture. With actions, the label is shown as the canvas's title, in a bar on top of the surface; the tools and their settings are drawn outside the surface too. None of them changes the positions a pointer event carries." },
         "voice": { "support": "none", "note": "A canvas has no spoken form. Expose the same moves as actions so voice and agent users can still play or act. Its actions are still offered, by their labels." }
       },
       "accessibility": {
