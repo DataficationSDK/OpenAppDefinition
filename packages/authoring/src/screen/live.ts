@@ -65,7 +65,7 @@
  * element holds an address the app chose; links that leave the app are
  * held and pictures from the internet are not loaded, each said once.
  */
-import { connectSession } from '@openappdefinition/view';
+import { connectSession, surfaceForm } from '@openappdefinition/view';
 import type { RemoteSession, ViewSession, ViewTransport } from '@openappdefinition/view';
 import { createShell, sectionsOf } from '@openappdefinition/web';
 import type { FileAccess, MountOptions, Shell } from '@openappdefinition/web';
@@ -704,6 +704,8 @@ class Live implements LiveApp {
       shell = createShell(this.o.chrome.region, {
         app: { name, icon },
         sections: sectionsOf(definition),
+        // Drawn in its form from the start, so that nothing moves when the app arrives.
+        form: surfaceForm(definition),
         dialogs: 'contained',
         appInfo: false,
         bar: 'sections',

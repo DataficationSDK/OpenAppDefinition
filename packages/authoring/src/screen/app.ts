@@ -20,7 +20,7 @@ import { MemoryRegistry, check } from '@openappdefinition/core';
 import type { Definition, Diagnostic } from '@openappdefinition/core';
 import type { InteractionHost, SampleDocument } from '@openappdefinition/providers';
 import type { App, CodeRunner, Principal } from '@openappdefinition/runtime';
-import { createSession } from '@openappdefinition/view';
+import { createSession, surfaceForm } from '@openappdefinition/view';
 import type { ResolvedSurface, SessionResult, ViewSession } from '@openappdefinition/view';
 import { createShell, fileAccessFor, sectionsOf, webControls } from '@openappdefinition/web';
 import type { Shell } from '@openappdefinition/web';
@@ -406,6 +406,8 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
     shell = createShell(root, {
       app: { name, icon },
       sections: sectionsOf(definition),
+      // Drawn in its form from the start, so that nothing moves when the app arrives.
+      form: surfaceForm(definition),
       // The page's region is the frame's; dialogs stay inside it.
       dialogs: 'contained',
       // The frame's window gains the focus at the press made in it: a mouse that was already inside counts from when it came in.

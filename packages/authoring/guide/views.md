@@ -61,7 +61,9 @@ Sections can come from the app's own data. A section with `each` is offered once
 
 Repeat sections for places a person goes to and stays in, such as notebooks, channels or projects, when there are few enough to scan, and always give `each` a `key`, so that the chosen section stays chosen when the list changes. Records a person searches, sorts or acts on, such as notes, orders or tickets, belong in a list inside a view. Give every section an `icon`: a host may show the navigation as icons alone, and a section without one is then the first letter of its label.
 
-A view has `title` (text or `=` expression), `input` (a field map of what it is opened with, read as `view.id`), `state` and `body`. View state and input names must differ (`name.collision`). The host draws the `title` as the page's heading, so the `body` does not begin with a `core:heading` that says it again (`view.headingRepeatsTitle`).
+A view has `title` (text or `=` expression), `input` (a field map of what it is opened with, read as `view.id`), `state` and `body`. View state and input names must differ (`name.collision`). The host draws the `title` as the heading of the page or of the card, so the `body` does not begin with a `core:heading` that says it again (`view.headingRepeatsTitle`).
+
+An app with one view and no `navigation` is drawn as one card, not as a page: give the view a `title`, which heads the card, and make the one thing the app shows its `body`. When the body is a canvas, chart, table, list or diagram with a `label`, or a group with a `title`, that control's own card is the app's card and its head shows the view's title. Without a view title the card is headed by the app's name.
 
 ## Nodes
 

@@ -60,7 +60,7 @@ test('a walk of ten acts with show "last" prints one tree and a line for every s
   assert.equal(lines(text, /^screen \d+: /).length, 11);
   assert.equal(lines(text, /^ {2}view home /).length, 1, 'one tree');
   assert.equal(lines(text, /^ {2}\(not printed: with show "last", only the last screen is printed whole\)$/).length, 10);
-  assert.match(text, /screen 11: press "Go"\n {2}view home "Counter"\n[\s\S]*"Count 10"/);
+  assert.match(text, /screen 11: press "Go"\n {2}drawn as a card\n {2}view home "Counter"\n[\s\S]*"Count 10"/);
   assert.deepEqual(last.screens.slice(0, 10).map((s) => s.text), Array.from({ length: 10 }, () => NOT_PRINTED));
   assert.equal(last.screens[10]!.text, all.screens[10]!.text, 'the last screen is printed whole');
   assert.equal(lines(lookText(all), /^ {2}view home /).length, 11);
@@ -76,7 +76,7 @@ test('a screen not printed keeps its questions and its problem lines', async (t)
   assert.match(r.screens[3]!.text, /^\(not printed: [^\n]*\)\nquestion q1: confirm reset at button \(button\) "Reset"/);
   assert.match(lookText(r), /\nscreen 2: answer yes\n {2}\(not printed[^\n]*\n {2}problem: no question is waiting for an answer\n/);
   assert.match(lookText(r), /\nscreen 4: press "Reset"\n {2}\(not printed[^\n]*\n {2}question q1: confirm reset/);
-  assert.match(r.screens[4]!.text, /^view home/);
+  assert.match(r.screens[4]!.text, /^drawn as a card\nview home/);
 });
 
 test('a walk that ended at an act that could not be done prints the screen it ended on whole', async (t) => {
@@ -84,7 +84,7 @@ test('a walk that ended at an act that could not be done prints the screen it en
   const r = await look({ definition: path }, { now: NOW, show: 'last', acts: [{ press: 'Go' }, { press: 'Locked' }, { press: 'Go' }] });
   assert.equal(r.screens.length, 3);
   assert.equal(r.screens[1]!.text, NOT_PRINTED);
-  assert.match(r.screens[2]!.text, /^view home[\s\S]*"Count 1"/);
+  assert.match(r.screens[2]!.text, /^drawn as a card\nview home[\s\S]*"Count 1"/);
   assert.deepEqual(r.screens[2]!.problems, ['"Locked" is disabled; nothing was pressed', 'the 1 act after this one was not tried; correct this act and run again']);
 });
 
@@ -98,7 +98,7 @@ test('show takes "all" or "last" only, checked before the look starts', async (t
   }
   const all = await look({ definition: path }, { now: NOW, show: 'all' });
   assert.equal(all.ok, true);
-  assert.match(all.screens[0]!.text, /^view home/);
+  assert.match(all.screens[0]!.text, /^drawn as a card\nview home/);
 });
 
 test('at the smallest budget, show "last" spends it on the last screen, where every screen whole runs out first', async (t) => {
@@ -108,6 +108,6 @@ test('at the smallest budget, show "last" spends it on the last screen, where ev
   const last = await look({ definition: path }, { now: NOW, acts, maxChars: 2000, show: 'last' });
   for (const r of [all, last]) assert.ok(lookText(r).length <= 2000);
   assert.doesNotMatch(lookText(all), /^screen 11: /m);
-  assert.match(lookText(last), /\nscreen 11: press "Go"\n {2}view home "Counter"\n[\s\S]*"Count 10"/);
+  assert.match(lookText(last), /\nscreen 11: press "Go"\n {2}drawn as a card\n {2}view home "Counter"\n[\s\S]*"Count 10"/);
   assert.equal(lookText(last).split('\n').filter((l) => l.startsWith('screen ')).length, 11);
 });

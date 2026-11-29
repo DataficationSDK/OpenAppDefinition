@@ -27,7 +27,7 @@ const KB = 1024;
 /** The first topic, as a reader gets it, in characters. */
 const START_LIMIT = 17800;
 /** Every topic's source together, in characters: what is written by hand, without the generated parts. */
-const GUIDE_LIMIT = 131437;
+const GUIDE_LIMIT = 131880;
 const TOPIC_LIMIT = 16 * KB;
 /** The controls and capabilities topics hold references generated from the catalog, and may be longer. */
 const CONTROLS_LIMIT = 24 * KB;

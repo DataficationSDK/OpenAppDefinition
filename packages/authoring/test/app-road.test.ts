@@ -206,7 +206,7 @@ async function stand(t: { after(fn: () => void): void }): Promise<Stand> {
   return s;
 }
 
-const treeOf = (revision: number, text: string): string => JSON.stringify({ v: 2, type: 'tree', tree: { revision, ended: false, end: null, sections: null, views: [{ body: { key: 'k1', control: 'core:text', props: { value: text } } }], depth: 1 } });
+const treeOf = (revision: number, text: string): string => JSON.stringify({ v: 2, type: 'tree', tree: { form: 'page', revision, ended: false, end: null, sections: null, views: [{ body: { key: 'k1', control: 'core:text', props: { value: text } } }], depth: 1 } });
 
 /** A draft whose record says the stand-in runs it, in a live process of another program. */
 async function standing(t: { after(fn: () => void | Promise<void>): void }, callWaitMs?: number) {

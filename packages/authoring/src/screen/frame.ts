@@ -118,6 +118,12 @@ export interface Chrome {
   readonly displayMode: 'inline' | 'fullscreen';
   /** Sets the colour mode, or leaves it to the page's media query. */
   setColourMode(mode: ColourMode | undefined): void;
+  /**
+   * Paints the page behind the region, the notice, the lines and the strip
+   * in `color`, the ground of the app drawn in the region, so that the frame
+   * is one ground from edge to edge; `undefined` leaves the page's own.
+   */
+  setGround(color: string | undefined): void;
   /** Sets the cap of the page's height. It holds in the inline display mode only, and again on each return to it. */
   setCap(px: number): void;
   /** Sets the host's safe area insets as padding. */
@@ -322,6 +328,12 @@ export function createChrome(doc: Document, clock?: Pick<Clock, 'setTimeout'>): 
     setColourMode(m) {
       if (m === undefined) root.removeAttribute('data-mode');
       else root.setAttribute('data-mode', m);
+      // The page itself follows the mode the host gives, not the system's, so that its own ground matches the chat.
+      doc.documentElement.style.colorScheme = m ?? '';
+    },
+    setGround(color) {
+      const next = color ?? '';
+      if (doc.documentElement.style.backgroundColor !== next) doc.documentElement.style.backgroundColor = next;
     },
     setCap(px) {
       // Held as a property that only the inline display mode's rule reads, so the mode alone decides whether it holds.

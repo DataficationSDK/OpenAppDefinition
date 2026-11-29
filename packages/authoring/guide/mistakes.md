@@ -204,7 +204,7 @@ Fix: `"valueLabel": "Glasses", "unit": "glasses", "goal": { "value": 8, "label":
 { "label": "I drank a glass", "icon": "graph" }
 ```
 
-**`view.headingRepeatsTitle`** (warning): the view begins with a heading that says its `title` again. The host already draws the title as the page's heading, so the words show twice. Fix: remove the heading.
+**`view.headingRepeatsTitle`** (warning): the view begins with a heading that says its `title` again. The host already draws the title as the page's or card's heading, so the words show twice. Fix: remove the heading.
 
 ```json wrong=water#/surfaces/visual/views/home/body/children/0 expect=view.headingRepeatsTitle
 { "control": "core:heading", "props": { "value": "Water today" } }

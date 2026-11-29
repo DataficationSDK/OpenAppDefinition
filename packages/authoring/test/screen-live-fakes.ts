@@ -144,6 +144,7 @@ export function node(name: string, props: Record<string, unknown> = {}, extra: R
 /** A tree of one view with this root, at this revision. */
 export function tree(revision: number, root: Record<string, unknown> | null = null, title = 'Home'): Record<string, unknown> {
   return {
+    form: 'page',
     revision,
     ended: false,
     end: null,

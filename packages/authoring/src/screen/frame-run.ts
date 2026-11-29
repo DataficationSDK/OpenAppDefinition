@@ -201,7 +201,31 @@ export function runScreen(options: ScreenOptions): Screen {
   };
   const heights: HeightReporter = heightReporter({ clock, measure, send: (h) => bridge.sizeChanged(h) });
   // No height goes out before the page has drawn something, the app or a quiet line: `heights.begin()` is called then.
-  const measureSoon = (): void => heights.schedule();
+  /**
+   * The page around the app takes the app's ground, so that the frame is one ground from edge to edge in either mode;
+   * while no app is drawn the page keeps its own. Read after the work already queued, so a change of mode the app's
+   * shell applies in a moment is seen.
+   */
+  const paintGround = (): void => {
+    queueMicrotask(() => {
+      let color: string | undefined;
+      try {
+        const host = chrome.region.querySelector('.oad-host');
+        const shell = (host?.shadowRoot ?? chrome.region).querySelector('.oad-shell');
+        if (shell !== null && !chrome.region.hidden && !chrome.isQuiet) {
+          const c = win.getComputedStyle(shell).backgroundColor;
+          if (c !== '' && c !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(c)) color = c;
+        }
+      } catch {
+        color = undefined;
+      }
+      chrome.setGround(color);
+    });
+  };
+  const measureSoon = (): void => {
+    heights.schedule();
+    paintGround();
+  };
   win.addEventListener('resize', measureSoon);
   const lines = createLines(chrome.lines, clock, measureSoon);
   let state: ScreenState = 'waiting';
@@ -229,6 +253,7 @@ export function runScreen(options: ScreenOptions): Screen {
     state = 'quiet';
     lines.clear();
     chrome.quiet(text);
+    paintGround();
     heights.setEnabled(true);
     heights.begin();
   }

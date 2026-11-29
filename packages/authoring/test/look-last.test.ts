@@ -100,7 +100,7 @@ test('show "last" always prints the last screen: forty acts at the smallest budg
     const text = lookText(r);
     assert.ok(text.length <= maxChars, `${n} acts at ${maxChars}: ${text.length}`);
     // The last screen, whole, with its tree.
-    assert.match(text, new RegExp(`\\nscreen ${n + 1}: press "Add"\\n {2}view home "Rows"\\n[\\s\\S]*"count ${n}"`), `${n} acts at ${maxChars}`);
+    assert.match(text, new RegExp(`\\nscreen ${n + 1}: press "Add"\\n {2}drawn as a card\\n {2}view home "Rows"\\n[\\s\\S]*"count ${n}"`), `${n} acts at ${maxChars}`);
     assert.equal(lines(text, /^ {2}view home /).length, 1);
     // The oldest earlier screens are left out, and one line says how many; the rest are each a line and their short form.
     const kept = lines(text, /^screen \d+: /).map((l) => Number(/^screen (\d+):/.exec(l)![1]));
