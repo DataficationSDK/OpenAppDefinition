@@ -69,6 +69,108 @@ export function keyCount(): Record<string, unknown> {
   };
 }
 
+/**
+ * A small game: a block on a canvas that the arrow keys move one step left
+ * or right, a button of the canvas's own that brings it back to the middle,
+ * and a clock that ticks every 50 ms, as a falling-blocks game's does. The
+ * block's place, the ticks, and the keys and presses it took, in order, are
+ * lines of text; every tick changes the view.
+ */
+export function mover(): Record<string, unknown> {
+  const text = (value: string) => ({ control: 'core:text', props: { value } });
+  return {
+    oad: '0.2',
+    id: 'com.example.mover',
+    version: '1.0.0',
+    meta: { name: 'Mover', description: 'Moves a block with the arrow keys while a clock ticks every 50 ms.', icon: 'play' },
+    uses: { catalogs: { core: CORE } },
+    state: {
+      x: { type: 'integer', initial: 20 },
+      ticks: { type: 'integer', initial: 0 },
+      trail: { type: 'string[]', initial: [] },
+    },
+    actions: {
+      onKey: {
+        description: 'Moves the block one step for each press of an arrow key.',
+        internal: true,
+        input: { key: { type: 'string' }, phase: { type: 'string' } },
+        steps: [
+          { if: "input.phase == 'down' && input.key == 'ArrowRight'", then: [{ set: 'state.x', to: '=state.x + 1' }, { set: 'state.trail', to: "=state.trail + ['R']" }] },
+          { if: "input.phase == 'down' && input.key == 'ArrowLeft'", then: [{ set: 'state.x', to: '=state.x - 1' }, { set: 'state.trail', to: "=state.trail + ['L']" }] },
+        ],
+      },
+      center: { description: 'Brings the block back to the middle.', steps: [{ set: 'state.x', to: 20 }, { set: 'state.trail', to: "=state.trail + ['C']" }] },
+    },
+    rules: { tick: { description: 'Counts a tick every 50 ms.', when: { every: 'PT0.05S', foreground: true }, do: [{ set: 'state.ticks', to: '=state.ticks + 1' }] } },
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: {
+            title: 'Mover',
+            body: {
+              control: 'core:stack',
+              props: { gap: 'small' },
+              children: [
+                text("='X: ' + string(state.x) + '.'"),
+                text("='Trail: ' + join(state.trail, '') + '.'"),
+                text("='Ticks: ' + string(state.ticks) + '.'"),
+                {
+                  control: 'core:canvas',
+                  id: 'board',
+                  props: { label: 'Board', aspect: 4, keys: ['ArrowLeft', 'ArrowRight'], scene: "=[{kind: 'rect', x: state.x * 0.02, y: 0.25, width: 0.02, height: 0.5, fill: 'accent'}]" },
+                  on: { key: { run: 'onKey', with: { key: '=event.key', phase: '=event.phase' } } },
+                  slots: { actions: { control: 'core:button', props: { label: 'Center' }, on: { press: { run: 'center' } } } },
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
+/** What `moves` found: the block's place and the keys taken after each burst, as shown, and the ticks counted in three seconds. */
+export interface Moves {
+  /** After four presses of ArrowRight 30 ms apart, from X 20. */
+  apart: string;
+  /** After four more sent at the same moment. */
+  atOnce: string;
+  /** After ArrowLeft and ArrowRight in turn, twice, 30 ms apart, and twice more at once. */
+  turns: string;
+  /** After a press of the canvas's own button with the pointer, and two presses of ArrowRight 30 ms apart with no press on the board between. */
+  afterButton: string;
+  trail: string;
+  /** Ticks counted per second over three seconds while nothing else happened. */
+  ticksPerSecond: number;
+}
+
+/** Plays `mover`: ticks over three seconds, then the key bursts, then a press of its button and two keys. */
+export async function moves(d: BurstDriver): Promise<Moves> {
+  const count = async (): Promise<{ n: number; at: number }> => ({ n: Number((await line(d, 'Ticks')).replace(/\D/g, '')), at: Date.now() });
+  const a = await count();
+  await sleep(3000);
+  const b = await count();
+  const ticksPerSecond = ((b.n - a.n) * 1000) / (b.at - a.at);
+  await focusBoard(d);
+  await pressKeys(d, ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight'], 30);
+  const apart = await settled(d, 'X');
+  await Promise.all(['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight'].flatMap((k) => [key(d, k, 'down'), key(d, k, 'up')]));
+  const atOnce = await settled(d, 'X');
+  await pressKeys(d, ['ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight'], 30);
+  await Promise.all(['ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight'].flatMap((k) => [key(d, k, 'down'), key(d, k, 'up')]));
+  const turns = await settled(d, 'X');
+  const at = await d.buttonAt('Center');
+  await d.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y, button: 'none' });
+  for (const type of ['mousePressed', 'mouseReleased']) await d.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+  await settled(d, 'X');
+  await pressKeys(d, ['ArrowRight', 'ArrowRight'], 30);
+  const afterButton = await settled(d, 'X');
+  const trail = await settled(d, 'Trail');
+  return { apart, atOnce, turns, afterButton, trail, ticksPerSecond };
+}
+
 /** The way a host's test reaches its browser and the app in it. */
 export interface BurstDriver {
   /** A command of the browser's debugging interface, to the target that takes the person's input. */
@@ -96,7 +198,7 @@ export async function focusBoard(d: BurstDriver): Promise<void> {
   if (!ok) throw new Error('the board did not take the focus');
 }
 
-const KEYS: Record<string, { code: string; vk: number; text?: string }> = { ArrowRight: { code: 'ArrowRight', vk: 39 }, a: { code: 'KeyA', vk: 65, text: 'a' }, b: { code: 'KeyB', vk: 66, text: 'b' } };
+const KEYS: Record<string, { code: string; vk: number; text?: string }> = { ArrowRight: { code: 'ArrowRight', vk: 39 }, ArrowLeft: { code: 'ArrowLeft', vk: 37 }, a: { code: 'KeyA', vk: 65, text: 'a' }, b: { code: 'KeyB', vk: 66, text: 'b' } };
 
 /** One key event, as a keyboard sends it. */
 export async function key(d: BurstDriver, name: string, phase: 'down' | 'up', repeat = false): Promise<void> {

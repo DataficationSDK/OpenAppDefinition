@@ -17,7 +17,10 @@
  * repeat of a key held down is sent only while fewer than
  * `KEY_REPEAT_ROOM` of the canvas's key events are unanswered, so that a
  * key held down never piles up repeats the app works through after it was
- * let go.
+ * let go. After a pointer's press on a button of the canvas's own card (in
+ * its actions or its tools), a canvas that takes keys gives the keyboard
+ * focus back to its surface, so the keys that follow reach the app instead
+ * of pressing that button again.
  *
  * With actions the label and the actions are drawn as a bar on top of the
  * surface, and bar and surface are one card, as wide as the surface: the
@@ -1577,6 +1580,18 @@ export const canvas: ControlRenderer = (ctx) => {
     if (event.ctrlKey || event.metaKey || event.altKey || !takes(name)) return;
     event.preventDefault();
     sendKey({ key: name, phase: 'up', repeat: false });
+  });
+  // A canvas that takes keys keeps them after a pointer's press on a button of its own card (a game's Start, a tool):
+  // the keyboard goes back to the surface, so the next key plays instead of pressing that button again. A button
+  // pressed from the keyboard (a click with no pointer, `detail` 0) keeps the focus, as everywhere else, and so does
+  // a button that opens something of its own (a menu).
+  card.addEventListener('click', (event) => {
+    if (disposed || event.detail === 0 || list(ctx.node().props, 'keys').length === 0 || !ctx.can('key') || !ctx.handles('key')) return;
+    const target = event.target as Element | null;
+    const button = target?.closest?.('button');
+    if (button === null || button === undefined || !card.contains(button) || !board.isConnected) return;
+    if (button.hasAttribute('aria-haspopup') || button.hasAttribute('aria-expanded')) return;
+    board.focus({ preventScroll: true });
   });
 
   // A strip that scrolls marks the side that has more tools out of view, which shows a soft shadow there.

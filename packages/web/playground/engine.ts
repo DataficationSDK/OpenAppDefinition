@@ -290,8 +290,10 @@ export async function run(o: RunOptions): Promise<Running> {
     audit: o.memory.audit,
     // An app stops when its windows close, whatever it may do with nobody present.
     maxUnattended: 0,
-    // A rule set to run very often cannot keep the page busy.
-    minIntervalMs: 100,
+    // A host that draws a visual surface supports `every` down to 16 ms, as core section 9 asks: a game whose rule
+    // ticks every 50 ms keeps its pace. A rule cannot keep the page busy all the same: a firing that falls due while
+    // the app's work runs is folded into one, and between two firings input and drawing get their turn.
+    minIntervalMs: 16,
   });
   const principal = (p: SamplePerson): Principal => ({ id: p.id, kind: 'person', name: p.name, roles: [], onBehalfOf: null });
   const nameOf = (id: string): string | undefined => o.people.find((p) => p.id === id)?.name;
