@@ -12,7 +12,12 @@
  * arrives while the previous one is unanswered replaces any move waiting.
  * The move still waiting when the pointer is released is sent just before
  * the release, so a gesture ends where the pointer was let go; after a
- * cancel, or once the canvas is gone, it is dropped.
+ * cancel, or once the canvas is gone, it is dropped. Every press and every
+ * release of a key is sent, in order, however many are unanswered; a
+ * repeat of a key held down is sent only while fewer than
+ * `KEY_REPEAT_ROOM` of the canvas's key events are unanswered, so that a
+ * key held down never piles up repeats the app works through after it was
+ * let go.
  *
  * With actions the label and the actions are drawn as a bar on top of the
  * surface, and bar and surface are one card, as wide as the surface: the
@@ -387,6 +392,14 @@ const KEY_NAMES: Record<string, string> = { ' ': 'Space', Spacebar: 'Space' };
 
 /** Below this width of its card a canvas draws its tools as a bar above the surface, as a diagram lays itself out for a narrow width. */
 export const NARROW_WIDTH = 600;
+
+/**
+ * How many of a canvas's key events may be unanswered for a repeat of a key
+ * held down to be sent; a repeat beyond them is passed over. A press and a
+ * release are always sent. Two keep a held key moving at the pace the app
+ * answers, and leave at most two repeats to work through once it is let go.
+ */
+export const KEY_REPEAT_ROOM = 2;
 
 /** The nodes of a canvas's `tools` slot, as the presenter filled it. */
 export function toolSlot(node: ViewNode): ViewNode[] {
@@ -903,17 +916,27 @@ export const canvas: ControlRenderer = (ctx) => {
 
   const keyName = (event: KeyboardEvent): string => KEY_NAMES[event.key] ?? event.key;
   const takes = (name: string): boolean => name !== 'Tab' && list(ctx.node().props, 'keys').includes(name) && ctx.can('key') && ctx.handles('key');
+  // The key events sent from this canvas that have no answer yet.
+  let keysUnanswered = 0;
+  const sendKey = (payload: { key: string; phase: 'down' | 'up'; repeat: boolean }): void => {
+    keysUnanswered++;
+    void Promise.resolve(ctx.event('key', payload)).finally(() => {
+      keysUnanswered--;
+    });
+  };
   board.addEventListener('keydown', (event) => {
     const name = keyName(event);
     if (event.ctrlKey || event.metaKey || event.altKey || !takes(name)) return;
     event.preventDefault();
-    void ctx.event('key', { key: name, phase: 'down', repeat: event.repeat === true });
+    const repeat = event.repeat === true;
+    if (repeat && keysUnanswered >= KEY_REPEAT_ROOM) return;
+    sendKey({ key: name, phase: 'down', repeat });
   });
   board.addEventListener('keyup', (event) => {
     const name = keyName(event);
     if (event.ctrlKey || event.metaKey || event.altKey || !takes(name)) return;
     event.preventDefault();
-    void ctx.event('key', { key: name, phase: 'up', repeat: false });
+    sendKey({ key: name, phase: 'up', repeat: false });
   });
 
   // A strip that scrolls marks the side that has more tools out of view, which shows a soft shadow there.
