@@ -21,9 +21,9 @@ import type { ScreenMap, Target } from './look-scope.ts';
 import { MAX_APP_ID, MAX_APP_NAME, MAX_APP_VERSION, MAX_KEEPS, MAX_WARNINGS, MIN_MAX_CHARS, MAX_CLEANED, MAX_PROBLEM, OFFERS, boundedPerson, cutLine, fitLine, fitResult, fitText, fitted, personWords, said, token, unprinted } from './look-fit.ts';
 import { MAX_ASKED, MAX_SENT, declaredRoles, lookHost, unreachableInLook, wording } from './look-host.ts';
 import type { AskedRequest, LookClock, LookHost } from './look-host.ts';
-import { DEFAULT_MAX_CHARS, DEFAULT_TIMEOUT_MS, MAX_ACTS, MAX_MAX_CHARS, MAX_TIMEOUT_MS, paintPlan, selectProblem } from './look.ts';
+import { DEFAULT_MAX_CHARS, DEFAULT_TIMEOUT_MS, MAX_ACTS, MAX_MAX_CHARS, MAX_TIMEOUT_MS, moveProblem, paintPlan, selectProblem } from './look.ts';
 import type { LookOptions, LookResult, LookScreen, LookSource, PaintPlan } from './look.ts';
-import { hasIcon, hitTest } from '@openappdefinition/web';
+import { MOVE_WORDS, hasIcon, hitTest, listMoveOffer } from '@openappdefinition/web';
 
 /** For tests only: stand-ins a test uses to watch what a look does. */
 export interface LookHooks {
@@ -720,7 +720,7 @@ function valueFor(n: ViewNode, value: unknown): { ok: true; value: unknown } | {
 const MAX_ACT_TEXT = 500;
 /** The largest `nth`. */
 const MAX_NTH = 10_000;
-const ACT_SHAPES = '{ section }, { press, in?, nth? }, { set, value, in?, nth? }, { select, row, nth? }, { paint, grid, cells, drag?, nth? }, { back: true }, { answer: "yes" | "no" }, { as } or { wait }';
+const ACT_SHAPES = '{ section }, { press, in?, nth? }, { set, value, in?, nth? }, { select, row, nth? }, { move, row, to, nth? }, { paint, grid, cells, drag?, nth? }, { back: true }, { answer: "yes" | "no" }, { as } or { wait }';
 /** Cells a screen's line names of a paint act, at most; the rest are counted. */
 const MAX_CELLS_NAMED = 8;
 /** Requests named in the note about those never asked, at most. */
@@ -2163,6 +2163,11 @@ class Screens {
       if (why !== undefined) return { after: `the act ${actWords(act)}`, problems: [`${why}; the act was skipped`], failed: true };
       return this.select(act['select'] as string, act['row'] as number, typeof act['nth'] === 'number' ? act['nth'] : undefined);
     }
+    if (has('move')) {
+      const why = moveProblem(act);
+      if (why !== undefined) return { after: `the act ${actWords(act)}`, problems: [`${why}; the act was skipped`], failed: true };
+      return this.move(act['move'] as string, act['row'] as number, act['to'] as string, typeof act['nth'] === 'number' ? act['nth'] : undefined);
+    }
     if (has('paint')) {
       const plan = paintPlan(act);
       if (typeof plan === 'string') return { after: `the act ${actWords(act)}`, problems: [`${plan}; the act was skipped`], failed: true };
@@ -2400,6 +2405,58 @@ class Screens {
     else if (outcome !== undefined && !outcome.ok) {
       if (!this.byApp(node.key, outcome)) return { after, problems: [`row ${row} of ${said(name, 120)} could not be selected: ${refusal(outcome)}; nothing was done`], failed: true };
       problems.push(`selecting row ${row} of ${said(name, 120)} was refused: ${refusal(outcome)}`);
+    }
+    if (outcome !== undefined && outcome !== 'asked' && outcome.ok) this.said = doneLine(outcome);
+    await this.settleAfter(outcome, after);
+    return { after, problems };
+  }
+
+  /**
+   * Moves item `row` (from 1) of the list `name` names to the list `to`
+   * names, as the item's Move menu on the page does: the page's own offer
+   * (`listMoveOffer`) says which items have a Move control and which lists
+   * their menus name, and the same event is raised, `move` on the list the
+   * item lands in with the list it comes from and the item's id.
+   */
+  private async move(name: string, row: number, to: string, nth?: number): Promise<Done> {
+    const after = `move row ${row} of ${said(name, 120)}${nth === undefined ? '' : ` number ${nth}`} to ${said(to, 120)}`;
+    const blocked = this.blocked('nothing was moved');
+    if (blocked !== undefined) return { after, problems: [blocked], failed: true };
+    const found = this.namedOfKind(name, nth, ['list'], { one: 'a list', none: 'list', many: 'lists', done: 'nothing was moved' });
+    if (typeof found === 'string') return { after, problems: [found], failed: true };
+    const node = found;
+    if (node.disabled) return { after, problems: [`${said(name, 120)} is disabled; nothing was moved`], failed: true };
+    const behind = this.behind(name, node.key, 'nothing was moved');
+    if (behind !== undefined) return { after, problems: [behind], failed: true };
+    const offer = listMoveOffer(node);
+    if (offer === null) {
+      const movers = drawn(this.presenter.current()).filter((n) => !n.hidden && shortControl(n.control) === 'list' && listMoveOffer(n) !== null && n.accessibility.label !== null);
+      const instead = movers.length === 0 ? 'no list on this screen lets a person move its items' : `the lists on this screen whose items can be moved are: ${namesListed(movers.map((n) => ({ name: n.accessibility.label! })))}`;
+      return { after, problems: [`${said(name, 120)} does not let a person move its items: the page shows no Move control on them; nothing was moved; ${instead}`], failed: true };
+    }
+    const rows = (node.slots['item'] ?? []).length;
+    if (row > rows) return { after, problems: [`no such row: ${said(name, 120)} shows ${rows === 1 ? '1 row' : `${rows} rows`} on this screen, so there is no row ${row}; nothing was moved`], failed: true };
+    const item = offer.items.find((it) => it.position === row);
+    if (item === undefined) {
+      const movable = offer.items.map((it) => it.position);
+      const rowsWords = movable.length === 0 ? 'none of its rows can be moved' : `the rows that can be moved are ${movable.slice(0, MAX_NAMES_LISTED).join(', ')}${movable.length > MAX_NAMES_LISTED ? ` and ${movable.length - MAX_NAMES_LISTED} more` : ''}`;
+      return { after, problems: [`row ${row} of ${said(name, 120)} has no key of its own, so the page shows no Move control on it; nothing was moved; ${rowsWords}`], failed: true };
+    }
+    const offered = offer.to.map((t) => ({ name: t.label, list: t.list }));
+    const hits = byName(offered, to);
+    if (hits.length !== 1) {
+      const menu = offered.slice(0, MAX_NAMES_LISTED).map((t) => said(MOVE_WORDS.entry(readable(t.name)), 120));
+      const why = hits.length === 0 ? `the Move menu of row ${row} of ${said(name, 120)} names no list ${said(to, 120)}` : `${said(to, 120)} names ${hits.length} lists in the Move menu of row ${row} of ${said(name, 120)}`;
+      return { after, problems: [`${why}; nothing was moved; the menu offers: ${menu.join(', ')}${offered.length > MAX_NAMES_LISTED ? ` and ${offered.length - MAX_NAMES_LISTED} more` : ''}`], failed: true };
+    }
+    const target = hits[0]!;
+    const problems: string[] = [];
+    const run = this.presenter.event(target.list, 'move', { from: node.key, id: item.id });
+    const outcome = await this.untilAnswerOrQuestion(run);
+    if (outcome === 'asked') this.pending = run;
+    else if (outcome !== undefined && !outcome.ok) {
+      if (!this.byApp(target.list, outcome)) return { after, problems: [`row ${row} of ${said(name, 120)} could not be moved: ${refusal(outcome)}; nothing was done`], failed: true };
+      problems.push(`moving row ${row} of ${said(name, 120)} to ${said(target.name, 120)} was refused: ${refusal(outcome)}`);
     }
     if (outcome !== undefined && outcome !== 'asked' && outcome.ok) this.said = doneLine(outcome);
     await this.settleAfter(outcome, after);

@@ -25,15 +25,15 @@ const registry = await loadRegistryFromDirectory(CORE_CATALOG_DIRECTORY);
 
 const KB = 1024;
 /** The first topic, as a reader gets it, in characters. */
-const START_LIMIT = 17964;
+const START_LIMIT = 17972;
 /** Every topic's source together, in characters: what is written by hand, without the generated parts. */
-const GUIDE_LIMIT = 136521;
+const GUIDE_LIMIT = 137384;
 const TOPIC_LIMIT = 16 * KB;
 /** The controls and capabilities topics hold references generated from the catalog, and may be longer. */
-const CONTROLS_LIMIT = 24 * KB + 1137;
+const CONTROLS_LIMIT = 24 * KB + 1636;
 const CAPABILITIES_LIMIT = 20 * KB;
 /** The mistakes topic holds an entry for each thing that is often written wrongly, and grows with what the catalog offers. */
-const MISTAKES_LIMIT = 18 * KB + 964;
+const MISTAKES_LIMIT = 18 * KB + 1417;
 const EXAMPLE_LIMIT = 11 * KB;
 
 const examples = new Map(guideExamples().map((e) => [e.name, e]));

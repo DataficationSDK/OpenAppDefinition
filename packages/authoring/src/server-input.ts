@@ -6,7 +6,7 @@
  */
 import { MAX_DRAFT_NAME, MAX_INTENT, MAX_PATCH_OPERATIONS, MAX_POINTER } from './drafts.ts';
 import { MAX_IMPORT_PATH } from './drafts-import.ts';
-import { MAX_PAINT_CELLS, MAX_PAINT_GRID, MAX_SELECT_ROW, paintPlan, selectProblem } from './look.ts';
+import { MAX_PAINT_CELLS, MAX_PAINT_GRID, MAX_SELECT_ROW, moveProblem, paintPlan, selectProblem } from './look.ts';
 import type { LookAct, LookOptions } from './look.ts';
 import { terminalText } from '@openappdefinition/host';
 
@@ -48,6 +48,17 @@ const ACT_SCHEMA = {
       type: 'object',
       properties: { select: TEXT(LOOK_BOUNDS.actText, 'The label of a list or a table that takes a selection.'), row: { type: 'integer', minimum: 1, maximum: LOOK_BOUNDS.row, description: 'Which row to select, counted from 1 in the order the look prints them.' }, nth: IN_NTH.nth },
       required: ['select', 'row'],
+      additionalProperties: false,
+    },
+    {
+      type: 'object',
+      properties: {
+        move: TEXT(LOOK_BOUNDS.actText, 'The label of a list whose items a person may move to other lists.'),
+        row: { type: 'integer', minimum: 1, maximum: LOOK_BOUNDS.row, description: 'Which item to move, counted from 1 in the order the look prints them.' },
+        to: TEXT(LOOK_BOUNDS.actText, 'The label of the list it goes to, as the item\'s Move menu names it.'),
+        nth: IN_NTH.nth,
+      },
+      required: ['move', 'row', 'to'],
       additionalProperties: false,
     },
     {
@@ -230,12 +241,16 @@ function longerThan(value: unknown, limit: number): boolean {
 
 /** Checks one act against the shapes a look takes and their bounds, refusing anything else. */
 function checkAct(act: unknown, n: number): Checked<LookAct> {
-  const shapes = '{ "section" }, { "press", "in"?, "nth"? }, { "set", "value", "in"?, "nth"? }, { "select", "row", "nth"? }, { "paint", "grid", "cells", "drag"?, "nth"? }, { "back": true }, { "answer": "yes" | "no" }, { "as" } or { "wait" }';
+  const shapes = '{ "section" }, { "press", "in"?, "nth"? }, { "set", "value", "in"?, "nth"? }, { "select", "row", "nth"? }, { "move", "row", "to", "nth"? }, { "paint", "grid", "cells", "drag"?, "nth"? }, { "back": true }, { "answer": "yes" | "no" }, { "as" } or { "wait" }';
   if (!isObj(act)) return { ok: false, message: `look_at_app: act ${n} must be one of ${shapes}.` };
   const keys = Object.keys(act);
   // The two acts with numbers and cells are checked whole by the look's own checks, their bounds included.
   if (Object.hasOwn(act, 'select') && !Object.hasOwn(act, 'paint')) {
     const why = selectProblem(act);
+    return why === undefined ? { ok: true, value: act as LookAct } : { ok: false, message: `look_at_app: act ${n}: ${why}.` };
+  }
+  if (Object.hasOwn(act, 'move') && !Object.hasOwn(act, 'paint') && !Object.hasOwn(act, 'select')) {
+    const why = moveProblem(act);
     return why === undefined ? { ok: true, value: act as LookAct } : { ok: false, message: `look_at_app: act ${n}: ${why}.` };
   }
   if (Object.hasOwn(act, 'paint')) {

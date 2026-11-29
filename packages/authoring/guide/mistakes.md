@@ -68,6 +68,8 @@ flatten(state.ink.map(s, range(size(s.points) - 1).map(i, {kind: 'line', x: s.po
 
 **A rule that fires many times a second to make motion look smooth.** A game that moves a piece one cell every 300 ms, but ticks every 50 ms to slide it there a little at a time, works twenty times a second and sends its whole scene each time, and the motion still steps. Fix: a rule at the pace of the game, and `motion` on the canvas or on the piece, with an `id` on the piece; `{ "over": "PT0.3S", "ease": "linear" }` glides it at an even speed (see `controls`). A figure drawn again and again, such as a block, is a symbol placed by `use`.
 
+**Arrow buttons that move an item from list to list.** A board whose cards each carry two buttons, back and forward, to change their column: they fill every card, a person cannot drag a card, and a move to a column two away takes two presses. Fix: give the columns one `moveGroup` and a `move` handler that changes the field they filter on (see `controls`); the host offers each card a Move control naming the other columns, and dragging where it can.
+
 **One section written by hand for each item of the app's data.** The navigation keeps the notebooks there were when it was written: one made later never gets a section, and one taken away keeps a section that opens an empty page. Fix: one section with `each` over the list, as the notes app does (see `views`).
 
 ```json quiet=notes#/surfaces/visual/navigation/1/sections

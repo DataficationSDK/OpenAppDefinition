@@ -52,6 +52,12 @@ export type LookAct =
    */
   | { select: string; row: number; nth?: number }
   /**
+   * Move an item of the list with this accessible name to another list, as the item's Move menu on the page does: the item by
+   * its row, from 1 in the order the screen prints the rows, and the list it goes to by its label, as the menu names it. Only a
+   * list whose items the app lets a person move offers it. `nth` (from 1) picks among lists of the name.
+   */
+  | { move: string; row: number; to: string; nth?: number }
+  /**
    * Press on the canvas with this accessible name, as a person's pointer does. `grid` lays columns and rows over the canvas
    * (a number for as many of each, or `[columns, rows]`), and each of `cells` is `[column, row]`, counted from 0 at the top left;
    * the canvas is pressed at the middle of each cell. Each cell is pressed and released in turn; with `drag`, the pointer is
@@ -352,6 +358,19 @@ export function selectProblem(act: Record<string, unknown>): string | undefined 
   return undefined;
 }
 
+/** Why a `move` act is not one a look takes, by its shape and bounds alone; undefined when it is. */
+export function moveProblem(act: Record<string, unknown>): string | undefined {
+  const keys = Object.keys(act);
+  if (!keys.every((k) => k === 'move' || k === 'row' || k === 'to' || k === 'nth') || !keys.includes('row') || !keys.includes('to')) return 'a move act is { "move": "To do", "row": 2, "to": "Done" }, with "nth" when several lists have the name, and no other fields';
+  if (typeof act['move'] !== 'string') return 'move names a list by its label, as a text';
+  if (act['move'].length > MAX_ACT_TEXT) return `move is ${act['move'].length} characters long, and a name is at most ${MAX_ACT_TEXT} characters`;
+  if (typeof act['to'] !== 'string') return 'to names the list the item goes to by its label, as a text';
+  if (act['to'].length > MAX_ACT_TEXT) return `to is ${act['to'].length} characters long, and a name is at most ${MAX_ACT_TEXT} characters`;
+  if (!whole(act['row'], 1, MAX_SELECT_ROW)) return `row must be a whole number from 1 to ${MAX_SELECT_ROW}`;
+  if (act['nth'] !== undefined && !whole(act['nth'], 1, MAX_NTH)) return `nth must be a whole number from 1 to ${MAX_NTH}`;
+  return undefined;
+}
+
 /** A `paint` act as it is done: the canvas's name, the grid over it, the cells in order, and whether they are one drag. */
 export interface PaintPlan {
   name: string;
@@ -416,6 +435,10 @@ function actBounds(act: unknown, n: number): string | undefined {
   }
   if (keys.includes('select')) {
     const why = selectProblem(act as Record<string, unknown>);
+    return why === undefined ? undefined : `act ${n}: ${why}`;
+  }
+  if (keys.includes('move')) {
+    const why = moveProblem(act as Record<string, unknown>);
     return why === undefined ? undefined : `act ${n}: ${why}`;
   }
   for (const key of keys) {
