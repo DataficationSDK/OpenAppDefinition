@@ -211,8 +211,20 @@ export interface RenderContext {
   readonly currency: string;
   /** A CSS value for a color token of the view's design, or the fallback alias when the name is not a token name. */
   colorVar(name: unknown, fallback?: string): string;
-  /** A concrete `#rrggbb` color for a token, for drawing on a canvas; the fallback token's value when unknown. */
+  /**
+   * A concrete `#rrggbb` color for a token, for drawing on a canvas; the fallback token's value when unknown. It is
+   * the token's value in the mode the nearest of this view and the views around it keeps (`keepMode`), or else in
+   * the mode the page draws the app in, the base value where the design does not offer that mode; a caller that
+   * keeps a concrete color draws it again when the mode changes (`onModeChange`).
+   */
   colorValue(name: unknown, fallback: string): string;
+  /**
+   * Keeps the colors `colorValue` gives this view and the views inside it in one mode of the design (`light` for
+   * the base tokens), whatever the page's mode; undefined follows the page. Styles drawn with `colorVar` still follow the page.
+   */
+  keepMode(mode: string | undefined): void;
+  /** Calls `listener` after each change of the page's mode while this view is drawn; returns a function that stops it. */
+  onModeChange(listener: () => void): () => void;
   /** A font family value for a type token of the view's design, for drawing on a canvas. */
   fontFamily(token?: string): string;
   /** The font weight of a type token of the view's design, for drawing on a canvas: its weight, or 400 for body and 600 for emphasis when the design lacks one. */

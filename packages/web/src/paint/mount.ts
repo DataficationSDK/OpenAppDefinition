@@ -27,7 +27,7 @@ import type { Activation, HostRoot } from '../root.ts';
 import { idText } from '../approver.ts';
 import { NOT_CONFIRMED_WORDS, endedWords } from '../words.ts';
 import type { DoneMessage, Json, Question, ResolvedSurface, SessionResult, ShownView, ViewNode, ViewSession } from '@openappdefinition/view';
-import { doneOf } from '@openappdefinition/view';
+import { designInMode, doneOf } from '@openappdefinition/view';
 import { createSaid } from '../said.ts';
 import type { Said } from '../said.ts';
 import { coreRenderers } from '../controls/index.ts';
@@ -86,6 +86,8 @@ interface NodeView {
   /** Drawn right after the node's element in its container: the node's error and a question asked at it. */
   extras: HTMLElement[];
   errorEl: HTMLElement | undefined;
+  /** The mode of the design this view keeps its colors and those of the views inside it in (`keepMode`), whatever the page's. */
+  keptMode?: string;
 }
 
 /** One shown view of the navigation stack: the view itself, or a panel opened from the view beside it. */
@@ -322,6 +324,28 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   let ended = false;
   let current: ResolvedSurface | undefined;
   let designText = '';
+  // The color tokens of the current design in each mode asked for, made once for each design: a canvas asks for them shape by shape.
+  let colorsFor: { design: unknown; modes: Map<string, Record<string, unknown>> } | undefined;
+  const colorsIn = (mode: string): Record<string, unknown> => {
+    const design = current?.design;
+    let made = colorsFor;
+    if (made === undefined || made.design !== design) colorsFor = made = { design, modes: new Map() };
+    let colors = made.modes.get(mode);
+    if (colors === undefined) {
+      const tokens = isPlain(design) ? designInMode(design, mode === 'light' ? null : mode).tokens : undefined;
+      colors = isPlain(tokens) && isPlain(tokens.color) ? (tokens.color as Record<string, unknown>) : {};
+      made.modes.set(mode, colors);
+    }
+    return colors;
+  };
+  /** The mode a view's colors are drawn in, as asked: the mode the nearest of it and the views around it keeps, or the page's. */
+  const colorModeOf = (v: NodeView): string => {
+    for (let p: NodeView | undefined = v; p !== undefined; p = p.parent) if (p.keptMode !== undefined) return p.keptMode;
+    return root.mode;
+  };
+  // Views told when the page's mode changes, and the mode they last heard of.
+  const modeListeners = new Map<() => void, NodeView>();
+  let modeHeard = root.mode;
   let lastTop: number | undefined;
   const columns = new Map<number, Column>();
   const openers = new Map<number, Element>();
@@ -726,13 +750,24 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         return `var(${tokenProperty('color', name)}, var(${fb}))`;
       },
       colorValue(name, fallback) {
-        const colors = isPlain(current?.design?.tokens?.color) ? (current!.design.tokens.color as Record<string, unknown>) : {};
+        const colors = colorsIn(colorModeOf(v));
         const pick = (n: unknown): string | undefined => {
           if (typeof n !== 'string' || !Object.hasOwn(colors, n)) return undefined;
           const c = colors[n];
           return typeof c === 'string' && HEX.test(c) ? c : undefined;
         };
         return pick(name) ?? pick(fallback) ?? '#808080';
+      },
+      keepMode(mode) {
+        v.keptMode = typeof mode === 'string' && /^[a-z][a-zA-Z0-9]{0,63}$/.test(mode) ? mode : undefined;
+      },
+      onModeChange(listener) {
+        if (typeof listener !== 'function' || v.disposed) return () => undefined;
+        const once = (): void => listener();
+        modeListeners.set(once, v);
+        return () => {
+          modeListeners.delete(once);
+        };
       },
       fontFamily(token = 'body') {
         const types = isPlain(current?.design?.tokens?.type) ? (current!.design.tokens.type as Record<string, unknown>) : {};
@@ -1354,6 +1389,19 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       : new Observer(() => {
           if (!disposed && current !== undefined) designText = applyAppDesign(surface, current.design, root.mode, designText);
           syncMode();
+          if (disposed || root.mode === modeHeard) return;
+          modeHeard = root.mode;
+          for (const [listener, v] of [...modeListeners]) {
+            if (v.disposed) {
+              modeListeners.delete(listener);
+              continue;
+            }
+            try {
+              listener();
+            } catch {
+              // A view that fails to follow the mode is drawn again with the next surface.
+            }
+          }
         });
   observer?.observe(root.element, { attributes: true, attributeFilter: ['data-mode'] });
 
@@ -1395,6 +1443,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         // Nothing more to stop.
       }
       observer?.disconnect();
+      modeListeners.clear();
       surface.removeEventListener('keydown', onKeyDown);
       surface.removeEventListener('focusin', onFocusIn);
       win?.removeEventListener('resize', onResize);

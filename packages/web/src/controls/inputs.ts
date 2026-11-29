@@ -494,9 +494,13 @@ function optionMark(ctx: RenderContext, o: Option, form: ChoiceForm): Element | 
   if (mark === undefined) return null;
   if (mark.kind === 'icon') return ctx.icon(mark.name);
   const el = ctx.e.h('span', { class: 'oad-c-dot', attrs: { 'aria-hidden': 'true' } });
+  dotColors.set(el, mark.name);
   setStyle(el, '--oad-c-dot-color', ctx.colorValue(mark.name, 'accent'));
   return el;
 }
+
+/** The color token each color dot shows, so that a change of mode can draw it again in the new mode. */
+const dotColors = new WeakMap<Element, string>();
 
 /** Below this contrast with what is behind it a color dot is given a visible edge (the contrast WCAG asks of parts of a control). */
 const DOT_CONTRAST = 3;
@@ -571,11 +575,21 @@ function edgeDots(ctx: RenderContext, box: Element): void {
 /**
  * Keeps the edges of the color dots in `box` right: after each drawing, and
  * when the mode or the design of the page around it changes (its nearest
- * element with `data-mode`), which changes what is behind the dots.
+ * element with `data-mode`), which changes what is behind the dots. A change
+ * of the page's mode draws each dot again in the color its token has in the
+ * mode the paint context gives colors in (that of a canvas around it that
+ * keeps a mode of its own, or the page's).
  */
 function dotEdges(ctx: RenderContext, box: Element): { check(): void; dispose(): void } {
   let watched: Element | null = null;
   let observer: MutationObserver | undefined;
+  const stopHearing = ctx.onModeChange(() => {
+    for (const dot of Array.from(box.querySelectorAll<HTMLElement>('.oad-c-dot'))) {
+      const name = dotColors.get(dot);
+      if (name !== undefined) setStyle(dot, '--oad-c-dot-color', ctx.colorValue(name, 'accent'));
+    }
+    if (box.isConnected) edgeDots(ctx, box);
+  });
   const Observer = (ctx.document.defaultView as unknown as { MutationObserver?: typeof MutationObserver } | null)?.MutationObserver;
   const run = (): void => {
     if (!box.isConnected || box.querySelector('.oad-c-dot') === null) return;
@@ -596,6 +610,7 @@ function dotEdges(ctx: RenderContext, box: Element): { check(): void; dispose():
       observer?.disconnect();
       observer = undefined;
       watched = null;
+      stopHearing();
     },
   };
 }

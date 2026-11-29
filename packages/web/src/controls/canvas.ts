@@ -38,6 +38,11 @@
  * `CANVAS_LIMITS.points` path points in all, in scene order, as the
  * presenter's model of a canvas says; what is beyond them is not drawn.
  *
+ * Every color token of a scene, and its ground, is drawn in the page's
+ * mode, or in the mode the canvas's `mode` keeps; the card around it, its
+ * title, strip and bar follow the page. A palette among the tools shows its
+ * colors as the scene draws them.
+ *
  * Image shapes load only an `http` or `https` address the presenter let
  * through, or an address the host gives for its own reference, and never a
  * source listed in `blocked`. Images are loaded with the element helper and
@@ -945,7 +950,8 @@ export const canvas: ControlRenderer = (ctx) => {
    * that this saves work (`PICTURE_FROM`). It is used only while it is the
    * picture of the very same shapes in the very same colors, on a background
    * of the same color that covers it, at the same size; it is let go when an
-   * image loads, when the surface or the picture loses its context, and
+   * image loads, when the page's mode changes, when the surface or the
+   * picture loses its context, and
    * whenever the scene holds text (whose type may still be loading) or a
    * shape that is not fully opaque. And it is used only where a canvas of
    * the surface's size, here, gives exactly the pixels of drawing in order
@@ -1278,6 +1284,11 @@ export const canvas: ControlRenderer = (ctx) => {
   observer?.observe(frame);
   observer?.observe(element);
   observer?.observe(settings);
+  // A change of the page's mode changes the color of every token the scene names: the kept picture is let go and the scene drawn again.
+  const stopHearing = ctx.onModeChange(() => {
+    picture = undefined;
+    requestDraw();
+  });
 
   return {
     element,
@@ -1287,6 +1298,8 @@ export const canvas: ControlRenderer = (ctx) => {
       aspect = a !== undefined && a >= 0.1 && a <= 10 ? a : 1;
       setStyle(frame, 'aspect-ratio', String(Number(aspect.toFixed(4))));
       background = str(node.props, 'background');
+      const mode = str(node.props, 'mode');
+      ctx.keepMode(mode === 'light' || mode === 'dark' ? mode : undefined);
       const label = labelOf(node, 'Drawing');
       const interactive = (ctx.can('pointer') && ctx.handles('pointer')) || (ctx.can('key') && ctx.handles('key'));
       setAttr(board, 'role', interactive ? 'application' : 'img');
@@ -1334,6 +1347,7 @@ export const canvas: ControlRenderer = (ctx) => {
       pressed = undefined;
       moveWaiting = undefined;
       observer?.disconnect();
+      stopHearing();
       images.clear();
       headline.dispose();
     },
