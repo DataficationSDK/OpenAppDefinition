@@ -17,6 +17,7 @@ export { ACTION_REFUSAL, ERROR_CODES, RatePutOff, RuntimeError } from './errors.
 export { ONCE_KEPT_MS } from './once.ts';
 export type { AppError, ErrorCode, RuntimeDiagnostic } from './errors.ts';
 export { MAX_CASCADE } from './instance.ts';
+export { CODE_NOT_ASKED } from './requests.ts';
 export { MAX_ABOUT_BYTES } from './types.ts';
 export { MAX_CODE_MEMORY_MB } from './gate.ts';
 export type {

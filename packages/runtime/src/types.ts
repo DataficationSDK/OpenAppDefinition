@@ -90,6 +90,21 @@ export interface ProviderInstance {
   /** Delivers events. `about` names the person an event concerns or belongs to (see `EventContext`). */
   subscribe?(event: string, listener: (payload: unknown, about?: EventContext) => void): () => void;
   dispose?(): void;
+  /**
+   * The host's promise, scope by scope, that everything done under a scope
+   * through this connection stays inside the app (core section 6, "When a
+   * request is asked"): it gives the app nothing that belongs to a person or
+   * anyone else outside the app, changes nothing outside the instance's own
+   * state and what the host shows for this app, reaches no network, no
+   * other program and no other person, costs nobody money, and does
+   * nothing once the host no longer runs the app. Each value is a short
+   * phrase in the host's words, plain text of at most 120 characters, that
+   * completes "Not asked: ...". A request whose scopes all carry it is
+   * contained: nobody is asked for it. Only the host makes this promise,
+   * through the provider it binds; nothing in a definition or a catalog
+   * can.
+   */
+  readonly contained?: Readonly<Record<string, string>>;
 }
 
 /** An implementation of a capability contract registered with a host. */
@@ -340,6 +355,14 @@ export interface HostConfig {
    * first makes a call one of them would cover.
    */
   askOptional?: 'load' | 'later';
+  /**
+   * Whether a request to run a code module is put to a person all the same.
+   * A module runs in the host's sandbox, with no network, storage, clock or
+   * host object, so by default (`false`) its request is contained: its grant
+   * is issued for the module's text without asking, and recorded so. With
+   * `true` it is asked as a request that needs an answer.
+   */
+  askCode?: boolean;
   /**
    * Longest wait, in ms, for the answer to a request asked while a call it
    * would cover waits. With no answer in time the call fails with
@@ -810,6 +833,14 @@ export interface RequestView {
   required: boolean;
   /** Every scope is given by use: nobody is asked. */
   byUse: boolean;
+  /**
+   * What is done under it stays inside the app: a code module run in the
+   * host's sandbox, or a capability whose provider promises it for every
+   * scope requested. Nobody is asked.
+   */
+  contained: boolean;
+  /** When `contained`: why nobody is asked, a phrase in the host's words that completes "Not asked: ...". */
+  notAsked?: string;
   status: RequestStatus;
   /** Whether the session's person may answer it, change the answer or revoke it. */
   answerable: boolean;

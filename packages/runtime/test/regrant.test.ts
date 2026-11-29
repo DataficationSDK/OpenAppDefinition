@@ -32,6 +32,8 @@ interface LoadOpts {
   decisions?: Record<string, Decision>;
   providers?: CapabilityProvider[];
   codeRunner?: CodeRunner;
+  /** The host asks for code all the same (`HostConfig.askCode`). */
+  askCode?: boolean;
   extra?: unknown[];
 }
 
@@ -46,6 +48,7 @@ async function loadIn(w: World, definition: unknown, opts: LoadOpts = {}): Promi
     approver: approver(opts.decisions ?? {}, seen),
     providers: opts.providers ?? [bankProvider()],
     ...(opts.codeRunner === undefined ? {} : { codeRunner: opts.codeRunner }),
+    ...(opts.askCode === undefined ? {} : { askCode: opts.askCode }),
   });
   const r = await host.load(definition, { principal: alice, instance: 'home' });
   if (r.ok) await r.app.settled();
@@ -191,20 +194,52 @@ test('a different provider or pricing is asked again', async () => {
   await askedAgain(bankApp(), bankApp(), { providers: [bankProvider()] }, { providers: [bankProvider('com.example.otherprovider')] }, ['provider']);
 });
 
-test('a changed code module or its limits are asked again', async () => {
+test('a changed code module or its limits are asked again, where the host asks for code', async () => {
   const runner: CodeRunner = { async run() { return 1; } };
   const codeApp = (source: string, limits?: Record<string, unknown>) =>
     def({
       code: { f: { description: 'F.', runtime: 'js', source, ...(limits === undefined ? {} : { limits }) } },
       grants: { f: { code: 'f', reason: 'Run f.' } },
     });
+  const asks = { codeRunner: runner, askCode: true };
   const w = world();
-  await loaded(w, codeApp('export default () => 1'), { codeRunner: runner });
-  const same = await loaded(w, codeApp('export default () => 1'), { codeRunner: runner });
+  await loaded(w, codeApp('export default () => 1'), asks);
+  const same = await loaded(w, codeApp('export default () => 1'), asks);
   assert.equal(same.asked.length, 0, 'unchanged code is not asked again');
-  const { two } = await askedAgain(codeApp('export default () => 1'), codeApp('export default () => 2'), { codeRunner: runner }, { codeRunner: runner }, ['module']);
+  const { two } = await askedAgain(codeApp('export default () => 1'), codeApp('export default () => 2'), asks, asks, ['module']);
   assert.deepEqual(two.asked[0]!.target, { code: 'f' });
-  await askedAgain(codeApp('export default () => 1'), codeApp('export default () => 1', { timeMs: 50 }), { codeRunner: runner }, { codeRunner: runner }, ['module']);
+  await askedAgain(codeApp('export default () => 1'), codeApp('export default () => 1', { timeMs: 50 }), asks, asks, ['module']);
+});
+
+test('a changed code module withdraws its grant and is given again without asking, and the old text no longer runs', async () => {
+  const runs: string[] = [];
+  const runner: CodeRunner = { async run(module) { runs.push(module.source); return 1; } };
+  const codeApp = (source: string) =>
+    def({
+      code: { f: { description: 'F.', runtime: 'js', input: {}, output: 'integer', source } },
+      grants: { f: { code: 'f', reason: 'Run f.' } },
+      actions: { go: { description: 'Go.', steps: [{ code: 'f', as: 'n' }] } },
+    });
+  const w = world();
+  const one = await loaded(w, codeApp('export default () => 1'), { codeRunner: runner });
+  assert.equal(one.asked.length, 0, 'nobody is asked for code');
+  const old = valid(w, 'code')[0]!;
+  const two = await loaded(w, codeApp('export default () => 2'), { codeRunner: runner });
+  assert.equal(two.asked.length, 0, 'nobody is asked for the changed code either');
+  assert.equal(w.grants.validity(old.id).valid, false, 'the grant for the old text is withdrawn');
+  const fresh = valid(w, 'code');
+  assert.equal(fresh.length, 1);
+  assert.notEqual(fresh[0]!.id, old.id);
+  assert.notEqual(fresh[0]!.digest, old.digest, 'the new grant is for the new text');
+  const issued = w.audit.query({ kind: 'grant.issue' }).find((rec) => (rec.data as { grant: { id: string } }).grant.id === fresh[0]!.id);
+  assert.equal((issued?.data as Record<string, unknown>)['contained'], true);
+  // The text the old grant was issued for is refused, whichever grant is looked at.
+  const oldText = w.grants.authorizeCode({ app: two.app.ref, module: 'f', digest: old.digest!, part: [] });
+  assert.equal(oldText.allowed, false);
+  await two.app.open('visual');
+  const ran = await two.app.invoke('go', {}, ctx);
+  assert.equal(ran.ok, true);
+  assert.deepEqual(runs, ['export default () => 2']);
 });
 
 test('a request removed from the definition has its grant withdrawn', async () => {
@@ -232,7 +267,7 @@ test('a request whose kind changes under the same name is asked again', async ()
     grants: { read: { code: 'f', reason: 'Run f.' } },
     body: { code: { f: { description: 'F.', runtime: 'js', source: 'export default () => 1' } } },
   });
-  const { w } = await askedAgain(bankApp(), asCode, { codeRunner: runner });
+  const { w } = await askedAgain(bankApp(), asCode, { codeRunner: runner, askCode: true });
   assert.equal(valid(w).length, 0);
   assert.equal(valid(w, 'code').length, 1);
 });

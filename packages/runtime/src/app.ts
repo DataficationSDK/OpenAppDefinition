@@ -1179,7 +1179,7 @@ export class AppImpl implements App {
       } catch {
         status = 'unanswered';
       }
-      const view: RequestView = { key: info.key, name: info.name, part: [...info.part], personal: info.personal, required: info.required, byUse: info.byUse, status, answerable: info.status === 'declared' && this.answers(info) };
+      const view: RequestView = { key: info.key, name: info.name, part: [...info.part], personal: info.personal, required: info.required, byUse: info.byUse, contained: info.contained, ...(info.notAsked === undefined ? {} : { notAsked: info.notAsked }), status, answerable: info.status === 'declared' && this.answers(info) };
       if (status === 'held') Object.assign(view, this.allowedOf(info));
       if (info.status === 'declared') view.request = approvalFor(this.k.grants, this.k.app, info, this.askedOf(info), this.k.replaced, this.k.replacedTerms, this.k.ranOut);
       return deepFreeze(view);
@@ -1225,7 +1225,7 @@ export class AppImpl implements App {
     if (approver === undefined || this.gone() !== undefined) return result;
     const wanted = Array.isArray(keys) ? new Set(keys.filter((x) => typeof x === 'string')) : undefined;
     const infos = this.infos().filter((i) => {
-      if (i.status !== 'declared' || i.byUse || !this.answers(i)) return false;
+      if (i.status !== 'declared' || i.byUse || i.contained || !this.answers(i)) return false;
       if (wanted !== undefined && !wanted.has(i.key)) return false;
       // One question per request and answerer at a time.
       if (this.k.isAsking(i, this.principal)) return false;

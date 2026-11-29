@@ -57,7 +57,7 @@ import type { AppNode, Binding } from './node.ts';
 import { SHARED, appPrincipal, behalfOf, deviceSlot, emptySlot, placeOfRef, refKey, sessionSlot, slotKey, slotPlace, userSlot } from './place.ts';
 import type { Place, Scope, Slot } from './place.ts';
 import type { RandomSource } from './random.ts';
-import { approvalFor, approves, issueAnswer, issueByUse, readTerms, recordDecline, replacedKey, statusOf, termChanges } from './requests.ts';
+import { approvalFor, approves, issueAnswer, issueUnasked, readTerms, recordDecline, replacedKey, statusOf, termChanges, unasked } from './requests.ts';
 import type { RequestInfo, RequestTerms } from './requests.ts';
 import { buildScope, capabilitiesRoot, evalExpr, evalGuard, evalValue, personJson, principalJson } from './scope.ts';
 import type { Session } from './session.ts';
@@ -3759,8 +3759,8 @@ export class Instance implements Runtime {
 
   /**
    * A call was refused for want of a grant (core section 6, "When a request
-   * is asked"). A request given by use that would cover it is issued and the
-   * call tried again. An unanswered request that would cover it is asked of
+   * is asked"). A request given by use or contained that would cover it is
+   * issued and the call tried again. An unanswered request that would cover it is asked of
    * the person entitled to answer, while the call waits, only when that
    * person's own act started the cascade the call runs in, from a surface of
    * theirs that is still active: whatever step makes the call (an action, a
@@ -3800,9 +3800,9 @@ export class Instance implements Runtime {
         continue;
       }
       if (status !== 'unanswered') continue;
-      if (info.byUse) {
+      if (unasked(info)) {
         const issuer = this.answererFor(info, principal);
-        if (issuer !== undefined && issueByUse(this.grants, this.app, info, issuer, cause) !== undefined) {
+        if (issuer !== undefined && issueUnasked(this.grants, this.app, info, issuer, cause) !== undefined) {
           this.grantsChanged();
           return true;
         }
@@ -3831,6 +3831,29 @@ export class Instance implements Runtime {
       if (granted) return true;
     }
     return false;
+  }
+
+  /**
+   * A code module of a node was refused for want of a grant: its request,
+   * when it is contained and neither held nor declined (it expired, or it
+   * was not issued at load), is issued again without asking. Resolves true
+   * when a grant was issued.
+   */
+  seekCode(node: AppNode, module: string, cause: string): boolean {
+    const info = this.requests.find((i) => i.status === 'declared' && i.node === node && i.kind === 'code' && i.contained && i.request?.code === module);
+    if (info === undefined) return false;
+    // A code request is a request of the instance: the owner is the one entitled to answer it.
+    const issuer: Principal = { id: this.owner.id, kind: this.owner.kind, name: this.ownerName, roles: [], onBehalfOf: null };
+    let status;
+    try {
+      status = statusOf(this.grants, this.app, info, issuer);
+    } catch {
+      return false;
+    }
+    if (status !== 'unanswered') return false;
+    if (issueUnasked(this.grants, this.app, info, issuer, cause) === undefined) return false;
+    this.grantsChanged();
+    return true;
   }
 
   /**

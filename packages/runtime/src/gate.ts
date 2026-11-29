@@ -75,6 +75,12 @@ export interface GateHost {
    * that may cover the call was issued; never rejects.
    */
   seekGrant(seek: SeekGrant): Promise<boolean>;
+  /**
+   * A code module was refused for want of a grant: issues its request again
+   * without asking when it is contained and neither held nor declined.
+   * Returns true when a grant was issued; never throws.
+   */
+  seekCode(node: AppNode, module: string, cause: string): boolean;
   /** Whether work at a place, started from `origin`, may go on: its instance runs and its session goes on. */
   workAlive(place: Place, origin: Origin | null): boolean;
   /** Signals aborted when work at a place, started from `origin`, must end: the instance stops or a session ends. */
@@ -626,7 +632,10 @@ export class Gate {
     const source = own(mod, 'source');
     if (runner === undefined || typeof source !== 'string') return fail('code.unsupported', `this host cannot run the code module ${name}`);
     // The text about to run is checked against the text the grant was issued for (core section 6, rule 2).
-    const auth = this.host.grants.authorizeCode({ app: this.host.app, module: name, digest: textDigest(source), part: node.path, ...(opts.cause === '' ? {} : { cause: opts.cause }) });
+    const codeCheck = { app: this.host.app, module: name, digest: textDigest(source), part: node.path, ...(opts.cause === '' ? {} : { cause: opts.cause }) };
+    let auth = this.host.grants.authorizeCode(codeCheck);
+    // A contained request whose grant ran out is issued again, without asking, and the module checked once more.
+    if (!auth.allowed && auth.code !== 'grant.rateLimited' && this.host.seekCode(node, name, opts.cause)) auth = this.host.grants.authorizeCode(codeCheck);
     if (!auth.allowed) {
       if (auth.grantId !== undefined) data['grant'] = auth.grantId;
       return fail(auth.code, auth.reason);

@@ -75,7 +75,8 @@ function world(config: Partial<HostConfig> = {}): { host: ReturnType<typeof make
 
 test('everything asked at one moment goes to the approver together, with what each request needs to be judged', async () => {
   const runner: CodeRunner = { run: async () => 1 };
-  const w = world({ codeRunner: runner });
+  // A host that asks for code all the same puts the code request with the others, set apart.
+  const w = world({ codeRunner: runner, askCode: true });
   const d = app({ code: { score: { description: 'Scores.', runtime: 'js', input: {}, output: 'integer', source: 'export default function () { return 1; }' } }, grants: { scoring: { code: 'score', reason: 'Score.' } } });
   const a = await loadOk(w.host, d, alice, 'x');
   assert.equal(w.approver.calls.length, 1);

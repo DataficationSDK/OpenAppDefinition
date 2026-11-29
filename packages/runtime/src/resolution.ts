@@ -38,7 +38,7 @@ import { AppNode } from './node.ts';
 import type { Binding } from './node.ts';
 import { placeOf, refKey, standIn } from './place.ts';
 import type { RandomSource } from './random.ts';
-import { approvalFor, approves, declaration, describeRequests, issueAnswer, issueByUse, narrows, recordDecline, replacedKey, statusOf, termChanges } from './requests.ts';
+import { approvalFor, approves, declaration, describeRequests, issueAnswer, issueUnasked, narrows, recordDecline, replacedKey, statusOf, termChanges, unasked } from './requests.ts';
 import type { RequestInfo } from './requests.ts';
 import { evalValue, personJson } from './scope.ts';
 import { Session } from './session.ts';
@@ -1299,8 +1299,8 @@ async function buildInstance(
 
 /**
  * Answers what must be answered before a session's load completes (core
- * section 6, "When a request is asked"): requests given by use are issued
- * without asking, required requests (and optional ones when the host asks
+ * section 6, "When a request is asked"): requests given by use or
+ * contained are issued without asking, required requests (and optional ones when the host asks
  * them at load) are put to the person entitled who is present, in one
  * `Approver.decide` call, and a required request declined or left without
  * an answer fails the load: for everyone (a request of the instance) or for
@@ -1354,9 +1354,10 @@ async function answerAtLoad(inst: Instance, session: Session, moment: 'load' | '
       if (info.required) fail(info, 'was declined');
       continue;
     }
-    if (info.byUse) {
+    // Given by use or contained: issued without asking, also when nobody entitled to answer is present.
+    if (unasked(info)) {
       const issuer = info.personal ? person! : ownerPrincipal;
-      if (issueByUse(store, app, info, issuer, cause) !== undefined) continue;
+      if (issueUnasked(store, app, info, issuer, cause) !== undefined) continue;
       if (info.required) fail(info, 'could not be given');
       continue;
     }
@@ -1467,7 +1468,7 @@ export const askOptional = new WeakMap<Instance, 'load' | 'later'>();
 /** Where one request stands for the loading principal, as the report shows it. */
 function grantItem(inst: Instance, info: RequestInfo, principal: Principal, noPerson: boolean): ReportItem {
   const pointer = info.pointer;
-  const detail: Record<string, unknown> = { required: info.required, personal: info.personal, byUse: info.byUse };
+  const detail: Record<string, unknown> = { required: info.required, personal: info.personal, byUse: info.byUse, ...(info.contained ? { contained: true } : {}) };
   if (info.personal && noPerson) return { kind: 'grant', name: info.key, pointer, status: 'missing', note: 'personal: held by no one acting for no person', detail };
   let status;
   try {
@@ -1485,6 +1486,7 @@ function grantItem(inst: Instance, info: RequestInfo, principal: Principal, noPe
     if (held !== undefined && ids) detail['grant'] = held.id;
     const narrower = held !== undefined && issuedNarrower(info, held);
     if (info.byUse) return { kind: 'grant', name: info.key, pointer, status: 'satisfied', note: 'given by use; nobody was asked', detail };
+    if (info.contained) return { kind: 'grant', name: info.key, pointer, status: 'satisfied', note: `nobody was asked: ${info.notAsked ?? 'it stays inside the app'}`, detail };
     return { kind: 'grant', name: info.key, pointer, status: narrower ? 'degraded' : 'satisfied', ...(narrower ? { note: 'issued narrower than requested' } : {}), detail };
   }
   if (status === 'declined') return { kind: 'grant', name: info.key, pointer, status: 'missing', note: 'declined', detail };

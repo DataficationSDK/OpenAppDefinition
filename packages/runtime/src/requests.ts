@@ -14,6 +14,12 @@
  *   with `byUse: true` as the owner (a request of the instance) or as the
  *   person (a personal request), and again when it changed or its grant
  *   expired, never while a decline of it stands.
+ * - **Contained.** What is done under it stays inside the app: a code
+ *   module, which runs in the host's sandbox (unless `HostConfig.askCode`),
+ *   or a capability request every scope of which the connection serving it
+ *   promises to keep inside the app (`ProviderInstance.contained`). Nobody
+ *   is asked: the grant is issued with `contained: true`, at the same
+ *   moments and on the same terms as a grant given by use.
  * - **Required.** Asked before the load completes: requests of the instance
  *   of the owner, personal requests of each person at their first session.
  *   A decline, or no answer, fails the load: for everyone (a request of the
@@ -65,6 +71,10 @@ export interface RequestInfo {
   personal: boolean;
   /** Every scope is given by use, by a contract from a catalog the host trusts. */
   byUse: boolean;
+  /** What is done under it stays inside the app, so nobody is asked: a code module, or every scope promised by its provider. Never with `byUse`. */
+  contained: boolean;
+  /** When `contained`: why, a phrase that completes "Not asked: ...". */
+  notAsked?: string;
   alias?: string;
   contract?: string;
   origin?: string;
@@ -109,7 +119,7 @@ function termsOf(request: GrantRequest, required: boolean, described: Record<str
     required: String(required),
     contract: fingerprint(own(cap, 'contract') ?? null),
     origin: fingerprint(own(cap, 'origin') ?? null),
-    provider: fingerprint(own(own(cap, 'provider'), 'id') ?? null),
+    provider: fingerprint(own(own(cap, 'provider'), 'contained') === undefined ? (own(own(cap, 'provider'), 'id') ?? null) : [own(own(cap, 'provider'), 'id') ?? null, own(own(cap, 'provider'), 'contained')]),
     pricing: fingerprint(own(own(cap, 'provider'), 'pricing') ?? null),
     config: fingerprint({ declared: own(own(cap, 'declared'), 'config') ?? null, supplied: own(cap, 'supplied') ?? null }),
     catalog: fingerprint(own(own(cap, 'catalog'), 'version') ?? null),
@@ -171,6 +181,44 @@ function requestTerms(request: GrantRequest): Record<string, unknown> {
   };
 }
 
+/** Why nobody is asked for a code module, completing "Not asked: ...". */
+export const CODE_NOT_ASKED = 'it runs in a sandbox, with no network and no access to your files';
+
+/** Most characters of a provider's phrase for a contained scope. */
+const MAX_CONTAINED_PHRASE = 120;
+
+/**
+ * The phrase a provider's connection gives for every scope of a request it
+ * promises to keep inside the app (`ProviderInstance.contained`), joined
+ * when they differ, or undefined when one scope has none or a phrase is not
+ * plain text of 1 to 120 characters. Read once, as the host gave it.
+ */
+function containedPhrase(instance: unknown, scopes: readonly string[]): string | undefined {
+  if (scopes.length === 0) return undefined;
+  let promise: unknown;
+  try {
+    promise = isObject(instance) ? (instance as { contained?: unknown }).contained : undefined;
+  } catch {
+    return undefined;
+  }
+  if (!isObject(promise)) return undefined;
+  const phrases: string[] = [];
+  for (const scope of scopes) {
+    let raw: unknown;
+    try {
+      raw = Object.hasOwn(promise, scope) ? (promise as Record<string, unknown>)[scope] : undefined;
+    } catch {
+      return undefined;
+    }
+    if (typeof raw !== 'string') return undefined;
+    const phrase = raw.trim();
+    const length = [...phrase].length;
+    if (length === 0 || length > MAX_CONTAINED_PHRASE || /[\u0000-\u001f\u007f-\u009f]/.test(phrase)) return undefined;
+    if (!phrases.includes(phrase)) phrases.push(phrase);
+  }
+  return phrases.join('; ');
+}
+
 /** The digest of a module's text, as code grants name it. */
 export function textDigest(source: string): string {
   return digestBytesSync(new TextEncoder().encode(source));
@@ -201,7 +249,7 @@ export function describeRequests(root: AppNode, config: HostConfig, items: Repor
       const pointer = `/grants/${name}`;
       const required = own(req, 'required') !== false;
       const kind: 'capability' | 'code' = isObject(req) && 'capability' in req ? 'capability' : 'code';
-      const info: RequestInfo = { node, name, key, part: [...node.path], pointer, required, kind, status: 'unavailable', personal: false, byUse: false, narrowedByParent: false };
+      const info: RequestInfo = { node, name, key, part: [...node.path], pointer, required, kind, status: 'unavailable', personal: false, byUse: false, contained: false, narrowedByParent: false };
       out.push(info);
       const att = own(node.part?.grants, name);
       if (att === false) {
@@ -260,6 +308,12 @@ export function describeRequests(root: AppNode, config: HostConfig, items: Repor
         info.scopes = scopes;
         info.personal = b.traits.includes('personal');
         info.byUse = trusted && givenByUse(b.contract, { scopes: request.scopes ?? [], ...(request.operations === undefined ? {} : { operations: request.operations }) });
+        // The host's own promise, through the connection it bound; a request given by use keeps that meaning.
+        const notAsked = info.byUse ? undefined : containedPhrase(b.instance, request.scopes ?? []);
+        if (notAsked !== undefined) {
+          info.contained = true;
+          info.notAsked = notAsked;
+        }
         info.contract = b.contractId;
         if (b.origin !== undefined) info.origin = b.origin;
         if (request.operations !== undefined) info.operations = [...request.operations];
@@ -282,7 +336,8 @@ export function describeRequests(root: AppNode, config: HostConfig, items: Repor
           declared: b.declared === undefined ? null : { part: [...b.declared.part], alias: b.declared.alias, config: b.declared.config },
           supplied: b.supplied === undefined ? null : b.supplied,
           origin: orNull(b.origin),
-          provider: b.provider === undefined ? null : { id: b.provider.id, pricing: orNull(pricing) },
+          // Whether the provider keeps it inside the app is part of what the grant was issued on: a promise withdrawn withdraws the grant.
+          provider: b.provider === undefined ? null : { id: b.provider.id, pricing: orNull(pricing), ...(notAsked === undefined ? {} : { contained: notAsked }) },
           scopes,
           personal: info.personal,
           byUse: info.byUse,
@@ -303,6 +358,10 @@ export function describeRequests(root: AppNode, config: HostConfig, items: Repor
           continue;
         }
         info.digest = textDigest(source);
+        if (config.askCode !== true) {
+          info.contained = true;
+          info.notAsked = CODE_NOT_ASKED;
+        }
         shown.target = { code };
         described['code'] = { module: code, runtime: orNull(own(mod, 'runtime')), digest: info.digest, external: orNull(own(mod, 'module')), limits: orNull(own(mod, 'limits')) };
       }
@@ -407,10 +466,15 @@ export function approvalFor(
   return out;
 }
 
-/** Issues the grant of a request given by use, as the one entitled to answer it. Never throws. */
-export function issueByUse(store: GrantStore, app: AppRef, info: RequestInfo, issuer: Principal, cause: string): IssuedGrant | undefined {
+/** Whether nobody is asked for a request: it is given by use or contained. */
+export function unasked(info: RequestInfo): boolean {
+  return info.byUse || info.contained;
+}
+
+/** Issues the grant of a request given by use or contained, as the one entitled to answer it. Never throws. */
+export function issueUnasked(store: GrantStore, app: AppRef, info: RequestInfo, issuer: Principal, cause: string): IssuedGrant | undefined {
   try {
-    return store.issue(info.request!, {}, answerContext(app, info, issuer, { byUse: true, ...(cause === '' ? {} : { cause }) }) as never);
+    return store.issue(info.request!, {}, answerContext(app, info, issuer, { ...(info.byUse ? { byUse: true } : { contained: true }), ...(cause === '' ? {} : { cause }) }) as never);
   } catch {
     return undefined;
   }
