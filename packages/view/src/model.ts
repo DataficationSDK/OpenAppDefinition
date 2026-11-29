@@ -121,6 +121,12 @@ export interface EventContext {
   write(prop: string, value: Json): Promise<SessionResult>;
   /** Opens a view of the app once the event is done. */
   navigate(view: string, input: Json): void;
+  /**
+   * Another node of the current surface, named by its key, as its model sees
+   * it during an event: `undefined` when there is none, or when a person may
+   * not act on it now (hidden, disabled, or behind an open dialog).
+   */
+  peer(key: string): EventNode | undefined;
 }
 
 export type EventOutcome = { ok: true; payload: Json; handler?: boolean } | { ok: false; error: ViewError };

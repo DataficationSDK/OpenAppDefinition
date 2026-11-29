@@ -14,7 +14,8 @@
 import { ValidationMemo, catalogTypeContext, controlContract, isRequiredField, joinPointer, parsePointer } from '@openappdefinition/core';
 import type { Catalog, ContractMatch, ControlContract, FieldMap, PropField, TypeContext, TypeRef } from '@openappdefinition/core';
 import type { App, EvalResult, EvalScope, WriteContext } from '@openappdefinition/runtime';
-import { CORE_CATALOG_ID } from './core-models.ts';
+import { CORE_CATALOG_ID, joinMoveGroups } from './core-models.ts';
+import type { MoveCandidate } from './core-models.ts';
 import type { DesignContext } from './design.ts';
 import { typeProblem } from './fields.ts';
 import { define, entries, isKept, isObject, jsonEqual, own, stableText, toJson, toJsonShared } from './json.ts';
@@ -109,6 +110,7 @@ const MAX_DIAGNOSTICS = 200;
 const MAX_EGRESS_PER_RESOLVE = 256;
 const MAX_KEY_TEXT = 200;
 const CORE_DIALOG = `${CORE_CATALOG_ID}:dialog`;
+const CORE_LIST = `${CORE_CATALOG_ID}:list`;
 
 /**
  * A text from the definition or from state inside a diagnostic or a note of
@@ -351,6 +353,8 @@ class Run {
   private readonly openDialogs: string[] = [];
   private egressCalls = 0;
   private readonly typeContexts = new Map<Catalog, TypeContext>();
+  /** Lists that name a move group and handle move, in the order of the view. */
+  private readonly movers: MoveCandidate[] = [];
 
   constructor(input: ResolveInput) {
     this.in = input;
@@ -423,6 +427,12 @@ class Run {
       shown.modal = modal;
       for (const rec of this.records.values()) rec.inert = rec.key !== modal && !rec.within.includes(modal);
     }
+    // Lists that share a move group take items from each other within one visit of the view, or one embedded part view.
+    const scopes = new Map<object, string>();
+    joinMoveGroups(this.movers, (scope) => {
+      if (!scopes.has(scope)) scopes.set(scope, `${entry.visit}/${scopes.size}`);
+      return scopes.get(scope)!;
+    });
     return this.output(shown);
   }
 
@@ -928,7 +938,7 @@ class Run {
       props, writable, binds, seeds, events: new Set(events), handlers, hidden: unseen, disabled, within: ctx.dialogs, inert: false, memory, data: prepared.data, display, views: ctx.views,
     });
     const alternates = Array.isArray(contract.accessibility?.alternateRoles) ? contract.accessibility.alternateRoles.filter((r): r is string => typeof r === 'string') : [];
-    return {
+    const drawn: ViewNode = {
       key,
       pointer,
       part: [...ctx.part],
@@ -951,6 +961,26 @@ class Run {
       children: hidden ? [] : children,
       slots: hidden ? {} : slots,
     };
+    // A list of a move group learns the other lists of its group once the whole view is resolved.
+    if (control === CORE_LIST && isObject(prepared.data) && typeof prepared.data['group'] === 'string') {
+      const record = this.records.get(key)!;
+      this.movers.push({
+        key,
+        group: prepared.data['group'],
+        scope: ctx.holder,
+        label,
+        get usable() {
+          return !record.hidden && !record.disabled && !record.inert;
+        },
+        data: prepared.data,
+        display,
+        setDisplay: (next) => {
+          record.display = next;
+          drawn.display = next;
+        },
+      });
+    }
+    return drawn;
   }
 
   private tokens(model: ControlModel | undefined, node: ModelNode, declared: Record<string, PropField>, match: ContractMatch<ControlContract>, props: Record<string, Json>, degraded: string[], diagnose: (c: string, m: string, d?: string) => void): void {

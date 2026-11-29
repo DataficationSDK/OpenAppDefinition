@@ -6,6 +6,7 @@
 import { choiceForm, choiceOptions, choiceRole, optionMark, paletteMiss, PALETTE_LIMIT } from './choice.ts';
 import type { ChoiceForm, ChoiceOption } from './choice.ts';
 import { CANVAS_DEPTH, SceneCounter, symbolTable } from './canvas-scene.ts';
+import { listMove } from './core-models.ts';
 import { isObject } from './json.ts';
 import { SLOT_ONCE } from './slots.ts';
 import type { DoneMessage, Json, NavigationSectionItem, Question, ResolvedSurface, Section, ViewNode } from './types.ts';
@@ -318,10 +319,14 @@ function facts(node: ViewNode): string[] {
       if (typeof p['submitLabel'] === 'string') out.push(`submit ${q(p['submitLabel'])}`);
       if (typeof p['cancelLabel'] === 'string') out.push(`cancel ${q(p['cancelLabel'])}`);
       break;
-    case 'list':
+    case 'list': {
       out.push(`${q(d['count'] ?? 0)} item(s)`);
       if (d['count'] === 0 && typeof p['empty'] === 'string') out.push(`empty ${q(p['empty'])}`);
+      // The lists of its move group its items can go to, by the labels a host names them by.
+      const to = listMove(node)?.to ?? [];
+      if (to.length > 0) out.push(`moves items to ${to.map((t) => q(t.label)).join(', ')}`);
       break;
+    }
     case 'table':
       out.push(`${q(d['count'] ?? 0)} row(s)`);
       if (d['pageCount'] !== 1) out.push(`page ${q(d['page'])} of ${d['pageCount'] === null ? `unknown${d['hasNext'] === true ? ', more' : ''}` : q(d['pageCount'])}`);

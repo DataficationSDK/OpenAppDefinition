@@ -687,6 +687,11 @@ export class LocalSession implements ViewSession {
       navigate: (view, input) => {
         if (typeof view === 'string') navigations.push({ view, input: toJson(input) });
       },
+      peer: (key) => {
+        const other = typeof key === 'string' && key.length <= MAX_KEY ? this.records.get(key) : undefined;
+        if (other === undefined || other.match === undefined || other.hidden || other.disabled || other.inert) return undefined;
+        return this.eventNode(other);
+      },
     };
   }
 

@@ -346,8 +346,102 @@ const text: ControlModel = {
 
 // Collections
 
-function listItems(ctx: EventContext): Json[] {
-  return isObject(ctx.node.data) && Array.isArray(ctx.node.data['items']) ? (ctx.node.data['items'] as Json[]) : [];
+/** What a list's model keeps for its events. */
+interface ListData {
+  items: Json[];
+  /** The identity of each item: the id of its instance of the item slot. */
+  ids: string[];
+  /** The list's `moveGroup`, when it has one and handles `move`. */
+  group: string | null;
+  /** Set by the presenter once the whole view is resolved, while the list takes part in moving items. */
+  move: { scope: string } | null;
+}
+
+function listData(node: EventNode): ListData | undefined {
+  return isObject(node.data) && Array.isArray(node.data['items']) && Array.isArray(node.data['ids']) ? (node.data as unknown as ListData) : undefined;
+}
+
+/** Whether an item's identity is its position, given when it has no key of its own or repeats another's. */
+function byPosition(id: string): boolean {
+  return id.startsWith('#');
+}
+
+/**
+ * One other list a list's items may move to, as the presenter gives it in
+ * the list's `display.move.to`: `list` is the node key a renderer raises
+ * `move` on, and `label` names the list to the person.
+ */
+export interface MoveTarget {
+  list: string;
+  label: string;
+}
+
+/**
+ * The `display.move` of a `core:list` that takes part in moving items: the
+ * other lists of its group on the same view, in the order of the view, and
+ * the ids of the items that cannot move because they have no key of their
+ * own (they are identified by position). A renderer moves an item by raising
+ * `move` on the list it lands in with `{ from, id }`: `from` the key of this
+ * list, `id` the id of the item's instance of the item slot.
+ */
+export interface ListMove {
+  to: MoveTarget[];
+  fixed: string[];
+}
+
+/** The move targets of a list node, or `null` when it takes no part in moving items. */
+export function listMove(node: { control: string | null; display: Json }): ListMove | null {
+  if (node.control !== `${CORE_CATALOG_ID}:list` || !isObject(node.display) || !isObject(node.display['move'])) return null;
+  const m = node.display['move'];
+  const to = list(m['to']).filter((t): t is { list: string; label: string } => isObject(t) && typeof t['list'] === 'string' && typeof t['label'] === 'string').map((t) => ({ list: t.list, label: t.label }));
+  const fixed = list(m['fixed']).filter((id): id is string => typeof id === 'string');
+  return { to, fixed };
+}
+
+/** A list that may take part in moving items, before the presenter has seen the rest of the view. */
+export interface MoveCandidate {
+  key: string;
+  group: string;
+  /** Identifies the view state the list belongs to: lists of one visit of a view, or of one embedded part view, share it. */
+  scope: object;
+  label: string | null;
+  /** Whether a person may act on the list now: shown, enabled and not behind a dialog. */
+  usable: boolean;
+  data: unknown;
+  display: Json;
+  setDisplay(display: Json): void;
+}
+
+/**
+ * Joins the lists of one resolve that share a `moveGroup` and a scope:
+ * each that a person may act on takes part, and its `display.move` names
+ * the others. A list without a `label` is named `List` followed by its
+ * position among the lists of its group, counted from 1.
+ */
+export function joinMoveGroups(candidates: readonly MoveCandidate[], scopeName: (scope: object) => string): void {
+  const buckets = new Map<object, Map<string, MoveCandidate[]>>();
+  for (const c of candidates) {
+    if (!c.usable) continue;
+    const byGroup = buckets.get(c.scope) ?? new Map<string, MoveCandidate[]>();
+    buckets.set(c.scope, byGroup);
+    const members = byGroup.get(c.group) ?? [];
+    byGroup.set(c.group, members);
+    members.push(c);
+  }
+  for (const [scope, byGroup] of buckets) {
+    const name = scopeName(scope);
+    for (const members of byGroup.values()) {
+      const named = members.map((m, i) => ({ list: m.key, label: m.label ?? `List ${i + 1}` }));
+      for (const m of members) {
+        const data = isObject(m.data) ? (m.data as unknown as ListData) : undefined;
+        if (data === undefined) continue;
+        data.move = { scope: name };
+        const fixed = data.ids.filter(byPosition);
+        const move = { to: named.filter((t) => t.list !== m.key), fixed };
+        m.setDisplay({ ...(isObject(m.display) ? m.display : {}), move } as unknown as Json);
+      }
+    }
+  }
 }
 
 const listModel: ControlModel = {
@@ -355,21 +449,48 @@ const listModel: ControlModel = {
     const items = list(ctx.node.props['items']);
     const field = typeof ctx.node.props['itemKey'] === 'string' ? ctx.node.props['itemKey'] : 'id';
     const ids = itemIds(items, field, ctx.diagnose);
+    const g = ctx.node.props['moveGroup'];
+    // A list takes items from the others of its group only when it names one and handles move.
+    const group = typeof g === 'string' && g !== '' && ctx.handled.includes('move') ? g : null;
     return {
       props: { items: undefined },
       slots: items.map((item, index) => ({ slot: 'item', id: ids[index]!, locals: { item, index } })),
       display: { count: items.length },
-      data: { items },
+      data: { items, ids, group, move: null } satisfies ListData,
+      ...(group === null ? { unavailable: ['move'] } : {}),
     };
   },
   events: {
     select: {
       request: { index: { type: 'integer', description: 'Position of the picked item, counting from 0.' } },
       run: (ctx, req) => {
-        const items = listItems(ctx);
+        const items = listData(ctx.node)?.items ?? [];
         const i = req['index'];
         if (typeof i !== 'number' || i < 0 || i >= items.length) return invalid('there is no item at that position');
         return { ok: true, payload: { item: items[i]!, index: i } };
+      },
+    },
+    move: {
+      request: {
+        from: { type: 'string', description: 'Key of the list the item comes from.' },
+        id: { type: 'string', description: 'Identity of the item in that list: the id of its instance of the item slot.' },
+      },
+      // Raised on the list the item lands in. The item is found in the list it comes from, by its key, as that list is now.
+      run: (ctx, req) => {
+        const here = listData(ctx.node);
+        if (here === undefined || here.group === null || here.move === null) return refuse('this list does not take items from other lists');
+        const from = req['from'];
+        const id = req['id'];
+        if (from === ctx.node.key) return invalid('the item is already in this list');
+        const source = typeof from === 'string' ? ctx.peer(from) : undefined;
+        const there = source === undefined || source.control !== ctx.node.control ? undefined : listData(source);
+        if (there === undefined || there.group === null || there.move === null) return refuse('the list the item comes from does not give items to other lists');
+        if (there.group !== here.group) return refuse('the two lists are not of the same move group');
+        if (there.move.scope !== here.move.scope) return refuse('the two lists are not on the same view');
+        const at = typeof id === 'string' ? there.ids.indexOf(id) : -1;
+        if (at < 0) return invalid('there is no such item in the list it comes from');
+        if (byPosition(id as string)) return invalid('the item has no key of its own, so it cannot be moved');
+        return { ok: true, payload: { item: there.items[at]! } };
       },
     },
   },
