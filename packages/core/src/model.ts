@@ -692,6 +692,7 @@ export interface Tokens {
   type?: Record<string, TypeStyle>;
   radius?: Record<string, number>;
   motion?: Record<string, number>;
+  shadow?: Record<string, { offset: number; blur: number; opacity: number }>;
 }
 
 export interface Design {

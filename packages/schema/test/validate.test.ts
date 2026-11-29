@@ -306,12 +306,20 @@ test('design systems: tokens, required minimum, modes and value formats', () => 
   modeName.modes['High Contrast'] = {};
   assert.deepEqual(pointers(modeName), ['/modes/High Contrast']);
   const modeGroup = design();
-  modeGroup.modes['dark']!['shadow'] = {};
-  assert.deepEqual(pointers(modeGroup), ['/modes/dark/shadow']);
+  modeGroup.modes['dark']!['elevation'] = {};
+  assert.deepEqual(pointers(modeGroup), ['/modes/dark/elevation']);
 
   const unknownGroup = design();
-  (unknownGroup.tokens as Record<string, unknown>)['shadow'] = {};
-  assert.deepEqual(pointers(unknownGroup), ['/tokens/shadow']);
+  (unknownGroup.tokens as Record<string, unknown>)['elevation'] = {};
+  assert.deepEqual(pointers(unknownGroup), ['/tokens/elevation']);
+
+  const shadows = design();
+  (shadows.tokens as Record<string, unknown>)['shadow'] = { low: { offset: 1, blur: 3, opacity: 0.2 }, high: { offset: 8, blur: 18, opacity: 0.2 } };
+  shadows.modes['dark']!['shadow'] = { low: { offset: 1, blur: 3, opacity: 0.5 } };
+  assert.deepEqual(pointers(shadows), [], 'levels of shadow, in the base tokens and in a mode');
+  const badShadow = design();
+  (badShadow.tokens as Record<string, unknown>)['shadow'] = { low: { offset: 1, blur: 3, opacity: 1.5 } };
+  assert.deepEqual(pointers(badShadow), ['/tokens/shadow/low/opacity']);
 });
 
 const history = {
