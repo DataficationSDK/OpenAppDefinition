@@ -392,6 +392,67 @@ export class PatternBudget {
 export interface ValidateOptions {
   /** The pattern budget to draw from. Without one, each validation has a fresh budget of the default size. */
   patterns?: PatternBudget;
+  /** Checks values that can never change have passed already, which need not be made again. */
+  memo?: ValidationMemo;
+}
+
+/** One check a value passed: against which schema, in which context, how deep, and how many visits of alternatives it took. */
+interface PassedCheck {
+  schema: object;
+  context: TypeContext;
+  depth: number;
+  inAlternative: boolean;
+  visits: number;
+}
+
+/** The most checks remembered for one value. */
+const MAX_PASSED_CHECKS = 8;
+
+/**
+ * The checks values that can never change have passed, so that the same
+ * check of the very same value is not made again. `fixed` says which values
+ * can never change: arrays and objects frozen all the way down, holding only
+ * data. A check is remembered only when it passed with no issue, used no
+ * pattern and was not cut short; one remembered is passed again only against
+ * the same schema object in the same type context, no deeper than it was
+ * made, and only with as many visits of alternatives left as it took, which
+ * are then used up as the check itself would use them. Schemas and type
+ * contexts are taken to stay as they are, as everywhere in type checking.
+ * The validation's result is the same as without the memo. Values are held
+ * weakly; at most a few checks are kept for each value.
+ */
+export class ValidationMemo {
+  readonly fixed: (value: object) => boolean;
+  private readonly passed = new WeakMap<object, PassedCheck[]>();
+  private readonly sizes = new WeakMap<object, number>();
+
+  constructor(fixed: (value: object) => boolean) {
+    this.fixed = fixed;
+  }
+
+  /** The visits a check this value passed took, or `undefined` when it has not passed that check. */
+  visits(value: object, schema: object, context: TypeContext, depth: number, inAlternative: boolean): number | undefined {
+    const list = this.passed.get(value);
+    if (list === undefined) return undefined;
+    for (const c of list) if (c.schema === schema && c.context === context && c.inAlternative === inAlternative && depth <= c.depth) return c.visits;
+    return undefined;
+  }
+
+  pass(value: object, check: PassedCheck): void {
+    const list = this.passed.get(value);
+    if (list === undefined) this.passed.set(value, [check]);
+    else if (list.length < MAX_PASSED_CHECKS) list.push(check);
+  }
+
+  /** The size of a value as `valueSize` counts it up to `MAX_VALUE_SIZE`, counted once. */
+  size(value: object): number {
+    let n = this.sizes.get(value);
+    if (n === undefined) {
+      n = valueSize(value, MAX_VALUE_SIZE, this, false);
+      this.sizes.set(value, n);
+    }
+    return n;
+  }
 }
 
 const MAX_VALUE_DEPTH = 256;
@@ -435,6 +496,9 @@ function checkFormat(format: string, value: string): boolean {
 /** What every part of one validation shares: the pattern budget, the work left for alternatives, and whether it ran out. */
 interface ValidationRun {
   patterns: PatternBudget;
+  /** How many times a pattern was tested. */
+  patternTests: number;
+  memo: ValidationMemo | undefined;
   /** Values that may still be visited inside `oneOf` alternatives, which can multiply. */
   alternatives: number;
   /** True once the alternatives ran out, so the value was not checked completely. */
@@ -453,17 +517,28 @@ const ALTERNATIVE_FACTOR = 16;
  */
 export const MAX_VALUE_SIZE = 20_000_000;
 
-/** The number of values in a JSON value, counting every array and object, up to just past `limit`. */
-function valueSize(value: unknown, limit: number): number {
+/**
+ * The number of values in a JSON value, counting every array and object, up
+ * to just past `limit`. With a memo, a part that can never change is counted
+ * once (not the whole value itself when `whole` is false).
+ */
+function valueSize(value: unknown, limit: number, memo?: ValidationMemo, whole = true): number {
   let n = 0;
   const stack: unknown[] = [value];
+  let top = true;
   while (stack.length > 0 && n <= limit) {
     const v = stack.pop();
+    if (memo !== undefined && !(top && !whole) && v !== null && typeof v === 'object' && memo.fixed(v)) {
+      n += memo.size(v);
+      top = false;
+      continue;
+    }
+    top = false;
     n++;
     if (Array.isArray(v)) for (const x of v) stack.push(x);
     else if (isObject(v)) for (const k of Object.keys(v)) stack.push(v[k]);
   }
-  return n;
+  return Math.min(n, limit + 1);
 }
 
 function isPureRef(schema: Record<string, unknown>): boolean {
@@ -578,6 +653,7 @@ class Validator {
       this.issue(pointer, `cannot be checked: the pattern ${source} is outside the pattern dialect`);
       return;
     }
+    this.run.patternTests++;
     const matched = this.run.patterns.test(p, value);
     if (matched === null) this.issue(pointer, `could not be checked against the pattern ${source}: the validation ran out of room for patterns`, 'patterns');
     else if (!matched) this.issue(pointer, `must match the pattern ${source}`);
@@ -609,7 +685,28 @@ class Validator {
     return sub.issues.length === 0;
   }
 
+  /** Checks a value against a schema; a value that can never change and passed the same check before passes again at once. */
   schema(ctx: TypeContext, schema: TypeSchema, value: unknown, pointer: string, depth: number): void {
+    const memo = this.run.memo;
+    if (memo === undefined || value === null || typeof value !== 'object' || this.run.incomplete || this.issues.length >= 100 || !memo.fixed(value)) {
+      this.schemaOf(ctx, schema, value, pointer, depth);
+      return;
+    }
+    const visits = memo.visits(value, schema, ctx, depth, this.inAlternative);
+    if (visits !== undefined && this.run.alternatives >= visits) {
+      this.run.alternatives -= visits;
+      return;
+    }
+    const alternatives = this.run.alternatives;
+    const issues = this.issues.length;
+    const tests = this.run.patternTests;
+    this.schemaOf(ctx, schema, value, pointer, depth);
+    if (!this.run.incomplete && this.issues.length === issues && this.run.patternTests === tests) {
+      memo.pass(value, { schema, context: ctx, depth, inAlternative: this.inAlternative, visits: alternatives - this.run.alternatives });
+    }
+  }
+
+  private schemaOf(ctx: TypeContext, schema: TypeSchema, value: unknown, pointer: string, depth: number): void {
     // A chain of $ref is followed in a loop, applying each schema's own keywords, so a long chain needs no deep recursion.
     let s: unknown = schema;
     let c = ctx;
@@ -731,10 +828,10 @@ class Validator {
 }
 
 /** Runs a validation to the end, adding an issue when it could not be completed. */
-function validate(type: ResolvedType, value: unknown, patterns: PatternBudget, partial?: (v: Validator) => void): ValueIssue[] {
-  const size = valueSize(value, MAX_VALUE_SIZE);
+function validate(type: ResolvedType, value: unknown, patterns: PatternBudget, partial?: (v: Validator) => void, memo?: ValidationMemo): ValueIssue[] {
+  const size = valueSize(value, MAX_VALUE_SIZE, memo);
   if (size > MAX_VALUE_SIZE) return [{ pointer: '', message: `could not be checked completely: it holds more than ${MAX_VALUE_SIZE} values`, reason: 'incomplete' }];
-  const run: ValidationRun = { patterns, alternatives: ALTERNATIVE_BASE + ALTERNATIVE_FACTOR * size, incomplete: false };
+  const run: ValidationRun = { patterns, patternTests: 0, memo, alternatives: ALTERNATIVE_BASE + ALTERNATIVE_FACTOR * size, incomplete: false };
   const v = new Validator(run);
   if (partial !== undefined) partial(v);
   else v.resolved(type, value, '', 0);
@@ -754,13 +851,13 @@ export function validateValueIn(ctx: TypeContext, typeRef: TypeRef, value: unkno
 
 /** Structural conformance of a JSON value to a resolved type. Without a pattern budget, the call has one of its own. Never throws. */
 export function validateResolved(type: ResolvedType, value: unknown, options: ValidateOptions = {}): ValueIssue[] {
-  return checkValue(type, value, options.patterns ?? new PatternBudget());
+  return checkValue(type, value, options.patterns ?? new PatternBudget(), options.memo);
 }
 
 /** Structural conformance to a resolved type, drawing on a given pattern budget. Never throws. */
-export function checkValue(type: ResolvedType, value: unknown, patterns: PatternBudget): ValueIssue[] {
+export function checkValue(type: ResolvedType, value: unknown, patterns: PatternBudget, memo?: ValidationMemo): ValueIssue[] {
   try {
-    return validate(type, value, patterns);
+    return validate(type, value, patterns, undefined, memo);
   } catch (e) {
     return [{ pointer: '', message: `could not be checked: ${e instanceof Error ? e.message : String(e)}`, reason: 'incomplete' }];
   }

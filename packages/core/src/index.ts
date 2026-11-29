@@ -50,6 +50,7 @@ export {
   validateResolved,
   validatePartial,
   PatternBudget,
+  ValidationMemo,
   MAX_VALUE_SIZE,
   toJsonSchema,
   fieldMapToJsonSchema,
