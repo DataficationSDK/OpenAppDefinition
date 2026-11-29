@@ -641,7 +641,69 @@ function sceneIds(node: ModelNode): Set<string> {
   return ids;
 }
 
+/**
+ * What a canvas draws at most, in scene order: shapes, and the points of its
+ * paths in all. The rest is left out, counted and reported as degraded. The
+ * whole scene is drawn again for each move of a drag, and a scene within
+ * both is still drawn quickly enough to follow a pen.
+ */
+export const CANVAS_LIMITS = Object.freeze({ shapes: 5000, points: 50000 });
+
+/** Whether a point of a path is drawn: an object with two finite numbers `x` and `y`. */
+function drawnPoint(p: Json): boolean {
+  return isObject(p) && typeof p['x'] === 'number' && Number.isFinite(p['x']) && typeof p['y'] === 'number' && Number.isFinite(p['y']);
+}
+
+/**
+ * A canvas's scene as it is drawn: its first `CANVAS_LIMITS.shapes` shapes,
+ * and the points of its paths up to `CANVAS_LIMITS.points` in all, a path
+ * past that keeping the points before it and a later path none. A point a
+ * host passes over counts toward nothing, and such points are counted and
+ * reported too. The scene is passed on as it is when it is within both.
+ */
+function prepareCanvas(ctx: PrepareContext): Prepared {
+  const scene = ctx.node.props['scene'];
+  if (!Array.isArray(scene)) return {};
+  const shapesOver = Math.max(0, scene.length - CANVAS_LIMITS.shapes);
+  const end = scene.length - shapesOver;
+  let left: number = CANVAS_LIMITS.points;
+  let pointsOver = 0;
+  let firstCut = -1;
+  let passed = 0;
+  for (let i = 0; i < end; i++) {
+    const s = scene[i];
+    if (!isObject(s) || s['kind'] !== 'path' || !Array.isArray(s['points'])) continue;
+    let n = 0;
+    for (const p of s['points']) if (drawnPoint(p)) n++;
+    passed += s['points'].length - n;
+    if (n > left && firstCut < 0) firstCut = i;
+    pointsOver += Math.max(0, n - left);
+    left = Math.max(0, left - n);
+  }
+  const notPoints = passed === 0 ? [] : [`${passed} of the points of a path ${passed === 1 ? 'is not an object' : 'are not objects'} with two numbers, x and y, and ${passed === 1 ? 'is' : 'are'} not drawn`];
+  for (const words of notPoints) ctx.diagnose('view.prop', words);
+  if (shapesOver === 0 && pointsOver === 0) return notPoints.length === 0 ? {} : { degraded: notPoints };
+  const drawn: Json[] = scene.slice(0, end);
+  if (firstCut >= 0) {
+    let budget: number = CANVAS_LIMITS.points;
+    for (let i = 0; i < drawn.length; i++) {
+      const s = drawn[i];
+      if (!isObject(s) || s['kind'] !== 'path' || !Array.isArray(s['points'])) continue;
+      const points = s['points'].filter(drawnPoint);
+      if (i >= firstCut) drawn[i] = { ...s, points: points.slice(0, budget) };
+      budget = Math.max(0, budget - points.length);
+    }
+  }
+  const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+  const over = [shapesOver > 0 ? plural(shapesOver, 'shape', 'shapes') : '', pointsOver > 0 ? plural(pointsOver, 'path point', 'path points') : ''].filter((x) => x !== '');
+  const total = shapesOver + pointsOver;
+  const words = `${over.join(' and ')} ${total === 1 ? 'is' : 'are'} not drawn: a canvas draws at most ${CANVAS_LIMITS.shapes} shapes and ${CANVAS_LIMITS.points} path points`;
+  ctx.diagnose('view.limit', words);
+  return { props: { scene: drawn }, degraded: [...notPoints, words] };
+}
+
 const canvas: ControlModel = {
+  prepare: prepareCanvas,
   addresses(prop, value) {
     if (prop !== 'scene' || !Array.isArray(value)) return [];
     const out: string[] = [];

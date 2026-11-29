@@ -316,10 +316,19 @@ function facts(node: ViewNode): string[] {
       if (typeof p['summary'] === 'string') out.push(q(p['summary']));
       break;
     }
-    case 'canvas':
-      out.push(`${Array.isArray(p['scene']) ? p['scene'].length : 0} shape(s)`);
+    case 'canvas': {
+      const scene = Array.isArray(p['scene']) ? p['scene'] : [];
+      let paths = 0;
+      let points = 0;
+      for (const s of scene) {
+        if (!isObject(s) || s['kind'] !== 'path') continue;
+        paths++;
+        if (Array.isArray(s['points'])) for (const pt of s['points']) if (isObject(pt) && typeof pt['x'] === 'number' && Number.isFinite(pt['x']) && typeof pt['y'] === 'number' && Number.isFinite(pt['y'])) points++;
+      }
+      out.push(`${scene.length} shape(s)${paths > 0 ? `, ${paths} path(s) through ${points} point(s)` : ''}`);
       if (typeof p['summary'] === 'string') out.push(q(p['summary']));
       break;
+    }
     case 'tabs':
       out.push(`tabs ${(Array.isArray(d['tabs']) ? d['tabs'] : []).map((t) => (isObject(t) ? `${t['index'] === d['selected'] ? '*' : ''}${q(t['label'])}` : '')).join(', ')}`);
       break;
