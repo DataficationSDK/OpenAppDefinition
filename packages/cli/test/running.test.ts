@@ -170,10 +170,11 @@ test('the options this package declares for the host are the host package\'s own
 test('a person on their own sees one address; approve says whether the app can open; an app allowed to work in the background says so once', async () => {
   const t = tempDir();
   try {
-    const file = 'examples/expense-agent/expense-agent.oad.json';
+    // Purchase approvals needs what is asked: notifying other people, and working while nobody has it open.
+    const file = 'examples/purchase-approval/purchase-approval.oad.json';
     const one = await runUntilStarted(['run', file], join(t.dir, 'first'));
     assert.equal(one.code, 0, one.stderr);
-    assert.equal(shape(one.stdout), 'Running Expense filing.\nOpen http://127.0.0.1:<port>/<token>/\nPress Ctrl+C to stop.\n');
+    assert.equal(shape(one.stdout), 'Running Purchase approvals.\nOpen http://127.0.0.1:<port>/<token>/\nPress Ctrl+C to stop.\n');
 
     const data = join(t.dir, 'data');
     const declined = await run(['approve', file, '--data', data], { stdin: Readable.from([Buffer.from('no\n')]) });
@@ -345,7 +346,12 @@ test('as the README and the help say: shared by several people, the owner sees t
   const t = tempDir();
   let listener: ((signal: string) => void) | undefined;
   let seen: RunResult = { code: -1, stdout: '', stderr: '' };
-  const pending = run(['run', 'examples/trip-savings/trip-savings.oad.json', '--person', 'ana:Ana', '--person', 'ben:Ben', '--data', t.dir], {
+  // Purchase approvals, with its escalation made optional: a required request and an optional one, both asked.
+  const definition = JSON.parse(readFileSync(join(repo, 'examples/purchase-approval/purchase-approval.oad.json'), 'utf8')) as { grants: Record<string, { required?: boolean }> };
+  definition.grants['escalateUnattended']!.required = false;
+  writeJson(join(t.dir, 'app', 'purchase-approval.oad.json'), definition);
+  writeFileSync(join(t.dir, 'app', 'sample-data.json'), readFileSync(join(repo, 'examples/purchase-approval/sample-data.json')));
+  const pending = run(['run', join(t.dir, 'app', 'purchase-approval.oad.json'), '--person', 'ana:Ana', '--person', 'ben:Ben', '--data', join(t.dir, 'data')], {
     onSignal: (l) => {
       listener = l;
       return () => {};
@@ -360,14 +366,14 @@ test('as the README and the help say: shared by several people, the owner sees t
     const first = await HeadlessPage.open(url);
     const sheet = await first.nextRequest('approve');
     const requests = sheet['requests'] as { key: string; required: boolean }[];
-    assert.deepEqual(requests.map((r) => [r.key, r.required]).sort(), [['progressNotices', false], ['readSavingsDeposits', true]], 'one sheet, the optional request on it');
+    assert.deepEqual(requests.map((r) => [r.key, r.required]).sort(), [['escalateUnattended', false], ['notifyApprovers', true]], 'one sheet, the optional request on it');
     // Closed without an answer: nothing is decided, and the next page asks again.
     assert.equal(await first.answer(sheet['id'], {}), 204);
     await first.waitFor(() => first.status?.['state'] === 'unanswered', 10_000, 'the page to say nothing was answered');
     first.close();
     const again = await HeadlessPage.open(url);
     const asked = await again.nextRequest('approve');
-    assert.deepEqual((asked['requests'] as { key: string }[]).map((r) => r.key).sort(), ['progressNotices', 'readSavingsDeposits']);
+    assert.deepEqual((asked['requests'] as { key: string }[]).map((r) => r.key).sort(), ['escalateUnattended', 'notifyApprovers']);
     again.close();
   } finally {
     listener?.('SIGINT');

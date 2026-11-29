@@ -572,7 +572,9 @@ app as without it; during a replacement it lets the running app close and
 starts nothing in its place.
 
 What needs a person's consent is not decided here: the runtime withdraws a
-permission whose request changed, and the owner is asked again in the page.
+permission whose request changed, and the owner is asked again in the page;
+a permission nobody is asked for (a code module, or a service this host keeps
+inside the app) is given again without asking.
 The summary in the terminal is for the person watching it. The new version is
 the owner's next load of the instance (see "Update" in the runtime's README):
 the host makes that load as the new version starts, so a changed permission waits
