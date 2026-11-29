@@ -262,6 +262,7 @@ In these cases `goal` is a state entry of type `number`, `deposits` of type `fin
 | `contract.wrongKind` | error | Capabilities MUST reference capability contracts and nodes MUST reference control contracts. |
 | `operation.unknown` | error | `call` steps and state sources MUST name a declared capability and an operation of its contract. |
 | `event.unknown` | error | Event names MUST resolve: a bare trigger name to an event some `emit` step raises, `alias.event` to a capability event, `action:name` to an action, `flow:name` to a flow, refresh occasions to capability events, node `on` keys to control events, and voice `announce` keys to an event some `emit` step raises or to `flow:name` of a declared flow. |
+| `event.moveWithoutGroup` | warning | A `core:list` that handles `move` SHOULD name a `moveGroup`. Without one it takes no part in moving items, and no item is moved onto it. |
 | `grant.unknownTarget` | error | A grant request's `capability` or `code` MUST name a declared capability or code module. |
 | `grant.unknownScope` | error | Every scope of a capability grant request MUST be declared by the contract. |
 | `grant.operationUnknown` | error | Every name in a grant request's `operations` MUST be an operation or event of the capability's contract whose scope is one of the request's `scopes`. |
@@ -277,6 +278,9 @@ In these cases `goal` is a state entry of type `number`, `deposits` of type `fin
 | `prop.missing` | error | Every required prop MUST be set in `props` or bound in `bind`. |
 | `prop.iconOnlyWithoutIcon` | warning | A node that sets `iconOnly` to `true` SHOULD set `icon`, when its control declares both. Without an icon the host shows the label. |
 | `prop.markdownInPlainText` | warning | A `core:text` whose `format` is absent or `plain` SHOULD NOT have a literal `value` that is plainly written in Markdown: a pair of `**` around words, a link written `[words](http...)`, `[words](https...)` or `[words](mailto...)`, a line that starts with `#` to `###` and a space, or two or more lines that start with `- `. A host shows such a value with its markup. A lone asterisk, a minus sign or brackets alone are not reported, nor is a value computed by an expression. Reported at the `value`. |
+| `prop.moveGroupUnhandled` | warning | A `core:list` that names a `moveGroup` SHOULD handle `move`. Without a handler it takes no part in moving items, and its items cannot be moved. |
+| `prop.moveGroupAlone` | warning | A `core:list` that takes part in moving items (it names a `moveGroup` and handles `move`) SHOULD share its group with another `core:list` of its view: one whose `moveGroup` is the same literal or an expression. A list whose own `moveGroup` is an expression, and a list repeated by `each` or drawn in a slot once per item, is not reported. |
+| `prop.moveListUnnamed` | warning | A `core:list` that takes part in moving items SHOULD set `label` to an expression or a text that is not blank: hosts name the list by it where they offer to move an item to it. |
 | `bind.invalid` | error | `bind` MUST name a prop the contract marks `bindable`, or an output. |
 | `slot.unknown` | error | `slots` MUST name slots the contract declares. |
 | `slot.missing` | error | Every slot the contract marks `required` MUST be filled. |
