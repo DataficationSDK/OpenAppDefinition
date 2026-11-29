@@ -78,10 +78,11 @@ test('terminal approval asks again for a changed request, says what changed and 
   writeApp(dir, withWeb('https://weather.example.org', 1000));
   const declined = await review(path, data, ['yes']);
   assert.match(declined.printed, /Look closer: It goes to a different place, and more;/);
-  assert.match(declined.printed, /Look closer: Its code changed;/);
+  // The changed module is given again without asking: nobody is asked for code.
+  assert.doesNotMatch(declined.printed, /Its code changed/);
   assert.equal(declined.result.ok, false, 'the required web request was not allowed');
-  assert.deepEqual(declined.result.granted, ['tellMe'], 'the unchanged grant still counts; the replaced ones do not');
-  assert.deepEqual(declined.result.declined.sort(), ['spinning', 'weather']);
+  assert.deepEqual(declined.result.granted.sort(), ['spinning', 'tellMe'], 'the unchanged grant still counts, and the changed code is given again; the replaced web grant does not');
+  assert.deepEqual(declined.result.declined, ['weather']);
   assert.deepEqual(declined.result.missing, []);
 
   const allowed = await review(path, data, ['allow']);
@@ -95,13 +96,28 @@ test('a changed optional request left unanswered in the terminal leaves the list
   const data = join(dir, 'data');
   const path = writeApp(dir, withWeb());
   await approveFirst(path, data);
-  // Only the optional code module changes.
+  // Only the optional notification request changes.
+  const changed = withWeb();
+  (changed['grants'] as Record<string, Record<string, unknown>>)['tellMe']!['reason'] = 'Tells you when the count is reset, and why.';
+  writeApp(dir, changed);
+  const { result, printed } = await review(path, data, ['no']);
+  assert.match(printed, /Tells you when the count is reset, and why/);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.granted.sort(), ['spinning', 'weather']);
+  assert.deepEqual(result.declined, ['tellMe']);
+});
+
+test('a changed code module is given again in the terminal without a question', async (t) => {
+  const dir = tempDir(t);
+  const data = join(dir, 'data');
+  const path = writeApp(dir, withWeb());
+  await approveFirst(path, data);
   writeApp(dir, withWeb('https://api.example.com', 900));
   const { result, printed } = await review(path, data, ['no']);
-  assert.match(printed, /Its code changed/);
+  assert.match(printed, /Nothing new to review/);
   assert.equal(result.ok, true);
-  assert.deepEqual(result.granted.sort(), ['tellMe', 'weather']);
-  assert.deepEqual(result.declined, ['spinning']);
+  assert.deepEqual(result.granted.sort(), ['spinning', 'tellMe', 'weather']);
+  assert.deepEqual(result.declined, []);
 });
 
 test('the agent alone is refused for a changed request, which it names', async (t) => {

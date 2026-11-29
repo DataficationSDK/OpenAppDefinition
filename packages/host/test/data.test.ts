@@ -88,7 +88,8 @@ test('state, grants and the audit log survive a restart, and a second run asks f
     const kinds = new Set(store.audit.query({}).map((r) => r.kind));
     for (const k of ['grant.issue', 'action', 'state', 'lifecycle']) assert.ok(kinds.has(k as never), `the audit log kept ${k} records`);
     assert.ok(store.grants.list({ kind: 'capability', valid: true }).some((g) => g.request === 'tellMe'));
-    assert.equal(store.grants.list({ kind: 'code', valid: true }).some((g) => g.request === 'spinning'), false, 'an optional request is not asked as the app opens');
+    // The code module needs no answer: its grant is given as the app opens, and kept with the others.
+    assert.ok(store.grants.list({ kind: 'code', valid: true }).some((g) => g.request === 'spinning'), 'the code grant is kept too');
   } finally {
     await store.close();
   }

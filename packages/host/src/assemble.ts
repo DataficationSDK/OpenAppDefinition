@@ -299,7 +299,8 @@ export function assembleHost(source: LoadedSource, data: AppData, options: Assem
   const providers = providersFor(source.linked, {
     ...options.providers,
     ...(ownDirectory ? { directory: { people: directoryPeople(source, data) } } : {}),
-    notify: { ...notify, ...options.providers?.notify },
+    // This host keeps every notification and shows it on the pages of the person it is for, unless the caller delivers them itself.
+    notify: { ...notify, ...(options.providers?.notify?.deliver === undefined ? { shownInside: true } : {}), ...options.providers?.notify },
     clock,
     newId: () => randomUUID(),
     files,

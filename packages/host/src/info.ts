@@ -53,6 +53,8 @@ export async function answerInfo(app: App, body: Record<string, unknown>, option
         part: r.part,
         status: r.status,
         byUse: r.byUse,
+        contained: r.contained,
+        ...(r.notAsked === undefined ? {} : { notAsked: r.notAsked }),
         required: r.required,
         personal: r.personal,
         answerable: r.answerable,

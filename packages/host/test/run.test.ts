@@ -180,7 +180,7 @@ test('approval: a decision that widens a request, or is not a decision at all, l
   const page = await HeadlessPage.open(running.url);
   t.after(() => page.close());
   const req = await page.nextRequest('approve');
-  assert.equal(await page.answer(req['id'], { tellMe: { scopes: ['notify.self', 'notify.others'] } }), 204);
+  assert.equal(await page.answer(req['id'], { tellMe: { scopes: ['notify.self', 'notify.others', 'notify.everyone'] } }), 204);
   const ready = await running.ready;
   assert.equal(ready.ok, false);
   await page.state(['unanswered']);

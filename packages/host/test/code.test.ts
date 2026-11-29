@@ -12,11 +12,9 @@ test('a code module that never returns does not stop the server from answering',
   t.after(() => page.close());
   await page.ready();
   const s = page.session!;
-  // The person turns running the module on in App info, which shows the sheet.
-  const turnedOn = page.info('setPermission', { key: 'spinning', on: true });
-  const req = await page.nextRequest('approve');
-  assert.equal(await page.answer(req['id'], { spinning: {} }), 204);
-  assert.deepEqual((await turnedOn).value, { ok: true });
+  // Running the module is given without asking: it runs in the sandbox.
+  const listed = (await page.info('permissions')).value as { key: string; status: string; contained: boolean }[];
+  assert.deepEqual(listed.filter((p) => p.key === 'spinning').map((p) => [p.status, p.contained]), [['held', true]]);
   const startedAt = Date.now();
   const spinning = s.event(byId(page.tree(), 'spin').key, 'press', {});
   // While the module spins (its limit is 1500 ms), other requests are answered at once.

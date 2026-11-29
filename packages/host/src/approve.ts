@@ -261,7 +261,7 @@ export async function approveInTerminal(options: ApproveOptions): Promise<Approv
     // Requests that cannot be asked here (their capability is not available, their code cannot run) are missing; every other one not granted was declined or left unanswered.
     const missing = grants.filter((i) => i.status === 'missing' && !record.asked.includes(i.name) && i.note !== 'declined' && i.note !== 'not asked yet').map((i) => i.name);
     const declined = grants.filter((i) => i.status === 'missing' && !missing.includes(i.name)).map((i) => i.name);
-    if (record.asked.length === 0) write('Nothing new to review: every permission this app asks for was decided earlier or is not available here.\n');
+    if (record.asked.length === 0) write('Nothing new to review: every permission this app asks for was decided earlier, needs no answer, or is not available here.\n');
     if (result.ok) await result.app.dispose().catch(() => {});
     else write(`\nThe app cannot open with these decisions: ${terminalText(result.error.message, 600)}\n`);
     return { ok: result.ok, granted, declined, missing };

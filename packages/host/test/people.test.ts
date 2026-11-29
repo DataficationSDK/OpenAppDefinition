@@ -610,25 +610,33 @@ test("the owner's other devices follow: once the app is turned on on one, a devi
   assert.equal(countText(reloaded.tree()), 'Count 0');
 });
 
+/** The shared counter with an optional request the host asks for: notifying the others. */
+function withOptional(): Record<string, unknown> {
+  const def = sharedCounter();
+  (def['grants'] as Record<string, unknown>)['tellOthers'] = { capability: 'notify', scopes: ['notify.others'], reason: 'Tells the others when the count is reset.', required: false };
+  return def;
+}
+
 test("shared among several people, the instance's optional requests are put to the owner as the app is set up; with one person they wait for a use", async (t) => {
-  const { running } = await start(t, { people: [ANA, BEN] });
+  const { running } = await start(t, { people: [ANA, BEN] }, withOptional());
   const ana = await HeadlessPage.open(addressOf(running, 'ana'));
   t.after(() => ana.close());
   const sheet = await ana.nextRequest('approve');
   assert.equal(sheet['moment'], 'load');
   const requests = sheet['requests'] as { key: string; required: boolean }[];
-  assert.deepEqual(requests.map((r) => [r.key, r.required]), [['tellMe', true], ['spinning', false]], 'one sheet, the optional one with the required');
-  await ana.answer(sheet['id'], { tellMe: {}, spinning: {} });
+  // The optional code module is not on it: nobody is asked for code.
+  assert.deepEqual(requests.map((r) => [r.key, r.required]), [['tellMe', true], ['tellOthers', false]], 'one sheet, the optional one with the required');
+  await ana.answer(sheet['id'], { tellMe: {}, tellOthers: {} });
   await ana.ready();
   const ben = await HeadlessPage.open(addressOf(running, 'ben'));
   t.after(() => ben.close());
   await ben.ready();
   assert.equal(ben.open('approve').length, 0, 'the member is asked nothing');
-  // The member's use of what the owner allowed runs (the module never returns, so it ends at its time limit, not refused).
+  // The member's use of the instance's code runs (the module never returns, so it ends at its time limit, not refused).
   await ben.session!.event(byId(ben.tree(), 'spin').key, 'press', {});
   await ben.treeWhere((tree) => String(byId(tree, 'note').props['value']) === 'code.limit', 20_000);
   // With one person, the optional request is not on the sheet.
-  const { running: alone } = await start(t, { people: [ANA] });
+  const { running: alone } = await start(t, { people: [ANA] }, withOptional());
   const solo = await HeadlessPage.open(alone.url);
   t.after(() => solo.close());
   const one = await solo.nextRequest('approve');

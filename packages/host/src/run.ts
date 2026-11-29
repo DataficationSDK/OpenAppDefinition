@@ -208,6 +208,15 @@ export interface RunOptions extends AppSource {
    */
   clipboard?: 'device' | 'memory';
   /**
+   * Whether the host gives without asking what its own providers keep inside
+   * the app: sample data and demonstration services, and notifications,
+   * which this host shows on the app's pages. Default true. With
+   * false, every request that is not given by use and is not for code is
+   * asked, as on a host whose services are real: for trying how an app
+   * behaves where it is asked.
+   */
+  keptInside?: boolean;
+  /**
    * A running app of this process to start this one in place of, on the
    * same listener: the same app (`id`) on the same data directory, with
    * `port` left out or the port it listens on. Everything that can refuse
@@ -727,6 +736,7 @@ class AppServer {
     headersCheckMs?: number;
     takeover?: Takeover;
     clipboard?: 'device' | 'memory';
+    keptInside?: boolean;
   }) {
     const takeover = parts.takeover;
     this.source = parts.source;
@@ -857,6 +867,7 @@ class AppServer {
       uploads: { timeoutMs: parts.interactionMs, maxFiles: this.limits.waitingUploads, maxBytes: this.limits.waitingUploadBytes, log: this.log },
       agentSessions: this.limits.agentSessions,
       providers: {
+        ...(parts.keptInside === false ? { keptInside: false } : {}),
         location: { source: devices.source },
         // The in-memory clipboard, when it is asked for, keeps the provider's own name, which says the host keeps it.
         clipboard: deviceClipboard ? { clipboard: devices.clipboard, name: DEVICE_CLIPBOARD_NAME, maxText: this.maxClipboardText } : { maxText: this.maxClipboardText },
@@ -2229,6 +2240,7 @@ async function startApp(options: RunOptions, old: AppServer | undefined): Promis
   if (options.online !== undefined && typeof options.online !== 'boolean') throw new HostError('host.options', 'online must be true or false.');
   if (options.developer !== undefined && typeof options.developer !== 'boolean') throw new HostError('host.options', 'developer must be true or false.');
   if (options.clipboard !== undefined && options.clipboard !== 'device' && options.clipboard !== 'memory') throw new HostError('host.options', 'clipboard must be "device" or "memory".');
+  if (options.keptInside !== undefined && typeof options.keptInside !== 'boolean') throw new HostError('host.options', 'keptInside must be true or false.');
   const log = safeLog(options.log);
   const loaded = await loadSource(options);
   if (old !== undefined) {
@@ -2342,6 +2354,7 @@ async function startApp(options: RunOptions, old: AppServer | undefined): Promis
       headersCheckMs: kept?.headersCheckMs ?? headersCheckMs,
       ...(takeover === undefined ? {} : { takeover }),
       ...(options.clipboard === undefined ? {} : { clipboard: options.clipboard }),
+      ...(options.keptInside === false ? { keptInside: false } : {}),
     });
     if (takeover === undefined) await server.listen(port);
   } catch (e) {

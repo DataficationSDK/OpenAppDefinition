@@ -60,7 +60,9 @@ export function counterDefinition(extra: Record<string, unknown> = {}): Record<s
     uses: { catalogs: { core: CORE } },
     capabilities: { notify: { contract: 'core:notify', description: 'Tells you about the count.', required: false } },
     grants: {
-      tellMe: { capability: 'notify', scopes: ['notify.self'], reason: 'Tells you when the count is reset.', required: false },
+      // Notifying other people reaches beyond the app, so the host asks for this; a notice to the person alone it would not ask for.
+      tellMe: { capability: 'notify', scopes: ['notify.self', 'notify.others'], reason: 'Tells you when the count is reset.', required: false },
+      // A code module runs in the sandbox, so the host gives this without asking.
       spinning: { code: 'spin', reason: 'Runs a module that never ends, for testing.', required: false },
     },
     code: {

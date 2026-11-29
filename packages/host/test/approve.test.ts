@@ -41,14 +41,13 @@ test('everything asked is one summary answered by one act, and the answer is kep
   const definition = writeApp(dir, counterDefinition());
   const data = join(dir, 'data');
   const { result, printed } = await review(definition, data, ['allow']);
+  // The code module runs in the sandbox: it is given without asking, and counts as granted.
   assert.deepEqual(result, { ok: true, granted: ['tellMe', 'spinning'], declined: [], missing: [] });
   assert.match(printed, /This computer asks: allow "Counter" to do the following\?/);
-  assert.match(printed, /^1\. Send you notifications/m);
-  assert.match(printed, /^2\. Run its own code \("Spin", as the app calls it\)/m);
-  assert.match(printed, /Look closer: Runs its own code\./);
-  assert.equal(printed.split('\n').filter((l) => l.includes('Look closer')).length, 1, 'only what deserves a closer look is singled out');
+  assert.match(printed, /^Send you notifications \("Notify", as the app calls it\)/m);
+  assert.doesNotMatch(printed, /Run its own code|Runs its own code/, 'the code module is not asked');
   assert.match(printed, /The app's reason, in its own words: "Tells you when the count is reset\."/);
-  assert.equal((printed.match(/type allow/g) ?? []).length, 1, 'one act for the whole summary');
+  assert.equal((printed.match(/Type yes or no/g) ?? []).length, 1, 'one act for the whole summary');
   const again = await review(definition, data, []);
   assert.match(again.printed, /Nothing new to review/);
 });
@@ -76,7 +75,7 @@ test('what deserves a closer look needs the word allow: sending data to a named 
   const definition = writeApp(dir, withWeb());
   const data = join(dir, 'data');
   const first = await review(definition, data, ['yes']);
-  assert.deepEqual(first.result.granted, [], 'yes is not enough');
+  assert.deepEqual(first.result.granted, ['spinning'], 'yes is not enough: only what nobody is asked for is given');
   assert.match(first.printed, /Sends data to https:\/\/api\.example\.com/);
   assert.match(first.printed, /type allow/);
   const second = await review(definition, data, ['ALLOW ']);
@@ -87,8 +86,8 @@ test('the end of input allows nothing', async (t) => {
   const dir = tempDir(t);
   const definition = writeApp(dir, withWeb());
   const { result, printed } = await review(definition, join(dir, 'data'), '');
-  assert.deepEqual(result.granted, []);
-  assert.deepEqual(result.declined.sort(), ['spinning', 'tellMe', 'weather']);
+  assert.deepEqual(result.granted, ['spinning'], 'what nobody is asked for is given all the same');
+  assert.deepEqual(result.declined.sort(), ['tellMe', 'weather']);
   assert.match(printed, /No more input/);
 });
 

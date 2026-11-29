@@ -309,6 +309,8 @@ test('an event is not delivered without a grant that covers it', async (t) => {
   const p = await HeadlessPage.open(running.url);
   t.after(() => p.close());
   await p.ready();
+  // Its tickets are sample data, so the grant was given without asking; turned off, nothing covers the event.
+  assert.deepEqual((await p.info('setPermission', { key: 'readTickets', on: false })).value, { ok: true });
   assert.equal(running.deliver('tickets', 'changed', { id: 'T-1', change: 'deleted' }), 1, 'the subscription heard it');
   await settle();
   await lineIs(p, /changes 0 /);
