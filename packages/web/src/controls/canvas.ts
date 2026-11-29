@@ -18,9 +18,10 @@
  * `KEY_REPEAT_ROOM` of the canvas's key events are unanswered, so that a
  * key held down never piles up repeats the app works through after it was
  * let go. After a pointer's press on a button of the canvas's own card (in
- * its actions or its tools), a canvas that takes keys gives the keyboard
- * focus back to its surface, so the keys that follow reach the app instead
- * of pressing that button again.
+ * its actions or its tools), or a pick with the pointer in a palette of its
+ * tools, a canvas that takes keys gives the keyboard focus back to its
+ * surface, so the keys that follow reach the app instead of pressing that
+ * button again or choosing another color.
  *
  * With actions the label and the actions are drawn as a bar on top of the
  * surface, and bar and surface are one card, as wide as the surface: the
@@ -53,6 +54,11 @@
  * shown, every change is drawn at once. Once every move has ended the
  * canvas is drawn exactly as without motion.
  *
+ * A fill may run between colors (a gradient) across the shape's own box,
+ * and a shape, a group or a placement may cast a shadow by level, drawn
+ * from the design's shadow tokens in the scene's mode; a shadow changes
+ * nothing of where a shape is hit.
+ *
  * Every color token of a scene, and its ground, is drawn in the page's
  * mode, or in the mode the canvas's `mode` keeps; the card around it, its
  * title, strip and bar follow the page. A palette among the tools shows its
@@ -67,8 +73,8 @@ import { clean, safeUrl, setAttr, setStyle } from '../dom.ts';
 import type { Json, ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer } from '../paint/types.ts';
 import { bool, fieldNum, fieldStr, isPlain, list, num, slot, str } from '../paint/tree.ts';
-import { CANVAS_DEPTH, CANVAS_LIMITS, choiceForm, choiceOptions, GIVEN_COLOR, MOTION_LONGEST, motionOf, symbolTable, unplaced } from '@openappdefinition/view';
-import type { CanvasMotion, SymbolTable } from '@openappdefinition/view';
+import { CANVAS_DEPTH, CANVAS_LIMITS, choiceForm, choiceOptions, GIVEN_COLOR, gradientOf, MOTION_LONGEST, motionOf, plainFill, shadowOf, symbolTable, unplaced } from '@openappdefinition/view';
+import type { CanvasMotion, FillGradient, ShadowLevel, SymbolTable } from '@openappdefinition/view';
 import { CORE, labelOf, setText } from './common.ts';
 import { labelHeadline } from './header.ts';
 import { hasIcon } from './icons.ts';
@@ -131,7 +137,14 @@ export interface CanvasShape {
   /** Whether a segment of the path that is drawn bends. */
   curved: boolean;
   closed: boolean;
+  /** The color a shape is filled with: a plain fill's, or the first stop's of a gradient, which a host that draws no gradient draws. */
   fill: string | undefined;
+  /** The gradient the fill runs through, when it is one. */
+  gradient: FillGradient | undefined;
+  /** How opaque a plain fill is: 1, but for the first stop of a fill that is an object but no gradient, at that stop's opacity. */
+  fillOpacity: number;
+  /** How far the shape seems lifted: its shadow, by level, or undefined for none. */
+  shadow: ShadowLevel | undefined;
   stroke: string | undefined;
   strokeWidth: number | undefined;
   dash: 'solid' | 'dashed' | 'dotted';
@@ -211,6 +224,10 @@ function shapeOf(raw: unknown, keepSource: boolean, maxPoints: number): CanvasSh
   const points = kind === 'path' ? pointsOf(raw['points'], maxPoints) : [];
   const closed = kind === 'path' && raw['closed'] === true;
   const holder = kind === 'group' || kind === 'use';
+  const rawFill = raw['fill'];
+  const gradient = typeof rawFill === 'object' ? gradientOf(rawFill as Json) : undefined;
+  // A fill that is an object but no gradient is drawn in its first stop's color, at its opacity.
+  const plain = typeof rawFill === 'object' && gradient === undefined ? plainFill(rawFill as Json) : undefined;
   return {
     kind: kind as CanvasShape['kind'],
     id: fieldStr(raw, 'id'),
@@ -234,7 +251,10 @@ function shapeOf(raw: unknown, keepSource: boolean, maxPoints: number): CanvasSh
     points,
     curved: curvedPath(points, closed),
     closed,
-    fill: fieldStr(raw, 'fill'),
+    fill: gradient !== undefined ? gradient.stops[0]!.color : plain !== undefined ? plain.color : fieldStr(raw, 'fill'),
+    gradient,
+    fillOpacity: plain !== undefined ? plain.opacity : 1,
+    shadow: shadowOf(raw['shadow'] as Json | undefined),
     stroke: fieldStr(raw, 'stroke'),
     strokeWidth: fieldNum(raw, 'strokeWidth'),
     dash: dash === 'dashed' || dash === 'dotted' ? dash : 'solid',
@@ -700,13 +720,23 @@ function hitIn(shapes: readonly CanvasShape[], x: number, y: number, aspect: num
   return null;
 }
 
+/** Whether two fills run through the same colors the same way. */
+function sameGradient(a: FillGradient | undefined, b: FillGradient | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined || a.gradient !== b.gradient || a.angle !== b.angle || a.stops.length !== b.stops.length) return false;
+  return a.stops.every((p, i) => {
+    const q = b.stops[i]!;
+    return p.color === q.color && p.opacity === q.opacity && p.at === q.at;
+  });
+}
+
 /** Whether two shapes are drawn alike: every field the same, and the same points in the same order. */
 function sameShape(a: CanvasShape, b: CanvasShape): boolean {
   if (a === b) return true;
   for (const k of Object.keys(a) as (keyof CanvasShape)[]) {
     // How a shape moves changes nothing of how it is drawn.
     if (k === 'points' || k === 'shapes' || k === 'motion') continue;
-    if (!Object.is(a[k], b[k])) return false;
+    if (k === 'gradient' ? !sameGradient(a.gradient, b.gradient) : !Object.is(a[k], b[k])) return false;
   }
   if (Object.keys(a).length !== Object.keys(b).length) return false;
   if (a.shapes !== b.shapes && (a.shapes.length !== b.shapes.length || a.shapes.some((s, i) => !sameShape(s, b.shapes[i]!)))) return false;
@@ -743,6 +773,9 @@ function heavy(shapes: readonly CanvasShape[]): boolean {
   };
   return count(shapes);
 }
+
+/** Whether a shape casts a shadow, or holds one that does. */
+const lifted = (s: CanvasShape): boolean => s.shadow !== undefined || s.shapes.some(lifted);
 
 /** Whether a shape is drawn solid and without text, all the shapes it holds too: only such shapes are kept in a picture. */
 const solid = (s: CanvasShape): boolean => s.opacity === 1 && s.kind !== 'text' && s.shapes.every(solid);
@@ -1094,12 +1127,200 @@ export const canvas: ControlRenderer = (ctx) => {
     return weight === 400 ? `${size}px ${family}` : `${weight} ${size}px ${family}`;
   };
 
+  /** Device pixels to a unit of the design in the drawing under way: a shadow's offset and blur are in units of the design. */
+  let ratioNow = 1;
+
+  /** A color of the design at an opacity, for drawing: the token's own value where it is fully opaque. */
+  const withOpacity = (hex: string, opacity: number): string => {
+    if (opacity >= 1) return hex;
+    const n = (i: number): number => parseInt(hex.slice(i, i + 2), 16);
+    const a = (hex.length === 9 ? n(7) / 255 : 1) * Math.max(0, opacity);
+    return `rgba(${n(1)}, ${n(3)}, ${n(5)}, ${Number(a.toFixed(4))})`;
+  };
+
+  /** A level of shadow as it is drawn now, in device pixels, or undefined where it draws nothing (the host's or the design's choice). */
+  const shadowStyle = (level: ShadowLevel): { color: string; blur: number; offset: number } | undefined => {
+    let v: ReturnType<NonNullable<typeof ctx.shadowValue>>;
+    try {
+      v = ctx.shadowValue?.(level);
+    } catch {
+      v = undefined;
+    }
+    if (v === undefined || !(v.opacity > 0) || (v.blur <= 0 && v.offset <= 0)) return undefined;
+    return { color: withOpacity(v.color, v.opacity), blur: v.blur * ratioNow, offset: v.offset * ratioNow };
+  };
+  /** How far past what casts it a shadow of a level can reach, in device pixels. */
+  const shadowReach = (level: ShadowLevel): number => {
+    const lift = shadowStyle(level);
+    return lift === undefined ? 0 : lift.offset + 1.5 * lift.blur + 2;
+  };
+
+  /** A box in device pixels: the smallest and the largest x and y. */
+  interface Extent {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+  }
+  /**
+   * Where a shape can put pixels, in device pixels, drawn with the context's
+   * transform `m` inside a group or a placement (both axes in units of the
+   * width W): the box around its outline and its line, turned, and its own
+   * shadow. Generous rather than exact, as it only bounds what a lifted group
+   * draws on a canvas of its own.
+   */
+  const extentOf = (g: CanvasRenderingContext2D, s: CanvasShape, m: DOMMatrix, W: number, family: string, out: Extent): void => {
+    if (s.opacity === 0) return;
+    const own: Extent = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    const take = (x: number, y: number): void => {
+      const X = m.a * x + m.c * y + m.e;
+      const Y = m.b * x + m.d * y + m.f;
+      if (X < own.minX) own.minX = X;
+      if (X > own.maxX) own.maxX = X;
+      if (Y < own.minY) own.minY = Y;
+      if (Y > own.maxY) own.maxY = Y;
+    };
+    /** The corners of a box widened by `pad` on each side, turned by the shape's rotation around (ax, ay). */
+    const corners = (x: number, y: number, w: number, h: number, pad: number, ax: number, ay: number): void => {
+      const a = (s.rotation * Math.PI) / 180;
+      const cos = Math.cos(a);
+      const sin = Math.sin(a);
+      for (const [px, py] of [[x - pad, y - pad], [x + w + pad, y - pad], [x - pad, y + h + pad], [x + w + pad, y + h + pad]] as const) {
+        const dx = px - ax;
+        const dy = py - ay;
+        take(ax + dx * cos - dy * sin, ay + dx * sin + dy * cos);
+      }
+    };
+    const lw = (s.strokeWidth ?? 0.004) * W;
+    const line = s.stroke !== undefined || s.kind === 'line' || s.kind === 'path' || s.kind === 'arc' ? lw : 0;
+    const x = s.x * W;
+    const y = s.y * W;
+    switch (s.kind) {
+      case 'rect':
+      case 'image':
+        corners(x, y, s.width * W, s.height * W, line, x + (s.width * W) / 2, y + (s.height * W) / 2);
+        break;
+      case 'circle':
+        corners(x - s.r * W, y - s.r * W, 2 * s.r * W, 2 * s.r * W, line, x, y);
+        break;
+      case 'ellipse': {
+        const r = Math.max(s.radiusX, s.radiusY) * W;
+        corners(x - r, y - r, 2 * r, 2 * r, line, x, y);
+        break;
+      }
+      case 'arc':
+        corners(x - s.radius * W, y - s.radius * W, 2 * s.radius * W, 2 * s.radius * W, line, x, y);
+        break;
+      case 'line':
+        take(x - line, y - line);
+        take(x + line, y + line);
+        take(s.x2 * W - line, s.y2 * W - line);
+        take(s.x2 * W + line, s.y2 * W + line);
+        break;
+      case 'path':
+        for (const p of s.points) {
+          for (const [px, py] of [[p.x, p.y], [p.cx, p.cy], [p.c1x, p.c1y], [p.c2x, p.c2y]] as const) {
+            if (px === undefined || py === undefined) continue;
+            take(px * W - line, py * W - line);
+            take(px * W + line, py * W + line);
+          }
+        }
+        break;
+      case 'text': {
+        g.save();
+        g.font = fontOf(s, W, family);
+        const w = g.measureText(s.text).width;
+        g.restore();
+        const h = s.size * W;
+        const left = s.align === 'start' ? x : s.align === 'end' ? x - w : x - w / 2;
+        corners(left, y - h / 2, w, h, h / 4, x, y);
+        break;
+      }
+      case 'group':
+      case 'use': {
+        if (s.scale === 0) break;
+        const inner = m.translate(x, y).rotate(s.rotation).scale(s.scale, s.scale);
+        for (const c of s.shapes) extentOf(g, c, inner, W, family, own);
+        break;
+      }
+    }
+    if (!(own.minX <= own.maxX)) return;
+    const spread = s.shadow === undefined ? 0 : shadowReach(s.shadow);
+    out.minX = Math.min(out.minX, own.minX - spread);
+    out.minY = Math.min(out.minY, own.minY - spread);
+    out.maxX = Math.max(out.maxX, own.maxX + spread);
+    out.maxY = Math.max(out.maxY, own.maxY + spread);
+  };
+
+  /** The canvases a group or a placement with a shadow is drawn on first, one for each level of nesting. */
+  const layers: HTMLCanvasElement[] = [];
+  let layerDepth = 0;
+  /** The most pixels across a lifted group is drawn on a canvas of its own; past this it is cut, as the surface it lies on never is larger. */
+  const LAYER_MOST = 8192;
+  /**
+   * Draws the shapes a group or a placement holds as one, with its shadow:
+   * first on a canvas of their own, as large as the part of the surface they
+   * cover, then that onto the surface, which casts the shadow of the whole.
+   * False when no such canvas can be had, and the shapes are drawn without it.
+   */
+  const drawLifted = (g: CanvasRenderingContext2D, s: CanvasShape, W: number, family: string, alpha: number, inner: Given, lift: { color: string; blur: number; offset: number }): boolean => {
+    if (typeof g.getTransform !== 'function' || layerDepth >= CANVAS_DEPTH) return false;
+    const m = g.getTransform();
+    const box: Extent = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    for (const c of s.shapes) extentOf(g, c, m, W, family, box);
+    if (!(box.minX < box.maxX && box.minY < box.maxY)) return true;
+    // Only what can cast a shadow onto the surface is drawn: what lies on it, and as far past its edges as a shadow reaches.
+    const reach = shadowReach(s.shadow!);
+    const x0 = Math.floor(Math.max(box.minX, -reach)) - 1;
+    const y0 = Math.floor(Math.max(box.minY, -reach)) - 1;
+    const x1 = Math.ceil(Math.min(box.maxX, g.canvas.width + reach)) + 1;
+    const y1 = Math.ceil(Math.min(box.maxY, g.canvas.height + reach)) + 1;
+    const w = Math.min(LAYER_MOST, x1 - x0);
+    const h = Math.min(LAYER_MOST, y1 - y0);
+    if (w <= 0 || h <= 0) return true;
+    let lg: CanvasRenderingContext2D | null = null;
+    try {
+      const layer = (layers[layerDepth] ??= ctx.e.h('canvas', {}));
+      if (layer.width < w) layer.width = w;
+      if (layer.height < h) layer.height = h;
+      lg = layer.getContext('2d');
+    } catch {
+      lg = null;
+    }
+    if (lg === null) return false;
+    lg.setTransform(1, 0, 0, 1, 0, 0);
+    lg.globalAlpha = 1;
+    lg.globalCompositeOperation = 'source-over';
+    lg.shadowColor = 'rgba(0, 0, 0, 0)';
+    lg.clearRect(0, 0, w, h);
+    lg.setTransform(m.a, m.b, m.c, m.d, m.e - x0, m.f - y0);
+    layerDepth++;
+    try {
+      for (const c of s.shapes) drawShape(lg, c, W, W, family, alpha * s.opacity, inner);
+    } finally {
+      layerDepth--;
+    }
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.shadowColor = lift.color;
+    g.shadowBlur = lift.blur;
+    g.shadowOffsetX = 0;
+    g.shadowOffsetY = lift.offset;
+    g.drawImage(lg.canvas, 0, 0, w, h, x0, y0, w, h);
+    g.restore();
+    return true;
+  };
+
   /**
    * Draws one shape as the scene says, on a surface W by H pixels, each shape
    * from the same state of the context. Inside a group or a placement H is W,
    * as both axes there are in units of the width; `alpha` is the opacity of
    * what holds the shape, and `given` the color of the placement around it,
-   * or null outside one.
+   * or null outside one. A fill that runs between colors runs across the
+   * shape's own box; a shape with a shadow casts it from its fill, or from
+   * its line when it has no fill, and a group or a placement from all it
+   * holds as one.
    */
   const drawShape = (g: CanvasRenderingContext2D, s: CanvasShape, W: number, H: number, family: string, alpha = 1, given: Given = null): void => {
     g.save();
@@ -1112,15 +1333,56 @@ export const canvas: ControlRenderer = (ctx) => {
       g.translate(-cx, -cy);
     };
     const lw = (s.strokeWidth ?? 0.004) * W;
-    /** Fills the path begun, then strokes it, as the shape has a fill and a stroke. */
-    const paint = (): void => {
+    const lift = s.shadow === undefined ? undefined : shadowStyle(s.shadow);
+    /** Whether what is drawn next casts the shape's shadow. */
+    const cast = (on: boolean): void => {
+      if (lift === undefined) return;
+      g.shadowColor = on ? lift.color : 'rgba(0, 0, 0, 0)';
+      g.shadowBlur = lift.blur;
+      g.shadowOffsetX = 0;
+      g.shadowOffsetY = lift.offset;
+    };
+    /**
+     * Sets the fill for the box (x, y, w, h) it runs across, in the space the
+     * shape is drawn in; `turn` is how far, in degrees, the shape's own box is
+     * turned there when the context is not.
+     */
+    const fillFor = (x: number, y: number, w: number, h: number, fallback: string, turn = 0): void => {
+      const gr = s.gradient;
+      const plain = (): void => {
+        const c = color(s.fill, fallback);
+        g.fillStyle = s.fillOpacity === 1 ? c : withOpacity(c, s.fillOpacity);
+      };
+      if (gr === undefined) return plain();
+      try {
+        const cx = x + w / 2;
+        const cy = y + h / 2;
+        let made: CanvasGradient;
+        if (gr.gradient === 'linear') {
+          const a = (gr.angle * Math.PI) / 180;
+          // Across the box from corner to corner along the angle, so that the first and the last stop each touch it.
+          const half = (Math.abs(w * Math.cos(a)) + Math.abs(h * Math.sin(a))) / 2;
+          const t = ((gr.angle + turn) * Math.PI) / 180;
+          made = g.createLinearGradient(cx - Math.cos(t) * half, cy - Math.sin(t) * half, cx + Math.cos(t) * half, cy + Math.sin(t) * half);
+        } else made = g.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) / 2);
+        for (const stop of gr.stops) made.addColorStop(stop.at, withOpacity(color(stop.color, fallback), stop.opacity));
+        g.fillStyle = made;
+      } catch {
+        plain();
+      }
+    };
+    /** Fills the path begun across the box given, then strokes it, as the shape has a fill and a stroke. */
+    const paint = (x: number, y: number, w: number, h: number, turn = 0): void => {
       if (s.fill !== undefined) {
-        g.fillStyle = color(s.fill, 'accent');
+        fillFor(x, y, w, h, 'accent', turn);
+        cast(true);
         g.fill();
+        cast(false);
       }
       if (s.stroke !== undefined) {
         g.strokeStyle = color(s.stroke, 'text');
         pen(g, s, lw);
+        if (s.fill === undefined) cast(true);
         g.stroke();
       }
     };
@@ -1134,30 +1396,36 @@ export const canvas: ControlRenderer = (ctx) => {
         const r = cornerOf(s.radius * W, w, hh);
         if (r > 0) {
           roundedRect(g, x, y, w, hh, r);
-          paint();
+          paint(x, y, w, hh);
           break;
         }
         if (s.fill !== undefined) {
-          g.fillStyle = color(s.fill, 'accent');
+          fillFor(x, y, w, hh, 'accent');
+          cast(true);
           g.fillRect(x, y, w, hh);
+          cast(false);
         }
         if (s.stroke !== undefined) {
           g.strokeStyle = color(s.stroke, 'text');
           pen(g, s, lw);
+          if (s.fill === undefined) cast(true);
           g.strokeRect(x, y, w, hh);
         }
         break;
       }
       case 'circle': {
+        const r = s.r * W;
         g.beginPath();
-        g.arc(s.x * W, s.y * H, s.r * W, 0, Math.PI * 2);
-        paint();
+        g.arc(s.x * W, s.y * H, r, 0, Math.PI * 2);
+        paint(s.x * W - r, s.y * H - r, 2 * r, 2 * r);
         break;
       }
       case 'ellipse': {
+        const rx = s.radiusX * W;
+        const ry = s.radiusY * W;
         g.beginPath();
-        g.ellipse(s.x * W, s.y * H, s.radiusX * W, s.radiusY * W, (s.rotation * Math.PI) / 180, 0, Math.PI * 2);
-        paint();
+        g.ellipse(s.x * W, s.y * H, rx, ry, (s.rotation * Math.PI) / 180, 0, Math.PI * 2);
+        paint(s.x * W - rx, s.y * H - ry, 2 * rx, 2 * ry, s.rotation);
         break;
       }
       case 'arc': {
@@ -1177,13 +1445,17 @@ export const canvas: ControlRenderer = (ctx) => {
         };
         if (s.fill !== undefined) {
           trace(true);
-          g.fillStyle = color(s.fill, 'accent');
+          // Across the box of the whole circle, so a fill from the middle outward runs from the center to the arc.
+          fillFor(cx - r, cy - r, 2 * r, 2 * r, 'accent');
+          cast(true);
           g.fill();
+          cast(false);
           if (s.stroke === undefined) break;
         }
         trace(s.fill !== undefined);
         g.strokeStyle = color(s.stroke, 'text');
         pen(g, s, lw);
+        if (s.fill === undefined) cast(true);
         g.stroke();
         break;
       }
@@ -1193,6 +1465,7 @@ export const canvas: ControlRenderer = (ctx) => {
         g.lineTo(s.x2 * W, s.y2 * H);
         g.strokeStyle = color(s.stroke, 'text');
         pen(g, s, lw);
+        cast(true);
         g.stroke();
         break;
       }
@@ -1216,14 +1489,32 @@ export const canvas: ControlRenderer = (ctx) => {
             g.closePath();
           }
         };
-        if (s.fill !== undefined && filled(s)) {
+        const fills = s.fill !== undefined && filled(s);
+        if (fills) {
           trace(true);
-          g.fillStyle = color(s.fill, 'accent');
+          if (s.gradient === undefined) fillFor(0, 0, 0, 0, 'accent');
+          else {
+            // Across the box around the line the path draws.
+            let minX = Infinity;
+            let minY = Infinity;
+            let maxX = -Infinity;
+            let maxY = -Infinity;
+            for (const p of s.curved ? flatten(s).line : pts) {
+              minX = Math.min(minX, p.x);
+              maxX = Math.max(maxX, p.x);
+              minY = Math.min(minY, p.y);
+              maxY = Math.max(maxY, p.y);
+            }
+            fillFor(minX * W, minY * H, (maxX - minX) * W, (maxY - minY) * H, 'accent');
+          }
+          cast(true);
           g.fill();
+          cast(false);
         }
         if (s.stroke === undefined && s.fill !== undefined) break;
         g.strokeStyle = color(s.stroke, 'text');
         g.fillStyle = g.strokeStyle;
+        if (!fills) cast(true);
         if (pts.length === 1) {
           // One point is a round dot as wide as the line.
           g.beginPath();
@@ -1241,7 +1532,15 @@ export const canvas: ControlRenderer = (ctx) => {
         g.textAlign = s.align === 'start' ? 'left' : s.align === 'end' ? 'right' : 'center';
         g.textBaseline = 'middle';
         rotate(s.x * W, s.y * H);
-        g.fillStyle = color(s.fill, 'text');
+        if (s.gradient === undefined) fillFor(0, 0, 0, 0, 'text');
+        else {
+          // Across the box the text takes: as wide as it is drawn, as tall as its size.
+          const w = g.measureText(s.text).width;
+          const h = s.size * W;
+          const left = s.align === 'start' ? s.x * W : s.align === 'end' ? s.x * W - w : s.x * W - w / 2;
+          fillFor(left, s.y * H - h / 2, w, h, 'text');
+        }
+        cast(true);
         g.fillText(s.text, s.x * W, s.y * H);
         break;
       }
@@ -1254,6 +1553,7 @@ export const canvas: ControlRenderer = (ctx) => {
         const w = s.width * W;
         const hh = s.height * H;
         rotate(x + w / 2, y + hh / 2);
+        cast(true);
         try {
           g.drawImage(img, x, y, w, hh);
         } catch {
@@ -1269,6 +1569,13 @@ export const canvas: ControlRenderer = (ctx) => {
         if (s.rotation !== 0) g.rotate((s.rotation * Math.PI) / 180);
         g.scale(s.scale, s.scale);
         const inner: Given = s.kind === 'use' ? { color: s.color === GIVEN_COLOR && given !== null ? given.color : s.color } : given;
+        // A group of one shape casts the shadow that shape would: no canvas of its own is needed to draw it as one.
+        const only = s.shapes.length === 1 ? s.shapes[0]! : undefined;
+        if (lift !== undefined && only !== undefined && !holds(only) && only.shadow === undefined) {
+          drawShape(g, { ...only, shadow: s.shadow }, W, W, family, alpha * s.opacity, inner);
+          break;
+        }
+        if (lift !== undefined && drawLifted(g, s, W, family, alpha, inner, lift)) break;
         for (const c of s.shapes) drawShape(g, c, W, W, family, alpha * s.opacity, inner);
         break;
       }
@@ -1297,8 +1604,8 @@ export const canvas: ControlRenderer = (ctx) => {
    * Otherwise the whole scene is drawn.
    */
   let picture: { canvas: HTMLCanvasElement; g: CanvasRenderingContext2D; W: number; H: number; background: string; shapes: CanvasShape[]; colors: string[] } | undefined;
-  /** What `copiesExactly` found, for one size; tried again after a context was lost or the page was hidden. */
-  let tried: { W: number; H: number; exact: boolean } | undefined;
+  /** What `copiesExactly` found, for one size, with and without a shadow; tried again after a context was lost or the page was hidden. */
+  let tried: { W: number; H: number; lifted: boolean; exact: boolean } | undefined;
   const forget = (): void => {
     picture = undefined;
     tried = undefined;
@@ -1314,10 +1621,11 @@ export const canvas: ControlRenderer = (ctx) => {
    * order. It is tried on canvases of its own, never the surface: lines with
    * round joins crossing a line and a filled circle, drawn in order on one,
    * and on another drawn up to the last line, copied out and back, and the
-   * last line drawn; their pixels are compared.
+   * last line drawn; their pixels are compared. For a scene with a shadow
+   * (`lifted`) the last line casts a soft one.
    */
-  const copiesExactly = (W: number, H: number): boolean => {
-    if (tried !== undefined && tried.W === W && tried.H === H) return tried.exact;
+  const copiesExactly = (W: number, H: number, lifted = false): boolean => {
+    if (tried !== undefined && tried.W === W && tried.H === H && tried.lifted === lifted) return tried.exact;
     let exact = false;
     const made: HTMLCanvasElement[] = [];
     try {
@@ -1352,7 +1660,14 @@ export const canvas: ControlRenderer = (ctx) => {
           g.fillStyle = '#0f6e6e';
           g.fill();
         };
-        const last = (g: CanvasRenderingContext2D): void => line(g, '#c2185b', 7, [[0.15, 0.3], [0.52, 0.5], [0.85, 0.3], [0.3, 0.8]]);
+        const last = (g: CanvasRenderingContext2D): void => {
+          if (lifted) {
+            g.shadowColor = 'rgba(22, 24, 29, 0.3)';
+            g.shadowBlur = 8;
+            g.shadowOffsetY = 3;
+          }
+          line(g, '#c2185b', 7, [[0.15, 0.3], [0.52, 0.5], [0.85, 0.3], [0.3, 0.8]]);
+        };
         first(inOrder);
         last(inOrder);
         first(copied);
@@ -1380,17 +1695,19 @@ export const canvas: ControlRenderer = (ctx) => {
         // A canvas that cannot be sized is left to be collected.
       }
     }
-    tried = { W, H, exact };
+    tried = { W, H, lifted, exact };
     return exact;
   };
-  /** The colors a shape is drawn in, as its drawing asks for them. */
+  /** The colors a shape is drawn in, as its drawing asks for them: every color its fill runs through, and its shadow as it is drawn. */
   const colorsOf = (s: CanvasShape, given: Given = null): string => {
+    const lift = s.shadow === undefined ? '' : ` ${JSON.stringify(shadowStyle(s.shadow) ?? null)}`;
     if (holds(s)) {
       const inner: Given = s.kind === 'use' ? { color: s.color === GIVEN_COLOR && given !== null ? given.color : s.color } : given;
-      return `(${s.shapes.map((c) => colorsOf(c, inner)).join(',')})`;
+      return `(${s.shapes.map((c) => colorsOf(c, inner)).join(',')})${lift}`;
     }
     const color = (name: string | undefined, fallback: string): string => ctx.colorValue(given !== null && name === GIVEN_COLOR ? given.color : name, fallback);
-    return `${color(s.fill, 'accent')} ${color(s.stroke, 'text')}`;
+    const fill = s.gradient === undefined ? `${color(s.fill, 'accent')}${s.fillOpacity === 1 ? '' : `@${s.fillOpacity}`}` : s.gradient.stops.map((p) => `${color(p.color, 'accent')}@${p.opacity}@${p.at}`).join('>');
+    return `${fill} ${color(s.stroke, 'text')}${lift}`;
   };
   /** Whether a background color covers what was drawn before: written with no alpha, or a full one. */
   const opaque = (color: string): boolean => color.length === 7 || /^#[0-9a-fA-F]{6}[fF]{2}$/.test(color);
@@ -1410,6 +1727,7 @@ export const canvas: ControlRenderer = (ctx) => {
     if (g === null) return;
     const win = ctx.document.defaultView;
     const ratio = Math.min(3, Math.max(1, win?.devicePixelRatio ?? 1));
+    ratioNow = ratio;
     const cssW = Math.max(1, frame.clientWidth || 320);
     const cssH = Math.max(1, cssW / aspect);
     const W = Math.round(cssW * ratio);
@@ -1430,7 +1748,7 @@ export const canvas: ControlRenderer = (ctx) => {
     const list = moves.size > 0 ? shownAt(now) : shapes;
     for (const [path, m] of moves) if (now - m.start >= m.ms) moves.delete(path);
     if (moves.size > 0) requestDraw();
-    const layered = list.length >= 2 && heavy(list) && opaque(fill) && list.every(solid) && copiesExactly(W, H);
+    const layered = list.length >= 2 && heavy(list) && opaque(fill) && list.every(solid) && copiesExactly(W, H, list.some(lifted));
     if (!layered) {
       picture = undefined;
       start(g);
@@ -1585,9 +1903,27 @@ export const canvas: ControlRenderer = (ctx) => {
   // the keyboard goes back to the surface, so the next key plays instead of pressing that button again. A button
   // pressed from the keyboard (a click with no pointer, `detail` 0) keeps the focus, as everywhere else, and so does
   // a button that opens something of its own (a menu).
+  // A pick in a palette among its tools made with the pointer gives the keyboard back to the surface too, once the
+  // palette has taken the pick: the next arrow key then reaches the app instead of choosing another color. The
+  // palette's radio button is clicked by the label the pointer pressed, after the label has focused it; a palette
+  // moved through with the keyboard keeps the focus.
+  let pointerPick: Element | null = null;
+  card.addEventListener('pointerdown', (event) => {
+    const palette = (event.target as Element | null)?.closest?.('.oad-c-palette') ?? null;
+    pointerPick = palette !== null && tools.contains(palette) ? palette : null;
+  }, true);
+  card.addEventListener('keydown', () => {
+    pointerPick = null;
+  }, true);
   card.addEventListener('click', (event) => {
-    if (disposed || event.detail === 0 || list(ctx.node().props, 'keys').length === 0 || !ctx.can('key') || !ctx.handles('key')) return;
     const target = event.target as Element | null;
+    const palette = pointerPick;
+    if (palette !== null && target?.tagName === 'INPUT' && palette.contains(target)) {
+      pointerPick = null;
+      if (!disposed && tools.contains(palette) && board.isConnected && list(ctx.node().props, 'keys').length > 0 && ctx.can('key') && ctx.handles('key')) board.focus({ preventScroll: true });
+      return;
+    }
+    if (disposed || event.detail === 0 || list(ctx.node().props, 'keys').length === 0 || !ctx.can('key') || !ctx.handles('key')) return;
     const button = target?.closest?.('button');
     if (button === null || button === undefined || !card.contains(button) || !board.isConnected) return;
     if (button.hasAttribute('aria-haspopup') || button.hasAttribute('aria-expanded')) return;
@@ -1726,6 +2062,10 @@ export const canvas: ControlRenderer = (ctx) => {
     dispose() {
       disposed = true;
       picture = undefined;
+      for (const layer of layers.splice(0)) {
+        layer.width = 0;
+        layer.height = 0;
+      }
       ctx.document.removeEventListener('visibilitychange', forget);
       ctx.document.removeEventListener('visibilitychange', finish);
       seen?.disconnect();

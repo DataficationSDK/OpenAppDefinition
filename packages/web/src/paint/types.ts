@@ -231,6 +231,13 @@ export interface RenderContext {
   fontWeight(token: 'body' | 'emphasis'): number;
   /** The milliseconds of a motion token of the view's design, or undefined when the design has no such token. */
   motionValue?(name: string): number | undefined;
+  /**
+   * A level of shadow of the view's design, for drawing on a canvas, in the mode `colorValue` gives colors in: how far
+   * down it falls and its blur radius in units of the design, how opaque it is, and its color as `#rrggbb` (the
+   * design's ink, or black in a mode whose ink is lighter than its ground). The default design's levels where the
+   * design names none; undefined for a level that is not one.
+   */
+  shadowValue?(level: string): { offset: number; blur: number; opacity: number; color: string } | undefined;
   /** An icon from the fixed set as inline SVG, or null for an unknown name. Hidden from assistive technology unless a label is given. */
   icon(name: unknown, label?: string): SVGSVGElement | null;
   /** A document-unique id for labelling elements. */

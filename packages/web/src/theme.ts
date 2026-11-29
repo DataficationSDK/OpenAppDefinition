@@ -10,7 +10,7 @@
 import { designInMode } from '@openappdefinition/view';
 import type { ResolvedDesign } from '@openappdefinition/view';
 
-export type TokenGroup = 'color' | 'space' | 'type' | 'radius' | 'motion';
+export type TokenGroup = 'color' | 'space' | 'type' | 'radius' | 'motion' | 'shadow';
 
 export interface TypeToken {
   family: string;
@@ -26,6 +26,8 @@ export interface Tokens {
   type?: Record<string, TypeToken>;
   radius?: Record<string, number>;
   motion?: Record<string, number>;
+  /** Levels of shadow: how far down it falls and how soft it is, in density-independent units, and how opaque it is. */
+  shadow?: Record<string, { offset: number; blur: number; opacity: number }>;
 }
 
 /** A design system document, as far as this module reads it. */
@@ -46,7 +48,7 @@ export interface TokenResult {
   problems: TokenProblem[];
 }
 
-const GROUPS: readonly TokenGroup[] = ['color', 'space', 'type', 'radius', 'motion'];
+const GROUPS: readonly TokenGroup[] = ['color', 'space', 'type', 'radius', 'motion', 'shadow'];
 const TOKEN_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 const COLOR = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const GENERIC_FAMILIES = new Set(['system-ui', 'serif', 'sans-serif', 'monospace']);
@@ -146,6 +148,13 @@ export function tokenDeclarations(tokens: unknown): { declarations: [string, str
           if (nonNegative(value)) declarations.push([tokenProperty(g, name), `${Number(value.toFixed(3))}ms`]);
           else problems.push({ token, reason: 'a duration must be a finite, non-negative number of milliseconds' });
           break;
+        case 'shadow': {
+          // A shadow is drawn by the canvas from the design itself; it becomes no custom property.
+          const fields = isPlainObject(value) ? Object.fromEntries(dataEntries(value)) : undefined;
+          const opacity = fields?.['opacity'];
+          if (fields === undefined || !nonNegative(fields['offset']) || !nonNegative(fields['blur']) || typeof opacity !== 'number' || !(opacity >= 0 && opacity <= 1)) problems.push({ token, reason: 'a shadow must be an object with offset and blur, finite non-negative numbers, and opacity from 0 to 1' });
+          break;
+        }
         case 'type': {
           if (!isPlainObject(value)) {
             problems.push({ token, reason: 'a type token must be an object with family, size and weight' });

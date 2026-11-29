@@ -36,10 +36,20 @@ import { onAnsweredNo, valuesBox } from '../confirm.ts';
 import { createFormats } from './format.ts';
 import { MAX_DEPTH, isNode, isPlain } from './tree.ts';
 import { installFonts } from './fonts.ts';
+import { DEFAULT_DESIGN as DEFAULT_TOKENS } from '../default-design.ts';
 import type { ControlRenderer, ControlView, Formats, MountOptions, Mounted, Pacer, RenderContext, RequestOptions, SimplifiedPart } from './types.ts';
 
 const TOKEN_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 const HEX = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
+
+/** The relative luminance of a color written #rrggbb, from 0 for black to 1 for white. */
+function lightness(hex: string): number {
+  const channel = (i: number): number => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+}
 const MAX_MESSAGES = 3;
 /** The code the runtime gives a confirmation that ended unconfirmed. */
 const DECLINED = 'action.declined';
@@ -325,7 +335,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   let current: ResolvedSurface | undefined;
   let designText = '';
   // The color tokens of the current design in each mode asked for, made once for each design: a canvas asks for them shape by shape.
-  let colorsFor: { design: unknown; modes: Map<string, Record<string, unknown>> } | undefined;
+  let colorsFor: { design: unknown; modes: Map<string, Record<string, unknown>>; shadows?: Map<string, Record<string, unknown>> } | undefined;
   const colorsIn = (mode: string): Record<string, unknown> => {
     const design = current?.design;
     let made = colorsFor;
@@ -337,6 +347,23 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       made.modes.set(mode, colors);
     }
     return colors;
+  };
+  /** The levels of shadow of the design in a mode, kept with the colors of that mode; the default design's for a surface that carries none. */
+  const shadowsIn = (mode: string): Record<string, unknown> => {
+    colorsIn(mode);
+    const made = colorsFor!;
+    let shadows = made.shadows?.get(mode);
+    if (shadows === undefined) {
+      const design = current?.design;
+      const tokens = isPlain(design) ? designInMode(design, mode === 'light' ? null : mode).tokens : undefined;
+      if (isPlain(tokens) && isPlain(tokens.shadow) && Object.keys(tokens.shadow).length > 0) shadows = tokens.shadow as Record<string, unknown>;
+      else {
+        const inMode = mode === 'light' ? undefined : DEFAULT_TOKENS.modes?.[mode]?.shadow;
+        shadows = { ...DEFAULT_TOKENS.tokens?.shadow, ...inMode };
+      }
+      (made.shadows ??= new Map()).set(mode, shadows);
+    }
+    return shadows;
   };
   /** The mode a view's colors are drawn in, as asked: the mode the nearest of it and the views around it keeps, or the page's. */
   const colorModeOf = (v: NodeView): string => {
@@ -757,6 +784,23 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
           return typeof c === 'string' && HEX.test(c) ? c : undefined;
         };
         return pick(name) ?? pick(fallback) ?? '#808080';
+      },
+      shadowValue(level) {
+        const mode = colorModeOf(v);
+        const found = shadowsIn(mode)[level];
+        if (!isPlain(found)) return undefined;
+        const { offset, blur, opacity } = found;
+        const size = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1000;
+        if (!size(offset) || !size(blur) || typeof opacity !== 'number' || !(opacity >= 0 && opacity <= 1)) return undefined;
+        const colors = colorsIn(mode);
+        const hex = (n: string): string | undefined => {
+          const c = colors[n];
+          return typeof c === 'string' && HEX.test(c) ? c.slice(0, 7) : undefined;
+        };
+        const ink = hex('text') ?? '#000000';
+        const ground = hex('surface') ?? '#ffffff';
+        // In a mode whose ink is lighter than its ground a shadow in the ink would read as a glow: it is black there.
+        return { offset, blur, opacity, color: lightness(ink) > lightness(ground) ? '#000000' : ink };
       },
       keepMode(mode) {
         v.keptMode = typeof mode === 'string' && /^[a-z][a-zA-Z0-9]{0,63}$/.test(mode) ? mode : undefined;

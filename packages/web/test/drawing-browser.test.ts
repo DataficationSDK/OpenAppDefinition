@@ -44,6 +44,7 @@ let mounted;
 window.__show = (surface) => { tree = surface; if (mounted === undefined) mounted = mount(session, root, { onRenderError: (e) => console.error(e.message) }); else for (const l of [...listeners]) l(tree); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => r(true), 50)))); };
 window.__q = (key) => [...root.app.querySelectorAll('[data-oad-key]')].find((e) => e.getAttribute('data-oad-key') === key);
 window.__active = () => { const a = root.app.getRootNode().activeElement; return a ? { value: a.value ?? null, name: a.closest('label') ? a.closest('label').textContent : '', focusRing: a.closest('label') ? getComputedStyle(a.closest('label')).outlineStyle : '' } : null; };
+window.__activeTag = () => { const a = root.app.getRootNode().activeElement; return a ? a.tagName.toLowerCase() : null; };
 window.__box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
 `;
 
@@ -225,6 +226,42 @@ test('a palette is one radio group: one tab stop, arrow keys move and choose, ke
   assert.deepEqual(active, { value: 'edit', name: 'Pen', focusRing: 'solid' }, 'the next Tab leaves the colors and reaches the picked tool');
   await key('ArrowLeft');
   assert.deepEqual((await sent()).at(-1), { kind: 'input', key: '/tools', prop: 'value', value: 'pointer' });
+});
+
+/** The middle of the option of a palette named `name`, in the node with this key. */
+const option = (key: string, name: string): Promise<{ x: number; y: number }> => evaluate(`(() => { const l = [...window.__q(${JSON.stringify(key)}).querySelectorAll('.oad-c-palette-item')].find((e) => e.textContent.trim() === ${JSON.stringify(name)}); const r = l.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+
+test('after a pick with the pointer in a palette of its tools, a canvas that takes keys has the keyboard again: the next arrow key reaches the app and the color stays; from the keyboard the palette keeps it', { skip: SKIP, timeout: 60_000 }, async () => {
+  const base = canvas('/game', { tools: 3 });
+  const game: ViewNode = { ...base, props: { ...base.props, keys: ['ArrowLeft', 'ArrowRight'] }, events: ['pointer', 'key'], handled: ['pointer', 'key'] };
+  await show(1280, [game]);
+  await clear();
+  const red = await option('/game', 'Red');
+  await click(red.x, red.y);
+  assert.deepEqual((await sent()).filter((s) => s.kind === 'input'), [{ kind: 'input', key: '/game/color', prop: 'value', value: 'danger' }], 'the pointer picked a color');
+  assert.equal(await evaluate('window.__activeTag()'), 'canvas', 'the surface has the keyboard');
+  await clear();
+  await key('ArrowRight');
+  assert.deepEqual((await sent()).map((s) => [s.kind, s.key, s.name, s.payload?.['key'], s.payload?.['phase']]), [['event', '/game', 'key', 'ArrowRight', 'down'], ['event', '/game', 'key', 'ArrowRight', 'up']], 'the app gets the key, and no other color is chosen');
+  // A pick of the color already chosen gives the keyboard back too, and so does a pick of a tool.
+  await evaluate(`window.__q('/game/color').querySelector('input:checked').focus()`);
+  const teal = await option('/game', 'Teal');
+  await click(teal.x, teal.y);
+  assert.equal(await evaluate('window.__activeTag()'), 'canvas', 'after a pick of the chosen color');
+  const eraser = await option('/game', 'Eraser');
+  await click(eraser.x, eraser.y);
+  assert.equal(await evaluate('window.__activeTag()'), 'canvas', 'after a pick of a tool');
+  // Moved through with the keyboard, the palette keeps the focus and the arrow keys choose.
+  await evaluate(`window.__q('/game/color').querySelector('input:checked').focus()`);
+  await clear();
+  await key('ArrowRight');
+  assert.deepEqual((await sent()).filter((s) => s.kind === 'input'), [{ kind: 'input', key: '/game/color', prop: 'value', value: 'danger' }]);
+  assert.equal(await evaluate('window.__activeTag()'), 'input', 'the palette keeps the keyboard');
+  // A canvas that takes no keys leaves the focus where the pick put it.
+  await show(1280, [canvas('/plain', { tools: 3 })]);
+  const rose = await option('/plain', 'Rose');
+  await click(rose.x, rose.y);
+  assert.equal(await evaluate('window.__activeTag()'), 'input');
 });
 
 test('a color dot has one small size whatever the column, the picked one is ringed, the row takes only the width of its dots and wraps on a phone', { skip: SKIP, timeout: 60_000 }, async () => {
