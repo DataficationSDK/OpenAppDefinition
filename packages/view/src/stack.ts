@@ -74,9 +74,11 @@ export class ViewStores {
   readonly memory = new Map<string, Record<string, Json>>();
   readonly egress = new Map<string, Map<string, { allowed: boolean; code: string }>>();
   readonly outputs = new Map<string, Map<string, string>>();
+  /** The props each node's expressions gave at the last resolve, whose parts that are the same are given again (`toJsonShared`). */
+  readonly props = new Map<string, Json>();
 
   prune(live: ReadonlySet<string>, usedAddresses: ReadonlyMap<string, ReadonlySet<string>>): void {
-    for (const store of [this.local, this.memory, this.outputs] as Map<string, unknown>[]) {
+    for (const store of [this.local, this.memory, this.outputs, this.props] as Map<string, unknown>[]) {
       for (const key of [...store.keys()]) if (!live.has(key)) store.delete(key);
     }
     for (const [key, decisions] of [...this.egress]) {

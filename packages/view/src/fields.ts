@@ -3,14 +3,14 @@
  * contract or a view: event payloads, written prop values and view inputs.
  */
 import { isRequiredField, validateValue } from '@openappdefinition/core';
-import type { FieldMap, TypeContext, TypeRef } from '@openappdefinition/core';
+import type { FieldMap, TypeContext, TypeRef, ValidationMemo } from '@openappdefinition/core';
 import type { Linked } from '@openappdefinition/core';
 import { define, isObject, own, toJson } from './json.ts';
 import type { Json } from './types.ts';
 
-/** A problem with a value against a type, or `undefined` when it conforms. */
-export function typeProblem(ctx: TypeContext | Linked, type: TypeRef, value: unknown): string | undefined {
-  const issues = validateValue(ctx, type, value);
+/** A problem with a value against a type, or `undefined` when it conforms; with a memo, a check made before on a part that cannot change is not made again. */
+export function typeProblem(ctx: TypeContext | Linked, type: TypeRef, value: unknown, memo?: ValidationMemo): string | undefined {
+  const issues = validateValue(ctx, type, value, memo === undefined ? {} : { memo });
   if (issues.length === 0) return undefined;
   const first = issues[0]!;
   return `${first.pointer === '' ? 'the value' : first.pointer}: ${first.message}`;

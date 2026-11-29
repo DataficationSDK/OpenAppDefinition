@@ -11,13 +11,13 @@
  * painter names a node by key and never supplies a pointer, a path or a
  * local.
  */
-import { catalogTypeContext, controlContract, isRequiredField, joinPointer, parsePointer } from '@openappdefinition/core';
+import { ValidationMemo, catalogTypeContext, controlContract, isRequiredField, joinPointer, parsePointer } from '@openappdefinition/core';
 import type { Catalog, ContractMatch, ControlContract, FieldMap, PropField, TypeContext, TypeRef } from '@openappdefinition/core';
 import type { App, EvalResult, EvalScope, WriteContext } from '@openappdefinition/runtime';
 import { CORE_CATALOG_ID } from './core-models.ts';
 import type { DesignContext } from './design.ts';
 import { typeProblem } from './fields.ts';
-import { define, entries, isObject, jsonEqual, own, stableText, toJson } from './json.ts';
+import { define, entries, isKept, isObject, jsonEqual, own, stableText, toJson, toJsonShared } from './json.ts';
 import type { ControlModel, FormInput, ModelNode, PanelInfo, Prepared, TokenRef } from './model.ts';
 import { SLOT_ONCE, filledOnce } from './slots.ts';
 import { ViewStateHolder } from './stack.ts';
@@ -141,7 +141,7 @@ export class Evaluator {
   /** Where each evaluation is charged while a resolve runs. */
   meter: { work: number } | null = null;
 
-  private run(app: App, value: unknown, scope: EvalScope): Evaluated {
+  private run(app: App, value: unknown, scope: EvalScope, previous?: Json): Evaluated {
     if (this.meter !== null) this.meter.work++;
     let r: EvalResult;
     try {
@@ -153,7 +153,7 @@ export class Evaluator {
       const error = isObject(r) && isObject(r.error) ? r.error : undefined;
       return { ok: false, error: { code: String(error?.code ?? 'expression.error'), message: String(error?.message ?? 'the value could not be evaluated') } };
     }
-    return { ok: true, value: toJson(r.value) };
+    return { ok: true, value: toJsonShared(r.value, previous) };
   }
 
   /** A dynamic value found at `owner[name]`. */
@@ -168,11 +168,11 @@ export class Evaluator {
     return this.run(app, `=${source}`, scope);
   }
 
-  /** The whole props object of a node at once; fails when any prop fails. */
-  props(app: App, node: object, scope: EvalScope): Record<string, Json> | undefined {
+  /** The whole props object of a node at once; fails when any prop fails. Parts the same as in `previous`, the props it gave before, are given again. */
+  props(app: App, node: object, scope: EvalScope, previous?: Json): Record<string, Json> | undefined {
     const props = own(node, 'props');
     if (!isObject(props)) return {};
-    const r = this.run(app, props, scope);
+    const r = this.run(app, props, scope, previous);
     return r.ok && isObject(r.value) ? (r.value as Record<string, Json>) : undefined;
   }
 
@@ -189,7 +189,7 @@ export class Evaluator {
       const error = isObject(r) && isObject(r.error) ? r.error : undefined;
       return { ok: false, error: { code: String(error?.code ?? 'expression.error'), message: String(error?.message ?? 'the binding could not be read') } };
     }
-    return { ok: true, value: toJson(r.value) };
+    return { ok: true, value: toJsonShared(r.value) };
   }
 }
 
@@ -211,6 +211,25 @@ export function writableTarget(app: App, holder: ViewStateHolder, path: string):
   const entry = own(own(app.definition, 'state'), name);
   if (!isObject(entry)) return false;
   return entry['scope'] !== 'shared' && !Object.hasOwn(entry, 'derive') && !Object.hasOwn(entry, 'source');
+}
+
+/**
+ * The type checks props that cannot change have passed (parts of the app's
+ * state the same at every resolve, kept by `toJsonShared`), so that each is
+ * made once.
+ */
+const checked = new ValidationMemo(isKept);
+
+/** Each catalog's type context, made once while the catalog's types are the same object, so a check a part passed in it is known again at the next resolve. */
+const catalogContexts = new WeakMap<Catalog, { types: unknown; context: TypeContext }>();
+
+function catalogContext(catalog: Catalog): TypeContext {
+  const types = own(catalog, 'types');
+  const found = catalogContexts.get(catalog);
+  if (found !== undefined && found.types === types) return found.context;
+  const context = catalogTypeContext(catalog);
+  catalogContexts.set(catalog, { types, context });
+  return context;
 }
 
 interface Instance {
@@ -272,14 +291,40 @@ function getAt(value: Json, path: string): Json | undefined {
   return cur;
 }
 
-function setAt(value: Json, path: string, next: Json): void {
+/**
+ * Sets the value at `path` inside `props[prop]`, when that place is there.
+ * An array or object on the way that is frozen (a part shared with earlier
+ * trees) is replaced by a copy of its own first, so only this tree changes.
+ */
+function setAt(props: Record<string, Json>, prop: string, path: string, next: Json): void {
   const tokens = parsePointer(path);
   if (tokens === undefined || tokens.length === 0) return;
-  let cur: Json | undefined = value;
-  for (let i = 0; i < tokens.length - 1; i++) cur = getAt(cur ?? null, `/${tokens[i]!.replace(/~/g, '~0').replace(/\//g, '~1')}`);
+  const chain: (Json | undefined)[] = [props[prop]];
+  for (let i = 0; i < tokens.length - 1; i++) chain.push(getAt(chain[i] ?? null, `/${tokens[i]!.replace(/~/g, '~0').replace(/\//g, '~1')}`));
   const last = tokens[tokens.length - 1]!;
-  if (Array.isArray(cur) && /^\d+$/.test(last) && Number(last) < cur.length) cur[Number(last)] = next;
-  else if (isObject(cur) && Object.hasOwn(cur, last)) define(cur as Record<string, unknown>, last, next);
+  const cur = chain[chain.length - 1];
+  if (!(Array.isArray(cur) && /^\d+$/.test(last) && Number(last) < cur.length) && !(isObject(cur) && Object.hasOwn(cur, last))) return;
+  let parent: Json[] | Record<string, Json> = props;
+  let key = prop;
+  for (let i = 0; i < chain.length; i++) {
+    let c = chain[i] as Json[] | Record<string, Json>;
+    if (Object.isFrozen(c)) {
+      c = Array.isArray(c) ? [...c] : copyMembers(c);
+      if (Array.isArray(parent)) parent[Number(key)] = c;
+      else define(parent, key, c);
+    }
+    parent = c;
+    key = i < tokens.length ? tokens[i]! : last;
+  }
+  if (Array.isArray(parent)) parent[Number(last)] = next;
+  else define(parent, last, next);
+}
+
+/** A copy of an object's own members, one level deep. */
+function copyMembers(value: Record<string, Json>): Record<string, Json> {
+  const out: Record<string, Json> = {};
+  for (const k of Object.keys(value)) define(out, k, value[k]!);
+  return out;
 }
 
 /** The role to present: the contract's, or an alternate one the props make correct. */
@@ -569,7 +614,7 @@ class Run {
   private typeContext(catalog: Catalog): TypeContext {
     let t = this.typeContexts.get(catalog);
     if (t === undefined) {
-      t = catalogTypeContext(catalog);
+      t = catalogContext(catalog);
       this.typeContexts.set(catalog, t);
     }
     return t;
@@ -578,8 +623,13 @@ class Run {
   private authored(inst: Instance, ctx: Ctx): Record<string, Json> {
     const ev = this.in.evaluator;
     const scope = this.scope(ctx, inst.locals);
-    const whole = ev.props(ctx.app, inst.def, scope);
-    if (whole !== undefined) return whole;
+    const before = this.in.entry.stores.props;
+    const whole = ev.props(ctx.app, inst.def, scope, before.get(inst.key));
+    if (whole !== undefined) {
+      before.set(inst.key, whole);
+      return whole;
+    }
+    before.delete(inst.key);
     const props = own(inst.def, 'props') as Record<string, unknown>;
     const out: Record<string, Json> = {};
     for (const name of Object.keys(props)) {
@@ -668,7 +718,7 @@ class Run {
         for (const [k, val] of Object.entries(v.preset)) {
           const f = own(declared, k) as PropField | undefined;
           if (!isObject(f)) diagnose('view.variant', `the variant ${quoted(variantName)} sets ${quoted(k)}, which ${control} does not declare`);
-          else if (typeProblem(typeCtx, f.type, val) !== undefined) diagnose('view.variant', `the variant ${quoted(variantName)} sets ${quoted(k)} to a value of the wrong type`);
+          else if (typeProblem(typeCtx, f.type, val, checked) !== undefined) diagnose('view.variant', `the variant ${quoted(variantName)} sets ${quoted(k)} to a value of the wrong type`);
           else define(props, k, toJson(val));
         }
       }
@@ -680,7 +730,7 @@ class Run {
       if (COMMON_PROPS.has(k)) continue;
       const f = own(declared, k) as PropField | undefined;
       if (!isObject(f)) continue;
-      if (typeProblem(typeCtx, f.type, val) === undefined) define(props, k, val);
+      if (typeProblem(typeCtx, f.type, val, checked) === undefined) define(props, k, val);
       else if (val !== null || isRequiredField(f)) diagnose('view.prop', `the prop ${quoted(k)} has a value of the wrong type; it is left out`);
     }
 
@@ -706,7 +756,7 @@ class Run {
           if (r.error.code !== 'state.noElement') diagnose('view.bind', `the binding of ${quoted(k)} could not be read; the control is shown empty and disabled`, errorText(r));
           continue;
         }
-        if (typeProblem(typeCtx, f.type, r.value) === undefined) define(props, k, r.value);
+        if (typeProblem(typeCtx, f.type, r.value, checked) === undefined) define(props, k, r.value);
         else if (r.value !== null) diagnose('view.prop', `the state bound to ${quoted(k)} has a value of the wrong type; it is not shown`);
         if (writableTarget(ctx.app, ctx.holder, path)) writable[k] = 'bound';
         else {
@@ -790,7 +840,7 @@ class Run {
     }
     for (const [k, v] of Object.entries(prepared.props ?? {})) {
       if (v === undefined) delete props[k];
-      else define(props, k, toJson(v));
+      else define(props, k, toJsonShared(v));
     }
     if (Array.isArray(prepared.degraded)) degraded.push(...prepared.degraded.filter((d) => typeof d === 'string'));
     if (Array.isArray(prepared.unavailable)) {
@@ -929,7 +979,7 @@ class Run {
       }
       const fallback = this.in.design.token(ref.group, ref.fallback) === 'none' ? null : ref.fallback;
       if (ref.path === '') define(props, ref.prop, fallback);
-      else if (props[ref.prop] !== undefined) setAt(props[ref.prop]!, ref.path, fallback);
+      else if (props[ref.prop] !== undefined) setAt(props, ref.prop, ref.path, fallback);
       // A token name a prop holds may come from the app's state, so the words a painter gets do not repeat it.
       const message = `a ${ref.group} token a prop names does not exist; ${fallback ?? 'nothing'} is used instead`;
       if (!degraded.includes(message)) degraded.push(message);
@@ -1002,11 +1052,11 @@ class Run {
         continue;
       }
       for (const path of paths) {
-        const a = getAt(value, path);
+        const a = getAt(props[k]!, path);
         if (a === undefined || a === null) continue;
         const d = typeof a === 'string' ? this.decideEgress(ctx.app, inst.key, a) : { allowed: false, code: 'egress.denied' };
         if (!d.allowed) {
-          setAt(value, path, null);
+          setAt(props, k, path, null);
           blocked.push({ prop: k, path, code: d.code });
           this.at(inst, ctx, 'view.egress', `an address in ${quoted(k)} was refused (${d.code}); it is not loaded`);
         }
@@ -1016,7 +1066,7 @@ class Run {
   }
 
   private writeOutput(ctx: Ctx, inst: Instance, name: string, pointer: string, value: Json, type: TypeRef, typeCtx: TypeContext, diagnose: (c: string, m: string, d?: string) => void): void {
-    if (typeProblem(typeCtx, type, value) !== undefined) {
+    if (typeProblem(typeCtx, type, value, checked) !== undefined) {
       diagnose('view.output', `the output ${quoted(name)} computed a value of the wrong type; it is not written`);
       return;
     }

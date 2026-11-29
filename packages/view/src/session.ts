@@ -10,7 +10,7 @@ import type { App, ConfirmPrompt } from '@openappdefinition/runtime';
 import { coreModels } from './core-models.ts';
 import { DesignContext } from './design.ts';
 import { checkFields, typeProblem } from './fields.ts';
-import { cutToFit, deepFreeze, isObject, messageOf, own, toJson } from './json.ts';
+import { cutToFit, deepFreeze, isObject, jsonText, messageOf, own, sharedValues, toJson } from './json.ts';
 import type { ControlModel, EventContext, EventNode, EventOutcome, ModelServices } from './model.ts';
 import { Evaluator, bindingContext, errorText, inputDefaults, resolveView } from './resolver.ts';
 import type { NodeRecord, OutputWrite } from './resolver.ts';
@@ -879,6 +879,7 @@ export class LocalSession implements ViewSession {
       return;
     }
     this.dirty = false;
+    sharedValues();
     const entries = this.stack.entries;
     const shownEntries = entries.slice(Math.max(0, entries.length - this.shown));
     const budget = { nodes: 0, work: 0 };
@@ -929,7 +930,8 @@ export class LocalSession implements ViewSession {
     }
     if (nav !== null) diagnostics.push(...nav.diagnostics);
     const body = { ...this.body(0, views, diagnostics), sections: nav?.sections ?? null, navigation: nav?.navigation ?? null };
-    const text = JSON.stringify(body);
+    // The same text either way: from the texts of kept copies where many values were given again, otherwise JSON.stringify's own, quicker for a small tree.
+    const text = sharedValues() >= SHARED_TEXT_FROM ? jsonText(body) : JSON.stringify(body);
     if (text !== this.text) {
       this.text = text;
       this.revision++;
@@ -971,6 +973,9 @@ export class LocalSession implements ViewSession {
  * Opens the visual surface of a running app for the person whose session
  * `app` is. The host opens and closes the surface itself.
  */
+/** How many values given again from kept copies make writing a tree's text from the texts kept quicker than writing it whole. */
+const SHARED_TEXT_FROM = 2000;
+
 export function createSession(app: App, options: SessionOptions = {}): LocalSession {
   return new LocalSession(app, options);
 }
