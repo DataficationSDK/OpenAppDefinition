@@ -249,7 +249,7 @@ export const OUTLINE_FIELDS: Readonly<Record<AuditKind, readonly string[]>> = {
   lifecycle: ['event', 'phase', 'definition', 'version', 'request', 'part'],
   update: ['check', 'requests', 'fromVersion', 'fromDigest', 'toVersion', 'toDigest'],
   access: ['check'],
-  'grant.issue': ['check', 'request', 'part', 'personal', 'capability', 'module', 'byUse'],
+  'grant.issue': ['check', 'request', 'part', 'personal', 'capability', 'module', 'byUse', 'contained'],
   'grant.delegate': ['check', 'request', 'part'],
   'grant.deny': ['check', 'request', 'part', 'personal', 'capability', 'operation', 'scope', 'module', 'action', 'resource', 'decision', 'answered'],
   'grant.revoke': ['request', 'part', 'withdrawn', 'forgotten', 'replaced', 'declined'],
@@ -429,7 +429,7 @@ function isGrantAct(e: AuditEntry): boolean {
     case 'grant.delegate':
       return check === 'delegate' && only(['check', 'holder', 'grant', 'parent']);
     case 'grant.issue':
-      return check === 'issue' && only([...ANSWER_KEYS, 'byUse', 'replaces', 'grant']);
+      return check === 'issue' && only([...ANSWER_KEYS, 'byUse', 'contained', 'replaces', 'grant']);
     case 'grant.deny':
       return check === 'issue' && own(d, 'decision') === 'declined' && only([...ANSWER_KEYS, 'decision', 'answered', 'replaces']);
     case 'grant.revoke':

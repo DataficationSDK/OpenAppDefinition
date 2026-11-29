@@ -197,16 +197,28 @@ export interface IssueContext {
    * still the one entitled to answer (the owner for an instance request, the
    * person for a personal one), and every check on who may answer applies
    * unchanged. The `grant.issue` record carries `byUse: true`. Refused for a
-   * code request, which always needs an answer, and while a decline of the
+   * code request, which is never given by use, and while a decline of the
    * request stands for the instance or the person concerned, since a
    * declined or revoked request is given again only when someone entitled
    * to answer allows it.
    */
   byUse?: true;
+  /**
+   * `issue` only. Set when the request is contained: what is done under it
+   * stays inside the app, so nobody was asked. A code request is contained
+   * when the host runs its module in its sandbox; a capability request when
+   * the host's own provider promises it for every scope the request names.
+   * The issuer is still the one entitled to answer, and every check on who
+   * may answer applies unchanged. The `grant.issue` record carries
+   * `contained: true`. Refused together with `byUse`, and while a decline of
+   * the request stands for the instance or the person concerned, as for a
+   * request given by use.
+   */
+  contained?: true;
 }
 
 /** Context of `decline`. */
-export interface DeclineContext extends Omit<IssueContext, 'byUse'> {
+export interface DeclineContext extends Omit<IssueContext, 'byUse' | 'contained'> {
   /**
    * Required. `true` when a person entitled to answer (or an agent holding
    * their authority) declined: the decline is remembered and the request is
@@ -1740,7 +1752,7 @@ export class GrantStore {
     try {
       ctx = readOnce(context, 'issue context');
       issuer = copyPrincipal(own(ctx, 'issuer'));
-      return this.issueInner(request, decision, this.readContext(ctx, issuer, request, ['byUse']));
+      return this.issueInner(request, decision, this.readContext(ctx, issuer, request, ['byUse', 'contained']));
     } catch (e) {
       this.refuseAnswer('issue', ctx, issuer, e);
       throw e;
@@ -1764,11 +1776,15 @@ export class GrantStore {
     if (n === null) fail('invalid', 'a declined request is recorded with decline(), not issue()');
     const byUse = own(c.raw, 'byUse');
     if (byUse !== undefined && byUse !== true) fail('invalid', 'byUse is either true or left out');
-    if (byUse === true && req.code !== undefined) fail('invalid', 'a request to run code always needs an answer, so it is never given by use');
+    if (byUse === true && req.code !== undefined) fail('invalid', 'a request to run code is never given by use; nobody is asked for it when it is contained');
+    const contained = own(c.raw, 'contained');
+    if (contained !== undefined && contained !== true) fail('invalid', 'contained is either true or left out');
+    if (contained === true && byUse === true) fail('invalid', 'a grant is given by use or contained, not both');
+    const unasked = byUse === true || contained === true;
     const now = this.clock();
     this.purgeInstance(c.app, now.ms);
     const { person, authority, answerer } = this.entitlement(c, now);
-    if (byUse === true) {
+    if (unasked) {
       const standing = this.declines.get(declineKey(c.app, c.part, c.requestName, person));
       if (standing !== undefined && standing.basis === c.declared.basis) {
         fail('forbidden', 'this request was declined, or its permission was revoked; it is given again only when someone entitled to answer allows it');
@@ -1845,7 +1861,7 @@ export class GrantStore {
       kind: 'grant.issue',
       principal: auditOf(c.issuer) as AuditPrincipal,
       ...(c.cause === undefined ? {} : { cause: c.cause }),
-      data: { ...answerData(c, frozen), ...(byUse === true ? { byUse: true } : {}), ...(replaced.length === 0 ? {} : { replaces: replaced.map((r) => r.id) }), grant: cloneJson(frozen) },
+      data: { ...answerData(c, frozen), ...(byUse === true ? { byUse: true } : {}), ...(contained === true ? { contained: true } : {}), ...(replaced.length === 0 ? {} : { replaces: replaced.map((r) => r.id) }), grant: cloneJson(frozen) },
       outcome: 'ok',
     });
     this.commit(frozen);

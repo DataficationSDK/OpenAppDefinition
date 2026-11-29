@@ -356,7 +356,7 @@ describe('issue: a request given by use', () => {
     assert.deepEqual(mine.issuer, { id: 'bob', kind: 'person' });
   });
 
-  it('is refused for a code request, which always needs an answer, and for any value but true', () => {
+  it('is refused for a code request, which is never given by use, and for any value but true', () => {
     const h = installed();
     throwsReason(() => h.store.issue(SCORING, {}, codeCtx({ byUse: true })), 'invalid');
     for (const bad of [false, 'yes', 1, null]) throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ byUse: bad } as never)), 'invalid');
@@ -383,5 +383,64 @@ describe('issue: a request given by use', () => {
     // A changed request is asked again, so a decline of its earlier form does not stand.
     h.store.declareRequests(APP, declared('b2'), { by: alice });
     h.store.issue(READ_SAVINGS, {}, ctx({ request: 'other', byUse: true }));
+  });
+});
+
+describe('issue: a contained request', () => {
+  const recordOf = (h: ReturnType<typeof installed>, id: string) => h.log.query({ kind: 'grant.issue' }).find((r) => (r.data as { grant?: { id: string } }).grant?.id === id);
+
+  it('issues a code grant without an answer, for the module text, and its record says contained', () => {
+    const h = installed();
+    const g = h.store.issue(SCORING, {}, codeCtx({ contained: true }));
+    assert.equal(g.kind, 'code');
+    assert.deepEqual(g.issuer, { id: 'alice', kind: 'person' }, 'the issuer is still the one entitled to answer');
+    const data = recordOf(h, g.id)?.data as Record<string, unknown>;
+    assert.equal(data['contained'], true);
+    assert.equal('byUse' in data, false);
+    const view = outline(recordOf(h, g.id) as never) as { data: Record<string, unknown> };
+    assert.equal(view.data['contained'], true, 'the outline keeps it');
+  });
+
+  it('issues a capability grant without an answer when the host says it is contained', () => {
+    const h = installed();
+    const plain = h.store.issue(READ_SAVINGS, {}, ctx({ request: 'other' }));
+    const g = h.store.issue(READ_SAVINGS, {}, ctx({ contained: true }));
+    const strip = (x: object) => {
+      const { id: _id, request: _request, ...rest } = x as { id: string; request: string };
+      return rest;
+    };
+    assert.deepEqual(strip(g), strip(plain), 'nothing about the grant differs');
+    assert.equal((recordOf(h, g.id)?.data as Record<string, unknown>)['contained'], true);
+    assert.equal('contained' in (recordOf(h, plain.id)?.data as object), false);
+  });
+
+  it('is refused together with byUse, for any value but true, and in a decline', () => {
+    const h = installed();
+    throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ byUse: true, contained: true } as never)), 'invalid');
+    for (const bad of [false, 'yes', 1, null]) throwsReason(() => h.store.issue(SCORING, {}, codeCtx({ contained: bad } as never)), 'invalid');
+    throwsReason(() => h.store.decline(SCORING, { ...codeCtx(), answered: true, contained: true } as never), 'invalid');
+    assert.equal(h.store.list({ kind: 'code' }).length, 0);
+    assert.equal(h.store.list({ kind: 'capability' }).length, 0);
+  });
+
+  it('applies every check on who may answer unchanged', () => {
+    const h = installed();
+    h.store.grantAccess(APP, bob, { actions: '*', resources: '*' }, alice);
+    throwsReason(() => h.store.issue(SCORING, {}, codeCtx({ issuer: bob, contained: true })), 'forbidden');
+    throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ issuer: bob, contained: true })), 'forbidden');
+  });
+
+  it('issues nothing while a decline or a revocation stands, until someone entitled allows it', () => {
+    const h = installed();
+    h.store.decline(SCORING, { ...codeCtx(), answered: true });
+    throwsReason(() => h.store.issue(SCORING, {}, codeCtx({ contained: true })), 'forbidden');
+    assert.equal(h.store.list({ kind: 'code' }).length, 0);
+    // The owner allows it: the decline is forgotten, and a contained grant may be issued again.
+    const allowed = h.store.issue(SCORING, {}, codeCtx());
+    h.store.revoke(allowed.id, alice);
+    throwsReason(() => h.store.issue(SCORING, {}, codeCtx({ contained: true })), 'forbidden');
+    h.store.issue(SCORING, {}, codeCtx());
+    const again = h.store.issue(SCORING, {}, codeCtx({ contained: true }));
+    assert.equal(again.kind, 'code');
   });
 });
