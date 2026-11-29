@@ -4,12 +4,42 @@
  * pages. A pick is sent as a position, and the presenter supplies the item.
  */
 import { clean, setAttr } from '../dom.ts';
+import { listMove } from '@openappdefinition/view';
 import type { ViewNode } from '@openappdefinition/view';
+import { movesOf } from '../paint/move.ts';
+import type { MovableItem, Place } from '../paint/move.ts';
 import type { ControlRenderer, RenderContext } from '../paint/types.ts';
 import { field, fieldNum, fieldStr, isPlain, list, oneOf, records, slot } from '../paint/tree.ts';
 import { CORE, columnDigits, formatCell, fromInteractive, keyed, labelOf, setText, text } from './common.ts';
 import { labelHeadline, ownName } from './header.ts';
 
+/** What a list's Move menus offer, as the page draws them. */
+export interface ListMoveOffer {
+  /** The lists its items may go to, in the order of the view: the key to raise `move` on and the label the menu names. */
+  readonly to: readonly { readonly list: string; readonly label: string }[];
+  /** The items that may move, in order: the id of each one's instance of the item slot, and its position in the list from 1. */
+  readonly items: readonly { readonly id: string; readonly position: number }[];
+}
+
+/**
+ * What the page offers for moving the items of a list: null when the list
+ * takes no part or has nowhere to send them. Every item not held in place
+ * (`fixed`) gets a Move control, whose menu names each list of `to`.
+ */
+export function listMoveOffer(node: ViewNode): ListMoveOffer | null {
+  const move = listMove(node);
+  if (move === null || move.to.length === 0) return null;
+  const fixed = new Set(move.fixed);
+  return { to: move.to, items: slot(node, 'item').flatMap((inst, i) => (fixed.has(inst.id) ? [] : [{ id: inst.id, position: i + 1 }])) };
+}
+
+/**
+ * A list. When the presenter says its items may go to other lists of its
+ * move group (`listMove`), the list is a place of the surface's moves
+ * (`paint/move.ts`): each item not held in place gets a Move control and can
+ * be dragged, and a move is raised as `move` on the list the item lands in,
+ * naming the list it came from and the item's slot instance id.
+ */
 export const listControl: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const ul = h('ul', { class: 'oad-c-list-items', attrs: { role: 'list' } });
@@ -18,10 +48,34 @@ export const listControl: ControlRenderer = (ctx) => {
   const headline = labelHeadline(ctx);
   const items = new Map<string, HTMLElement>();
   let selectable = false;
+  let place: { key: string; place: Place } | null = null;
 
   const pick = (li: HTMLElement): void => {
     const index = Number(li.getAttribute('data-index'));
     if (selectable && Number.isInteger(index)) void ctx.event('select', { index });
+  };
+  // An item moved here from another list: raised through this list's own node, and answered by the app.
+  const take = (from: string, id: string): Promise<boolean> => ctx.event('move', { from, id }).then((r) => r?.ok === true);
+  const moves = (node: ViewNode): void => {
+    const offer = listMoveOffer(node);
+    if (offer === null) {
+      place?.place.dispose();
+      place = null;
+      return;
+    }
+    if (place !== null && place.key !== node.key) {
+      place.place.dispose();
+      place = null;
+    }
+    place ??= { key: node.key, place: movesOf(ctx.overlays).place(node.key) };
+    const to = offer.to.map((t) => ({ place: t.list, label: t.label }));
+    const movable: MovableItem[] = [];
+    for (const it of offer.items) {
+      const li = items.get(it.id);
+      // The list gives its items no name of their own: the Move control names one by its position.
+      if (li !== undefined) movable.push({ key: it.id, element: li, name: '', position: it.position, to });
+    }
+    place.place.set({ element, container: ul, items: movable, take });
   };
   ul.addEventListener('click', (event) => {
     if (!selectable) return;
@@ -74,8 +128,11 @@ export const listControl: ControlRenderer = (ctx) => {
       setText(empty, text(node, 'empty', 500) || 'Nothing to show yet.');
       setAttr(empty, 'hidden', !isEmpty);
       setAttr(ul, 'hidden', isEmpty);
+      moves(node);
     },
     dispose() {
+      place?.place.dispose();
+      place = null;
       headline.dispose();
     },
   };

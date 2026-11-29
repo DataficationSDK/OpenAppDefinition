@@ -775,6 +775,41 @@ const RULES = `
 .oad-root :is(.oad-c-group[data-emphasis="high"], .oad-view[data-card="view"], .oad-c-dialog) .oad-c-list-item[data-selectable] { padding-inline: 8px; margin-inline: -8px; border-radius: var(--oad-ui-r-m); }
 .oad-root .oad-c-list-item > .oad-c-stack[data-direction="horizontal"] { align-items: center; }
 .oad-root .oad-c-list-item > .oad-c-switch { align-self: stretch; }
+/* Items that move between places (paint/move.ts): the Move control and its menu, the raised copy that follows the pointer, the copy that shows an item on its way, and the marks of a drag. Every rule needs a mark the moves put on: a page without movable items is drawn as before. An empty list that takes items is one card high, so that it is easy to let an item go on and the page does not shift when one lands there. Where nothing hovers, or the window is narrow, the Move control always shows. */
+.oad-root [data-oad-movable] { position: relative; }
+.oad-root .oad-c-list[data-oad-place] > .oad-c-empty { box-sizing: border-box; display: flex; align-items: center; justify-content: center; min-height: 48px; padding: 12px 16px; }
+.oad-root :is(.oad-c-group[data-emphasis="high"], .oad-view[data-card="view"], .oad-c-dialog) .oad-c-list[data-oad-place] > .oad-c-empty { padding: 12px 0; }
+.oad-root .oad-c-list[data-oad-place] > .oad-c-empty[hidden] { display: none; }
+.oad-root .oad-c-list-item[data-oad-movable] { padding-inline-end: 40px; }
+.oad-root :is(.oad-c-group[data-emphasis="high"], .oad-view[data-card="view"], .oad-c-dialog) .oad-c-list-item[data-oad-movable] { padding-inline-end: 28px; }
+.oad-root .oad-move-control { position: absolute; top: max(2px, calc(8px + 0.5lh - 14px)); inset-inline-end: 8px; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; margin: 0; border: 0; border-radius: var(--oad-ui-r-s); background: transparent; color: var(--oad-ui-muted); cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; transition: opacity var(--oad-ui-quick) ease, background-color var(--oad-ui-quick) ease, color var(--oad-ui-quick) ease; }
+.oad-root :is(.oad-c-group[data-emphasis="high"], .oad-view[data-card="view"], .oad-c-dialog) .oad-c-list-item[data-oad-movable] > .oad-move-control { inset-inline-end: -4px; }
+.oad-root .oad-move-control .oad-icon { width: 18px; height: 18px; stroke-width: 3.2; }
+.oad-root .oad-move-control:hover, .oad-root .oad-move-control[aria-expanded="true"] { background: var(--oad-ui-press); color: var(--oad-ui-text); }
+.oad-root .oad-move-control:focus-visible { outline-offset: 0; }
+.oad-root .oad-move-control[aria-disabled="true"] { cursor: default; }
+@media (hover: hover) and (min-width: 641px) {
+  .oad-root .oad-move-control { opacity: 0; }
+  .oad-root [data-oad-movable]:is(:hover, :focus-within) > .oad-move-control, .oad-root .oad-move-control:is(:focus-visible, [aria-expanded="true"]), .oad-root .oad-move-lift .oad-move-control { opacity: 1; }
+}
+.oad-root [data-oad-lifted] { opacity: 0.35; }
+.oad-root [data-oad-moving], .oad-root .oad-move-on-way { opacity: 0.55; }
+.oad-root .oad-move-on-way { pointer-events: none; }
+.oad-root .oad-move-on-way[data-oad-done] { opacity: 1; }
+.oad-root [data-oad-gliding] { opacity: 0 !important; }
+.oad-root [data-oad-away] { position: absolute !important; width: 1px !important; height: 1px !important; min-height: 0 !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important; white-space: nowrap !important; border: 0 !important; }
+.oad-root[data-oad-dragging], .oad-root[data-oad-dragging] * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+.oad-root .oad-move-lift { position: fixed; inset: auto; margin: 0; z-index: 2147483000; pointer-events: none; overflow: hidden; color: inherit; background: var(--oad-ui-surface); border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-box); box-shadow: var(--oad-ui-shadow-high); }
+.oad-root [data-oad-target] { border-radius: var(--oad-ui-r-box); background-color: var(--oad-ui-tint); box-shadow: 0 0 0 6px var(--oad-ui-tint); outline: 2px solid var(--oad-ui-accent); outline-offset: 6px; }
+.oad-root [data-oad-landing][hidden] { display: block !important; }
+.oad-root .oad-c-list-items[data-oad-landing][hidden] { display: flex !important; }
+.oad-root .oad-c-list:has(> .oad-c-list-items[data-oad-landing]) > .oad-c-empty { display: none !important; }
+.oad-root .oad-move-menu { position: fixed; inset: auto; left: 0; top: 0; margin: 0; z-index: 2147483001; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; width: max-content; min-width: 184px; max-width: min(296px, calc(100vw - 16px)); padding: 6px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-box); background: var(--oad-ui-raised); color: var(--oad-ui-text); box-shadow: var(--oad-ui-shadow-high); font-family: var(--oad-ui-family); font-size: var(--oad-ui-size); font-weight: var(--oad-type-body-weight, 400); line-height: 1.35; text-align: start; white-space: normal; cursor: default; }
+.oad-root .oad-move-entry { display: flex; align-items: center; flex: none; width: 100%; min-height: 36px; padding: 6px 12px; border: 0; border-radius: var(--oad-ui-r-m); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.oad-root .oad-move-entry:hover { background: var(--oad-ui-hover); }
+.oad-root .oad-move-entry:focus { outline: none; background: var(--oad-ui-press); }
+.oad-root .oad-move-entry:focus-visible { outline: 2px solid var(--oad-ui-focus); outline-offset: -2px; }
+@media (pointer: coarse) { .oad-root .oad-move-entry { min-height: 44px; } }
 /* An empty list, table or chart looks alike: the muted words, centred, in the same box the content would have. */
 .oad-root .oad-c-empty { padding: 32px 16px; text-align: center; color: var(--oad-ui-muted); }
 .oad-root .oad-c-list > .oad-c-empty { border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-box); background: var(--oad-ui-surface); }
@@ -1380,6 +1415,10 @@ const RULES = `
   .oad-root .oad-c-tab[aria-selected="true"]::after { background: Highlight; }
   .oad-root .oad-c-table-grid tr[data-selected] > :is(th, td) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .oad-root .oad-c-mark--active { stroke: Highlight; }
+  .oad-root .oad-move-menu, .oad-root .oad-move-lift { border: 1px solid CanvasText; }
+  .oad-root .oad-move-control { color: ButtonText; }
+  .oad-root .oad-move-entry:focus { outline: 2px solid Highlight; outline-offset: -2px; }
+  .oad-root [data-oad-target] { outline-color: Highlight; }
   .oad-root .oad-c-dot { forced-color-adjust: none; border: 1px solid CanvasText; }
   .oad-root .oad-c-palette-item[data-checked] .oad-c-dot { outline-color: Highlight; }
   .oad-root .oad-c-palette-row[data-kind="icon"] { border: 1px solid CanvasText; }
