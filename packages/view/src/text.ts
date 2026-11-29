@@ -326,6 +326,7 @@ function facts(node: ViewNode): string[] {
         if (Array.isArray(s['points'])) for (const pt of s['points']) if (isObject(pt) && typeof pt['x'] === 'number' && Number.isFinite(pt['x']) && typeof pt['y'] === 'number' && Number.isFinite(pt['y'])) points++;
       }
       out.push(`${scene.length} shape(s)${paths > 0 ? `, ${paths} path(s) through ${points} point(s)` : ''}`);
+      if (p['mode'] === 'light' || p['mode'] === 'dark') out.push(`drawn in ${p['mode']} mode`);
       if (typeof p['summary'] === 'string') out.push(q(p['summary']));
       break;
     }

@@ -5,7 +5,8 @@
  * canvas reported as degraded in words that say how much was left out; the
  * text outline says how many paths and points a scene holds. The shapes and
  * fields that draw curves pass through as written, a curved point counts as
- * one, and control fields that make no curve are told.
+ * one, and control fields that make no curve are told. The outline says
+ * the mode a scene keeps with `mode`.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -128,4 +129,16 @@ test('a point whose control fields make no curve is drawn straight and told, and
   assert.deepEqual(cv.degraded, ['2 of the points of a path have control fields that make no curve (cx and cy, or c1x, c1y, c2x and c2y, each a number), and the segments ending there are drawn straight']);
   const { session: whole } = await open(viewDef(canvas([{ kind: 'path', points: points.slice(3) }])));
   assert.deepEqual(find(whole.current(), 'cv').degraded, [], 'a quadratic curve given with part of a cubic one is a whole curve');
+});
+
+test('the outline says the mode a scene keeps, and nothing of a mode for a scene that follows the page', async () => {
+  const shapes = [{ kind: 'rect', x: 0.1, y: 0.1, width: 0.2, height: 0.2, fill: 'text' }];
+  for (const [props, said] of [[{ mode: 'light' }, 'drawn in light mode'], [{ mode: 'dark' }, 'drawn in dark mode'], [{}, null]] as const) {
+    const d = viewDef({ control: 'core:canvas', id: 'cv', props: { label: 'Board', scene: shapes, ...props } });
+    const { session } = await open(d);
+    const text = renderText(session.current());
+    assert.ok(text.includes('1 shape(s)'), text);
+    if (said === null) assert.ok(!text.includes(' mode'), text);
+    else assert.ok(text.includes(`1 shape(s) ${said}`), text);
+  }
 });
