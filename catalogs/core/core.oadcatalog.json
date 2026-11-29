@@ -163,7 +163,7 @@
             "width": { "type": "number", "minimum": 0, "description": "Width, as a fraction of the canvas width." },
             "height": { "type": "number", "minimum": 0, "description": "Height, as a fraction of the canvas height." },
             "radius": { "type": "number", "minimum": 0, "description": "Radius of the rounded corners, as a fraction of the canvas width as strokeWidth is. It is drawn at most half the shorter side, so a large radius rounds the short ends whole. Defaults to 0, square corners." },
-            "fill": { "type": "string", "description": "Color token name used to fill the shape. Absent means no fill." },
+            "fill": { "$ref": "#/types/Fill", "description": "Color token name used to fill the shape, or a gradient that runs between colors across the shape's box. Absent means no fill." },
             "stroke": { "type": "string", "description": "Color token name for the outline. Absent means no outline." },
             "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
             "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
@@ -171,7 +171,8 @@
             "join": { "type": "string", "enum": ["round", "sharp", "bevel"], "description": "How the line turns a corner: round, sharp (pointed, and cut flat where a corner is very narrow) or bevel (cut flat). Defaults to sharp." },
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the shape's center. Defaults to 0." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
-            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." },
+            "shadow": { "$ref": "#/types/Shadow", "description": "A soft shadow under the shape, by how far it seems lifted: low, medium or high. A shape with a fill casts it from its fill, one without from its line. It never moves anything or changes what is under the pointer." }
           },
           "required": ["kind", "x", "y", "width", "height"],
           "additionalProperties": false
@@ -186,13 +187,14 @@
             "x": { "type": "number", "description": "Horizontal position of the center." },
             "y": { "type": "number", "description": "Vertical position of the center." },
             "r": { "type": "number", "minimum": 0, "description": "Radius, as a fraction of the canvas width." },
-            "fill": { "type": "string", "description": "Color token name used to fill the shape. Absent means no fill." },
+            "fill": { "$ref": "#/types/Fill", "description": "Color token name used to fill the shape, or a gradient that runs between colors across the shape's box. Absent means no fill." },
             "stroke": { "type": "string", "description": "Color token name for the outline. Absent means no outline." },
             "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
             "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
             "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of each dash of the outline: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to flat." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
-            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." },
+            "shadow": { "$ref": "#/types/Shadow", "description": "A soft shadow under the shape, by how far it seems lifted: low, medium or high. A shape with a fill casts it from its fill, one without from its line. It never moves anything or changes what is under the pointer." }
           },
           "required": ["kind", "x", "y", "r"],
           "additionalProperties": false
@@ -208,14 +210,15 @@
             "y": { "type": "number", "description": "Vertical position of the center." },
             "radiusX": { "type": "number", "minimum": 0, "description": "Half the width before any rotation, as a fraction of the canvas width." },
             "radiusY": { "type": "number", "minimum": 0, "description": "Half the height before any rotation, also as a fraction of the canvas width, so that equal radii make a circle." },
-            "fill": { "type": "string", "description": "Color token name used to fill the shape. Absent means no fill." },
+            "fill": { "$ref": "#/types/Fill", "description": "Color token name used to fill the shape, or a gradient that runs between colors across the shape's box. Absent means no fill." },
             "stroke": { "type": "string", "description": "Color token name for the outline. Absent means no outline." },
             "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
             "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
             "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of each dash of the outline: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to flat." },
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the center. Defaults to 0." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
-            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." },
+            "shadow": { "$ref": "#/types/Shadow", "description": "A soft shadow under the shape, by how far it seems lifted: low, medium or high. A shape with a fill casts it from its fill, one without from its line. It never moves anything or changes what is under the pointer." }
           },
           "required": ["kind", "x", "y", "radiusX", "radiusY"],
           "additionalProperties": false
@@ -234,12 +237,13 @@
             "to": { "type": "number", "description": "Where the arc ends, in degrees as from is. The arc runs clockwise from from to to: when to is not past from nothing is drawn, and when it is a whole turn or more past it the whole circle is, so a ring of progress p runs from -90 to -90 + 360 * p." },
             "stroke": { "type": "string", "description": "Color token name for the arc, or for the outline of the wedge when it has a fill. Absent means the design system's text color, or no line when the arc has a fill." },
             "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
-            "fill": { "type": "string", "description": "Color token name used to fill the wedge between the arc and its center. Absent means no fill." },
+            "fill": { "$ref": "#/types/Fill", "description": "Color token name used to fill the wedge between the arc and its center, or a gradient across the box of its whole circle, so that one running from the middle outward runs from the center to the arc. Absent means no fill." },
             "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
             "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of the line and of each of its dashes: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to round." },
             "join": { "type": "string", "enum": ["round", "sharp", "bevel"], "description": "How the line turns a corner: round, sharp (pointed, and cut flat where a corner is very narrow) or bevel (cut flat). Defaults to round." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
-            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." },
+            "shadow": { "$ref": "#/types/Shadow", "description": "A soft shadow under the shape, by how far it seems lifted: low, medium or high. A shape with a fill casts it from its fill, one without from its line. It never moves anything or changes what is under the pointer." }
           },
           "required": ["kind", "x", "y", "radius", "from", "to"],
           "additionalProperties": false
@@ -260,7 +264,8 @@
             "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
             "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of the line and of each of its dashes: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to round." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
-            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." },
+            "shadow": { "$ref": "#/types/Shadow", "description": "A soft shadow under the shape, by how far it seems lifted: low, medium or high. A shape with a fill casts it from its fill, one without from its line. It never moves anything or changes what is under the pointer." }
           },
           "required": ["kind", "x", "y", "x2", "y2"],
           "additionalProperties": false
@@ -275,13 +280,14 @@
             "points": { "type": "array", "description": "The points the line passes through, in order, each a PathPoint: an object { x, y } of two numbers placed as every position of a scene, reached by a straight segment from the point before or by a curve toward control points of its own. The first point's control points bend the segment that closes a closed path and mean nothing otherwise. An element that is not an object with two numbers x and y is passed over." },
             "stroke": { "type": "string", "description": "Color token name for the line. Absent means the design system's text color, or no line when the path has a fill." },
             "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
-            "fill": { "type": "string", "description": "Color token name used to fill the inside, as if the last point were joined to the first. Absent means no fill." },
+            "fill": { "$ref": "#/types/Fill", "description": "Color token name used to fill the inside, as if the last point were joined to the first, or a gradient across the box around the line. Absent means no fill." },
             "closed": { "type": "boolean", "description": "Whether the line also joins the last point to the first. Defaults to false." },
             "dash": { "type": "string", "enum": ["solid", "dashed", "dotted"], "description": "How the line is drawn: solid, dashed or dotted. A dash is three times as long as the line is wide and a dot as long as it is wide, with a gap of two widths after a dash and one after a dot. Defaults to solid." },
             "cap": { "type": "string", "enum": ["round", "flat", "square"], "description": "The ends of the line and of each of its dashes: round, flat (ending exactly where the line ends) or square (reaching half the width past it). Defaults to round." },
             "join": { "type": "string", "enum": ["round", "sharp", "bevel"], "description": "How the line turns a corner: round, sharp (pointed, and cut flat where a corner is very narrow) or bevel (cut flat). Defaults to round." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
-            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." },
+            "shadow": { "$ref": "#/types/Shadow", "description": "A soft shadow under the shape, by how far it seems lifted: low, medium or high. A shape with a fill casts it from its fill, one without from its line. It never moves anything or changes what is under the pointer." }
           },
           "required": ["kind", "points"],
           "additionalProperties": false
@@ -299,10 +305,11 @@
             "size": { "type": "number", "minimum": 0, "description": "Height of the text, as a fraction of the canvas width." },
             "align": { "type": "string", "enum": ["start", "center", "end"], "description": "Which part of the text sits at the anchor. Defaults to center." },
             "weight": { "type": "string", "enum": ["body", "emphasis"], "description": "How heavy the letters are, as the design system's type says: body for ordinary text, emphasis for text that should stand out, as a core:text style. Defaults to body." },
-            "fill": { "type": "string", "description": "Color token name for the text. Absent means the design system's text color." },
+            "fill": { "$ref": "#/types/Fill", "description": "Color token name for the text, or a gradient across the box the text takes: as wide as it is drawn and as tall as its size. Absent means the design system's text color." },
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the shape's center. Defaults to 0." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
-            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." },
+            "shadow": { "$ref": "#/types/Shadow", "description": "A soft shadow under the shape, by how far it seems lifted: low, medium or high. A shape with a fill casts it from its fill, one without from its line. It never moves anything or changes what is under the pointer." }
           },
           "required": ["kind", "x", "y", "text"],
           "additionalProperties": false
@@ -321,7 +328,8 @@
             "source": { "type": "string", "description": "The uri of a file reference returned by a capability, which needs no grant, or an absolute http or https address, which the host loads only under an http.read grant for that origin. It is the only part of a scene that can cause a fetch, and the address the egress rule applies to." },
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the shape's center. Defaults to 0." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
-            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." },
+            "shadow": { "$ref": "#/types/Shadow", "description": "A soft shadow under the shape, by how far it seems lifted: low, medium or high. A shape with a fill casts it from its fill, one without from its line. It never moves anything or changes what is under the pointer." }
           },
           "required": ["kind", "x", "y", "width", "height", "source"],
           "additionalProperties": false
@@ -339,6 +347,7 @@
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the group's origin. Defaults to 0." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shapes are, from 0 (invisible) to 1 (solid), multiplied with the opacity of each. Defaults to 1." },
             "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." },
+            "shadow": { "$ref": "#/types/Shadow", "description": "A soft shadow under all the shapes it holds, cast by them as one, by how far they seem lifted: low, medium or high. It never moves anything or changes what is under the pointer." },
             "shapes": { "type": "array", "items": { "$ref": "#/types/Shape" }, "description": "The shapes of the group, in drawing order, in its own space." }
           },
           "required": ["kind", "shapes"],
@@ -358,12 +367,53 @@
             "scale": { "type": "number", "minimum": 0, "description": "How many times its own size the placement is drawn: every position and size of its shapes, measured from its origin, is multiplied by it, line widths and text sizes included. Defaults to 1." },
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the placement's origin. Defaults to 0." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shapes are, from 0 (invisible) to 1 (solid), multiplied with the opacity of each. Defaults to 1." },
-            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." }
+            "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." },
+            "shadow": { "$ref": "#/types/Shadow", "description": "A soft shadow under all the shapes it holds, cast by them as one, by how far they seem lifted: low, medium or high. It never moves anything or changes what is under the pointer." }
           },
           "required": ["kind", "symbol"],
           "additionalProperties": false
         }
       ]
+    },
+    "Fill": {
+      "title": "Fill",
+      "description": "How a shape is filled: a color token name, or a gradient that runs between colors across the shape's own box. A gradient is linear (along angle, in degrees clockwise: 0 runs from left to right, 90, the default, from top to bottom, from one corner of the box to the other) or radial (from the middle of the box out to its farthest edge), through two to eight stops; there are no color codes, pixel positions, focus points or repeats. A stroke stays one color. A host that cannot draw a gradient fills the shape with its first stop's color at that stop's opacity, so write the main color first. Use a gradient for light that falls on something (a fill that runs from a color to a deeper one) or a shine (a color fading to nothing over a plain fill), on a few shapes; it spoils a drawing when every shape has one, or when it runs between unrelated colors.",
+      "oneOf": [
+        { "type": "string", "description": "A color token name, such as accent or category2." },
+        {
+          "type": "object",
+          "properties": {
+            "gradient": { "type": "string", "enum": ["linear", "radial"], "description": "How the colors run: linear, along angle across the box; radial, from its middle outward." },
+            "angle": { "type": "number", "description": "For linear, the direction the colors run in, in degrees clockwise: 0 from left to right, 90 from top to bottom, 180 from right to left. Defaults to 90. A radial gradient has none." },
+            "stops": { "type": "array", "minItems": 2, "maxItems": 8, "items": { "$ref": "#/types/GradientStop" }, "description": "The colors the gradient runs through, in order, from the start to the end." }
+          },
+          "required": ["gradient", "stops"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "GradientStop": {
+      "title": "Gradient stop",
+      "description": "One color of a gradient: a color token name, or an object with the color, its opacity and where it sits. Inside a symbol the name given takes the color of the placement, as a plain fill does. Stops that do not say where they sit are spread evenly between those that do, the first at the start and the last at the end; a stop never sits before the one ahead of it.",
+      "oneOf": [
+        { "type": "string", "description": "A color token name, fully opaque." },
+        {
+          "type": "object",
+          "properties": {
+            "color": { "type": "string", "description": "A color token name, or given inside a symbol." },
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the color is at this stop, from 0 (none of it) to 1 (solid), so a shine or a shade is one color fading to nothing. Defaults to 1." },
+            "at": { "type": "number", "minimum": 0, "maximum": 1, "description": "Where the stop sits along the gradient, from 0 at the start to 1 at the end, when the stops are not to be spread evenly." }
+          },
+          "required": ["color"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Shadow": {
+      "title": "Shadow",
+      "description": "How far a shape, a group or a placement seems lifted from the canvas, as a soft shadow under it: low, medium or high. The design system says what each level looks like (its shadow tokens), in the mode the scene is drawn in; the shadow never moves anything or changes what is under the pointer, and a host that draws no shadows draws the shape without one. Use it to lift the few things a person picks up or acts on, such as a card, a tile or a piece in play, and keep one level for things of one kind; shadows on everything, or high ones on small shapes, make a drawing look heavy.",
+      "type": "string",
+      "enum": ["low", "medium", "high"]
     },
     "Motion": {
       "title": "Motion",
@@ -1646,7 +1696,7 @@
         "children": "none"
       },
       "surfaces": {
-        "visual": { "support": "full", "note": "Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms. Groups and symbols are drawn by every host; motion is the one part a host may leave out, changing each shape at once, which is always a correct picture. With actions, the label is shown as the canvas's title, in a bar on top of the surface; the tools and their settings are drawn outside the surface too. None of them changes the positions a pointer event carries." },
+        "visual": { "support": "full", "note": "Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms. Groups and symbols are drawn by every host. Motion, gradients and shadows are the parts a host may leave out, and what it draws then is always a correct picture: each change at once, a fill in its first stop's color at that stop's opacity, and no shadow. With actions, the label is shown as the canvas's title, in a bar on top of the surface; the tools and their settings are drawn outside the surface too. None of them changes the positions a pointer event carries." },
         "voice": { "support": "none", "note": "A canvas has no spoken form. Expose the same moves as actions so voice and agent users can still play or act. Its actions are still offered, by their labels." }
       },
       "accessibility": {
