@@ -229,6 +229,8 @@ export interface RenderContext {
   fontFamily(token?: string): string;
   /** The font weight of a type token of the view's design, for drawing on a canvas: its weight, or 400 for body and 600 for emphasis when the design lacks one. */
   fontWeight(token: 'body' | 'emphasis'): number;
+  /** The milliseconds of a motion token of the view's design, or undefined when the design has no such token. */
+  motionValue?(name: string): number | undefined;
   /** An icon from the fixed set as inline SVG, or null for an unknown name. Hidden from assistive technology unless a label is given. */
   icon(name: unknown, label?: string): SVGSVGElement | null;
   /** A document-unique id for labelling elements. */

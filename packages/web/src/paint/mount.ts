@@ -780,6 +780,11 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         const w = isPlain(t) ? t['weight'] : undefined;
         return typeof w === 'number' && Number.isInteger(w) && w >= 1 && w <= 1000 ? w : token === 'emphasis' ? 600 : 400;
       },
+      motionValue(name) {
+        const motion = isPlain(current?.design?.tokens?.motion) ? (current!.design.tokens.motion as Record<string, unknown>) : {};
+        const ms = Object.hasOwn(motion, name) ? motion[name] : undefined;
+        return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : undefined;
+      },
       icon: (name, label) => iconElement(e, name, label),
       id: (prefix) => uniqueId(prefix.replace(/[^a-z0-9-]/gi, '').slice(0, 24) || 'n'),
       overlays,

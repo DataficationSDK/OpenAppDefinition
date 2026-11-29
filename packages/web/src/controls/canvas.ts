@@ -34,9 +34,21 @@
  * has less than `NARROW_WIDTH` of width the strip is a bar between the title
  * bar and the surface, whose controls wrap onto more lines.
  *
- * A scene draws at most `CANVAS_LIMITS.shapes` shapes and
- * `CANVAS_LIMITS.points` path points in all, in scene order, as the
- * presenter's model of a canvas says; what is beyond them is not drawn.
+ * A group draws its shapes moved to its origin, turned and scaled, both
+ * axes then in units of the width; a placement (`use`) draws the shapes of
+ * a symbol of the canvas the same way, a fill or stroke `given` in its
+ * color. A pointer on a shape inside them is on the outermost one with an
+ * id. A scene draws at most `CANVAS_LIMITS.shapes` shapes and
+ * `CANVAS_LIMITS.points` path points in all, in drawing order and each as
+ * often as it is drawn, as the presenter's model of a canvas says; what is
+ * beyond them is not drawn.
+ *
+ * A shape that stays in the scene (the same id and kind at the same level)
+ * moves from where it is drawn to its new values as its motion says, on
+ * the page's clock, a frame at a time; the pointer finds it where the scene
+ * puts it. Where the person asks for less motion, or the canvas is not
+ * shown, every change is drawn at once. Once every move has ended the
+ * canvas is drawn exactly as without motion.
  *
  * Every color token of a scene, and its ground, is drawn in the page's
  * mode, or in the mode the canvas's `mode` keeps; the card around it, its
@@ -52,7 +64,8 @@ import { clean, safeUrl, setAttr, setStyle } from '../dom.ts';
 import type { Json, ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer } from '../paint/types.ts';
 import { bool, fieldNum, fieldStr, isPlain, list, num, slot, str } from '../paint/tree.ts';
-import { CANVAS_LIMITS, choiceForm, choiceOptions } from '@openappdefinition/view';
+import { CANVAS_DEPTH, CANVAS_LIMITS, choiceForm, choiceOptions, GIVEN_COLOR, MOTION_LONGEST, motionOf, symbolTable, unplaced } from '@openappdefinition/view';
+import type { CanvasMotion, SymbolTable } from '@openappdefinition/view';
 import { CORE, labelOf, setText } from './common.ts';
 import { labelHeadline } from './header.ts';
 import { hasIcon } from './icons.ts';
@@ -84,8 +97,18 @@ export interface CanvasPoint {
 }
 
 export interface CanvasShape {
-  kind: 'rect' | 'circle' | 'ellipse' | 'arc' | 'line' | 'path' | 'text' | 'image';
+  kind: 'rect' | 'circle' | 'ellipse' | 'arc' | 'line' | 'path' | 'text' | 'image' | 'group' | 'use';
   id: string | undefined;
+  /** How many times its own size a group or a placement is drawn; 1 for every other shape. */
+  scale: number;
+  /** The shapes a group holds, or those of the symbol a placement draws, in their own space; empty for every other shape. */
+  shapes: readonly CanvasShape[];
+  /** The symbol a placement draws. */
+  symbol: string | undefined;
+  /** The color a placement gives the shapes of its symbol whose fill or stroke is `given`. */
+  color: string | undefined;
+  /** How the shape moves when the scene changes, as written on it; undefined when it follows the canvas. */
+  motion: CanvasMotion | undefined;
   x: number;
   y: number;
   width: number;
@@ -120,7 +143,16 @@ export interface CanvasShape {
   source: string | undefined;
 }
 
-const KINDS: ReadonlySet<unknown> = new Set(['rect', 'circle', 'ellipse', 'arc', 'line', 'path', 'text', 'image']);
+const KINDS: ReadonlySet<unknown> = new Set(['rect', 'circle', 'ellipse', 'arc', 'line', 'path', 'text', 'image', 'group', 'use']);
+
+/** Whether a shape holds other shapes: a group, or a placement of a symbol. */
+const holds = (s: CanvasShape): boolean => s.kind === 'group' || s.kind === 'use';
+
+/** The shapes of a shape that holds none. */
+const NO_SHAPES: readonly CanvasShape[] = Object.freeze([]);
+
+/** The color of the placement a shape is drawn in, for its fill or stroke that is `given`; null outside a placement. */
+type Given = { color: string | undefined } | null;
 
 /** The end of a line where the shape leaves it out: a line, a path and an arc have round ends, the outline of a closed shape flat ones. */
 const ROUND_ENDS: ReadonlySet<unknown> = new Set(['line', 'path', 'arc']);
@@ -175,9 +207,15 @@ function shapeOf(raw: unknown, keepSource: boolean, maxPoints: number): CanvasSh
   const { dash, cap, join, weight } = raw;
   const points = kind === 'path' ? pointsOf(raw['points'], maxPoints) : [];
   const closed = kind === 'path' && raw['closed'] === true;
+  const holder = kind === 'group' || kind === 'use';
   return {
     kind: kind as CanvasShape['kind'],
     id: fieldStr(raw, 'id'),
+    scale: holder ? Math.max(0, n('scale', 1)) : 1,
+    shapes: NO_SHAPES,
+    symbol: kind === 'use' ? fieldStr(raw, 'symbol') : undefined,
+    color: kind === 'use' ? fieldStr(raw, 'color') : undefined,
+    motion: motionOf(raw['motion'] as Json | undefined),
     x: n('x'),
     y: n('y'),
     width: Math.max(0, n('width')),
@@ -258,23 +296,65 @@ function shapeOnce(raw: unknown, keepSource: boolean, maxPoints: number): Canvas
   return shape;
 }
 
-/** The shapes of a scene the canvas draws, within `CANVAS_LIMITS`: a path past the limit of points keeps the points before it, and a later path none. */
-function drawable(scene: readonly unknown[], keepSource: (i: number) => boolean): CanvasShape[] {
+/** What is left to draw while a scene is read, the symbols it places, and which sources of images were refused. */
+interface Reading {
+  shapes: number;
+  points: number;
+  readonly table: SymbolTable;
+  /** Whether the source of the image at this JSON Pointer of the scene or of the symbols is kept. */
+  readonly keep: (prop: 'scene' | 'symbols', at: string) => boolean;
+  /** Whether a shape read gives a motion of its own. */
+  moves: boolean;
+}
+
+/**
+ * The shapes of a list at `level` that the canvas draws, within
+ * `CANVAS_LIMITS`, in drawing order, each counted as often as it is drawn: a
+ * group holds its shapes, and a placement the shapes of its symbol, read
+ * again for each placement. A path past the limit of points keeps the
+ * points before it, and a later path none. A group or placement nested
+ * `CANVAS_DEPTH` deep, a placement of a name that is not a symbol and one
+ * that closes a circle of symbols (inside the symbol `within`) are not drawn.
+ */
+function readList(shapes: readonly unknown[], level: number, r: Reading, within: string | undefined, prop: 'scene' | 'symbols', base: string): CanvasShape[] {
   const out: CanvasShape[] = [];
-  let points: number = CANVAS_LIMITS.points;
-  const end = Math.min(scene.length, CANVAS_LIMITS.shapes);
-  for (let i = 0; i < end; i++) {
-    const shape = shapeOnce(scene[i], keepSource(i), points);
+  for (let i = 0; i < shapes.length && r.shapes > 0; i++) {
+    r.shapes--;
+    const raw = shapes[i];
+    if (!isPlain(raw)) continue;
+    const kind = raw['kind'];
+    if (kind === 'group' || kind === 'use') {
+      if (level >= CANVAS_DEPTH || (kind === 'use' && unplaced(r.table, raw as Record<string, Json>, within) !== undefined)) continue;
+      const shape = shapeOf(raw, true, 0)!;
+      if (shape.motion !== undefined) r.moves = true;
+      const name = shape.symbol!;
+      shape.shapes = kind === 'group' ? readList(Array.isArray(raw['shapes']) ? raw['shapes'] : [], level + 1, r, within, prop, `${base}/${i}/shapes`) : readList(r.table.shapes.get(name)!, level + 1, r, name, 'symbols', `/${name.replace(/~/g, '~0').replace(/\//g, '~1')}`);
+      out.push(shape);
+      continue;
+    }
+    const shape = shapeOnce(raw, kind !== 'image' || r.keep(prop, `${base}/${i}/source`), r.points);
     if (shape === undefined) continue;
-    points -= shape.points.length;
+    if (shape.motion !== undefined) r.moves = true;
+    r.points -= shape.points.length;
     out.push(shape);
   }
   return out;
 }
 
+/** The shapes a scene draws, placing the symbols given, and whether one of them gives a motion of its own. */
+function drawable(scene: readonly unknown[], symbols: unknown, keep: Reading['keep']): { shapes: CanvasShape[]; moves: boolean } {
+  const r: Reading = { shapes: CANVAS_LIMITS.shapes, points: CANVAS_LIMITS.points, table: symbolTable(symbols as Json | undefined), keep, moves: false };
+  return { shapes: readList(scene, 0, r, undefined, 'scene', ''), moves: r.moves };
+}
+
+function sceneOf(node: ViewNode): { shapes: CanvasShape[]; moves: boolean } {
+  const blocked = new Set(node.blocked.filter((b) => b.prop === 'scene' || b.prop === 'symbols').map((b) => `${b.prop}${b.path}`));
+  return drawable(list(node.props, 'scene'), node.props['symbols'], (prop, at) => !blocked.has(`${prop}${at}`));
+}
+
+/** The shapes a canvas draws, as a tree: a group and a placement hold theirs. */
 export function shapesOf(node: ViewNode): CanvasShape[] {
-  const blocked = new Set(node.blocked.filter((b) => b.prop === 'scene').map((b) => b.path));
-  return drawable(list(node.props, 'scene'), (i) => !blocked.has(`/${i}/source`));
+  return sceneOf(node).shapes;
 }
 
 /**
@@ -282,15 +362,20 @@ export function shapesOf(node: ViewNode): CanvasShape[] {
  * `aspect` is width divided by height. `shapes` are a scene's shapes as an
  * app writes them, with the fields it leaves out, or as `shapesOf` gives
  * them: each is read as the canvas draws it, and one the canvas does not
- * draw is passed over.
+ * draw is passed over. A placement of a symbol is read against `symbols`,
+ * the canvas's prop of that name.
  */
-export function hitTest(shapes: readonly unknown[], x: number, y: number, aspect: number, measure?: (s: CanvasShape) => number | undefined): string | null {
-  return hitShapes(drawable(shapes, () => true), x, y, aspect, measure);
+export function hitTest(shapes: readonly unknown[], x: number, y: number, aspect: number, measure?: (s: CanvasShape) => number | undefined, symbols?: unknown): string | null {
+  return hitShapes(drawable(shapes, symbols, () => true).shapes, x, y, aspect, measure);
 }
 
-/** How far from a line, or from the line of a path, the pointer still hits it, in units of the canvas width. */
-function reach(s: CanvasShape): number {
-  return Math.max((s.strokeWidth ?? 0.004) / 2, 0.012);
+/**
+ * How far from a line, or from the line of a path, the pointer still hits
+ * it, in the units of the shapes: at least 0.012 of the canvas width, which
+ * is `unit` units of the shapes inside groups and placements.
+ */
+function reach(s: CanvasShape, unit = 1): number {
+  return Math.max((s.strokeWidth ?? 0.004) / 2, 0.012 / unit);
 }
 
 /** The distance from (px, py) to the segment from (ax, ay) to (bx, by). */
@@ -342,13 +427,13 @@ function boxOf(s: CanvasShape): { minX: number; maxX: number; minY: number; maxY
  * A point inside the fill is inside the box, and a point on the line within
  * the reach of it.
  */
-function outsideBox(s: CanvasShape, px: number, py: number, aspect: number): boolean {
+function outsideBox(s: CanvasShape, px: number, py: number, aspect: number, unit: number): boolean {
   if (!(aspect > 0 && Number.isFinite(aspect))) return false;
   const box = boxOf(s);
   if (box === undefined) return false;
   const minY = box.minY / aspect;
   const maxY = box.maxY / aspect;
-  const margin = reach(s) + 1e-9 * (1 + Math.max(box.most, Math.abs(minY), Math.abs(maxY), Math.abs(px), Math.abs(py)));
+  const margin = reach(s, unit) + 1e-9 * (1 + Math.max(box.most, Math.abs(minY), Math.abs(maxY), Math.abs(px), Math.abs(py)));
   return px < box.minX - margin || px > box.maxX + margin || py < minY - margin || py > maxY + margin;
 }
 
@@ -413,15 +498,15 @@ function flatten(s: CanvasShape): { line: CanvasPoint[]; ring: CanvasPoint[] } {
 const filled = (s: CanvasShape): boolean => s.points.length > 2 || s.curved;
 
 /** Whether (px, py) is on a path's line, or inside it when it has a fill (by the nonzero rule its fill is drawn with, as if the last point joined the first); y is in units of the width. */
-function onPath(s: CanvasShape, px: number, py: number, aspect: number): boolean {
+function onPath(s: CanvasShape, px: number, py: number, aspect: number, unit: number): boolean {
   if (s.points.length === 0) return false;
-  if (outsideBox(s, px, py, aspect)) return false;
+  if (outsideBox(s, px, py, aspect, unit)) return false;
   // A curved path is tried as the straight lines that follow its curves; its closing segment is then part of its line.
   const flat = s.curved ? flatten(s) : undefined;
   const pts = flat?.line ?? s.points;
   const closed = flat === undefined && s.closed;
   const stroked = s.stroke !== undefined || s.fill === undefined;
-  const r = reach(s);
+  const r = reach(s, unit);
   if (stroked) {
     const first = pts[0] as { x: number; y: number };
     let ax = first.x;
@@ -464,7 +549,7 @@ function cornerOf(radius: number, w: number, h: number): number {
  * included, when it is stroked; inside its wedge when it has a fill, and on
  * the outline of the wedge when that is stroked too. y is in units of the width.
  */
-function onArc(s: CanvasShape, px: number, py: number, aspect: number): boolean {
+function onArc(s: CanvasShape, px: number, py: number, aspect: number, unit: number): boolean {
   const sweep = sweepOf(s);
   if (sweep === 0) return false;
   const cx = s.x;
@@ -476,7 +561,7 @@ function onArc(s: CanvasShape, px: number, py: number, aspect: number): boolean 
   const within = sweep === 360 || turn <= sweep;
   if (s.fill !== undefined && within && d <= s.radius) return true;
   if (s.stroke === undefined && s.fill !== undefined) return false;
-  const r = reach(s);
+  const r = reach(s, unit);
   if (within && Math.abs(d - s.radius) <= r) return true;
   if (sweep === 360) return false;
   const end = (deg: number): [number, number] => [cx + s.radius * Math.cos((deg * Math.PI) / 180), cy + s.radius * Math.sin((deg * Math.PI) / 180)];
@@ -520,12 +605,39 @@ function roundedRect(g: CanvasRenderingContext2D, x: number, y: number, w: numbe
 
 /** `hitTest` over shapes `shapesOf` already prepared, as the canvas itself asks on every pointer event. */
 function hitShapes(shapes: readonly CanvasShape[], x: number, y: number, aspect: number, measure?: (s: CanvasShape) => number | undefined): string | null {
+  const found = hitIn(shapes, x, y, aspect, measure, 1, true);
+  return typeof found === 'string' ? found : null;
+}
+
+/**
+ * The topmost shape of a list at (x, y), in the units of the list's own
+ * space, `unit` of them to a width of the canvas. With `named` a shape
+ * without an id is passed over and the id found is given: a group or a
+ * placement with an id is found when any shape it holds is under the
+ * pointer, and one without an id gives what is found among its shapes.
+ * Without `named` (inside a group or placement with an id) any shape
+ * counts, and true says one is under the pointer.
+ */
+function hitIn(shapes: readonly CanvasShape[], x: number, y: number, aspect: number, measure: ((s: CanvasShape) => number | undefined) | undefined, unit: number, named: boolean): string | true | null {
   // Work in units of the canvas width on both axes, so circles stay round.
   const px = x;
   const py = y / aspect;
   for (let i = shapes.length - 1; i >= 0; i--) {
     const s = shapes[i] as CanvasShape;
-    if (s.id === undefined || s.opacity === 0) continue;
+    if ((named && s.id === undefined && !holds(s)) || s.opacity === 0) continue;
+    if (holds(s)) {
+      if (s.scale === 0) continue;
+      // The point in the space of the shapes it holds: from its origin, turned back, and divided by its scale.
+      const a = (-s.rotation * Math.PI) / 180;
+      const dx = px - s.x;
+      const dy = py - s.y / aspect;
+      const u = (s.rotation === 0 ? dx : dx * Math.cos(a) - dy * Math.sin(a)) / s.scale;
+      const v = (s.rotation === 0 ? dy : dx * Math.sin(a) + dy * Math.cos(a)) / s.scale;
+      const own = named && s.id !== undefined;
+      const found = hitIn(s.shapes, u, v, 1, measure, unit * s.scale, named && !own);
+      if (found === null) continue;
+      return own ? s.id! : found;
+    }
     let inside = false;
     const rot = (cx: number, cy: number): { u: number; v: number } => {
       if (s.rotation === 0) return { u: px - cx, v: py - cy };
@@ -563,13 +675,13 @@ function hitShapes(shapes: readonly CanvasShape[], x: number, y: number, aspect:
         break;
       }
       case 'arc':
-        inside = onArc(s, px, py, aspect);
+        inside = onArc(s, px, py, aspect, unit);
         break;
       case 'line':
-        inside = toSegment(px, py, s.x, s.y / aspect, s.x2, s.y2 / aspect) <= reach(s);
+        inside = toSegment(px, py, s.x, s.y / aspect, s.x2, s.y2 / aspect) <= reach(s, unit);
         break;
       case 'path':
-        inside = onPath(s, px, py, aspect);
+        inside = onPath(s, px, py, aspect, unit);
         break;
       case 'text': {
         const w = measure?.(s) ?? s.size * 0.6 * [...s.text].length;
@@ -580,7 +692,7 @@ function hitShapes(shapes: readonly CanvasShape[], x: number, y: number, aspect:
         break;
       }
     }
-    if (inside) return s.id;
+    if (inside) return named ? s.id! : true;
   }
   return null;
 }
@@ -589,10 +701,12 @@ function hitShapes(shapes: readonly CanvasShape[], x: number, y: number, aspect:
 function sameShape(a: CanvasShape, b: CanvasShape): boolean {
   if (a === b) return true;
   for (const k of Object.keys(a) as (keyof CanvasShape)[]) {
-    if (k === 'points') continue;
+    // How a shape moves changes nothing of how it is drawn.
+    if (k === 'points' || k === 'shapes' || k === 'motion') continue;
     if (!Object.is(a[k], b[k])) return false;
   }
   if (Object.keys(a).length !== Object.keys(b).length) return false;
+  if (a.shapes !== b.shapes && (a.shapes.length !== b.shapes.length || a.shapes.some((s, i) => !sameShape(s, b.shapes[i]!)))) return false;
   const p = a.points;
   const q = b.points;
   if (p === q) return true;
@@ -615,12 +729,91 @@ const PICTURE_FROM = 1500;
 
 /** Whether a scene is heavy enough to keep a picture of: its shapes and the points of its paths, counted together. */
 function heavy(shapes: readonly CanvasShape[]): boolean {
-  let n = shapes.length;
+  let n = 0;
+  const count = (list: readonly CanvasShape[]): boolean => {
+    n += list.length;
+    for (const s of list) {
+      n += s.points.length;
+      if (n >= PICTURE_FROM || (s.shapes.length > 0 && count(s.shapes))) return true;
+    }
+    return n >= PICTURE_FROM;
+  };
+  return count(shapes);
+}
+
+/** Whether a shape is drawn solid and without text, all the shapes it holds too: only such shapes are kept in a picture. */
+const solid = (s: CanvasShape): boolean => s.opacity === 1 && s.kind !== 'text' && s.shapes.every(solid);
+
+/** Each image source a list of shapes draws, the shapes they hold included. */
+function sourcesOf(shapes: readonly CanvasShape[], out: Set<string>): Set<string> {
   for (const s of shapes) {
-    n += s.points.length;
-    if (n >= PICTURE_FROM) return true;
+    if (s.source !== undefined) out.add(s.source);
+    if (s.shapes.length > 0) sourcesOf(s.shapes, out);
   }
-  return false;
+  return out;
+}
+
+/** How long a motion takes when the design names none of the default motion tokens. */
+const MOTION_DEFAULTS: Readonly<Record<string, number>> = Object.freeze({ quick: 120, standard: 200, slow: 320 });
+
+/** The fields of a shape that move: every number that places or sizes it, but its rotation and its line's width. */
+const MOVING = ['x', 'y', 'x2', 'y2', 'width', 'height', 'r', 'radius', 'radiusX', 'radiusY', 'from', 'to', 'scale', 'opacity', 'size'] as const;
+
+/** The turn from one rotation to another the shorter way round, in degrees, from -180 to 180. */
+const turn = (a: number, b: number): number => ((((b - a) % 360) + 540) % 360) - 180;
+
+/** Whether a path's points can move from one list to the other: as many, each with the same coordinates of control points or none. */
+function samePlaces(a: readonly CanvasPoint[], b: readonly CanvasPoint[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const p = a[i]!;
+    const q = b[i]!;
+    if (p.x !== q.x || p.y !== q.y || p.cx !== q.cx || p.cy !== q.cy || p.c1x !== q.c1x || p.c1y !== q.c1y || p.c2x !== q.c2x || p.c2y !== q.c2y) return false;
+  }
+  return true;
+}
+
+/** Whether a shape is placed or sized otherwise in `b` than in `a`, so that it has somewhere to move. */
+function moved(a: CanvasShape, b: CanvasShape): boolean {
+  for (const f of MOVING) if (a[f] !== b[f]) return true;
+  if (turn(a.rotation, b.rotation) !== 0 || (a.strokeWidth ?? 0.004) !== (b.strokeWidth ?? 0.004)) return true;
+  return a.points !== b.points && a.points.length === b.points.length && !samePlaces(a.points, b.points);
+}
+
+/** A point of a path a part `e` of the way from `p` to `q`: its control points move where both have the same kind, and are `q`'s otherwise. */
+function pointBetween(p: CanvasPoint, q: CanvasPoint, e: number): CanvasPoint {
+  const at = (u: number, v: number): number => u + (v - u) * e;
+  const out: CanvasPoint = { x: at(p.x, q.x), y: at(p.y, q.y) };
+  if (q.c1x !== undefined) {
+    const cubic = p.c1x !== undefined;
+    out.c1x = cubic ? at(p.c1x!, q.c1x) : q.c1x;
+    out.c1y = cubic ? at(p.c1y!, q.c1y!) : q.c1y!;
+    out.c2x = cubic ? at(p.c2x!, q.c2x!) : q.c2x!;
+    out.c2y = cubic ? at(p.c2y!, q.c2y!) : q.c2y!;
+  } else if (q.cx !== undefined) {
+    const quad = p.cx !== undefined && p.c1x === undefined;
+    out.cx = quad ? at(p.cx!, q.cx) : q.cx;
+    out.cy = quad ? at(p.cy!, q.cy!) : q.cy!;
+  }
+  return out;
+}
+
+/**
+ * A shape a part `e` (from 0 to 1) of the way from how it was drawn, `a`, to
+ * what the scene says, `b`: every field that places or sizes it in between,
+ * its rotation the shorter way round, and its points when it has as many as
+ * before; everything else as `b` says.
+ */
+function shapeBetween(a: CanvasShape, b: CanvasShape, e: number): CanvasShape {
+  const out: CanvasShape = { ...b };
+  for (const f of MOVING) out[f] = a[f] + (b[f] - a[f]) * e;
+  out.rotation = a.rotation + turn(a.rotation, b.rotation) * e;
+  if (a.strokeWidth !== undefined || b.strokeWidth !== undefined) {
+    const from = a.strokeWidth ?? 0.004;
+    out.strokeWidth = from + ((b.strokeWidth ?? 0.004) - from) * e;
+  }
+  if (b.points.length > 0 && a.points.length === b.points.length) out.points = b.points.map((q, i) => pointBetween(a.points[i]!, q, e));
+  return out;
 }
 
 const KEY_NAMES: Record<string, string> = { ' ': 'Space', Spacebar: 'Space' };
@@ -769,6 +962,128 @@ export const canvas: ControlRenderer = (ctx) => {
     else queueMicrotask(run);
   };
 
+  /** A shape on its way from how it was drawn when the scene changed, `from`, to what the scene says, `to`. */
+  interface Move {
+    from: CanvasShape;
+    to: CanvasShape;
+    start: number;
+    ms: number;
+    ease: 'smooth' | 'linear';
+  }
+  /** The shapes on their way, by their place in the tree of shapes: their positions in the lists that hold them, joined by a slash. */
+  let moves = new Map<string, Move>();
+  /** The places of the groups that hold a shape on its way. */
+  let around = new Set<string>();
+  /** The move a shape drawn on its way belongs to. */
+  const moveOf = new WeakMap<CanvasShape, Move>();
+  /** The canvas's own motion, which a shape follows unless it gives one. */
+  let canvasMotion: CanvasMotion | undefined;
+  /** Whether the canvas is in view, as far as the page can tell. */
+  let inView = true;
+
+  const clock = (): number => {
+    const p = ctx.document.defaultView?.performance;
+    return p !== undefined && typeof p.now === 'function' ? p.now() : Date.now();
+  };
+  /**
+   * Whether shapes may move smoothly now: the page draws in frames, is shown,
+   * and the canvas is in it, in view and of a size, and the person has not
+   * asked their system for less motion.
+   */
+  const motionWelcome = (): boolean => {
+    const win = ctx.document.defaultView;
+    if (win === null || typeof win.requestAnimationFrame !== 'function' || ctx.document.visibilityState === 'hidden' || !inView || !board.isConnected || frame.clientWidth === 0) return false;
+    try {
+      return win.matchMedia?.('(prefers-reduced-motion: reduce)').matches !== true;
+    } catch {
+      return true;
+    }
+  };
+  /** Every shape arrives at once, as when nothing moves. */
+  const finish = (): void => {
+    if (moves.size === 0) return;
+    moves.clear();
+    around.clear();
+    requestDraw();
+  };
+  /** How long a motion takes and how it runs, or undefined for none. */
+  const timing = (m: CanvasMotion | undefined): { ms: number; ease: 'smooth' | 'linear' } | undefined => {
+    if (m === undefined || m.kind === 'none') return undefined;
+    if (m.kind === 'over') return m.ms > 0 ? { ms: m.ms, ease: m.ease } : undefined;
+    let ms: number | undefined;
+    try {
+      ms = ctx.motionValue?.(m.name);
+    } catch {
+      ms = undefined;
+    }
+    ms ??= Object.hasOwn(MOTION_DEFAULTS, m.name) ? MOTION_DEFAULTS[m.name]! : MOTION_DEFAULTS['standard']!;
+    ms = Math.min(MOTION_LONGEST, ms);
+    return ms > 0 ? { ms, ease: 'smooth' } : undefined;
+  };
+  /** How far along a move is at `now`, eased: from 0 to 1. Smooth starts fast and settles. */
+  const part = (m: Move, now: number): number => {
+    const t = Math.min(1, Math.max(0, (now - m.start) / m.ms));
+    return m.ease === 'linear' ? t : 1 - (1 - t) ** 3;
+  };
+  /** A list of shapes as they are drawn at `now`: the list itself where nothing in it moves. */
+  const shownList = (list: readonly CanvasShape[], base: string, now: number): readonly CanvasShape[] => {
+    let out: CanvasShape[] | undefined;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i]!;
+      const at = base === '' ? String(i) : `${base}/${i}`;
+      const m = moves.get(at);
+      let d = m !== undefined && now - m.start < m.ms ? shapeBetween(m.from, s, part(m, now)) : s;
+      if (s.shapes.length > 0 && around.has(at)) {
+        const kids = shownList(s.shapes, at, now);
+        if (kids !== s.shapes) d = { ...d, shapes: kids };
+      }
+      if (d === s) continue;
+      if (m !== undefined) moveOf.set(d, m);
+      out ??= list.slice();
+      out[i] = d;
+    }
+    return out ?? list;
+  };
+  const shownAt = (now: number): readonly CanvasShape[] => shownList(shapes, '', now);
+  /** The position in the scene of the first shape that moves, or holds one that does. */
+  const firstMoving = (): number => {
+    let first = Infinity;
+    for (const at of moves.keys()) first = Math.min(first, Number(at.split('/')[0]));
+    return first;
+  };
+  /** The shapes with an id at one level, each with its place: in a list and in its groups without an id, the first of each id. */
+  const level = (list: readonly CanvasShape[], base: string, out: Map<string, { s: CanvasShape; at: string }>): Map<string, { s: CanvasShape; at: string }> => {
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i]!;
+      const at = base === '' ? String(i) : `${base}/${i}`;
+      if (s.id !== undefined) {
+        if (!out.has(s.id)) out.set(s.id, { s, at });
+      } else if (s.kind === 'group') level(s.shapes, at, out);
+    }
+    return out;
+  };
+  /**
+   * The moves from the shapes as they were drawn, `was`, to the scene's new
+   * shapes at one level: a shape of the same kind with the same id moves when
+   * its motion is not none and it is placed or sized otherwise. One already
+   * on its way to the same place keeps its pace. The shapes of a group with
+   * an id are matched among the shapes of that group.
+   */
+  const match = (was: readonly CanvasShape[], next: readonly CanvasShape[], base: string, now: number, out: Map<string, Move>): void => {
+    const before = level(was, '', new Map());
+    for (const [id, { s: n, at }] of level(next, base, new Map())) {
+      const o = before.get(id)?.s;
+      if (o === undefined || o.kind !== n.kind) continue;
+      const t = timing(n.motion ?? canvasMotion);
+      if (t !== undefined) {
+        const going = moveOf.get(o);
+        if (going !== undefined && !moved(going.to, n)) out.set(at, { ...going, to: n });
+        else if (moved(o, n)) out.set(at, { from: o, to: n, start: now, ms: t.ms, ease: t.ease });
+      }
+      if (n.kind === 'group') match(o.shapes, n.shapes, at, now, out);
+    }
+  };
+
   /** The font a text shape is drawn in on a surface W pixels wide: the design's weight of the type it names, its size, the family given. */
   const fontOf = (s: CanvasShape, W: number, family: string): string => {
     const size = Math.round(Math.max(1, s.size * W));
@@ -776,10 +1091,17 @@ export const canvas: ControlRenderer = (ctx) => {
     return weight === 400 ? `${size}px ${family}` : `${weight} ${size}px ${family}`;
   };
 
-  /** Draws one shape as the scene says, on a surface W by H pixels, each shape from the same state of the context. */
-  const drawShape = (g: CanvasRenderingContext2D, s: CanvasShape, W: number, H: number, family: string): void => {
+  /**
+   * Draws one shape as the scene says, on a surface W by H pixels, each shape
+   * from the same state of the context. Inside a group or a placement H is W,
+   * as both axes there are in units of the width; `alpha` is the opacity of
+   * what holds the shape, and `given` the color of the placement around it,
+   * or null outside one.
+   */
+  const drawShape = (g: CanvasRenderingContext2D, s: CanvasShape, W: number, H: number, family: string, alpha = 1, given: Given = null): void => {
     g.save();
-    g.globalAlpha = s.opacity;
+    g.globalAlpha = alpha * s.opacity;
+    const color = (name: string | undefined, fallback: string): string => ctx.colorValue(given !== null && name === GIVEN_COLOR ? given.color : name, fallback);
     const rotate = (cx: number, cy: number): void => {
       if (s.rotation === 0) return;
       g.translate(cx, cy);
@@ -790,11 +1112,11 @@ export const canvas: ControlRenderer = (ctx) => {
     /** Fills the path begun, then strokes it, as the shape has a fill and a stroke. */
     const paint = (): void => {
       if (s.fill !== undefined) {
-        g.fillStyle = ctx.colorValue(s.fill, 'accent');
+        g.fillStyle = color(s.fill, 'accent');
         g.fill();
       }
       if (s.stroke !== undefined) {
-        g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+        g.strokeStyle = color(s.stroke, 'text');
         pen(g, s, lw);
         g.stroke();
       }
@@ -813,11 +1135,11 @@ export const canvas: ControlRenderer = (ctx) => {
           break;
         }
         if (s.fill !== undefined) {
-          g.fillStyle = ctx.colorValue(s.fill, 'accent');
+          g.fillStyle = color(s.fill, 'accent');
           g.fillRect(x, y, w, hh);
         }
         if (s.stroke !== undefined) {
-          g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+          g.strokeStyle = color(s.stroke, 'text');
           pen(g, s, lw);
           g.strokeRect(x, y, w, hh);
         }
@@ -852,12 +1174,12 @@ export const canvas: ControlRenderer = (ctx) => {
         };
         if (s.fill !== undefined) {
           trace(true);
-          g.fillStyle = ctx.colorValue(s.fill, 'accent');
+          g.fillStyle = color(s.fill, 'accent');
           g.fill();
           if (s.stroke === undefined) break;
         }
         trace(s.fill !== undefined);
-        g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+        g.strokeStyle = color(s.stroke, 'text');
         pen(g, s, lw);
         g.stroke();
         break;
@@ -866,7 +1188,7 @@ export const canvas: ControlRenderer = (ctx) => {
         g.beginPath();
         g.moveTo(s.x * W, s.y * H);
         g.lineTo(s.x2 * W, s.y2 * H);
-        g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+        g.strokeStyle = color(s.stroke, 'text');
         pen(g, s, lw);
         g.stroke();
         break;
@@ -893,11 +1215,11 @@ export const canvas: ControlRenderer = (ctx) => {
         };
         if (s.fill !== undefined && filled(s)) {
           trace(true);
-          g.fillStyle = ctx.colorValue(s.fill, 'accent');
+          g.fillStyle = color(s.fill, 'accent');
           g.fill();
         }
         if (s.stroke === undefined && s.fill !== undefined) break;
-        g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+        g.strokeStyle = color(s.stroke, 'text');
         g.fillStyle = g.strokeStyle;
         if (pts.length === 1) {
           // One point is a round dot as wide as the line.
@@ -916,7 +1238,7 @@ export const canvas: ControlRenderer = (ctx) => {
         g.textAlign = s.align === 'start' ? 'left' : s.align === 'end' ? 'right' : 'center';
         g.textBaseline = 'middle';
         rotate(s.x * W, s.y * H);
-        g.fillStyle = ctx.colorValue(s.fill, 'text');
+        g.fillStyle = color(s.fill, 'text');
         g.fillText(s.text, s.x * W, s.y * H);
         break;
       }
@@ -934,6 +1256,17 @@ export const canvas: ControlRenderer = (ctx) => {
         } catch {
           // An image that cannot be drawn is left out.
         }
+        break;
+      }
+      case 'group':
+      case 'use': {
+        if (s.scale === 0) break;
+        // The space of the shapes it holds: from its origin, turned and scaled, both axes in units of the width.
+        g.translate(s.x * W, s.y * H);
+        if (s.rotation !== 0) g.rotate((s.rotation * Math.PI) / 180);
+        g.scale(s.scale, s.scale);
+        const inner: Given = s.kind === 'use' ? { color: s.color === GIVEN_COLOR && given !== null ? given.color : s.color } : given;
+        for (const c of s.shapes) drawShape(g, c, W, W, family, alpha * s.opacity, inner);
         break;
       }
     }
@@ -970,6 +1303,8 @@ export const canvas: ControlRenderer = (ctx) => {
   board.addEventListener('contextlost', forget);
   board.addEventListener('contextrestored', forget);
   ctx.document.addEventListener('visibilitychange', forget);
+  // A page that goes to the background, or comes back, shows every shape where it is going.
+  ctx.document.addEventListener('visibilitychange', finish);
   /**
    * Whether, on a canvas W by H pixels of this document, shapes drawn on a
    * picture copied back give exactly the pixels of the same shapes drawn in
@@ -1046,7 +1381,14 @@ export const canvas: ControlRenderer = (ctx) => {
     return exact;
   };
   /** The colors a shape is drawn in, as its drawing asks for them. */
-  const colorsOf = (s: CanvasShape): string => `${ctx.colorValue(s.fill, 'accent')} ${ctx.colorValue(s.stroke, 'text')}`;
+  const colorsOf = (s: CanvasShape, given: Given = null): string => {
+    if (holds(s)) {
+      const inner: Given = s.kind === 'use' ? { color: s.color === GIVEN_COLOR && given !== null ? given.color : s.color } : given;
+      return `(${s.shapes.map((c) => colorsOf(c, inner)).join(',')})`;
+    }
+    const color = (name: string | undefined, fallback: string): string => ctx.colorValue(given !== null && name === GIVEN_COLOR ? given.color : name, fallback);
+    return `${color(s.fill, 'accent')} ${color(s.stroke, 'text')}`;
+  };
   /** Whether a background color covers what was drawn before: written with no alpha, or a full one. */
   const opaque = (color: string): boolean => color.length === 7 || /^#[0-9a-fA-F]{6}[fF]{2}$/.test(color);
   /** The kept picture, when it can be used for this drawing: it holds a beginning of `list`, drawn the same way. */
@@ -1079,16 +1421,22 @@ export const canvas: ControlRenderer = (ctx) => {
       on.globalCompositeOperation = 'source-over';
       on.fillStyle = fill;
     };
-    const layered = shapes.length >= 2 && heavy(shapes) && opaque(fill) && shapes.every((s) => s.opacity === 1 && s.kind !== 'text') && copiesExactly(W, H);
+    // While shapes move, each drawing shows them where they are at this moment; once they have arrived, the scene as it is.
+    const now = clock();
+    if (moves.size > 0 && !motionWelcome()) moves.clear();
+    const list = moves.size > 0 ? shownAt(now) : shapes;
+    for (const [path, m] of moves) if (now - m.start >= m.ms) moves.delete(path);
+    if (moves.size > 0) requestDraw();
+    const layered = list.length >= 2 && heavy(list) && opaque(fill) && list.every(solid) && copiesExactly(W, H);
     if (!layered) {
       picture = undefined;
       start(g);
       g.fillRect(0, 0, W, H);
-      for (const s of shapes) drawShape(g, s, W, H, family);
+      for (const s of list) drawShape(g, s, W, H, family);
       return;
     }
-    // The kept picture holds every shape but the last, or all of them.
-    let k = keptFor(shapes, W, H, fill);
+    // The kept picture holds every shape but the last, or all of them; while shapes move, the shapes before the first that moves.
+    let k = keptFor(list, W, H, fill);
     const from = k?.shapes.length ?? 0;
     start(g);
     if (k === undefined) g.fillRect(0, 0, W, H);
@@ -1097,8 +1445,8 @@ export const canvas: ControlRenderer = (ctx) => {
       g.drawImage(k.canvas, 0, 0);
       g.globalCompositeOperation = 'source-over';
     }
-    const last = shapes.length - 1;
-    for (let i = from; i < last; i++) drawShape(g, shapes[i]!, W, H, family);
+    const last = Math.min(list.length - 1, firstMoving());
+    for (let i = from; i < last; i++) drawShape(g, list[i]!, W, H, family);
     if (k === undefined || from < last) {
       k ??= keepPicture(W, H, fill);
       if (k !== undefined) {
@@ -1107,11 +1455,11 @@ export const canvas: ControlRenderer = (ctx) => {
         k.g.globalCompositeOperation = 'copy';
         k.g.drawImage(board, 0, 0);
         k.g.globalCompositeOperation = 'source-over';
-        k.shapes = shapes.slice(0, last);
-        k.colors = k.shapes.map(colorsOf);
+        k.shapes = list.slice(0, last);
+        k.colors = k.shapes.map((s) => colorsOf(s));
       }
     }
-    if (from <= last) drawShape(g, shapes[last]!, W, H, family);
+    for (let i = Math.max(from, last); i < list.length; i++) drawShape(g, list[i]!, W, H, family);
   };
 
   /** A canvas for the kept picture, W by H pixels, or undefined when none can be made. */
@@ -1289,11 +1637,31 @@ export const canvas: ControlRenderer = (ctx) => {
     picture = undefined;
     requestDraw();
   });
+  // A canvas scrolled out of view shows every shape where it is going, and changes at once until it is back.
+  const Seen = (ctx.document.defaultView as unknown as { IntersectionObserver?: typeof IntersectionObserver } | null)?.IntersectionObserver;
+  const seen = Seen === undefined ? undefined : new Seen((entries) => {
+    const last = entries[entries.length - 1];
+    if (last === undefined) return;
+    inView = last.isIntersecting;
+    if (!inView) finish();
+  });
+  seen?.observe(frame);
 
   return {
     element,
     update(node) {
-      shapes = shapesOf(node);
+      const read = sceneOf(node);
+      canvasMotion = motionOf(node.props['motion'] as Json | undefined);
+      // Shapes that stay move from where they are drawn now, when anything in the scene can move.
+      const next = new Map<string, Move>();
+      if ((read.moves || (canvasMotion !== undefined && canvasMotion.kind !== 'none') || moves.size > 0) && shapes.length > 0 && motionWelcome()) {
+        const now = clock();
+        match(moves.size > 0 ? shownAt(now) : shapes, read.shapes, '', now, next);
+      }
+      moves = next;
+      around = new Set();
+      for (const at of moves.keys()) for (let i = at.indexOf('/'); i >= 0; i = at.indexOf('/', i + 1)) around.add(at.slice(0, i));
+      shapes = read.shapes;
       const a = num(node.props, 'aspect');
       aspect = a !== undefined && a >= 0.1 && a <= 10 ? a : 1;
       setStyle(frame, 'aspect-ratio', String(Number(aspect.toFixed(4))));
@@ -1336,7 +1704,7 @@ export const canvas: ControlRenderer = (ctx) => {
       setAttr(board, 'aria-describedby', sum === '' ? null : summaryId);
       setAttr(element, 'data-disabled', node.disabled);
       // Forget images no longer in the scene, so a scene that changes its pictures does not keep them all.
-      const live = new Set(shapes.map((s) => s.source).filter((x): x is string => x !== undefined));
+      const live = sourcesOf(shapes, new Set());
       for (const k of [...images.keys()]) if (!live.has(k)) images.delete(k);
       requestDraw();
     },
@@ -1344,6 +1712,9 @@ export const canvas: ControlRenderer = (ctx) => {
       disposed = true;
       picture = undefined;
       ctx.document.removeEventListener('visibilitychange', forget);
+      ctx.document.removeEventListener('visibilitychange', finish);
+      seen?.disconnect();
+      moves.clear();
       pressed = undefined;
       moveWaiting = undefined;
       observer?.disconnect();
