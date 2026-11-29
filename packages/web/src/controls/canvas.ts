@@ -130,13 +130,62 @@ function shapeOf(raw: unknown, keepSource: boolean, maxPoints: number): CanvasSh
   };
 }
 
+/** Values found to be frozen all the way down, holding only data: such a value can never change. */
+const unchangingValues = new WeakSet<object>();
+
+/** Whether a value can never change: a plain value, or an array or plain object frozen all the way down that holds only data properties. */
+function unchanging(value: unknown, depth = 0): boolean {
+  if (value === null || typeof value !== 'object') return true;
+  if (unchangingValues.has(value)) return true;
+  try {
+    if (depth > 64 || !Object.isFrozen(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (Array.isArray(value) ? proto !== Array.prototype : proto !== Object.prototype && proto !== null) return false;
+    for (const k of Reflect.ownKeys(value)) {
+      const d = Object.getOwnPropertyDescriptor(value, k);
+      if (d === undefined || !('value' in d) || !unchanging(d.value, depth + 1)) return false;
+    }
+  } catch {
+    return false;
+  }
+  unchangingValues.add(value);
+  return true;
+}
+
+/**
+ * The shapes made from parts of scenes that can never change, by the part:
+ * whether an image's source was kept, how many points of a path were kept,
+ * and whether those were all of its points that are drawn.
+ */
+const madeShapes = new WeakMap<object, { keepSource: boolean; points: number; all: boolean; shape: CanvasShape | undefined }[]>();
+
+/** `shapeOf`, made once for a part of a scene that can never change and given again; the shape given is frozen. */
+function shapeOnce(raw: unknown, keepSource: boolean, maxPoints: number): CanvasShape | undefined {
+  if (raw === null || typeof raw !== 'object' || !unchanging(raw)) return shapeOf(raw, keepSource, maxPoints);
+  const made = madeShapes.get(raw) ?? [];
+  for (const m of made) {
+    if (m.keepSource === keepSource && (m.all ? maxPoints >= m.points : maxPoints === m.points)) return m.shape;
+  }
+  const shape = shapeOf(raw, keepSource, maxPoints);
+  if (shape !== undefined) {
+    Object.freeze(shape.points);
+    Object.freeze(shape);
+  }
+  const points = shape?.points.length ?? 0;
+  // All its points that are drawn are kept when fewer than allowed were taken, or when allowing one more takes none more.
+  const all = points < maxPoints || points === pointsOf((raw as Record<string, unknown>)['kind'] === 'path' ? (raw as Record<string, unknown>)['points'] : undefined, maxPoints + 1).length;
+  if (made.length < 4) made.push({ keepSource, points, all, shape });
+  madeShapes.set(raw, made);
+  return shape;
+}
+
 /** The shapes of a scene the canvas draws, within `CANVAS_LIMITS`: a path past the limit of points keeps the points before it, and a later path none. */
 function drawable(scene: readonly unknown[], keepSource: (i: number) => boolean): CanvasShape[] {
   const out: CanvasShape[] = [];
   let points: number = CANVAS_LIMITS.points;
   const end = Math.min(scene.length, CANVAS_LIMITS.shapes);
   for (let i = 0; i < end; i++) {
-    const shape = shapeOf(scene[i], keepSource(i), points);
+    const shape = shapeOnce(scene[i], keepSource(i), points);
     if (shape === undefined) continue;
     points -= shape.points.length;
     out.push(shape);
@@ -172,10 +221,51 @@ function toSegment(px: number, py: number, ax: number, ay: number, bx: number, b
   return Math.hypot(px - (ax + t * (bx - ax)), py - (ay + t * (by - ay)));
 }
 
+/** The box around the points of a path, kept with a shape that is frozen (made once, `shapeOnce`). */
+const boxes = new WeakMap<CanvasShape, { minX: number; maxX: number; minY: number; maxY: number; most: number }>();
+
+function boxOf(s: CanvasShape): { minX: number; maxX: number; minY: number; maxY: number; most: number } | undefined {
+  if (!Object.isFrozen(s)) return undefined;
+  let box = boxes.get(s);
+  if (box === undefined) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of s.points) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    box = { minX, maxX, minY, maxY, most: Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minY), Math.abs(maxY)) };
+    boxes.set(s, box);
+  }
+  return box;
+}
+
+/**
+ * Whether (px, py) is far enough outside the box around a path's points that
+ * the path cannot be hit there: further than its reach from the box, with a
+ * margin far wider than any rounding of the distances `onPath` works out.
+ * A point inside the fill is inside the box, and a point on the line within
+ * the reach of it.
+ */
+function outsideBox(s: CanvasShape, px: number, py: number, aspect: number): boolean {
+  if (!(aspect > 0 && Number.isFinite(aspect))) return false;
+  const box = boxOf(s);
+  if (box === undefined) return false;
+  const minY = box.minY / aspect;
+  const maxY = box.maxY / aspect;
+  const margin = reach(s) + 1e-9 * (1 + Math.max(box.most, Math.abs(minY), Math.abs(maxY), Math.abs(px), Math.abs(py)));
+  return px < box.minX - margin || px > box.maxX + margin || py < minY - margin || py > maxY + margin;
+}
+
 /** Whether (px, py) is on a path's line, or inside it when it has a fill (by the nonzero rule its fill is drawn with, as if the last point joined the first); y is in units of the width. */
 function onPath(s: CanvasShape, px: number, py: number, aspect: number): boolean {
   const pts = s.points;
   if (pts.length === 0) return false;
+  if (outsideBox(s, px, py, aspect)) return false;
   const stroked = s.stroke !== undefined || s.fill === undefined;
   const r = reach(s);
   if (stroked) {
@@ -258,6 +348,39 @@ function hitShapes(shapes: readonly CanvasShape[], x: number, y: number, aspect:
     if (inside) return s.id;
   }
   return null;
+}
+
+/** Whether two shapes are drawn alike: every field the same, and the same points in the same order. */
+function sameShape(a: CanvasShape, b: CanvasShape): boolean {
+  if (a === b) return true;
+  for (const k of Object.keys(a) as (keyof CanvasShape)[]) {
+    if (k === 'points') continue;
+    if (!Object.is(a[k], b[k])) return false;
+  }
+  if (Object.keys(a).length !== Object.keys(b).length) return false;
+  const p = a.points;
+  const q = b.points;
+  if (p === q) return true;
+  if (p.length !== q.length) return false;
+  for (let i = 0; i < p.length; i++) if (!Object.is(p[i]!.x, q[i]!.x) || !Object.is(p[i]!.y, q[i]!.y)) return false;
+  return true;
+}
+
+/**
+ * A scene with fewer shapes and path points together than this is drawn
+ * whole each time: drawing them again costs about what taking a kept picture
+ * back would, so no picture is kept of it.
+ */
+const PICTURE_FROM = 1500;
+
+/** Whether a scene is heavy enough to keep a picture of: its shapes and the points of its paths, counted together. */
+function heavy(shapes: readonly CanvasShape[]): boolean {
+  let n = shapes.length;
+  for (const s of shapes) {
+    n += s.points.length;
+    if (n >= PICTURE_FROM) return true;
+  }
+  return false;
 }
 
 const KEY_NAMES: Record<string, string> = { ' ': 'Space', Spacebar: 'Space' };
@@ -356,6 +479,7 @@ export const canvas: ControlRenderer = (ctx) => {
       img.addEventListener('load', () => {
         entry.img = img;
         entry.state = 'ready';
+        picture = undefined;
         requestDraw();
       });
       img.addEventListener('error', () => {
@@ -397,6 +521,239 @@ export const canvas: ControlRenderer = (ctx) => {
     else queueMicrotask(run);
   };
 
+  /** Draws one shape as the scene says, on a surface W by H pixels, each shape from the same state of the context. */
+  const drawShape = (g: CanvasRenderingContext2D, s: CanvasShape, W: number, H: number, family: string): void => {
+    g.save();
+    g.globalAlpha = s.opacity;
+    const rotate = (cx: number, cy: number): void => {
+      if (s.rotation === 0) return;
+      g.translate(cx, cy);
+      g.rotate((s.rotation * Math.PI) / 180);
+      g.translate(-cx, -cy);
+    };
+    const lw = (s.strokeWidth ?? 0.004) * W;
+    switch (s.kind) {
+      case 'rect': {
+        const x = s.x * W;
+        const y = s.y * H;
+        const w = s.width * W;
+        const hh = s.height * H;
+        rotate(x + w / 2, y + hh / 2);
+        if (s.fill !== undefined) {
+          g.fillStyle = ctx.colorValue(s.fill, 'accent');
+          g.fillRect(x, y, w, hh);
+        }
+        if (s.stroke !== undefined) {
+          g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+          g.lineWidth = lw;
+          g.strokeRect(x, y, w, hh);
+        }
+        break;
+      }
+      case 'circle': {
+        g.beginPath();
+        g.arc(s.x * W, s.y * H, s.r * W, 0, Math.PI * 2);
+        if (s.fill !== undefined) {
+          g.fillStyle = ctx.colorValue(s.fill, 'accent');
+          g.fill();
+        }
+        if (s.stroke !== undefined) {
+          g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+          g.lineWidth = lw;
+          g.stroke();
+        }
+        break;
+      }
+      case 'line': {
+        g.beginPath();
+        g.moveTo(s.x * W, s.y * H);
+        g.lineTo(s.x2 * W, s.y2 * H);
+        g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+        g.lineWidth = lw;
+        g.lineCap = 'round';
+        g.stroke();
+        break;
+      }
+      case 'path': {
+        const pts = s.points;
+        if (pts.length === 0) break;
+        const first = pts[0] as { x: number; y: number };
+        if (s.fill !== undefined && pts.length > 2) {
+          g.beginPath();
+          g.moveTo(first.x * W, first.y * H);
+          for (let i = 1; i < pts.length; i++) g.lineTo((pts[i] as { x: number }).x * W, (pts[i] as { y: number }).y * H);
+          g.closePath();
+          g.fillStyle = ctx.colorValue(s.fill, 'accent');
+          g.fill();
+        }
+        if (s.stroke === undefined && s.fill !== undefined) break;
+        g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+        g.fillStyle = g.strokeStyle;
+        if (pts.length === 1) {
+          // One point is a round dot as wide as the line.
+          g.beginPath();
+          g.arc(first.x * W, first.y * H, lw / 2, 0, Math.PI * 2);
+          g.fill();
+          break;
+        }
+        g.beginPath();
+        g.moveTo(first.x * W, first.y * H);
+        for (let i = 1; i < pts.length; i++) g.lineTo((pts[i] as { x: number }).x * W, (pts[i] as { y: number }).y * H);
+        if (s.closed) g.closePath();
+        g.lineWidth = lw;
+        g.lineCap = 'round';
+        g.lineJoin = 'round';
+        g.stroke();
+        break;
+      }
+      case 'text': {
+        const size = Math.max(1, s.size * W);
+        g.font = `${Math.round(size)}px ${family}`;
+        g.textAlign = s.align === 'start' ? 'left' : s.align === 'end' ? 'right' : 'center';
+        g.textBaseline = 'middle';
+        rotate(s.x * W, s.y * H);
+        g.fillStyle = ctx.colorValue(s.fill, 'text');
+        g.fillText(s.text, s.x * W, s.y * H);
+        break;
+      }
+      case 'image': {
+        if (s.source === undefined) break;
+        const img = imageFor(s.source);
+        if (img === undefined) break;
+        const x = s.x * W;
+        const y = s.y * H;
+        const w = s.width * W;
+        const hh = s.height * H;
+        rotate(x + w / 2, y + hh / 2);
+        try {
+          g.drawImage(img, x, y, w, hh);
+        } catch {
+          // An image that cannot be drawn is left out.
+        }
+        break;
+      }
+    }
+    g.restore();
+  };
+
+  /**
+   * The picture of the shapes before the last one, kept between drawings: a
+   * copy of the surface's own pixels once it held them, so every shape is
+   * drawn by the surface itself, in order, as without it. While a pen draws,
+   * only the stroke at the end of the scene changes; the surface then takes
+   * the kept picture back whole and draws only what follows it. The picture
+   * is one canvas the size of the surface, kept only of a scene heavy enough
+   * that this saves work (`PICTURE_FROM`). It is used only while it is the
+   * picture of the very same shapes in the very same colors, on a background
+   * of the same color that covers it, at the same size; it is let go when an
+   * image loads, when the surface or the picture loses its context, and
+   * whenever the scene holds text (whose type may still be loading) or a
+   * shape that is not fully opaque. And it is used only where a canvas of
+   * the surface's size, here, gives exactly the pixels of drawing in order
+   * when it takes a picture back and draws on it (`copiesExactly`): a canvas
+   * the browser fills on the graphics card can keep more than its pixels
+   * between drawings, and there the whole scene is drawn every time.
+   * Otherwise the whole scene is drawn.
+   */
+  let picture: { canvas: HTMLCanvasElement; g: CanvasRenderingContext2D; W: number; H: number; background: string; shapes: CanvasShape[]; colors: string[] } | undefined;
+  /** What `copiesExactly` found, for one size; tried again after a context was lost or the page was hidden. */
+  let tried: { W: number; H: number; exact: boolean } | undefined;
+  const forget = (): void => {
+    picture = undefined;
+    tried = undefined;
+  };
+  board.addEventListener('contextlost', forget);
+  board.addEventListener('contextrestored', forget);
+  ctx.document.addEventListener('visibilitychange', forget);
+  /**
+   * Whether, on a canvas W by H pixels of this document, shapes drawn on a
+   * picture copied back give exactly the pixels of the same shapes drawn in
+   * order. It is tried on canvases of its own, never the surface: lines with
+   * round joins crossing a line and a filled circle, drawn in order on one,
+   * and on another drawn up to the last line, copied out and back, and the
+   * last line drawn; their pixels are compared.
+   */
+  const copiesExactly = (W: number, H: number): boolean => {
+    if (tried !== undefined && tried.W === W && tried.H === H) return tried.exact;
+    let exact = false;
+    const made: HTMLCanvasElement[] = [];
+    try {
+      const make = (): CanvasRenderingContext2D | null => {
+        const c = ctx.e.h('canvas', {});
+        made.push(c);
+        c.width = W;
+        c.height = H;
+        return c.getContext('2d');
+      };
+      const inOrder = make();
+      const copied = make();
+      const between = make();
+      if (inOrder !== null && copied !== null && between !== null) {
+        const n = Math.min(48, W, H);
+        const line = (g: CanvasRenderingContext2D, color: string, width: number, points: number[][]): void => {
+          g.beginPath();
+          g.moveTo(points[0]![0]! * n, points[0]![1]! * n);
+          for (const p of points.slice(1)) g.lineTo(p[0]! * n, p[1]! * n);
+          g.strokeStyle = color;
+          g.lineWidth = width;
+          g.lineCap = 'round';
+          g.lineJoin = 'round';
+          g.stroke();
+        };
+        const first = (g: CanvasRenderingContext2D): void => {
+          g.fillStyle = '#ffffff';
+          g.fillRect(0, 0, W, H);
+          line(g, '#16181d', 5, [[0.1, 0.2], [0.5, 0.45], [0.9, 0.25], [0.6, 0.9]]);
+          g.beginPath();
+          g.arc(0.35 * n, 0.7 * n, 0.15 * n, 0, Math.PI * 2);
+          g.fillStyle = '#0f6e6e';
+          g.fill();
+        };
+        const last = (g: CanvasRenderingContext2D): void => line(g, '#c2185b', 7, [[0.15, 0.3], [0.52, 0.5], [0.85, 0.3], [0.3, 0.8]]);
+        first(inOrder);
+        last(inOrder);
+        first(copied);
+        between.globalCompositeOperation = 'copy';
+        between.drawImage(copied.canvas, 0, 0);
+        copied.globalCompositeOperation = 'copy';
+        copied.drawImage(between.canvas, 0, 0);
+        copied.globalCompositeOperation = 'source-over';
+        last(copied);
+        const a = inOrder.getImageData(0, 0, n, n).data;
+        const b = copied.getImageData(0, 0, n, n).data;
+        // The first pixel is the ground, fully there, and something was drawn on it: a canvas that could not draw shows nothing either way.
+        const drawn = a.length >= 4 && a[3] === 255 && a.some((v) => v !== 255);
+        exact = drawn && a.length === b.length && a.every((v, i) => v === b[i]);
+      }
+    } catch {
+      exact = false;
+    }
+    // The canvases tried on are let go at once, without waiting for them to be collected.
+    for (const c of made) {
+      try {
+        c.width = 0;
+        c.height = 0;
+      } catch {
+        // A canvas that cannot be sized is left to be collected.
+      }
+    }
+    tried = { W, H, exact };
+    return exact;
+  };
+  /** The colors a shape is drawn in, as its drawing asks for them. */
+  const colorsOf = (s: CanvasShape): string => `${ctx.colorValue(s.fill, 'accent')} ${ctx.colorValue(s.stroke, 'text')}`;
+  /** Whether a background color covers what was drawn before: written with no alpha, or a full one. */
+  const opaque = (color: string): boolean => color.length === 7 || /^#[0-9a-fA-F]{6}[fF]{2}$/.test(color);
+  /** The kept picture, when it can be used for this drawing: it holds a beginning of `list`, drawn the same way. */
+  const keptFor = (list: readonly CanvasShape[], W: number, H: number, background: string): NonNullable<typeof picture> | undefined => {
+    const k = picture;
+    if (k === undefined || k.W !== W || k.H !== H || k.background !== background || k.shapes.length > list.length) return undefined;
+    for (let i = 0; i < k.shapes.length; i++) {
+      if (!sameShape(k.shapes[i]!, list[i]!) || k.colors[i] !== colorsOf(list[i]!)) return undefined;
+    }
+    return k;
+  };
+
   const draw = (): void => {
     if (disposed) return;
     const g = context();
@@ -409,124 +766,68 @@ export const canvas: ControlRenderer = (ctx) => {
     const H = Math.round(cssH * ratio);
     if (board.width !== W) board.width = W;
     if (board.height !== H) board.height = H;
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.globalAlpha = 1;
-    g.fillStyle = ctx.colorValue(background, 'surface');
-    g.fillRect(0, 0, W, H);
     const family = ctx.fontFamily('body');
-    for (const s of shapes) {
-      g.save();
-      g.globalAlpha = s.opacity;
-      const rotate = (cx: number, cy: number): void => {
-        if (s.rotation === 0) return;
-        g.translate(cx, cy);
-        g.rotate((s.rotation * Math.PI) / 180);
-        g.translate(-cx, -cy);
-      };
-      const lw = (s.strokeWidth ?? 0.004) * W;
-      switch (s.kind) {
-        case 'rect': {
-          const x = s.x * W;
-          const y = s.y * H;
-          const w = s.width * W;
-          const hh = s.height * H;
-          rotate(x + w / 2, y + hh / 2);
-          if (s.fill !== undefined) {
-            g.fillStyle = ctx.colorValue(s.fill, 'accent');
-            g.fillRect(x, y, w, hh);
-          }
-          if (s.stroke !== undefined) {
-            g.strokeStyle = ctx.colorValue(s.stroke, 'text');
-            g.lineWidth = lw;
-            g.strokeRect(x, y, w, hh);
-          }
-          break;
-        }
-        case 'circle': {
-          g.beginPath();
-          g.arc(s.x * W, s.y * H, s.r * W, 0, Math.PI * 2);
-          if (s.fill !== undefined) {
-            g.fillStyle = ctx.colorValue(s.fill, 'accent');
-            g.fill();
-          }
-          if (s.stroke !== undefined) {
-            g.strokeStyle = ctx.colorValue(s.stroke, 'text');
-            g.lineWidth = lw;
-            g.stroke();
-          }
-          break;
-        }
-        case 'line': {
-          g.beginPath();
-          g.moveTo(s.x * W, s.y * H);
-          g.lineTo(s.x2 * W, s.y2 * H);
-          g.strokeStyle = ctx.colorValue(s.stroke, 'text');
-          g.lineWidth = lw;
-          g.lineCap = 'round';
-          g.stroke();
-          break;
-        }
-        case 'path': {
-          const pts = s.points;
-          if (pts.length === 0) break;
-          const first = pts[0] as { x: number; y: number };
-          if (s.fill !== undefined && pts.length > 2) {
-            g.beginPath();
-            g.moveTo(first.x * W, first.y * H);
-            for (let i = 1; i < pts.length; i++) g.lineTo((pts[i] as { x: number }).x * W, (pts[i] as { y: number }).y * H);
-            g.closePath();
-            g.fillStyle = ctx.colorValue(s.fill, 'accent');
-            g.fill();
-          }
-          if (s.stroke === undefined && s.fill !== undefined) break;
-          g.strokeStyle = ctx.colorValue(s.stroke, 'text');
-          g.fillStyle = g.strokeStyle;
-          if (pts.length === 1) {
-            // One point is a round dot as wide as the line.
-            g.beginPath();
-            g.arc(first.x * W, first.y * H, lw / 2, 0, Math.PI * 2);
-            g.fill();
-            break;
-          }
-          g.beginPath();
-          g.moveTo(first.x * W, first.y * H);
-          for (let i = 1; i < pts.length; i++) g.lineTo((pts[i] as { x: number }).x * W, (pts[i] as { y: number }).y * H);
-          if (s.closed) g.closePath();
-          g.lineWidth = lw;
-          g.lineCap = 'round';
-          g.lineJoin = 'round';
-          g.stroke();
-          break;
-        }
-        case 'text': {
-          const size = Math.max(1, s.size * W);
-          g.font = `${Math.round(size)}px ${family}`;
-          g.textAlign = s.align === 'start' ? 'left' : s.align === 'end' ? 'right' : 'center';
-          g.textBaseline = 'middle';
-          rotate(s.x * W, s.y * H);
-          g.fillStyle = ctx.colorValue(s.fill, 'text');
-          g.fillText(s.text, s.x * W, s.y * H);
-          break;
-        }
-        case 'image': {
-          if (s.source === undefined) break;
-          const img = imageFor(s.source);
-          if (img === undefined) break;
-          const x = s.x * W;
-          const y = s.y * H;
-          const w = s.width * W;
-          const hh = s.height * H;
-          rotate(x + w / 2, y + hh / 2);
-          try {
-            g.drawImage(img, x, y, w, hh);
-          } catch {
-            // An image that cannot be drawn is left out.
-          }
-          break;
-        }
-      }
-      g.restore();
+    const fill = ctx.colorValue(background, 'surface');
+    const start = (on: CanvasRenderingContext2D): void => {
+      on.setTransform(1, 0, 0, 1, 0, 0);
+      on.globalAlpha = 1;
+      on.globalCompositeOperation = 'source-over';
+      on.fillStyle = fill;
+    };
+    const layered = shapes.length >= 2 && heavy(shapes) && opaque(fill) && shapes.every((s) => s.opacity === 1 && s.kind !== 'text') && copiesExactly(W, H);
+    if (!layered) {
+      picture = undefined;
+      start(g);
+      g.fillRect(0, 0, W, H);
+      for (const s of shapes) drawShape(g, s, W, H, family);
+      return;
     }
+    // The kept picture holds every shape but the last, or all of them.
+    let k = keptFor(shapes, W, H, fill);
+    const from = k?.shapes.length ?? 0;
+    start(g);
+    if (k === undefined) g.fillRect(0, 0, W, H);
+    else {
+      g.globalCompositeOperation = 'copy';
+      g.drawImage(k.canvas, 0, 0);
+      g.globalCompositeOperation = 'source-over';
+    }
+    const last = shapes.length - 1;
+    for (let i = from; i < last; i++) drawShape(g, shapes[i]!, W, H, family);
+    if (k === undefined || from < last) {
+      k ??= keepPicture(W, H, fill);
+      if (k !== undefined) {
+        k.g.setTransform(1, 0, 0, 1, 0, 0);
+        k.g.globalAlpha = 1;
+        k.g.globalCompositeOperation = 'copy';
+        k.g.drawImage(board, 0, 0);
+        k.g.globalCompositeOperation = 'source-over';
+        k.shapes = shapes.slice(0, last);
+        k.colors = k.shapes.map(colorsOf);
+      }
+    }
+    if (from <= last) drawShape(g, shapes[last]!, W, H, family);
+  };
+
+  /** A canvas for the kept picture, W by H pixels, or undefined when none can be made. */
+  const keepPicture = (W: number, H: number, background: string): NonNullable<typeof picture> | undefined => {
+    let canvasEl = picture?.canvas;
+    if (canvasEl === undefined) {
+      canvasEl = ctx.e.h('canvas', {});
+      canvasEl.addEventListener('contextlost', forget);
+      canvasEl.addEventListener('contextrestored', forget);
+    }
+    let g2: CanvasRenderingContext2D | null;
+    try {
+      canvasEl.width = W;
+      canvasEl.height = H;
+      g2 = canvasEl.getContext('2d');
+    } catch {
+      g2 = null;
+    }
+    if (g2 === null) return (picture = undefined);
+    picture = { canvas: canvasEl, g: g2, W, H, background, shapes: [], colors: [] };
+    return picture;
   };
 
   const position = (event: PointerEvent): { x: number; y: number } => {
@@ -716,6 +1017,8 @@ export const canvas: ControlRenderer = (ctx) => {
     },
     dispose() {
       disposed = true;
+      picture = undefined;
+      ctx.document.removeEventListener('visibilitychange', forget);
       pressed = undefined;
       moveWaiting = undefined;
       observer?.disconnect();

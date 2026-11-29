@@ -156,9 +156,10 @@ export class Browser {
     this.profile = profile;
   }
 
-  static async start(path: string, width = 1280, height = 900): Promise<Browser> {
+  /** Starts Chrome; with `gpu`, it may fill pixels on the graphics card, where there is one, instead of always on the processor. */
+  static async start(path: string, width = 1280, height = 900, options: { gpu?: boolean } = {}): Promise<Browser> {
     const profile = mkdtempSync(join(tmpdir(), 'oad-playground-chrome-'));
-    const chrome = spawn(path, ['--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'], { stdio: 'ignore' });
+    const chrome = spawn(path, ['--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', ...(options.gpu === true ? [] : ['--disable-gpu']), '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'], { stdio: 'ignore' });
     const browser = new Browser(chrome, profile);
     try {
       const portFile = join(profile, 'DevToolsActivePort');
