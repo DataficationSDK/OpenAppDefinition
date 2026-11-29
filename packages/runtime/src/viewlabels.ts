@@ -11,7 +11,9 @@
  * - A handler's `event` carries what the node that raised it and the nodes
  *   inside it were given: the labels of their props and of the entries
  *   their bindings name. A control reports only what it was given and what
- *   the person did with it.
+ *   the person did with it. The `move` event of a `core:list` carries an
+ *   item from another list of its move group, so it also carries what each
+ *   list of the view that may share the group was given.
  * - A local name of a repeated node (`item`, `index`, or the names `as` and
  *   `indexAs` give) carries the label of the list it goes over, which
  *   carries the labels of the names around it that the list reads. A name
@@ -152,8 +154,9 @@ function computed(node: AppNode): Computed {
     for (const [name, v] of views) {
       const viewEnv: LabelEnv = { ...CLEAN_ENV, view: fieldsFor(name) };
       for (const [entry, decl] of entries(own(v, 'state'))) add(name, entry, labelOfValue(node, own(decl, 'initial'), viewEnv));
-      const ctx: Walk = { node, view: name, viewEnv, all, sites, add, navigate };
+      const ctx: Walk = { node, view: name, viewEnv, all, sites, add, navigate, movers: [], moves: [] };
       visualNode(ctx, own(v, 'body'), joinPointer('/surfaces/visual/views', name, 'body'), {}, 0);
+      moveHandlers(ctx);
     }
   }
   const out: Computed = { sites, views: new Map() };
@@ -176,6 +179,38 @@ interface Walk {
   sites: Map<string, SiteLabels>;
   add: (view: string, entry: string, l: Label) => void;
   navigate: (target: string, f: Fields) => void;
+  /** The lists of the view that name a move group: the group when it is written as a literal, and what each list was given. */
+  movers: { group: string | null; given: Label }[];
+  /** The `move` handlers of those lists, labelled once the whole view has been walked. */
+  moves: { pointer: string; group: string | null; event: Label; locals: Record<string, Label>; steps: unknown[] }[];
+}
+
+const CORE_LIST = { catalog: 'org.openappdefinition.core', name: 'list' };
+
+/** The literal move group of a `core:list` node; `null` when it is an expression, `undefined` when the node is no such list or names none. */
+function moveGroupOf(w: Walk, n: Record<string, unknown>): string | null | undefined {
+  const g = own(n['props'], 'moveGroup');
+  if (g === undefined || typeof n['control'] !== 'string') return undefined;
+  const match = controlContract(w.node.model.linked, n['control']);
+  if (match === undefined || match.catalog.id !== CORE_LIST.catalog || match.name !== CORE_LIST.name) return undefined;
+  if (typeof g !== 'string') return undefined;
+  if (g.startsWith('==')) return g.slice(1);
+  return g.startsWith('=') ? null : g;
+}
+
+/**
+ * The `move` handlers of a view's lists. A moved item is an element of
+ * another list of the group, so the event carries what every list of the
+ * view that may share the group was given: each whose group is the same
+ * literal, or is not a literal.
+ */
+function moveHandlers(w: Walk): void {
+  for (const m of w.moves) {
+    const event = join(m.event, ...w.movers.filter((o) => o.group === null || m.group === null || o.group === m.group).map((o) => o.given));
+    w.sites.set(m.pointer, { view: w.view, event, locals: m.locals, other: w.all });
+    const stepEnv: LabelEnv = { ...w.viewEnv, event: fieldsOf(event), locals: { ...m.locals }, item: Object.hasOwn(m.locals, 'item') ? m.locals['item']! : CLEAN };
+    staticSteps(w.node, m.steps, stepEnv, { write: (path, l) => viewWrite(w, path, l), navigate: w.navigate }, 0);
+  }
 }
 
 /**
@@ -222,8 +257,14 @@ function visualNode(w: Walk, n: unknown, pointer: string, locals: Record<string,
   inside.push(visualNode(w, n['fallback'], `${pointer}/fallback`, here, depth + 1));
   const event = join(...inside);
   for (const b of bound) w.sites.set(joinPointer(`${pointer}/bind`, b.prop), { view: w.view, event, locals: { ...here }, other: w.all });
+  const group = moveGroupOf(w, n);
+  if (group !== undefined) w.movers.push({ group, given: event });
   for (const [name, h] of entries(n['on'])) {
     const steps = Array.isArray(h) ? h : isObject(h) ? [h] : [];
+    if (name === 'move' && group !== undefined) {
+      w.moves.push({ pointer: joinPointer(`${pointer}/on`, name), group, event, locals: { ...here }, steps });
+      continue;
+    }
     const site: SiteLabels = { view: w.view, event, locals: { ...here }, other: w.all };
     w.sites.set(joinPointer(`${pointer}/on`, name), site);
     const stepEnv: LabelEnv = { ...w.viewEnv, event: fieldsOf(event), locals: { ...here }, item: Object.hasOwn(here, 'item') ? here['item']! : CLEAN };

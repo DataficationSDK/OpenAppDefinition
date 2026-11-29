@@ -252,3 +252,68 @@ for (const scope of ['instance', 'user'] as const) {
     for (const secret of ['S-1', 'S-2']) assert.equal(JSON.stringify(host.audit.query({})).includes(secret), false, secret);
   });
 }
+
+/**
+ * Lists whose items move between them: the item a `move` handler receives
+ * comes from another list of the group, so it carries what that list was
+ * given, even where the list it lands in was given nothing sensitive.
+ */
+function board() {
+  const list = (items: string, moveGroup: string) => ({
+    control: 'core:list',
+    props: { label: 'L', moveGroup, items },
+    on: { move: [{ run: 'note', with: { v: '=event.item' } }] },
+    slots: { item: { control: 'core:text', props: { value: '=item' } } },
+  });
+  return def({
+    state: {
+      secrets: { type: 'string[]', initial: ['S-1', 'S-2'], sensitive: true },
+      plain: { type: 'string[]', initial: ['P-1', 'P-2'] },
+      notes: { type: 'string[]', initial: [] },
+    },
+    actions: { note: { description: 'N.', input: { v: { type: 'any', description: 'v' } }, steps: [{ append: 'state.notes', value: '=string(input.v)' }] } },
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: {
+            body: {
+              control: 'core:stack',
+              children: [
+                // 0, 1: a group whose first list holds sensitive items and whose second holds clean ones.
+                list('=state.secrets', 'tasks'),
+                list('=state.plain', 'tasks'),
+                // 2, 3: a group of clean lists only, beside it.
+                list('=state.plain', 'other'),
+                list('=state.plain', 'other'),
+                // 4: a list whose group is an expression may share either group.
+                list('=state.plain', "=true ? 'mixed' : 'other'"),
+              ],
+            },
+          },
+        },
+      },
+    },
+  });
+}
+
+test('an item moved from a list with labelled content keeps its label in a list whose own content has none', async () => {
+  const { makeHost } = await import('./helpers.ts');
+  const { host } = makeHost();
+  const a = await loadOk(host, board(), alice, 'b');
+  await a.open('visual');
+  const ctx = { surface: 'visual' as const, view: {}, viewState: {} };
+  const move = async (at: number, item: string): Promise<unknown> => {
+    const r = await a.dispatch(`${H}/${at}/on/move`, { ...ctx, event: { item } });
+    assert.equal(r.ok, true, String(at));
+    return noteInputs(host).at(-1);
+  };
+  // The clean list of the group receives a sensitive item: the item keeps its label.
+  assert.deepEqual(await move(1, 'S-1'), { v: '[redacted]' });
+  assert.deepEqual(await move(0, 'S-2'), { v: '[redacted]' });
+  // A group of clean lists, and a list of an expression group beside it, carry nothing sensitive.
+  assert.deepEqual(await move(3, 'P-1'), { v: 'P-1' });
+  assert.deepEqual(await move(2, 'P-2'), { v: 'P-2' });
+  assert.deepEqual(await move(4, 'P-1'), { v: '[redacted]' });
+  for (const secret of ['S-1', 'S-2']) assert.equal(JSON.stringify(host.audit.query({})).includes(secret), false, secret);
+});
