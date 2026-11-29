@@ -3371,6 +3371,361 @@
               {
                 "control": "core:group",
                 "props": {
+                  "title": "Curves and lines",
+                  "description": "Shapes for what is round and smooth: tiles with rounded corners, arcs for a gauge and for slices of a ring, a curved line over a dashed goal, a dotted ellipse and bold figures."
+                },
+                "children": [
+                  {
+                    "control": "core:canvas",
+                    "props": {
+                      "label": "Three cards drawn with curves: a gauge, a ring of slices and a line of steps",
+                      "summary": "A gauge at 72% of a 10 hour goal; a ring of three slices of 38 hours; weekly steps on a smooth line above a dashed goal, the fourth week ringed as the best.",
+                      "aspect": 2.4,
+                      "background": "surface",
+                      "scene": [
+                        {
+                          "kind": "rect",
+                          "x": 0.025,
+                          "y": 0.07,
+                          "width": 0.3,
+                          "height": 0.86,
+                          "radius": 0.018,
+                          "fill": "surfaceSunken",
+                          "stroke": "border",
+                          "strokeWidth": 0.0015
+                        },
+                        {
+                          "kind": "rect",
+                          "x": 0.35,
+                          "y": 0.07,
+                          "width": 0.3,
+                          "height": 0.86,
+                          "radius": 0.018,
+                          "fill": "surfaceSunken",
+                          "stroke": "border",
+                          "strokeWidth": 0.0015
+                        },
+                        {
+                          "kind": "rect",
+                          "x": 0.675,
+                          "y": 0.07,
+                          "width": 0.3,
+                          "height": 0.86,
+                          "radius": 0.018,
+                          "fill": "surfaceSunken",
+                          "stroke": "border",
+                          "strokeWidth": 0.0015
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.05,
+                          "y": 0.17,
+                          "text": "Weekly goal",
+                          "size": 0.019,
+                          "align": "start",
+                          "fill": "textMuted"
+                        },
+                        {
+                          "kind": "arc",
+                          "x": 0.175,
+                          "y": 0.56,
+                          "radius": 0.085,
+                          "from": 135,
+                          "to": 405,
+                          "stroke": "border",
+                          "strokeWidth": 0.016
+                        },
+                        {
+                          "kind": "arc",
+                          "x": 0.175,
+                          "y": 0.56,
+                          "radius": 0.085,
+                          "from": 135,
+                          "to": 329.4,
+                          "stroke": "accent",
+                          "strokeWidth": 0.016
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.175,
+                          "y": 0.56,
+                          "text": "72%",
+                          "size": 0.04,
+                          "weight": "emphasis",
+                          "fill": "text"
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.175,
+                          "y": 0.83,
+                          "text": "of 10 hours",
+                          "size": 0.017,
+                          "fill": "textMuted"
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.375,
+                          "y": 0.17,
+                          "text": "Time spent",
+                          "size": 0.019,
+                          "align": "start",
+                          "fill": "textMuted"
+                        },
+                        {
+                          "kind": "arc",
+                          "x": 0.5,
+                          "y": 0.56,
+                          "radius": 0.085,
+                          "from": -90.0,
+                          "to": 72.0,
+                          "fill": "category1",
+                          "stroke": "surfaceSunken",
+                          "strokeWidth": 0.004
+                        },
+                        {
+                          "kind": "arc",
+                          "x": 0.5,
+                          "y": 0.56,
+                          "radius": 0.085,
+                          "from": 72.0,
+                          "to": 190.8,
+                          "fill": "category2",
+                          "stroke": "surfaceSunken",
+                          "strokeWidth": 0.004
+                        },
+                        {
+                          "kind": "arc",
+                          "x": 0.5,
+                          "y": 0.56,
+                          "radius": 0.085,
+                          "from": 190.8,
+                          "to": 270.0,
+                          "fill": "category3",
+                          "stroke": "surfaceSunken",
+                          "strokeWidth": 0.004
+                        },
+                        {
+                          "kind": "circle",
+                          "x": 0.5,
+                          "y": 0.56,
+                          "r": 0.05,
+                          "fill": "surfaceSunken"
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.5,
+                          "y": 0.56,
+                          "text": "38 h",
+                          "size": 0.026,
+                          "weight": "emphasis",
+                          "fill": "text"
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.5,
+                          "y": 0.83,
+                          "text": "this week",
+                          "size": 0.017,
+                          "fill": "textMuted"
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.7,
+                          "y": 0.17,
+                          "text": "Steps by week",
+                          "size": 0.019,
+                          "align": "start",
+                          "fill": "textMuted"
+                        },
+                        {
+                          "kind": "line",
+                          "x": 0.705,
+                          "y": 0.52,
+                          "x2": 0.945,
+                          "y2": 0.52,
+                          "stroke": "outline",
+                          "strokeWidth": 0.002,
+                          "dash": "dashed",
+                          "cap": "flat"
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.705,
+                          "y": 0.47500000000000003,
+                          "text": "goal",
+                          "size": 0.015,
+                          "align": "start",
+                          "fill": "textMuted"
+                        },
+                        {
+                          "kind": "path",
+                          "points": [
+                            {
+                              "x": 0.705,
+                              "y": 0.74
+                            },
+                            {
+                              "x": 0.765,
+                              "y": 0.6,
+                              "c1x": 0.715,
+                              "c1y": 0.7167,
+                              "c2x": 0.745,
+                              "c2y": 0.6133
+                            },
+                            {
+                              "x": 0.825,
+                              "y": 0.66,
+                              "c1x": 0.785,
+                              "c1y": 0.5867,
+                              "c2x": 0.805,
+                              "c2y": 0.7
+                            },
+                            {
+                              "x": 0.885,
+                              "y": 0.36,
+                              "c1x": 0.845,
+                              "c1y": 0.62,
+                              "c2x": 0.865,
+                              "c2y": 0.3867
+                            },
+                            {
+                              "x": 0.945,
+                              "y": 0.5,
+                              "c1x": 0.905,
+                              "c1y": 0.3333,
+                              "c2x": 0.935,
+                              "c2y": 0.4767
+                            },
+                            {
+                              "x": 0.945,
+                              "y": 0.86
+                            },
+                            {
+                              "x": 0.705,
+                              "y": 0.86
+                            }
+                          ],
+                          "closed": true,
+                          "fill": "accent",
+                          "opacity": 0.12
+                        },
+                        {
+                          "kind": "path",
+                          "points": [
+                            {
+                              "x": 0.705,
+                              "y": 0.74
+                            },
+                            {
+                              "x": 0.765,
+                              "y": 0.6,
+                              "c1x": 0.715,
+                              "c1y": 0.7167,
+                              "c2x": 0.745,
+                              "c2y": 0.6133
+                            },
+                            {
+                              "x": 0.825,
+                              "y": 0.66,
+                              "c1x": 0.785,
+                              "c1y": 0.5867,
+                              "c2x": 0.805,
+                              "c2y": 0.7
+                            },
+                            {
+                              "x": 0.885,
+                              "y": 0.36,
+                              "c1x": 0.845,
+                              "c1y": 0.62,
+                              "c2x": 0.865,
+                              "c2y": 0.3867
+                            },
+                            {
+                              "x": 0.945,
+                              "y": 0.5,
+                              "c1x": 0.905,
+                              "c1y": 0.3333,
+                              "c2x": 0.935,
+                              "c2y": 0.4767
+                            }
+                          ],
+                          "stroke": "accent",
+                          "strokeWidth": 0.005
+                        },
+                        {
+                          "kind": "ellipse",
+                          "x": 0.885,
+                          "y": 0.36,
+                          "radiusX": 0.024,
+                          "radiusY": 0.015,
+                          "rotation": -12,
+                          "stroke": "danger",
+                          "strokeWidth": 0.0025,
+                          "dash": "dotted"
+                        },
+                        {
+                          "kind": "text",
+                          "x": 0.95,
+                          "y": 0.2,
+                          "text": "best",
+                          "size": 0.016,
+                          "align": "end",
+                          "fill": "danger"
+                        },
+                        {
+                          "kind": "path",
+                          "points": [
+                            {
+                              "x": 0.936,
+                              "y": 0.245
+                            },
+                            {
+                              "x": 0.914,
+                              "y": 0.35,
+                              "cx": 0.942,
+                              "cy": 0.335
+                            }
+                          ],
+                          "stroke": "danger",
+                          "strokeWidth": 0.0025
+                        },
+                        {
+                          "kind": "path",
+                          "points": [
+                            {
+                              "x": 0.9253,
+                              "y": 0.3596
+                            },
+                            {
+                              "x": 0.914,
+                              "y": 0.35
+                            },
+                            {
+                              "x": 0.9225,
+                              "y": 0.3298
+                            }
+                          ],
+                          "stroke": "danger",
+                          "strokeWidth": 0.0025,
+                          "join": "sharp"
+                        },
+                        {
+                          "kind": "circle",
+                          "x": 0.945,
+                          "y": 0.5,
+                          "r": 0.006,
+                          "fill": "accent",
+                          "stroke": "surfaceSunken",
+                          "strokeWidth": 0.002
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
                   "title": "Canvas with tools",
                   "description": "A canvas's tools slot: the tools and inks in a strip beside the surface, the settings of the chosen tool in a bar under it, and its actions in a bar above it. Drag on the surface to draw with the tool, ink and size picked."
                 },
