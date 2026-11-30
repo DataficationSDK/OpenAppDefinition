@@ -87,7 +87,7 @@ test('each list of a board made with each is told the other lists of its group, 
   const { session } = await open(board());
   const s = session.current();
   const [todo, doing, done] = ['To do', 'Doing', 'Done'].map((l) => list(s, l));
-  assert.deepEqual(listMove(todo!), { to: [{ list: doing!.key, label: 'Doing' }, { list: done!.key, label: 'Done' }], fixed: [] });
+  assert.deepEqual(listMove(todo!), { to: [{ list: doing!.key, label: 'Doing', reorderable: false }, { list: done!.key, label: 'Done', reorderable: false }], fixed: [], reorderable: false });
   assert.deepEqual(listMove(doing!)?.to.map((t) => t.label), ['To do', 'Done']);
   assert.deepEqual(listMove(done!)?.to.map((t) => t.label), ['To do', 'Doing']);
   for (const l of [todo!, doing!, done!]) {
@@ -168,7 +168,7 @@ test('a move is refused when a list takes no part, the groups differ, the item i
   await refused(done, { from: todo, id: '"nothing"' }, 'action.invalidInput', /no such item/);
   await refused(todo, { from: todo, id: '"t1"' }, 'action.invalidInput', /already in this list/);
   // Items identified by their position are listed as fixed and never move.
-  assert.deepEqual(listMove(list(s, 'Words')), { to: [{ list: key('More words'), label: 'More words' }], fixed: ['#0', '#1'] });
+  assert.deepEqual(listMove(list(s, 'Words')), { to: [{ list: key('More words'), label: 'More words', reorderable: false }], fixed: ['#0', '#1'], reorderable: false });
   await refused(key('More words'), { from: key('Words'), id: '#0' }, 'action.invalidInput', /no key of its own/);
   // A renderer must name both.
   await refused(done, { from: todo }, 'action.invalidInput', /id/);
@@ -185,7 +185,7 @@ test('lists of two views shown at once are not on the same view', async () => {
   const s = session.current();
   assert.equal(s.views.length, 2);
   const elsewhere = list(s, 'Elsewhere');
-  assert.deepEqual(listMove(elsewhere), { to: [], fixed: [] });
+  assert.deepEqual(listMove(elsewhere), { to: [], fixed: [], reorderable: false });
   assert.equal(listMove(list(s, 'To do'))!.to.length, 2);
   const r = await session.event(elsewhere.key, 'move', { from: list(s, 'To do').key, id: '"t1"' });
   assert.equal(code(r), 'action.forbidden');
@@ -244,6 +244,6 @@ test('a list of the group without a label is named by its position among the lis
   const { session } = await open(board([unnamed]));
   const lists = findAll(session.current(), (n) => n.control === 'org.openappdefinition.core:list' && n.props['moveGroup'] === 'loose');
   assert.equal(lists.length, 2);
-  assert.deepEqual(listMove(lists[0]!)!.to, [{ list: lists[1]!.key, label: 'List 2' }]);
-  assert.deepEqual(listMove(lists[1]!)!.to, [{ list: lists[0]!.key, label: 'List 1' }]);
+  assert.deepEqual(listMove(lists[0]!)!.to, [{ list: lists[1]!.key, label: 'List 2', reorderable: false }]);
+  assert.deepEqual(listMove(lists[1]!)!.to, [{ list: lists[0]!.key, label: 'List 1', reorderable: false }]);
 });

@@ -351,14 +351,27 @@ interface ListData {
   items: Json[];
   /** The identity of each item: the id of its instance of the item slot. */
   ids: string[];
+  /** The name of the field that holds each item's key: the list's `itemKey`. */
+  field: string;
   /** The list's `moveGroup`, when it has one and handles `move`. */
   group: string | null;
+  /** Whether a person may put an item of the list at a place of their choosing: it is `reorderable` and handles `move`. */
+  reorderable: boolean;
   /** Set by the presenter once the whole view is resolved, while the list takes part in moving items. */
   move: { scope: string } | null;
 }
 
 function listData(node: EventNode): ListData | undefined {
   return isObject(node.data) && Array.isArray(node.data['items']) && Array.isArray(node.data['ids']) ? (node.data as unknown as ListData) : undefined;
+}
+
+/**
+ * The value of an item's key field exactly as it is in the item, or `null`
+ * when it cannot identify the item: it is missing, or is not a short string,
+ * a number or a boolean. A key that repeats another's is still given.
+ */
+function keyValue(item: Json, field: string): Json {
+  return isObject(item) && Object.hasOwn(item, field) && scalarKey(item[field]) !== undefined ? item[field]! : null;
 }
 
 /** Whether an item's identity is its position, given when it has no key of its own or repeats another's. */
@@ -369,39 +382,50 @@ function byPosition(id: string): boolean {
 /**
  * One other list a list's items may move to, as the presenter gives it in
  * the list's `display.move.to`: `list` is the node key a renderer raises
- * `move` on, and `label` names the list to the person.
+ * `move` on, `label` names the list to the person, and `reorderable` says
+ * whether a move onto it names the place the item takes there.
  */
 export interface MoveTarget {
   list: string;
   label: string;
+  reorderable: boolean;
 }
 
 /**
  * The `display.move` of a `core:list` that takes part in moving items: the
- * other lists of its group on the same view, in the order of the view, and
- * the ids of the items that cannot move because they have no key of their
- * own (they are identified by position). A renderer moves an item by raising
- * `move` on the list it lands in with `{ from, id }`: `from` the key of this
- * list, `id` the id of the item's instance of the item slot.
+ * other lists of its group on the same view, in the order of the view; the
+ * ids of the items that cannot move because they have no key of their own
+ * (they are identified by position); and whether a person may put an item
+ * of this list at a place of their choosing. A renderer moves an item by
+ * raising `move` on the list it lands in with `{ from, id, index }`: `from`
+ * the key of the list it comes from (this list itself only when it is
+ * reorderable), `id` the id of the item's instance of the item slot, and,
+ * only when the list it lands in is reorderable, `index` the place it takes
+ * among that list's items as they are without it, from 0 up to their number.
  */
 export interface ListMove {
   to: MoveTarget[];
   fixed: string[];
+  reorderable: boolean;
 }
 
 /** The move targets of a list node, or `null` when it takes no part in moving items. */
 export function listMove(node: { control: string | null; display: Json }): ListMove | null {
   if (node.control !== `${CORE_CATALOG_ID}:list` || !isObject(node.display) || !isObject(node.display['move'])) return null;
   const m = node.display['move'];
-  const to = list(m['to']).filter((t): t is { list: string; label: string } => isObject(t) && typeof t['list'] === 'string' && typeof t['label'] === 'string').map((t) => ({ list: t.list, label: t.label }));
+  const to = list(m['to'])
+    .filter((t): t is { list: string; label: string; reorderable?: Json } => isObject(t) && typeof t['list'] === 'string' && typeof t['label'] === 'string')
+    .map((t) => ({ list: t.list, label: t.label, reorderable: t.reorderable === true }));
   const fixed = list(m['fixed']).filter((id): id is string => typeof id === 'string');
-  return { to, fixed };
+  return { to, fixed, reorderable: m['reorderable'] === true };
 }
 
 /** A list that may take part in moving items, before the presenter has seen the rest of the view. */
 export interface MoveCandidate {
   key: string;
-  group: string;
+  /** Its `moveGroup`, or `null` for a reorderable list that names none: such a list moves its items only within itself. */
+  group: string | null;
+  reorderable: boolean;
   /** Identifies the view state the list belongs to: lists of one visit of a view, or of one embedded part view, share it. */
   scope: object;
   label: string | null;
@@ -416,28 +440,29 @@ export interface MoveCandidate {
  * Joins the lists of one resolve that share a `moveGroup` and a scope:
  * each that a person may act on takes part, and its `display.move` names
  * the others. A list without a `label` is named `List` followed by its
- * position among the lists of its group, counted from 1.
+ * position among the lists of its group, counted from 1. A reorderable list
+ * that names no group takes part alone, with no other list to name.
  */
 export function joinMoveGroups(candidates: readonly MoveCandidate[], scopeName: (scope: object) => string): void {
-  const buckets = new Map<object, Map<string, MoveCandidate[]>>();
+  const buckets = new Map<object, Map<string | MoveCandidate, MoveCandidate[]>>();
   for (const c of candidates) {
     if (!c.usable) continue;
-    const byGroup = buckets.get(c.scope) ?? new Map<string, MoveCandidate[]>();
+    const byGroup = buckets.get(c.scope) ?? new Map<string | MoveCandidate, MoveCandidate[]>();
     buckets.set(c.scope, byGroup);
-    const members = byGroup.get(c.group) ?? [];
-    byGroup.set(c.group, members);
+    const members = byGroup.get(c.group ?? c) ?? [];
+    byGroup.set(c.group ?? c, members);
     members.push(c);
   }
   for (const [scope, byGroup] of buckets) {
     const name = scopeName(scope);
     for (const members of byGroup.values()) {
-      const named = members.map((m, i) => ({ list: m.key, label: m.label ?? `List ${i + 1}` }));
+      const named = members.map((m, i) => ({ list: m.key, label: m.label ?? `List ${i + 1}`, reorderable: m.reorderable }));
       for (const m of members) {
         const data = isObject(m.data) ? (m.data as unknown as ListData) : undefined;
         if (data === undefined) continue;
         data.move = { scope: name };
         const fixed = data.ids.filter(byPosition);
-        const move = { to: named.filter((t) => t.list !== m.key), fixed };
+        const move = { to: named.filter((t) => t.list !== m.key), fixed, reorderable: m.reorderable };
         m.setDisplay({ ...(isObject(m.display) ? m.display : {}), move } as unknown as Json);
       }
     }
@@ -450,14 +475,17 @@ const listModel: ControlModel = {
     const field = typeof ctx.node.props['itemKey'] === 'string' ? ctx.node.props['itemKey'] : 'id';
     const ids = itemIds(items, field, ctx.diagnose);
     const g = ctx.node.props['moveGroup'];
+    const handles = ctx.handled.includes('move');
     // A list takes items from the others of its group only when it names one and handles move.
-    const group = typeof g === 'string' && g !== '' && ctx.handled.includes('move') ? g : null;
+    const group = typeof g === 'string' && g !== '' && handles ? g : null;
+    // A person puts its items in order only when it is reorderable and handles move.
+    const reorderable = ctx.node.props['reorderable'] === true && handles;
     return {
       props: { items: undefined },
       slots: items.map((item, index) => ({ slot: 'item', id: ids[index]!, locals: { item, index } })),
       display: { count: items.length },
-      data: { items, ids, group, move: null } satisfies ListData,
-      ...(group === null ? { unavailable: ['move'] } : {}),
+      data: { items, ids, field, group, reorderable, move: null } satisfies ListData,
+      ...(group === null && !reorderable ? { unavailable: ['move'] } : {}),
     };
   },
   events: {
@@ -472,25 +500,47 @@ const listModel: ControlModel = {
     },
     move: {
       request: {
-        from: { type: 'string', description: 'Key of the list the item comes from.' },
+        from: { type: 'string', description: 'Key of the list the item comes from; this list itself only when it is reorderable.' },
         id: { type: 'string', description: 'Identity of the item in that list: the id of its instance of the item slot.' },
+        index: {
+          type: 'integer?',
+          required: false,
+          description: 'Only for a reorderable list: the place the item takes among the items of this list as they are without it, from 0 up to their number. A place beyond the end is the end.',
+        },
       },
       // Raised on the list the item lands in. The item is found in the list it comes from, by its key, as that list is now.
       run: (ctx, req) => {
         const here = listData(ctx.node);
-        if (here === undefined || here.group === null || here.move === null) return refuse('this list does not take items from other lists');
+        if (here === undefined || here.move === null) return refuse('this list takes no part in moving items');
         const from = req['from'];
         const id = req['id'];
-        if (from === ctx.node.key) return invalid('the item is already in this list');
-        const source = typeof from === 'string' ? ctx.peer(from) : undefined;
-        const there = source === undefined || source.control !== ctx.node.control ? undefined : listData(source);
-        if (there === undefined || there.group === null || there.move === null) return refuse('the list the item comes from does not give items to other lists');
-        if (there.group !== here.group) return refuse('the two lists are not of the same move group');
-        if (there.move.scope !== here.move.scope) return refuse('the two lists are not on the same view');
+        const index = req['index'] ?? null;
+        if (here.reorderable && index === null) return invalid('this list is reorderable, so a move onto it names the place the item takes: index');
+        if (!here.reorderable && index !== null) return invalid('this list is not reorderable, so a move onto it names no place');
+        if (typeof index === 'number' && index < 0) return invalid('there is no place before the first item');
+        const within = from === ctx.node.key;
+        if (within && !here.reorderable) return invalid('the item is already in this list');
+        let there = here;
+        if (!within) {
+          const source = typeof from === 'string' ? ctx.peer(from) : undefined;
+          const other = source === undefined || source.control !== ctx.node.control ? undefined : listData(source);
+          if (other === undefined || other.group === null || other.move === null) return refuse('the list the item comes from does not give items to other lists');
+          if (here.group === null) return refuse('this list names no move group, so it takes items only from itself');
+          if (other.group !== here.group) return refuse('the two lists are not of the same move group');
+          if (other.move.scope !== here.move.scope) return refuse('the two lists are not on the same view');
+          there = other;
+        }
         const at = typeof id === 'string' ? there.ids.indexOf(id) : -1;
         if (at < 0) return invalid('there is no such item in the list it comes from');
         if (byPosition(id as string)) return invalid('the item has no key of its own, so it cannot be moved');
-        return { ok: true, payload: { item: there.items[at]! } };
+        const item = there.items[at]!;
+        if (!here.reorderable) return { ok: true, payload: { item, index: null, order: null } };
+        // The place counts the items of this list as they are without the moved one; one beyond the end is the end.
+        const rest = within ? here.items.filter((_, i) => i !== at) : here.items;
+        const place = Math.min(index as number, rest.length);
+        if (within && place === at) return invalid('the item is already at that place');
+        const order = [...rest.slice(0, place), item, ...rest.slice(place)].map((it) => keyValue(it, here.field));
+        return { ok: true, payload: { item, index: place, order } };
       },
     },
   },

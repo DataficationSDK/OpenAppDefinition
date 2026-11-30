@@ -353,7 +353,7 @@ class Run {
   private readonly openDialogs: string[] = [];
   private egressCalls = 0;
   private readonly typeContexts = new Map<Catalog, TypeContext>();
-  /** Lists that name a move group and handle move, in the order of the view. */
+  /** Lists that handle move and name a move group or are reorderable, in the order of the view. */
   private readonly movers: MoveCandidate[] = [];
 
   constructor(input: ResolveInput) {
@@ -961,12 +961,13 @@ class Run {
       children: hidden ? [] : children,
       slots: hidden ? {} : slots,
     };
-    // A list of a move group learns the other lists of its group once the whole view is resolved.
-    if (control === CORE_LIST && isObject(prepared.data) && typeof prepared.data['group'] === 'string') {
+    // A list of a move group learns the other lists of its group once the whole view is resolved; a reorderable list takes part even alone.
+    if (control === CORE_LIST && isObject(prepared.data) && (typeof prepared.data['group'] === 'string' || prepared.data['reorderable'] === true)) {
       const record = this.records.get(key)!;
       this.movers.push({
         key,
-        group: prepared.data['group'],
+        group: typeof prepared.data['group'] === 'string' ? prepared.data['group'] : null,
+        reorderable: prepared.data['reorderable'] === true,
         scope: ctx.holder,
         label,
         get usable() {

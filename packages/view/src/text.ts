@@ -322,8 +322,10 @@ function facts(node: ViewNode): string[] {
     case 'list': {
       out.push(`${q(d['count'] ?? 0)} item(s)`);
       if (d['count'] === 0 && typeof p['empty'] === 'string') out.push(`empty ${q(p['empty'])}`);
-      // The lists of its move group its items can go to, by the labels a host names them by.
-      const to = listMove(node)?.to ?? [];
+      // Whether a person puts its items in order, and the lists of its move group its items can go to, by the labels a host names them by.
+      const move = listMove(node);
+      if (move?.reorderable === true) out.push('ordered by a person');
+      const to = move?.to ?? [];
       if (to.length > 0) out.push(`moves items to ${to.map((t) => q(t.label)).join(', ')}`);
       break;
     }
