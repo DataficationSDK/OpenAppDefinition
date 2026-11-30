@@ -1,0 +1,9 @@
+drawn as a card
+view model "Orrery"
+design org.openappdefinition.design.default 0.2.0
+- generic (stack)
+  - application (canvas) "The Solar System" 3 shape(s), 11 group(s) holding 38 shape(s), 1 use(s) of "stars" of 33 shape(s), 8 use(s) of "planet" of 1 shape(s), 82 shape(s) drawn in all "The planets are going round the Sun at 7 days a second. Press a planet, or use the arrow keys, to read about it." [on pointer, key]
+    actions: button (button) "Pause" low emphasis icon pause icon only [on press]; button (button) "Today" low emphasis [on press]
+    tools: slider (slider) "Days a second" value 7 [on change]; listbox (choice) "Read about a planet" value none options "Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune" [on change]
+  - group (stat) "Days from today" value "Today"
+  - paragraph (text) "Days and years are Earth's. Sizes and distances are not to scale; the pace of each planet is." caption

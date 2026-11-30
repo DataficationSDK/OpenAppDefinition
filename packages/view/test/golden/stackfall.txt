@@ -1,0 +1,6 @@
+drawn as a card
+view home "Stackfall"
+design org.openappdefinition.design.default 0.2.0
+- application (canvas) "Stackfall" 25 shape(s), 9 group(s) holding 54 shape(s), 1 use(s) of "star" of 3 shape(s), 28 use(s) of "block" of 2 shape(s), 138 shape(s) drawn in all "Stackfall. Press Enter or Start to play." [on key]
+  actions: button (button) "Start" high emphasis icon play [on press]
+  tools: button (button) "Left" icon back icon only [on press]; button (button) "Turn" icon refresh icon only [on press]; button (button) "Right" icon forward icon only [on press]; button (button) "Down" icon down icon only [on press]; button (button) "Drop" icon download icon only [on press]

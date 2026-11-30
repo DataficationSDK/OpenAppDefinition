@@ -1,0 +1,5 @@
+drawn as a card
+view play "Slide"
+design org.openappdefinition.design.default 0.2.0
+- application (canvas) "Puzzle board" 1 shape(s), 10 group(s) holding 39 shape(s) "A new 3 by 3 game. Put the tiles in order from 1 to 8, with the gap at the end. The gap is in row 2, column 2. Row 1: 1, 8, 2. Row 2: 4, gap, 5. Row 3: 3, 6, 7." [on pointer, key]
+  actions: listbox (choice) "Size" value "3 × 3" options "3 × 3", "4 × 4" [on change]; button (button) "New game" icon refresh [on press]

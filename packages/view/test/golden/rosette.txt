@@ -1,0 +1,6 @@
+drawn as a card
+view home "Rosette"
+design org.openappdefinition.design.default 0.2.0
+- application (canvas) "Rosette" 4 shape(s), 4 group(s) holding 49 shape(s), 36 use(s) of "petal" of 2 shape(s), 12 use(s) of "seed" of 1 shape(s), 137 shape(s) drawn in all "12 petals in 3 rings, almond, turned 15 degrees, in the palette Dusk"
+  actions: button (button) "Surprise me" icon star [on press]; button (button) "Start again" low emphasis icon refresh [on press]
+  tools: listbox (choice) "Palette" value "Dusk" options "Dusk", "Lagoon", "Ember", "Meadow", "Harvest" [on change]; slider (slider) "Petals" value 12 [on change]; slider (slider) "Rings" value 3 [on change]; slider (slider) "Turn" value 15 [on change]; listbox (choice) "Petal" value "Almond" options "Round", "Rounded", "Almond", "Pointed", "Sharp" [on change]

@@ -1,0 +1,6 @@
+drawn as a card
+view play "Five in a row"
+design org.openappdefinition.design.default 0.2.0
+- application (canvas) "Board of 11 by 11 crossings" 1 shape(s), 1 group(s) holding 57 shape(s), 2 use(s) of "black" of 2 shape(s), 1 use(s) of "white" of 1 shape(s), 63 shape(s) drawn in all drawn in light mode "A new game. You play black and move first. Press a crossing, or use the arrow keys and Enter." [on pointer, key]
+  actions: button (button) "New game" icon refresh [on press]; button (button) "Take back" low emphasis icon undo icon only [disabled] [on press]
+  tools: switch (toggle) "Computer moves first" off [bound value]
