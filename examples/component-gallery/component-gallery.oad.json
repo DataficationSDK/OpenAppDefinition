@@ -177,6 +177,26 @@
       ],
       "additionalProperties": false
     },
+    "Priority": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "detail"
+      ],
+      "additionalProperties": false
+    },
     "Stage": {
       "type": "object",
       "properties": {
@@ -421,6 +441,37 @@
       "type": "core:FileRef[]",
       "initial": [],
       "description": "Pictures chosen with the file input on the Inputs page."
+    },
+    "priorities": {
+      "type": "Priority[]",
+      "description": "The goals on the Lists and tables page, in the order a person keeps them.",
+      "initial": [
+        {
+          "id": "p1",
+          "title": "Ship the new sign-in",
+          "detail": "Before the spring update"
+        },
+        {
+          "id": "p2",
+          "title": "Hire a second designer",
+          "detail": "Interviews this month"
+        },
+        {
+          "id": "p3",
+          "title": "Move to the new servers",
+          "detail": "Plan with the hosting team"
+        },
+        {
+          "id": "p4",
+          "title": "Write the help pages",
+          "detail": "Two pages left"
+        },
+        {
+          "id": "p5",
+          "title": "Close the books for the year",
+          "detail": "Due in December"
+        }
+      ]
     },
     "tasks": {
       "type": "Task[]",
@@ -2199,8 +2250,55 @@
               {
                 "control": "core:group",
                 "props": {
+                  "title": "Priorities",
+                  "description": "core:list with reorderable. One list a person puts in order: drag an item to the place it should stand, or press its Move control and choose Move up, Move down, Move to top or Move to bottom."
+                },
+                "children": [
+                  {
+                    "control": "core:list",
+                    "props": {
+                      "label": "Priorities",
+                      "reorderable": true,
+                      "items": "=state.priorities"
+                    },
+                    "slots": {
+                      "item": {
+                        "control": "core:stack",
+                        "props": {
+                          "gap": "small"
+                        },
+                        "children": [
+                          {
+                            "control": "core:text",
+                            "props": {
+                              "value": "=item.title",
+                              "style": "emphasis"
+                            }
+                          },
+                          {
+                            "control": "core:text",
+                            "props": {
+                              "value": "=item.detail",
+                              "style": "caption"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "on": {
+                      "move": {
+                        "set": "state.priorities",
+                        "to": "=state.priorities.sortBy(g, indexOf(event.order, g.id))"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
                   "title": "Board",
-                  "description": "core:list with moveGroup. Three lists that share a move group: drag a card onto another list, or press its Move control and choose where it goes."
+                  "description": "core:list with moveGroup and reorderable. Three lists that share a move group, each one a person puts in order: drag a card to the place it should stand, in its own list or another, or press its Move control and choose where it goes."
                 },
                 "children": [
                   {
@@ -2225,6 +2323,7 @@
                             "props": {
                               "label": "=stage.label",
                               "moveGroup": "tasks",
+                              "reorderable": true,
                               "items": "=state.tasks.filter(t, t.stage == stage.id)",
                               "empty": "Nothing here."
                             },
@@ -2253,13 +2352,19 @@
                               }
                             },
                             "on": {
-                              "move": {
-                                "run": "moveTask",
-                                "with": {
-                                  "id": "=event.item.id",
-                                  "stage": "=stage.id"
+                              "move": [
+                                {
+                                  "run": "moveTask",
+                                  "with": {
+                                    "id": "=event.item.id",
+                                    "stage": "=stage.id"
+                                  }
+                                },
+                                {
+                                  "set": "state.tasks",
+                                  "to": "=state.tasks.sortBy(t, indexOf(event.order, t.id))"
                                 }
-                              }
+                              ]
                             }
                           }
                         ]

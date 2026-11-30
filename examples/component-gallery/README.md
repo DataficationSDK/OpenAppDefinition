@@ -37,7 +37,8 @@ Or open it in the web package's playground (`packages/web`, after `node scripts/
 - **Actions of one control.** A chart, a table and a diagram each hold what a person does with that one control in their `actions` slot, which the host draws at the end of the control's header.
 - **State bound to controls.** Fields write their values to state through `bind`, and the figures and badges beside them follow.
 - **One action with a guard.** `addNote` checks with `require` that the note has a title and says so in the app's words when it does not; `clearNotes` empties the list.
-- **Items that move between lists.** The board's three lists are one titled group holding a `core:list`, repeated with `each`; the lists share a `moveGroup`, and the list a card lands in handles `move` and runs `moveTask`, which sets the card's stage.
+- **Items a person puts in order.** "Priorities" is one `reorderable` list whose `move` handler keeps the order the move gives: `{ "set": "state.priorities", "to": "=state.priorities.sortBy(g, indexOf(event.order, g.id))" }`.
+- **Items that move between lists.** The board's three lists are one titled group holding a `core:list`, repeated with `each`; the lists share a `moveGroup` and are `reorderable`, so a card stands where it is let go, and the list a card lands in handles `move` in two steps: it runs `moveTask`, which sets the card's stage, and then keeps the order the move gives.
 - **Files a person chooses.** The pictures chosen in the file input are kept in state as references the host issued, and shown with `image`.
 
 ## Notes

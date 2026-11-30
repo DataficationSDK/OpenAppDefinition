@@ -7,7 +7,7 @@ SUMMARY
 - “Component gallery” is an app with the id “com.example.component-gallery”, version “1.0.0”.
 - Its author describes it as: “Every built-in control of the core catalog on eight pages, each with a live example to try.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
-- It holds 8 values and offers 3 actions.
+- It holds 9 values and offers 3 actions.
 - On its own: nothing. Everything it does starts with an action someone takes.
 - Outside services: none.
 - Permissions: it asks for none.
@@ -15,7 +15,7 @@ SUMMARY
 - It runs no code of its own.
 - It names no web origin to contact or load content from.
 
-WHAT IT HOLDS (8)
+WHAT IT HOLDS (9)
 -----------------
 
 Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
@@ -213,6 +213,32 @@ Each value is stored (kept and changed by the app), calculated from other values
     - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a list of file refs.
 
+* Priorities
+    Described as: “The goals on the Lists and tables page, in the order a person keeps them.”
+    - Stored. It starts as a list of 5 entries with:
+        - Entry 1: a record with:
+            - Id: “p1”
+            - Title: “Ship the new sign-in”
+            - Detail: “Before the spring update”
+        - Entry 2: a record with:
+            - Id: “p2”
+            - Title: “Hire a second designer”
+            - Detail: “Interviews this month”
+        - Entry 3: a record with:
+            - Id: “p3”
+            - Title: “Move to the new servers”
+            - Detail: “Plan with the hosting team”
+        - Entry 4: a record with:
+            - Id: “p4”
+            - Title: “Write the help pages”
+            - Detail: “Two pages left”
+        - Entry 5: a record with:
+            - Id: “p5”
+            - Title: “Close the books for the year”
+            - Detail: “Due in December”
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of priorities.
+
 * Tasks
     Described as: “The cards of the board on the Lists and tables page.”
     - Stored. It starts as a list of 6 entries with:
@@ -395,6 +421,7 @@ Screens, agents and voice all use the same actions, with the same checks. None o
         - Picked: text, or nothing (it starts empty). Described as: “The name of the person picked in the list.”
         - Selected: a list of text values (it starts as an empty list). Described as: “The ids of the rows selected in the table.”
     - From here you can start: move task.
+    - It changes these values directly as you use it: priorities and tasks.
 
 * The screen charts
     - Its title is “Charts”.
