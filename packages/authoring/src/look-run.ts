@@ -2166,7 +2166,7 @@ class Screens {
     if (has('move')) {
       const why = moveProblem(act);
       if (why !== undefined) return { after: `the act ${actWords(act)}`, problems: [`${why}; the act was skipped`], failed: true };
-      return this.move(act['move'] as string, act['row'] as number, act['to'] as string, typeof act['nth'] === 'number' ? act['nth'] : undefined);
+      return this.move(act['move'] as string, act['row'] as number, typeof act['to'] === 'string' ? act['to'] : undefined, typeof act['at'] === 'number' ? act['at'] : undefined, typeof act['nth'] === 'number' ? act['nth'] : undefined);
     }
     if (has('paint')) {
       const plan = paintPlan(act);
@@ -2413,13 +2413,18 @@ class Screens {
 
   /**
    * Moves item `row` (from 1) of the list `name` names to the list `to`
-   * names, as the item's Move menu on the page does: the page's own offer
-   * (`listMoveOffer`) says which items have a Move control and which lists
-   * their menus name, and the same event is raised, `move` on the list the
-   * item lands in with the list it comes from and the item's id.
+   * names, or elsewhere in its own list when `to` is left out, as the item's
+   * Move menu on the page does: the page's own offer (`listMoveOffer`) says
+   * which items have a Move control, which lists their menus name and which
+   * lists a person puts in order, and the same event is raised, `move` on
+   * the list the item lands in with the list it comes from, the item's id
+   * and, for a list a person orders, the place it takes there: row `at`
+   * (from 1) after the move, or the first row onto another list when `at`
+   * is left out. A move that would leave the item where it stands is never
+   * sent.
    */
-  private async move(name: string, row: number, to: string, nth?: number): Promise<Done> {
-    const after = `move row ${row} of ${said(name, 120)}${nth === undefined ? '' : ` number ${nth}`} to ${said(to, 120)}`;
+  private async move(name: string, row: number, to: string | undefined, at: number | undefined, nth?: number): Promise<Done> {
+    const after = `move row ${row} of ${said(name, 120)}${nth === undefined ? '' : ` number ${nth}`}${to === undefined ? '' : ` to ${said(to, 120)}`}${at === undefined ? '' : ` at row ${at}`}`;
     const blocked = this.blocked('nothing was moved');
     if (blocked !== undefined) return { after, problems: [blocked], failed: true };
     const found = this.namedOfKind(name, nth, ['list'], { one: 'a list', none: 'list', many: 'lists', done: 'nothing was moved' });
@@ -2442,21 +2447,47 @@ class Screens {
       const rowsWords = movable.length === 0 ? 'none of its rows can be moved' : `the rows that can be moved are ${movable.slice(0, MAX_NAMES_LISTED).join(', ')}${movable.length > MAX_NAMES_LISTED ? ` and ${movable.length - MAX_NAMES_LISTED} more` : ''}`;
       return { after, problems: [`row ${row} of ${said(name, 120)} has no key of its own, so the page shows no Move control on it; nothing was moved; ${rowsWords}`], failed: true };
     }
-    const offered = offer.to.map((t) => ({ name: t.label, list: t.list }));
-    const hits = byName(offered, to);
-    if (hits.length !== 1) {
-      const menu = offered.slice(0, MAX_NAMES_LISTED).map((t) => said(MOVE_WORDS.entry(readable(t.name)), 120));
-      const why = hits.length === 0 ? `the Move menu of row ${row} of ${said(name, 120)} names no list ${said(to, 120)}` : `${said(to, 120)} names ${hits.length} lists in the Move menu of row ${row} of ${said(name, 120)}`;
-      return { after, problems: [`${why}; nothing was moved; the menu offers: ${menu.join(', ')}${offered.length > MAX_NAMES_LISTED ? ` and ${offered.length - MAX_NAMES_LISTED} more` : ''}`], failed: true };
+    const menuWords = (): string => {
+      const words = [...(offer.reorderable && rows > 1 ? [`another row of ${said(name, 120)} (leave out to, and give at)`] : []), ...offer.to.slice(0, MAX_NAMES_LISTED).map((t) => said(MOVE_WORDS.entry(readable(t.label)), 120))];
+      return words.length === 0 ? 'nothing' : `${words.join(', ')}${offer.to.length > MAX_NAMES_LISTED ? ` and ${offer.to.length - MAX_NAMES_LISTED} more` : ''}`;
+    };
+    let target: { list: string; name: string; reorderable: boolean; rows: number };
+    if (to === undefined) {
+      // Elsewhere in its own list: only a list a person puts in order offers it.
+      if (!offer.reorderable) return { after, problems: [`${said(name, 120)} is not a list a person puts in order, so its items stay where the app puts them; name the list it goes to with to; nothing was moved; the Move menu of row ${row} offers: ${menuWords()}`], failed: true };
+      if (at === undefined) return { after, problems: [`to put row ${row} elsewhere in ${said(name, 120)}, give at: the row it takes, from 1 to ${rows}; nothing was moved`], failed: true };
+      target = { list: node.key, name, reorderable: true, rows: rows - 1 };
+    } else {
+      const offered = offer.to.map((t) => ({ name: t.label, list: t.list, reorderable: t.reorderable }));
+      const hits = byName(offered, to);
+      if (hits.length !== 1) {
+        const why = hits.length === 0 ? `the Move menu of row ${row} of ${said(name, 120)} names no list ${said(to, 120)}` : `${said(to, 120)} names ${hits.length} lists in the Move menu of row ${row} of ${said(name, 120)}`;
+        return { after, problems: [`${why}; nothing was moved; the menu offers: ${menuWords()}`], failed: true };
+      }
+      const hit = hits[0]!;
+      const there = drawn(this.presenter.current()).find((n) => n.key === hit.list);
+      target = { list: hit.list, name: hit.name, reorderable: hit.reorderable, rows: (there?.slots['item'] ?? []).length };
     }
-    const target = hits[0]!;
+    // The place among the items of the list it lands in as they are without it: the row it takes there, less one.
+    let index: number | undefined;
+    if (!target.reorderable) {
+      if (at !== undefined) return { after, problems: [`${said(target.name, 120)} is not a list a person puts in order: an item moved there stands where the app puts it, so a move onto it takes no at; leave out at; nothing was moved`], failed: true };
+    } else {
+      const most = target.rows + 1;
+      if (at !== undefined && at > most) return { after, problems: [`there is no row ${at} for it in ${said(target.name, 120)}: after the move it can take row 1${most > 1 ? ` to ${most}` : ''}; nothing was moved`], failed: true };
+      if (to === undefined && at === row) {
+        const others = Array.from({ length: most }, (_, i) => i + 1).filter((r) => r !== row);
+        return { after, problems: [`row ${row} of ${said(name, 120)} is at row ${row} already, so nothing would move; nothing was moved; it can take row ${others.length > 1 ? `${others.slice(0, -1).join(', ')} or ${others[others.length - 1]}` : others[0]}`], failed: true };
+      }
+      index = (at ?? 1) - 1;
+    }
     const problems: string[] = [];
-    const run = this.presenter.event(target.list, 'move', { from: node.key, id: item.id });
+    const run = this.presenter.event(target.list, 'move', index === undefined ? { from: node.key, id: item.id } : { from: node.key, id: item.id, index });
     const outcome = await this.untilAnswerOrQuestion(run);
     if (outcome === 'asked') this.pending = run;
     else if (outcome !== undefined && !outcome.ok) {
       if (!this.byApp(target.list, outcome)) return { after, problems: [`row ${row} of ${said(name, 120)} could not be moved: ${refusal(outcome)}; nothing was done`], failed: true };
-      problems.push(`moving row ${row} of ${said(name, 120)} to ${said(target.name, 120)} was refused: ${refusal(outcome)}`);
+      problems.push(`moving row ${row} of ${said(name, 120)} ${to === undefined ? `to row ${at}` : `to ${said(target.name, 120)}`} was refused: ${refusal(outcome)}`);
     }
     if (outcome !== undefined && outcome !== 'asked' && outcome.ok) this.said = doneLine(outcome);
     await this.settleAfter(outcome, after);

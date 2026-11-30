@@ -54,9 +54,12 @@ export type LookAct =
   /**
    * Move an item of the list with this accessible name to another list, as the item's Move menu on the page does: the item by
    * its row, from 1 in the order the screen prints the rows, and the list it goes to by its label, as the menu names it. Only a
-   * list whose items the app lets a person move offers it. `nth` (from 1) picks among lists of the name.
+   * list whose items the app lets a person move offers it. `at` is the row the item has after the move in the list it lands
+   * in, from 1, for a list a person puts in order; without `to` the item stays in its own list, and `at` is then required.
+   * Onto another list a person orders, without `at` the item takes the first row, as the menu gives it. `nth` (from 1) picks
+   * among lists of the name.
    */
-  | { move: string; row: number; to: string; nth?: number }
+  | { move: string; row: number; to?: string; at?: number; nth?: number }
   /**
    * Press on the canvas with this accessible name, as a person's pointer does. `grid` lays columns and rows over the canvas
    * (a number for as many of each, or `[columns, rows]`), and each of `cells` is `[column, row]`, counted from 0 at the top left;
@@ -361,12 +364,14 @@ export function selectProblem(act: Record<string, unknown>): string | undefined 
 /** Why a `move` act is not one a look takes, by its shape and bounds alone; undefined when it is. */
 export function moveProblem(act: Record<string, unknown>): string | undefined {
   const keys = Object.keys(act);
-  if (!keys.every((k) => k === 'move' || k === 'row' || k === 'to' || k === 'nth') || !keys.includes('row') || !keys.includes('to')) return 'a move act is { "move": "To do", "row": 2, "to": "Done" }, with "nth" when several lists have the name, and no other fields';
+  if (!keys.every((k) => k === 'move' || k === 'row' || k === 'to' || k === 'at' || k === 'nth') || !keys.includes('row') || (!keys.includes('to') && !keys.includes('at')))
+    return 'a move act is { "move": "To do", "row": 2, "to": "Done" }, with "at" for the row it takes in a list a person puts in order, { "move": "Priorities", "row": 4, "at": 1 } to put it elsewhere in its own list, "nth" when several lists have the name, and no other fields';
   if (typeof act['move'] !== 'string') return 'move names a list by its label, as a text';
   if (act['move'].length > MAX_ACT_TEXT) return `move is ${act['move'].length} characters long, and a name is at most ${MAX_ACT_TEXT} characters`;
-  if (typeof act['to'] !== 'string') return 'to names the list the item goes to by its label, as a text';
-  if (act['to'].length > MAX_ACT_TEXT) return `to is ${act['to'].length} characters long, and a name is at most ${MAX_ACT_TEXT} characters`;
+  if (act['to'] !== undefined && typeof act['to'] !== 'string') return 'to names the list the item goes to by its label, as a text';
+  if (typeof act['to'] === 'string' && act['to'].length > MAX_ACT_TEXT) return `to is ${act['to'].length} characters long, and a name is at most ${MAX_ACT_TEXT} characters`;
   if (!whole(act['row'], 1, MAX_SELECT_ROW)) return `row must be a whole number from 1 to ${MAX_SELECT_ROW}`;
+  if (act['at'] !== undefined && !whole(act['at'], 1, MAX_SELECT_ROW)) return `at must be a whole number from 1 to ${MAX_SELECT_ROW}`;
   if (act['nth'] !== undefined && !whole(act['nth'], 1, MAX_NTH)) return `nth must be a whole number from 1 to ${MAX_NTH}`;
   return undefined;
 }

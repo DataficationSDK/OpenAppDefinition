@@ -120,6 +120,8 @@ export interface UseSummary {
   unnamedDeclines: number;
   /** The actions of the app itself (not of its parts) that ran, or began to. */
   ran: Set<string>;
+  /** How many times one of the page's handlers ran to its end: a press, a pick or a move a person made that the app handles, with or without an action. */
+  handlers: number;
   versions: Map<string, VersionUse>;
   problems: Problem[];
   /** Records that are not of the shape the host writes. */
@@ -219,6 +221,7 @@ function emptySummary(): UseSummary {
     declines: new Map(),
     unnamedDeclines: 0,
     ran: new Set(),
+    handlers: 0,
     versions: new Map(),
     problems: [],
     skipped: 0,
@@ -300,6 +303,15 @@ export function summarize(entries: readonly unknown[], appId: string, deadline: 
       if (at >= use.seen) {
         use.seen = at;
         use.place = i;
+      }
+      continue;
+    }
+    if (kind === 'handler') {
+      // A handler's steps may run no action at all (a list that keeps the order a person gave it, for one): its runs are counted, and nothing of it is named.
+      if (plain(data) && own(data, 'phase') === 'result') {
+        s.handlers++;
+        const person = personOf(own(e, 'principal'));
+        if (person !== undefined) people.add(person);
       }
       continue;
     }
@@ -584,7 +596,7 @@ export function useReportText(name: string, read: UseRead, actions: readonly str
     return `${head}\nThe record of use of "${name}" could not be read, since ${why}; nothing is reported from it.`;
   }
   const s = read.summary;
-  if (s.runs === 0 && s.problems.length === 0) {
+  if (s.runs === 0 && s.problems.length === 0 && s.handlers === 0) {
     return `${head}\n"${name}" has not been used: no action ran in use${s.begins === undefined ? '' : ` since the record begins, at ${s.begins}`}, and no permission request was declined.`;
   }
   const lines = [head];
@@ -593,6 +605,7 @@ export function useReportText(name: string, read: UseRead, actions: readonly str
   lines.push(
     `In all, ${plural(s.runs, 'action', 'actions')} ran in use${s.firstRun === undefined ? '' : `, from ${s.firstRun} to ${s.lastRun}`}, by ${plural(s.people, 'person', 'people')}: ${s.failed} failed. ${plural(s.problems.length - s.failed, 'permission request was', 'permission requests were')} declined.${told}`,
   );
+  if (s.handlers > 0) lines.push(`The page's handlers ran ${s.handlers === 1 ? 'once' : `${s.handlers} times`} in use: what a person pressed, picked or moved that the app handles, with or without an action.`);
   const versions = [...s.versions.entries()].filter(([, v]) => v.runs > 0).sort((a, b) => (a[1].seen < b[1].seen ? 1 : a[1].seen > b[1].seen ? -1 : b[1].place - a[1].place));
   if (versions.length > 0) {
     lines.push('', 'Actions that ran, by version, newest first:');

@@ -55,10 +55,11 @@ const ACT_SCHEMA = {
       properties: {
         move: TEXT(LOOK_BOUNDS.actText, 'The label of a list whose items a person may move to other lists.'),
         row: { type: 'integer', minimum: 1, maximum: LOOK_BOUNDS.row, description: 'Which item to move, counted from 1 in the order the look prints them.' },
-        to: TEXT(LOOK_BOUNDS.actText, 'The label of the list it goes to, as the item\'s Move menu names it.'),
+        to: TEXT(LOOK_BOUNDS.actText, 'The label of the list it goes to, as the item\'s Move menu names it. Left out, the item stays in its own list, which a person puts in order.'),
+        at: { type: 'integer', minimum: 1, maximum: LOOK_BOUNDS.row, description: 'For a list a person puts in order: the row the item has after the move in the list it lands in, counted from 1.' },
         nth: IN_NTH.nth,
       },
-      required: ['move', 'row', 'to'],
+      required: ['move', 'row'],
       additionalProperties: false,
     },
     {
@@ -241,7 +242,7 @@ function longerThan(value: unknown, limit: number): boolean {
 
 /** Checks one act against the shapes a look takes and their bounds, refusing anything else. */
 function checkAct(act: unknown, n: number): Checked<LookAct> {
-  const shapes = '{ "section" }, { "press", "in"?, "nth"? }, { "set", "value", "in"?, "nth"? }, { "select", "row", "nth"? }, { "move", "row", "to", "nth"? }, { "paint", "grid", "cells", "drag"?, "nth"? }, { "back": true }, { "answer": "yes" | "no" }, { "as" } or { "wait" }';
+  const shapes = '{ "section" }, { "press", "in"?, "nth"? }, { "set", "value", "in"?, "nth"? }, { "select", "row", "nth"? }, { "move", "row", "to"?, "at"?, "nth"? }, { "paint", "grid", "cells", "drag"?, "nth"? }, { "back": true }, { "answer": "yes" | "no" }, { "as" } or { "wait" }';
   if (!isObj(act)) return { ok: false, message: `look_at_app: act ${n} must be one of ${shapes}.` };
   const keys = Object.keys(act);
   // The two acts with numbers and cells are checked whole by the look's own checks, their bounds included.

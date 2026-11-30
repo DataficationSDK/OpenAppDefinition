@@ -12,9 +12,10 @@ import { join } from 'node:path';
 import { DEFAULT_MAX_CHARS } from '../src/look.ts';
 import type { ScreenBuilder } from '../src/server-screen.ts';
 import { USE_REPORT_TOOL, shownFile } from '../src/use-report.ts';
+import { CORE } from './look-fixtures.ts';
 import { HOSTILE, broken } from './use-report-fixtures.ts';
 import { DRAWS_SCREENS, connectedWith } from './server-helpers.ts';
-import { HELLO, eventually, press, serverProcess } from './server-owner-helpers.ts';
+import { HELLO, eventually, nodesOf, press, serverProcess } from './server-owner-helpers.ts';
 import { handleOf, pageKeyOf, raw, standInPage } from './server-page-fixtures.ts';
 
 const STAND_IN = standInPage();
@@ -172,4 +173,50 @@ test('the report and what was shown are the same whichever of two processes on o
   assert.match((await c.call(USE_REPORT_TOOL, { name: 'broken' })).text, /You have been shown all of what went wrong before\./);
   other.end();
   await other.exited;
+});
+
+test('a move a person makes in a list they put in order, with steps that run no action, is told as a run of the page\'s handlers', async (t) => {
+  const c = await connectedWith(t, DRAWS_SCREENS, { screenBuilder: standInBuilder });
+  const definition = {
+    oad: '0.2',
+    id: 'com.example.ordered',
+    version: '1.0.0',
+    meta: { name: 'Ordered', description: 'Goals a person puts in order.' },
+    uses: { catalogs: { core: CORE } },
+    state: { goals: { type: 'string[]', initial: ['a', 'b', 'c'], description: 'The goals.' } },
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: {
+            title: 'Ordered',
+            body: {
+              control: 'core:list',
+              props: { label: 'Priorities', reorderable: true, itemKey: 'id', items: '=state.goals.map(g, {id: g})' },
+              on: { move: { set: 'state.goals', to: '=event.order' } },
+              slots: { item: { control: 'core:text', props: { value: '=item.id' } } },
+            },
+          },
+        },
+      },
+    },
+  };
+  const handle = handleOf(await raw(c.client, 'create_app', { name: 'ordered', definition, intent: 'Goals in order' }));
+  const key = await pageKeyOf(c.client);
+  const hello = (await raw(c.client, 'app_view', { key, handle, since: -1, message: HELLO, start: true, from: 'content', took: 0 })).structuredContent!;
+  const list = nodesOf(hello['tree']).find((n) => String(n['control']).endsWith(':list'))!;
+  const move = JSON.stringify({ v: 2, type: 'event', id: 1, key: list['key'], name: 'move', payload: { from: list['key'], id: '"c"', index: 0 } });
+  const moved = (await raw(c.client, 'app_view', { key, handle, since: hello['revision'], message: move, took: 5 })).structuredContent!;
+  assert.match(JSON.stringify(moved['tree']), /"value":"c"[\s\S]*"value":"a"[\s\S]*"value":"b"/, 'the order changed');
+  const record = join(c.folder, 'ordered', '.oad', 'apps', 'com.example.ordered', 'audit.json');
+  await eventually(() => existsSync(record) && statSync(record).size > 0, 'the record of use');
+  let report = '';
+  await eventually(async () => {
+    report = (await c.call(USE_REPORT_TOOL, { name: 'ordered' })).text;
+    return report.includes('handlers ran');
+  }, 'the move in the report');
+  t.diagnostic(report);
+  assert.match(report, /In all, 0 actions ran in use, by 1 person: 0 failed\./);
+  assert.match(report, /The page's handlers ran once in use: what a person pressed, picked or moved that the app handles, with or without an action\./);
+  assertClean(report, 'the report');
 });
