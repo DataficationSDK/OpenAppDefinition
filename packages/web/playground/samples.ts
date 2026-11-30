@@ -59,6 +59,19 @@ export const SAMPLE_ORDER: readonly string[] = [
   'support-dashboard-premium',
 ];
 
+/** The locale of every listed sample and of the gallery's demonstrations: the samples' words are American English, so their values are formatted to match. */
+export const SAMPLE_LOCALE = 'en-US';
+
+/**
+ * The time zone and locale an app in the playground is given, to its host
+ * and its painter alike: always the visitor's own zone; the samples' locale
+ * for a listed sample, and the visitor's own locale for anything else (a
+ * document of their own).
+ */
+export function samplePlace(name: string, visitor: { timeZone: string; locale: string }): { timeZone: string; locale: string } {
+  return SAMPLE_ORDER.includes(name) ? { timeZone: visitor.timeZone, locale: SAMPLE_LOCALE } : { timeZone: visitor.timeZone, locale: visitor.locale };
+}
+
 /** The name the entry for a document of the visitor's own goes by in the address (`?example=own`); no example may take it. */
 export const OWN = 'own';
 

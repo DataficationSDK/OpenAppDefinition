@@ -27,12 +27,14 @@ import {
   elements,
   explanationView,
   mountLocalApp,
+  pagePlace,
   reportView,
   requestKey,
   webControls,
 } from '../src/index.ts';
 import type { HostRoot, WorkerCodeRunner } from '../src/index.ts';
 import { galleryProviders } from './gallery-providers.ts';
+import { SAMPLE_LOCALE } from '../playground/samples.ts';
 
 import coreCatalog from '../../../catalogs/core/core.oadcatalog.json' with { type: 'json' };
 import defaultDesign from '../../../catalogs/core/default.oaddesign.json' with { type: 'json' };
@@ -137,6 +139,9 @@ const params = new URLSearchParams(location.search);
 const mode = params.get('mode') === 'dark' ? 'dark' : 'light';
 const only = params.get('view');
 const doc = document;
+/** The visitor's own zone and the samples' locale: each host's `env` and the drawing of dates and numbers take them from here. */
+const place = { timeZone: pagePlace().timeZone, locale: SAMPLE_LOCALE };
+const env = { timezone: place.timeZone, locale: place.locale };
 const { h } = elements(doc);
 doc.documentElement.setAttribute('data-mode', mode);
 
@@ -173,9 +178,9 @@ function sheetSection(ex: Example): Section {
       const linked = linkedOf(ex, reg);
       const router = createShellRouter();
       const set = galleryProviders(linked, ex.sample, { interactions: router.interactions, people: [{ id: person.id, name: person.name ?? person.id }] });
-      const host = new Host({ registry: reg, providers: set.providers, approver: router.approver, codeRunner: codeRunner() as CodeRunner, controls: webControls, isHostReference: set.isHostReference });
+      const host = new Host({ registry: reg, providers: set.providers, approver: router.approver, codeRunner: codeRunner() as CodeRunner, controls: webControls, isHostReference: set.isHostReference, env });
       // The app opens once its sheet is answered, which a person may never do: the section is drawn without waiting for it.
-      void mountLocalApp(frame, { host, router, definition: ex.definition, load: { principal: person, instance: 'gallery' }, files: set.files, registry: reg, mode, dialogs }).catch((e: unknown) => {
+      void mountLocalApp(frame, { host, router, definition: ex.definition, load: { principal: person, instance: 'gallery' }, files: set.files, registry: reg, mode, dialogs, paint: { locale: place.locale, timeZone: place.timeZone } }).catch((e: unknown) => {
         frame.append(h('p', { class: 'gallery-error' }, `This section failed: ${(e as Error).message}`));
       });
     },
@@ -345,6 +350,7 @@ const reportSection: Section = {
       providers: galleryProviders(linked, ex.sample).providers,
       approver: approveRequired,
       controls: (catalogId) => (catalogId === 'com.example.premium-charts' ? 'none' : 'full'),
+      env,
     });
     const loaded = await host.load(ex.definition, { principal: alice });
     root.app.append(h('div', { class: 'oad-page' }, reportView(loaded.report, { document: doc })));
@@ -360,7 +366,7 @@ const auditSection: Section = {
     const ex = EXAMPLES[1] as Example;
     const reg = registry();
     const linked = linkedOf(ex, reg);
-    const host = new Host({ registry: reg, providers: galleryProviders(linked, ex.sample).providers, approver: approveAll });
+    const host = new Host({ registry: reg, providers: galleryProviders(linked, ex.sample).providers, approver: approveAll, env });
     const loaded = await host.load(ex.definition, { principal: alice });
     if (loaded.ok) {
       await loaded.app.open('visual');

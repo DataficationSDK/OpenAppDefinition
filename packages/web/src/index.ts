@@ -44,6 +44,8 @@ export { listMoveOffer } from './controls/collections.ts';
 export type { ListMoveOffer } from './controls/collections.ts';
 export { MOVE_WORDS } from './paint/move.ts';
 export { parseLocaleNumber } from './controls/inputs.ts';
+export { pagePlace } from './page-place.ts';
+export type { PagePlace } from './page-place.ts';
 export { createShell, createShellRouter, appInfoFromApp, declinedPermissions, fileAccessFor, mountLocalApp, mountRemoteApp, sectionsOf } from './shell.ts';
 export type { AppIdentity, FrameSection, LocalApp, LocalAppOptions, LocalInfoOptions, RemoteAppOptions, RemoteOpen, Shell, ShellOptions, ShellRouter, TurnedOffPermission } from './shell.ts';
 export { activityLine, infoPanel, limitPhrases, permissionTitle, shortTime } from './info.ts';

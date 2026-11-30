@@ -22,9 +22,10 @@ import { Host } from '@openappdefinition/runtime';
 import type { CodeRunner } from '@openappdefinition/runtime';
 import { renderText } from '@openappdefinition/view';
 import type { ResolvedSurface } from '@openappdefinition/view';
-import { createShellRouter, createWorkerCodeRunner, hasIcon, installFontData, mountLocalApp, webControls } from '../src/index.ts';
+import { createShellRouter, createWorkerCodeRunner, hasIcon, installFontData, mountLocalApp, pagePlace, webControls } from '../src/index.ts';
 import type { LocalApp, WorkerCodeRunner } from '../src/index.ts';
 import { HELD_DOCUMENTS, OWN, fontData } from './common.ts';
+import { samplePlace } from './samples.ts';
 import type { SamplePerson } from './samples.ts';
 
 /** What the build writes for one sample: `examples/<name>.json`. */
@@ -279,6 +280,8 @@ export async function run(o: RunOptions): Promise<Running> {
       },
     },
   });
+  // The zone and locale of this run, read once: the app's `env` and the drawing of its dates and numbers both take them from here.
+  const place = samplePlace(o.sample.name, pagePlace());
   const host = new Host({
     registry: o.sample.registry,
     providers: set.providers,
@@ -294,6 +297,7 @@ export async function run(o: RunOptions): Promise<Running> {
     // ticks every 50 ms keeps its pace. A rule cannot keep the page busy all the same: a firing that falls due while
     // the app's work runs is folded into one, and between two firings input and drawing get their turn.
     minIntervalMs: 16,
+    env: { timezone: place.timeZone, locale: place.locale },
   });
   const principal = (p: SamplePerson): Principal => ({ id: p.id, kind: 'person', name: p.name, roles: [], onBehalfOf: null });
   const nameOf = (id: string): string | undefined => o.people.find((p) => p.id === id)?.name;
@@ -317,7 +321,7 @@ export async function run(o: RunOptions): Promise<Running> {
       // mouse came into the window, so it answers a sheet at once; in a window with the focus nothing changes.
       countFromPointerEntry: 'unfocused',
       ...(o.embedded === true ? { waitForFocus: true } : {}),
-      paint: { assets, holdLinks: () => o.onHeld('link'), holdPictures: () => o.onHeld('picture') },
+      paint: { assets, locale: place.locale, timeZone: place.timeZone, holdLinks: () => o.onHeld('link'), holdPictures: () => o.onHeld('picture') },
       ...(start === undefined ? {} : { session: { start: { view: start } } }),
     });
     live++;
