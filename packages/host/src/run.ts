@@ -17,6 +17,7 @@
  *   GET  /<token>/oad/fonts/<file>          the bundled typefaces
  *   GET  /<token>/events                    server-sent events: `connection`, `view`, `host`
  *   GET  /<token>/events/<can>              the same, for a page that says what it can do: `position`, `copy`, `paste`, `notify`, joined by `+`
+ *   GET  /<token>/events/<can>/<locale>/<zone>  the same, for a page that also says its language and time zone, the zone's slashes kept (place.ts)
  *   POST /<token>/view/<connection>         one view session protocol message
  *   POST /<token>/answer                    `{ id, answer, connection? }` for a request to this person
  *   POST /<token>/device/<connection>       `{ position, clipboardWrite, clipboardRead, notify }`: what the page can do, said after it connected
@@ -66,6 +67,8 @@ import { MARK_HEADER, RUN_HEADER } from './browser/rejoin.ts';
 import { FILE_CSP, PAGE_CSS, fontFiles, iconSvg, manifestJson, pageBundle, pageCsp, pageHtml } from './page.ts';
 import type { PageData } from './page.ts';
 import { painterControls } from './painter.ts';
+import { placeOf, placeSaid, samePlace } from './place.ts';
+import type { Place } from './place.ts';
 import { PageViews } from './shown.ts';
 import type { PageView } from './shown.ts';
 import { HostRequests } from './requests.ts';
@@ -500,6 +503,13 @@ interface Seat {
   requests: number;
   /** Uploads under way at this address: admitted, their body being read. */
   uploads: number;
+  /**
+   * The time zone and language of the newest page that connected here, with
+   * the host's own for a field it did not say or that was ignored; none
+   * before a page connected. The session here runs in it, and every page
+   * here paints with it.
+   */
+  place?: Place;
 }
 
 interface AgentSession {
@@ -1166,6 +1176,8 @@ class AppServer {
     const result: LoadResult = await loadInstance(this.assembled, this.source, this.data, {
       principal: seat.person.principal,
       device: seat.device,
+      // The place of the newest page here, when one connected; the owner's session loaded as the host starts has the host's own.
+      ...(seat.place === undefined ? {} : { place: seat.place }),
       ...(allow === undefined ? {} : { allow }),
       ...(owner && seat.person.roles !== undefined ? { ownerRoles: seat.person.roles } : {}),
     });
@@ -1199,6 +1211,8 @@ class AppServer {
     seat.app = app;
     seat.disposing = false;
     app.onEnd((end) => this.seatEnded(seat, app, end.reason));
+    // A page that connected while the session loaded may have said another place.
+    this.followPlace(seat);
     seat.state = 'ready';
     this.log(`a session opened for ${seat.person.name}`);
     if (owner && !this.setUp) await this.instanceSetUp();
@@ -1213,6 +1227,8 @@ class AppServer {
       .then(async () => {
         const app = seat.app;
         if (app === undefined || seat.state !== 'ready' || seat.pages.size === 0 || this.closing !== undefined) return;
+        // The `open` rules run in the place of the page that opens the app.
+        this.followPlace(seat);
         if (!seat.visualOpen && this.serves.includes('visual')) {
           seat.visualOpen = true;
           this.log(`the app is open on a page for ${seat.person.name}`);
@@ -1230,6 +1246,31 @@ class AppServer {
       })
       .catch((e: unknown) => this.log(`error: the app's page could not be opened: ${messageOf(e)}`));
     return seat.chain;
+  }
+
+  /**
+   * A living session follows the place of the newest page of its seat: where
+   * its zone or language is not that place's, the runtime is told the change,
+   * and everything that reads `env` is evaluated again. The place reaches
+   * this session only.
+   */
+  private followPlace(seat: Seat): void {
+    const app = seat.app;
+    const place = seat.place;
+    if (app === undefined || place === undefined || seat.state === 'ended') return;
+    let env: Record<string, unknown>;
+    try {
+      env = app.snapshot().env as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    const patch = { ...(env['timezone'] === place.timezone ? {} : { timezone: place.timezone }), ...(env['locale'] === place.locale ? {} : { locale: place.locale }) };
+    if (Object.keys(patch).length === 0) return;
+    try {
+      app.setEnvironment(patch);
+    } catch (e) {
+      this.log(`error: the place of a page could not be given to its session: ${messageOf(e)}`);
+    }
   }
 
   /** Ends a seat's session after its last page has gone (and the grace period after it). */
@@ -1480,7 +1521,7 @@ class AppServer {
     this.log(`a page of ${conn.seat.person.name} can ${said.length === 0 ? 'do none of position, copy, paste and showing notifications' : said.map((k) => DEVICE_LOG_WORDS[k]).join(', ')}`);
   }
 
-  private openStream(seat: Seat, req: IncomingMessage, res: ServerResponse, can: PageAbilities = NO_ABILITIES): void {
+  private openStream(seat: Seat, req: IncomingMessage, res: ServerResponse, can: PageAbilities = NO_ABILITIES, said: Partial<Place> = {}): void {
     if (seat.pages.size >= this.limits.streamsPerAddress || (!seat.person.owner && this.membersHold((s) => s.pages.size) >= this.limits.streams)) {
       plain(res, 503, 'Too many pages are open for this app. Close one and reload.');
       return;
@@ -1505,8 +1546,19 @@ class AppServer {
     seat.pages.set(conn.id, conn);
     req.on('close', () => this.drop(conn));
     res.on('error', () => this.drop(conn));
+    // The newest page here sets the place of the session here; a page that says nothing has the host's own, as before.
+    const place = placeOf(said, this.assembled.place);
+    const moved = seat.place !== undefined && !samePlace(seat.place, place);
+    seat.place = place;
     // The mark proves the stream the host's; the run number tells a page that connects again whether the app it loaded is the one that serves now.
-    this.send(conn, 'connection', JSON.stringify({ id: conn.id, run: this.run, mark: seat.mark }));
+    // The place is the one the host holds for the session here, which the page paints with.
+    this.send(conn, 'connection', JSON.stringify({ id: conn.id, run: this.run, mark: seat.mark, place }));
+    if (moved) {
+      // The other pages here paint with the place the session now runs in.
+      const text = JSON.stringify({ type: 'place', ...place });
+      for (const other of seat.pages.values()) if (other !== conn) this.send(other, 'host', text);
+    }
+    this.followPlace(seat);
     this.send(conn, 'host', JSON.stringify(seat.status));
     if (seat.state !== 'ended') for (const m of this.requests.waiting(seat.person.id)) this.send(conn, 'host', JSON.stringify(m));
     // A page that shows notifications is shown, as it connects, every one not seen yet.
@@ -1551,7 +1603,8 @@ class AppServer {
     const method = req.method;
     const route = rest.join('/');
     // An event stream is counted as a page; every other request while it is under way, so that no address can hold the connections open.
-    const stream = method === 'GET' && rest[0] === 'events' && rest.length <= 2;
+    // What follows what the page can do is its place: checked, and ignored where it does not pass, never a reason to refuse the stream.
+    const stream = method === 'GET' && rest[0] === 'events' && (rest.length <= 2 || rest[1] !== '');
     if (!stream && !this.admitRequest(seat, res)) return;
     if (method === 'GET') {
       if (rest.length === 1 && rest[0] === '') return this.page(seat, res);
@@ -1563,9 +1616,9 @@ class AppServer {
       }
       if (route === 'events') return this.openStream(seat, req, res);
       if (stream) {
-        // A page that says what it can do says it here, so that it is known before the app does anything for the page.
+        // A page that says what it can do says it here, so that it is known before the app does anything for the page; so is its place.
         const can = abilitiesSaid(rest[1]!);
-        return can === undefined ? notFound(res) : this.openStream(seat, req, res, can);
+        return can === undefined ? notFound(res) : this.openStream(seat, req, res, can, rest.length > 2 ? placeSaid(rest.slice(2)) : {});
       }
       if (rest.length === 2 && rest[0] === 'files') return this.file(seat, rest[1]!, res);
       if (route === 'download') return this.download(seat, res);

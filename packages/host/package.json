@@ -26,6 +26,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@openappdefinition/core": "0.2.0",
+    "@openappdefinition/expr": "0.2.0",
     "@openappdefinition/grants": "0.2.0",
     "@openappdefinition/inspect": "0.2.0",
     "@openappdefinition/mcp": "0.2.0",

@@ -20,6 +20,8 @@ import type { AppData } from './data.ts';
 import { HostError, messageOf } from './errors.ts';
 import type { LoadedSource } from './source.ts';
 import { MAX_DEVICES } from './source.ts';
+import { hostPlace, samePlace } from './place.ts';
+import type { Place } from './place.ts';
 import { terminalText } from './text.ts';
 import { WaitingUploads, membersShare } from './uploads.ts';
 import { WorkInFlight, watchedProviders, watchedRunner } from './work.ts';
@@ -153,6 +155,8 @@ export interface Assembled {
   control: ProviderControl;
   /** File references given to agents, and the runtime's check of an agent's file references. */
   agentFiles: AgentFileRefs;
+  /** The host's own time zone and language: its environment's, and a session's for every field its page did not say. */
+  readonly place: Place;
   /** Whether the host has a network connection now. */
   readonly online: boolean;
   /**
@@ -355,15 +359,8 @@ export function assembleHost(source: LoadedSource, data: AppData, options: Assem
   const work = new WorkInFlight();
   data.holdWakesWhile(() => work.busy);
   const runner = createNodeCodeRunner();
-  let timeZone: string | undefined;
-  let locale: string | undefined;
-  try {
-    const resolved = new Intl.DateTimeFormat().resolvedOptions();
-    timeZone = resolved.timeZone;
-    locale = resolved.locale;
-  } catch {
-    // The runtime's defaults apply.
-  }
+  // The machine's zone and language: the host's own environment, and every session's unless its page says its own place.
+  const place = hostPlace();
   const supplied = options.config ?? {};
   const config: HostConfig = {
     registry: source.registry,
@@ -383,7 +380,7 @@ export function assembleHost(source: LoadedSource, data: AppData, options: Assem
       const key = [...ctx.part, ctx.alias, ctx.field].join('.');
       return Object.hasOwn(supplied, key) ? supplied[key] : undefined;
     },
-    env: { ...(timeZone === undefined ? {} : { timezone: timeZone }), ...(locale === undefined ? {} : { locale }), online, host: { name: 'oad-host', version: VERSION } },
+    env: { timezone: place.timezone, locale: place.locale, online, host: { name: 'oad-host', version: VERSION } },
     ...(options.surfaces === undefined ? {} : { surfaces: [...options.surfaces] }),
     ...(options.controls === undefined ? {} : { controls: options.controls }),
     // A person on every device they may have, with as many agent sessions beside them as the host serves.
@@ -398,6 +395,7 @@ export function assembleHost(source: LoadedSource, data: AppData, options: Assem
     files,
     control,
     agentFiles,
+    place,
     get online() {
       return online;
     },
@@ -482,17 +480,25 @@ export function agentFiles(assembled: Assembled, log: (line: string) => void): A
  * the first person's `roles`) are the roles they are given when the app is
  * first set up here; left out, they hold every role the app declares. On an
  * instance that exists, `checkInstance` has refused roles that differ.
+ * `place` is the time zone and language the session runs in, when its page
+ * said them (see place.ts); left out, or where it is the host's own, the
+ * session has the host's.
  */
-export async function loadInstance(assembled: Assembled, source: LoadedSource, data: AppData, options: { principal?: Principal; device?: string; allow?: string[]; ownerRoles?: string[] } = {}): Promise<LoadResult> {
+export async function loadInstance(assembled: Assembled, source: LoadedSource, data: AppData, options: { principal?: Principal; device?: string; allow?: string[]; ownerRoles?: string[]; place?: Place } = {}): Promise<LoadResult> {
   const principal = options.principal ?? source.person;
   const owner = source.people[0];
   const ownerRoles = options.ownerRoles ?? (owner !== undefined && principal.kind === 'person' && principal.id === owner.id ? owner.roles : undefined);
+  // The session's own place, for each field where it is not the host's.
+  const own = assembled.place;
+  const at = options.place;
+  const env = at === undefined || samePlace(at, own) ? undefined : { ...(at.timezone === own.timezone ? {} : { timezone: at.timezone }), ...(at.locale === own.locale ? {} : { locale: at.locale }) };
   return assembled.host.load(source.definition, {
     principal,
     instance: data.instance,
     ...(options.device === undefined ? {} : { device: options.device }),
     ...(options.allow === undefined ? {} : { allow: options.allow }),
     ...(ownerRoles === undefined ? {} : { ownerRoles }),
+    ...(env === undefined ? {} : { env }),
   });
 }
 

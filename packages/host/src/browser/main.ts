@@ -13,7 +13,11 @@
  * host's questions to the device through the shell (`shell.device`). It
  * also says there that it shows the host's notifications, which the shell
  * draws (`shell.notices`); opening, dismissing and what the person saw go
- * back to the host.
+ * back to the host. And it says there its time zone and language
+ * (`pagePlace`), which the host checks and gives this person's session on
+ * this device; the page paints the app with the zone and language the host
+ * answers it holds for that session, so that what the app formats itself
+ * and what the painter formats agree.
  *
  * Every address is relative to the page, whose path carries this person's
  * token, so no request leaves without it and none can name another origin
@@ -25,8 +29,8 @@
  */
 import { connectSession } from '@openappdefinition/view';
 import type { FileRefLike, RemoteSession, ViewTransport } from '@openappdefinition/view';
-import { FONT_FILES, createShell, declinedPermissions, quotedName } from '@openappdefinition/web';
-import type { AppInfoSource, NoticePage, NotificationSource, Shell } from '@openappdefinition/web';
+import { FONT_FILES, createShell, declinedPermissions, pagePlace, quotedName } from '@openappdefinition/web';
+import type { AppInfoSource, NoticePage, NotificationSource, PagePlace, Shell } from '@openappdefinition/web';
 import type { DeclinedAtLoad } from '@openappdefinition/runtime';
 import { refusalText, refusalWords } from './refusal.ts';
 import { askPage, inOrder, pageLife, pageSender, reopenAllowing } from './rejoin.ts';
@@ -109,11 +113,34 @@ async function upload(files: File[]): Promise<FileRefLike[]> {
 const data = readData();
 const container = doc.getElementById('oad-page');
 if (container === null) throw new Error('the page has no container');
-let timeZone: string | undefined;
-try {
-  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-} catch {
-  timeZone = undefined;
+/** The page's own time zone and language, read once, as it says them to the host. */
+const ownPlace: PagePlace = pagePlace();
+/** What the app is painted with: the place the host holds for this person's session here, as it last said. */
+let painting: PagePlace = ownPlace;
+
+/** A zone and language the host says it holds, when this browser can paint with them; undefined otherwise. */
+function heldPlace(raw: unknown): PagePlace | undefined {
+  if (raw === null || typeof raw !== 'object') return undefined;
+  const { timezone, locale } = raw as Record<string, unknown>;
+  if (typeof timezone !== 'string' || typeof locale !== 'string') return undefined;
+  try {
+    new Intl.DateTimeFormat(locale, { timeZone: timezone });
+  } catch {
+    return undefined;
+  }
+  return { timeZone: timezone, locale };
+}
+
+/** The place to paint with is the one the host holds; a session on screen is painted again with it when it changed. */
+function paintWith(raw: unknown): void {
+  const held = heldPlace(raw);
+  if (held === undefined || (held.timeZone === painting.timeZone && held.locale === painting.locale)) return;
+  painting = held;
+  if (session !== undefined) shell.connect(session, info, paintOptions());
+}
+
+function paintOptions(): { locale: string; timeZone: string } {
+  return { locale: painting.locale, timeZone: painting.timeZone };
 }
 
 /** The person's notifications, kept by the host; every request names this page's connection, so the host knows the page that acted. */
@@ -149,8 +176,8 @@ const shell: Shell = createShell(container, {
     assets: './oad/',
     // A stored file is asked for only while the stream is proved, like every other request; otherwise the view shows its alternative.
     files: { url: (uri) => (life.proved ? at(`files/${encodeURIComponent(uri)}`) : undefined), add: upload },
-    locale: navigator.language,
-    ...(timeZone === undefined ? {} : { timeZone }),
+    locale: ownPlace.locale,
+    timeZone: ownPlace.timeZone,
   },
   onIdentity: (identity) => {
     if (identity.name.trim() !== '') doc.title = identity.name;
@@ -227,7 +254,7 @@ function startSession(): void {
     },
   };
   session = connectSession(transport);
-  shell.connect(session, info);
+  shell.connect(session, info, paintOptions());
 }
 
 function showDeclined(declined: DeclinedAtLoad): void {
@@ -446,14 +473,16 @@ function onHost(text: string): void {
   else if (msg['type'] === 'notifications') shell.notices.add(msg['added'], msg['more']);
   else if (msg['type'] === 'notificationsSeen') shell.notices.drop(msg['ids']);
   else if (msg['type'] === 'notificationsCleared') shell.notices.clear();
+  else if (msg['type'] === 'place') paintWith(msg);
 }
 
 // What this browser lets the page do with the device is said in the address of the stream itself, so the host knows it
 // from the first moment of every connection, also for what the app does as it opens. This page always shows the host's
-// notifications, so it always says `notify`.
+// notifications, so it always says `notify`. Its language and time zone follow, the zone's own slashes kept.
 const can = shell.device.can();
 const said = [can.position ? 'position' : '', can.clipboardWrite ? 'copy' : '', can.clipboardRead ? 'paste' : '', 'notify'].filter((word) => word !== '').join('+');
-const events = new EventSource(at(said === '' ? 'events' : `events/${said}`));
+const where = [ownPlace.locale, ...ownPlace.timeZone.split('/')].map((part) => encodeURIComponent(part)).join('/');
+const events = new EventSource(at(`events/${said}/${where}`));
 events.addEventListener('open', () => {
   // Nothing on a stream is acted on, and nothing is sent, until its first event proved it the host's; the connection
   // is shown as back only then.
@@ -480,6 +509,8 @@ events.addEventListener('connection', (event) => {
   shell.notices.clear();
   connection = id;
   lastState = undefined;
+  // The session over this stream is painted with the place the host holds for it.
+  paintWith(first['place']);
   putBackManifest();
   shell.setConnection(true);
 });
