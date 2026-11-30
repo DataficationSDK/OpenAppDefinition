@@ -1,0 +1,133 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-reorder-board",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A board whose columns a person orders: one reorderable list for each status, repeated with each, sharing a moveGroup."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "types": {
+    "Task": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "Column": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "tasks": {
+      "type": "Task[]",
+      "initial": [
+        {
+          "id": "t1",
+          "title": "Write the plan",
+          "status": "todo"
+        }
+      ]
+    },
+    "columns": {
+      "type": "Column[]",
+      "initial": [
+        {
+          "id": "todo",
+          "label": "To do"
+        },
+        {
+          "id": "done",
+          "label": "Done"
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "core:grid",
+            "props": {
+              "columns": 2
+            },
+            "children": [
+              {
+                "control": "core:list",
+                "each": {
+                  "in": "state.columns",
+                  "as": "col"
+                },
+                "props": {
+                  "label": "=col.label",
+                  "moveGroup": "tasks",
+                  "reorderable": true,
+                  "items": "=state.tasks.filter(t, t.status == col.id)"
+                },
+                "on": {
+                  "move": [
+                    {
+                      "patch": "state.tasks",
+                      "where": "item.id == event.item.id",
+                      "with": {
+                        "status": "=col.id"
+                      }
+                    },
+                    {
+                      "set": "state.tasks",
+                      "to": "=state.tasks.sortBy(t, indexOf(event.order, t.id))"
+                    }
+                  ]
+                },
+                "slots": {
+                  "item": {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=item.title"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

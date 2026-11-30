@@ -606,6 +606,12 @@
     "violates": "The only list of a view with its moveGroup takes part in moving items."
   },
   {
+    "file": "list-reorderable-unhandled.oad.json",
+    "code": "prop.reorderableUnhandled",
+    "pointer": "/surfaces/visual/views/home/body/children/1/props/reorderable",
+    "violates": "A list a person may put in order does not handle move."
+  },
+  {
     "file": "list-move-unnamed.oad.json",
     "code": "prop.moveListUnnamed",
     "pointer": "/surfaces/visual/views/home/body/children/1",

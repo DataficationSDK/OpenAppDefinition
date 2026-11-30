@@ -456,6 +456,29 @@ function moveBoard(): Doc {
   });
 }
 
+/** A board whose columns a person orders: a card moves to another column at a place, or to another place in its own. */
+function reorderBoard(): Doc {
+  return definition('com.example.semantic-reorder-board', 'A board whose columns a person orders: one reorderable list for each status, repeated with each, sharing a moveGroup.', {
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
+    types: { ...(tasks['types'] as Doc), Column: { type: 'object', properties: { id: { type: 'string' }, label: { type: 'string' } }, required: ['id', 'label'], additionalProperties: false } },
+    state: { ...(tasks['state'] as Doc), columns: { type: 'Column[]', initial: [{ id: 'todo', label: 'To do' }, { id: 'done', label: 'Done' }] } },
+    surfaces: view({
+      control: 'core:grid',
+      props: { columns: 2 },
+      children: [{
+        control: 'core:list',
+        each: { in: 'state.columns', as: 'col' },
+        props: { label: '=col.label', moveGroup: 'tasks', reorderable: true, items: '=state.tasks.filter(t, t.status == col.id)' },
+        on: { move: [
+          { patch: 'state.tasks', where: 'item.id == event.item.id', with: { status: '=col.id' } },
+          { set: 'state.tasks', to: '=state.tasks.sortBy(t, indexOf(event.order, t.id))' },
+        ] },
+        slots: { item: { control: 'core:text', props: { value: '=item.title' } } },
+      }],
+    }),
+  });
+}
+
 function valid(): Record<string, Doc> {
   return {
     'minimal.oad.json': {
@@ -487,6 +510,7 @@ function valid(): Record<string, Doc> {
     'person-waits.oad.json': personWaits(),
     'action-says-done.oad.json': saysDone(),
     'list-move-board.oad.json': moveBoard(),
+    'list-reorder-board.oad.json': reorderBoard(),
   };
 }
 
@@ -1614,6 +1638,7 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   bad('list-move-group-unhandled.oad.json', 'prop.moveGroupUnhandled', '/surfaces/visual/views/home/body/children/1/props/moveGroup', board('A list names a moveGroup but does not handle move.', [mover('todo'), mover('done', { handles: false })]));
   bad('list-move-without-group.oad.json', 'event.moveWithoutGroup', '/surfaces/visual/views/home/body/children/1/on/move', board('A list handles move but names no moveGroup.', [mover('todo', { group: false, handles: false }), mover('done', { group: false })]));
   bad('list-move-group-alone.oad.json', 'prop.moveGroupAlone', '/surfaces/visual/views/home/body/children/0/props/moveGroup', board('The only list of a view with its moveGroup takes part in moving items.', [mover('todo'), mover('done', { group: false, handles: false })]));
+  bad('list-reorderable-unhandled.oad.json', 'prop.reorderableUnhandled', '/surfaces/visual/views/home/body/children/1/props/reorderable', board('A list a person may put in order does not handle move.', [mover('todo', { group: false, handles: false }), { ...mover('done', { group: false, handles: false }), props: { label: 'Done', reorderable: true, items: "=state.tasks.filter(t, t.status == 'done')" } }]));
   bad('list-move-unnamed.oad.json', 'prop.moveListUnnamed', '/surfaces/visual/views/home/body/children/1', board('A list that takes part in moving items has no label.', [mover('todo'), mover('done', { label: false })]));
   bad('icon-name-not-known.oad.json', 'value.notKnown', '/surfaces/visual/views/home/body/children/1/props/name', fixture('An icon names a symbol outside the icon vocabulary, beside one that names a symbol in it; the definition is valid and the check warns.', {
     ...core,

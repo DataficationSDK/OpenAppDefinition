@@ -164,7 +164,7 @@ test('every core control names its props in full, and a control with more than s
 
 // Lists whose items move between them
 
-const MOVES = ['prop.moveGroupUnhandled', 'event.moveWithoutGroup', 'prop.moveGroupAlone', 'prop.moveListUnnamed'];
+const MOVES = ['prop.moveGroupUnhandled', 'event.moveWithoutGroup', 'prop.moveGroupAlone', 'prop.moveListUnnamed', 'prop.reorderableUnhandled'];
 
 /** A list of the tasks with one status; `group` and `handles` say whether it names a moveGroup and handles move. */
 function mover(status: string, options: { label?: string | null; group?: string | null; handles?: boolean; each?: Doc } = {}): Doc {
@@ -225,4 +225,52 @@ test('a list that names a moveGroup without handling move, handles move without 
   assert.deepEqual(diagnostics(doc).filter((d) => !MOVES.includes(d.code)), []);
   const alone = diagnostics(doc).find((d) => d.code === 'prop.moveGroupAlone')!;
   assert.match(alone.message, /no other list of view alone has the moveGroup "tasks"/);
+});
+
+/** A list of the tasks a person puts in order, with the handler that keeps the order the event gives. */
+function ordered(status: string, props: Doc = {}, handles = true): Doc {
+  return {
+    control: 'core:list',
+    props: { label: status, reorderable: true, items: `=state.tasks.filter(t, t.status == '${status}')`, ...props },
+    ...(handles ? { on: { move: { set: 'state.tasks', to: '=state.tasks.sortBy(t, indexOf(event.order, t.id))' } } } : {}),
+    slots: { item: text('=item.title') },
+  };
+}
+
+test('a reorderable list checks clean alone, and a board whose columns a person orders checks clean with its two-step handler', () => {
+  const column = {
+    control: 'core:list',
+    each: { in: 'state.statuses', as: 's' },
+    props: { label: '=s', moveGroup: 'tasks', reorderable: true, items: '=state.tasks.filter(t, t.status == s)' },
+    on: { move: [
+      { patch: 'state.tasks', where: 'item.id == event.item.id', with: { status: '=s' } },
+      { set: 'state.tasks', to: '=state.tasks.sortBy(t, indexOf(event.order, t.id))' },
+    ] },
+    slots: { item: text('=item.title') },
+  };
+  const doc = board({
+    alone: { body: ordered('todo') },
+    computed: { body: ordered('todo', { reorderable: '=state.name != ""' }) },
+    // A reorderable list that is the only one of its group moves its items within itself.
+    grouped: { body: ordered('todo', { moveGroup: 'tasks' }) },
+    repeated: { body: { control: 'core:grid', props: { columns: 2 }, children: [column] } },
+  });
+  assert.deepEqual(diagnostics(doc), []);
+});
+
+test('a reorderable list that does not handle move is warned about; a list that handles move and is not reorderable still needs a moveGroup', () => {
+  const doc = board({
+    unhandled: { body: ordered('todo', {}, false) },
+    computedUnhandled: { body: ordered('todo', { reorderable: '=state.name != ""' }, false) },
+    off: { body: ordered('todo', { reorderable: false }) },
+    offUnhandled: { body: ordered('todo', { reorderable: false }, false) },
+  });
+  assert.deepEqual(moveWarnings(doc).sort(), [
+    'event.moveWithoutGroup /surfaces/visual/views/off/body/on/move',
+    'prop.reorderableUnhandled /surfaces/visual/views/computedUnhandled/body/props/reorderable',
+    'prop.reorderableUnhandled /surfaces/visual/views/unhandled/body/props/reorderable',
+  ]);
+  const without = diagnostics(doc).find((d) => d.code === 'event.moveWithoutGroup')!;
+  assert.match(without.message, /names no moveGroup and is not reorderable/);
+  assert.deepEqual(diagnostics(doc).filter((d) => !MOVES.includes(d.code)), []);
 });

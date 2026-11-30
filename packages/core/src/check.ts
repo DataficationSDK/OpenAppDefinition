@@ -2729,22 +2729,28 @@ class DefinitionChecker {
 
   /**
    * Lists whose items move between them. A `core:list` takes part when it
-   * names a `moveGroup` and handles `move`, and takes items from the other
-   * lists of its view that share the group, which hosts name by their
-   * `label`. A group written as an expression may be any group, so it is
-   * shared with every list; a list that `each` repeats, or that sits in a
-   * slot drawn once per item, shares its group with its own repetitions.
+   * handles `move` and names a `moveGroup` or is `reorderable`. It takes
+   * items from the other lists of its view that share the group, which
+   * hosts name by their `label`; a reorderable list moves its items within
+   * itself, so it needs no other list. A group written as an expression may
+   * be any group, so it is shared with every list; a list that `each`
+   * repeats, or that sits in a slot drawn once per item, shares its group
+   * with its own repetitions. A `reorderable` written as an expression may
+   * be true.
    */
   private moveGroups(): void {
     for (const [name, view] of entriesOf(this.views)) {
-      const lists: { pointer: string; props: Obj; group: unknown; handles: boolean; repeated: boolean }[] = [];
+      const lists: { pointer: string; props: Obj; group: unknown; reorderable: boolean; handles: boolean; repeated: boolean }[] = [];
       const visit = (node: unknown, pointer: string, repeated: boolean, depth: number): void => {
         if (!isObject(node) || depth > MAX_DOCUMENT_DEPTH) return;
         const here = repeated || Object.hasOwn(node, 'each');
         const match = contract(this.linked, asString(node['control']) ?? '');
         const props = asObject(node['props']);
         if (match !== undefined && own(match.catalog, 'id') === CORE_CATALOG_ID && match.name === 'list') {
-          lists.push({ pointer, props, group: props['moveGroup'], handles: Object.hasOwn(asObject(node['on']), 'move'), repeated: here });
+          // Absent is false; an expression may be true.
+          const written = props['reorderable'] === undefined ? { value: false } : staticValue(props['reorderable']);
+          const reorderable = written === undefined || written.value === true;
+          lists.push({ pointer, props, group: props['moveGroup'], reorderable, handles: Object.hasOwn(asObject(node['on']), 'move'), repeated: here });
         }
         asArray(node['children']).forEach((child, i) => visit(child, `${pointer}/children/${i}`, here, depth + 1));
         for (const [slot, template] of entriesOf(asObject(node['slots']))) {
@@ -2763,12 +2769,15 @@ class DefinitionChecker {
         if (named && !l.handles) {
           this.add('prop.moveGroupUnhandled', `${l.pointer}/props/moveGroup`, 'the list names a moveGroup but does not handle move, so its items cannot be moved; handle move by changing the field the lists filter their items on, or remove moveGroup');
         }
-        if (!named && l.handles) {
-          this.add('event.moveWithoutGroup', `${l.pointer}/on/move`, 'the list handles move but names no moveGroup, so no item is ever moved onto it; give it the moveGroup of the lists it takes items from');
+        if (l.reorderable && !l.handles) {
+          this.add('prop.reorderableUnhandled', `${l.pointer}/props/reorderable`, 'the list is reorderable but does not handle move, so a person cannot put its items in order; handle move by keeping the order the event gives, or remove reorderable');
+        }
+        if (!named && !l.reorderable && l.handles) {
+          this.add('event.moveWithoutGroup', `${l.pointer}/on/move`, 'the list handles move but names no moveGroup and is not reorderable, so no item is ever moved onto it; give it the moveGroup of the lists it takes items from, or make it reorderable so a person can put its items in order');
         }
         if (!named || !l.handles) continue;
         const group = literal(l.group);
-        const shared = l.repeated || group === undefined || lists.some((o) => o !== l && o.group !== undefined && (literal(o.group) === undefined || literal(o.group) === group));
+        const shared = l.reorderable || l.repeated || group === undefined || lists.some((o) => o !== l && o.group !== undefined && (literal(o.group) === undefined || literal(o.group) === group));
         if (!shared) {
           this.add('prop.moveGroupAlone', `${l.pointer}/props/moveGroup`, `no other list of view ${name} has the moveGroup ${JSON.stringify(group)}, so the items of this list have nowhere to go; give the lists that items move between the same moveGroup`);
         }
