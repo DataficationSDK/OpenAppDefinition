@@ -1,0 +1,156 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.slide",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Slide",
+    "description": "The traditional sliding tile puzzle: square tiles in a frame with one gap. Slide the tiles back into order, three by three or four by four, in as few moves as you can.",
+    "license": "Apache-2.0",
+    "tags": [
+      "game",
+      "puzzle"
+    ],
+    "icon": "dashboard"
+  },
+  "instructions": "The board is cells, read row by row from the top left, with 0 for the gap. Use slide with a tile's number to slide it toward the gap; tiles in the gap's row or column can slide, and the tiles between slide with them. Use newGame to deal another game; a seed deals a game that can be dealt again with the same seed and size.",
+  "tools": [
+    {
+      "name": "newGame",
+      "description": "Deal a new game: the solved board mixed by random legal moves, so it can always be solved. The same seed and size always deal the same game.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "size": {
+            "type": "integer",
+            "enum": [
+              3,
+              4
+            ],
+            "description": "Tiles along each side: 3 or 4."
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A number from 1 to 2147483646 that names the deal. Left out, the deal is new.",
+            "default": null
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "size"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string"
+      },
+      "confirm": false
+    },
+    {
+      "name": "slide",
+      "description": "Slide a tile toward the gap. A tile in the gap's row or column slides, and so does every tile between it and the gap. Returns what happened, in words.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "tile": {
+            "type": "integer",
+            "description": "The number on the tile."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tile"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string"
+      },
+      "confirm": false
+    }
+  ],
+  "resources": [
+    {
+      "name": "size",
+      "description": "Tiles along each side of the board: 3 or 4.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "integer"
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "cells",
+      "description": "The board row by row from the top left: the number of the tile in each place, 0 for the gap.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "type": "integer"
+        }
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "moves",
+      "description": "Tiles slid in this game.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "integer"
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "best3",
+      "description": "The fewest moves a game of three by three has been solved in.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "best4",
+      "description": "The fewest moves a game of four by four has been solved in.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "won",
+      "description": "Whether every tile is in its place.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "boolean"
+      },
+      "kind": "derived"
+    }
+  ],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

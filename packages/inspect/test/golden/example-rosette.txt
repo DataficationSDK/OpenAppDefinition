@@ -1,0 +1,195 @@
+App: “Rosette”
+==============
+
+SUMMARY
+-------
+
+- “Rosette” is an app with the id “com.example.rosette”, version “1.0.0”.
+- Its author describes it as: “A small studio for one kind of picture: move a few sliders and pick a palette, and the canvas draws a rosette, one petal repeated round a middle in rings, the way such ornaments are drawn in tiles, lace and rose windows.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 11 values and offers 3 actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- People use it on 1 screen.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (11)
+------------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Petals
+    Described as: “How many petals each ring has, from 5 to 24.”
+    - Stored. It starts as 12.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Rings
+    Described as: “How many rings of petals lie one inside the other, from 1 to 5.”
+    - Stored. It starts as 3.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Point
+    Described as: “How pointed a petal is: 0 round, 0.25 rounded, 0.5 almond, 0.75 pointed, 1 sharp.”
+    - Stored. It starts as 0.5.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+
+* Turn
+    Described as: “How many degrees each ring is turned against the one outside it, from 0 to 45.”
+    - Stored. It starts as 15.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Palette
+    Described as: “The code of the palette the rosette is drawn in: dusk, lagoon, ember, meadow or harvest.”
+    - Stored. It starts as “dusk”.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text.
+
+* Next surprise
+    Described as: “Which of the chosen patterns Surprise me shows next.”
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Palettes
+    Described as: “The palettes a person picks from.”
+    - Calculated from nothing else. The calculation is long; in words:
+        - A list of (a record with value set to “dusk”, label set to “Dusk”, rings set to (a list of “category7”, “category5” and “category8”) and heart set to “category4”), (a record with value set to “lagoon”, label set to “Lagoon”, rings set to (a list of “category3”, “category1” and “category6”) and heart set to “category4”), (a record with value set to “ember”, label set to “Ember”, rings set to (a list of “danger”, “category8” and “category2”) and heart set to “category4”), (a record with value set to “meadow”, label set to “Meadow”, rings set to (a list of “success”, “category6” and “category4”) and heart set to “category2”) and (a record with value set to “harvest”, label set to “Harvest”, rings set to (a list of “warning”, “category2” and “category4”) and heart set to “category8”).
+    - It holds a list of palettes.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Surprises
+    Described as: “The patterns Surprise me shows, one after another.”
+    - Calculated from nothing else. The calculation is long; in words:
+        - A list of (a record with petals set to 8, rings set to 4, point set to 0, turn set to 20 and palette set to “lagoon”), (a record with petals set to 16, rings set to 3, point set to 1, turn set to 10 and palette set to “ember”), (a record with petals set to 6, rings set to 5, point set to 0.5, turn set to 30 and palette set to “meadow”), (a record with petals set to 20, rings set to 2, point set to 0.75, turn set to 10 and palette set to “dusk”), (a record with petals set to 10, rings set to 4, point set to 0.25, turn set to 20 and palette set to “harvest”) and (a record with petals set to 24, rings set to 5, point set to 0.25, turn set to 5 and palette set to “ember”).
+    - It holds a list of patterns.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Colors
+    Described as: “The palette the rosette is drawn in now.”
+    - Calculated: (the first entry of palettes where its value is palette, or nothing if there is none), or the first entry of palettes if there is none.
+    - It holds a palette.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Shape word
+    Described as: “The petal's shape in a word.”
+    - Calculated: the entry at position (the whole-number part of (point times 4) rounded to a whole number) (counting from 0) of (a list of “round”, “rounded”, “almond”, “pointed” and “sharp”).
+    - It holds text.
+
+* Words
+    Described as: “What the rosette shows, in words, for a person who cannot see it.”
+    - Calculated: the text “[petals] petals in [rings] [“ring” or “rings”, whichever fits the number rings in the user's language], [shape word][empty text if rings is 1; “, not turned” if turn is 0; otherwise the text “, turned [turn] degrees”], in the palette [label of colors]”.
+    - It holds text.
+
+WHAT IT CAN DO (3)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Design
+    Described as: “Change one or more settings of the rosette; a setting left out keeps its value.”
+    - It needs:
+        - Petals: a whole number, or nothing (if left out, nothing). Described as: “Petals in each ring, from 5 to 24.”
+        - Rings: a whole number, or nothing (if left out, nothing). Described as: “Rings of petals, from 1 to 5.”
+        - Point: a number, or nothing (if left out, nothing). Described as: “How pointed a petal is, from 0 (round) to 1 (sharp), in steps of 0.25.”
+        - Turn: a whole number, or nothing (if left out, nothing). Described as: “Degrees each ring is turned against the one outside it, from 0 to 45, in steps of 5.”
+        - Palette: text, or nothing (if left out, nothing). Described as: “The palette's code: dusk, lagoon, ember, meadow or harvest.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The petals given is not set or (the petals given is at least 5 and the petals given is at most 24). Otherwise it is refused with the message “A ring has from 5 to 24 petals.”
+        - The rings given is not set or (the rings given is at least 1 and the rings given is at most 5). Otherwise it is refused with the message “A rosette has from 1 to 5 rings.”
+        - The point given is not set or (the point given is at least 0, the point given is at most 1 and the point given times 4 is ((the point given times 4) rounded down to a whole number)). Otherwise it is refused with the message “How pointed a petal is goes from 0 to 1 in steps of 0.25.”
+        - The turn given is not set or (the turn given is at least 0, the turn given is at most 45 and (the remainder of the turn given divided by 5) is 0). Otherwise it is refused with the message “A ring is turned from 0 to 45 degrees, in steps of 5.”
+        - The palette given is not set or (palettes has an entry where its value is the palette given). Otherwise it is refused with the message “Pick one of the palettes Dusk, Lagoon, Ember, Meadow and Harvest.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Set petals to the petals given, or petals if there is none
+        - Set rings to the rings given, or rings if there is none
+        - Set point to the point given, or point if there is none
+        - Set turn to the turn given, or turn if there is none
+        - Set palette to the palette given, or palette if there is none
+
+* Surprise
+    Described as: “Show the next of a few chosen patterns, every setting at once.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Keep the entry at position (the remainder of next surprise divided by the number of entries in surprises) (counting from 0) of surprises as next for the steps that follow
+        - Set petals to petals of next
+        - Set rings to rings of next
+        - Set point to point of next
+        - Set turn to turn of next
+        - Set palette to palette of next
+        - Set next surprise to the remainder of (next surprise plus 1) divided by the number of entries in surprises
+
+* Start again
+    Described as: “Go back to the opening rosette: 12 almond petals in 3 rings, turned 15 degrees, in the palette Dusk.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Set petals to 12
+        - Set rings to 3
+        - Set point to 0.5
+        - Set turn to 15
+        - Set palette to “dusk”
+        - Set next surprise to 0
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (1)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen home
+    - This is the first screen.
+    - Its title is “Rosette”.
+    - From here you can start: surprise, start again and design.
+    - It shows content named by a record with petal set to (a list of (a record with kind set to “path”, closed set to true, points set to (a list of (a record with x set to 0, y set to 0, c 1 x set to (0 minus bx), c 1 y set to by, c 2 x set to (0 minus a) and c 2 y set to -0.22) and (a record with x set to 0, y set to -1, c 1 x set to a, c 1 y set to -0.22, c 2 x set to bx and c 2 y set to by)), fill set to (a record with gradient set to “linear”, angle set to 270 and stops set to (a list of “given” and (a record with color set to “given” and opacity set to 0.72))), stroke set to “surface” and stroke width set to 0.018) and (a record with kind set to “line”, x set to 0, y set to -0.1, x 2 set to 0, y 2 set to -0.6, stroke set to “surface”, stroke width set to 0.012 and opacity set to 0.45)) and seed set to (a list of (a record with kind set to “circle”, x set to 0, y set to -1, r set to 0.16 and fill set to “given”)), where by is -1 plus 0.32 times point, where bx is w times (0.95 minus 0.8 times point), where a is w times 1.25, where w is the smaller of 0.55 and (0.06 plus 2.6 divided by petals) (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+    - It shows content named by the formula `` let(n, state.petals, let(r, state.rings, let(c, state.colors, let(inner, 0.46 * 2.5 / (r + 1.5), range(r).map(k, {kind: 'group', id: `ring${k}`, x: 0.5, y: 0.5, scale: 0.46 * (r - k + 1.5) / (r + 1.5), rotation: k * state.turn, shadow: 'low', shapes: range(n).map(i, {kind: 'use', id: `petal${i}`, sy [shortened] `` (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

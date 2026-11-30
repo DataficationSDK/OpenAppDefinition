@@ -1,0 +1,316 @@
+App: “Slide”
+============
+
+SUMMARY
+-------
+
+- “Slide” is an app with the id “com.example.slide”, version “1.0.0”.
+- Its author describes it as: “The traditional sliding tile puzzle: square tiles in a frame with one gap. Slide the tiles back into order, three by three or four by four, in as few moves as you can.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 15 values and offers 5 actions.
+- On its own: it follows 1 rule that acts without being asked.
+- Outside services: none.
+- Permissions: it asks for none.
+- People use it on 1 screen.
+- AI agents can call 2 actions and read 6 values.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (15)
+------------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Size
+    Described as: “Tiles along each side of the board: 3 or 4.”
+    - Stored. It starts as 3.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+    - Agents can read it.
+
+* Cells
+    Described as: “The board row by row from the top left: the number of the tile in each place, 0 for the gap.”
+    - Stored. It starts as a list of 9 entries with:
+        - Entry 1: 1
+        - Entry 2: 2
+        - Entry 3: 3
+        - Entry 4: 4
+        - Entry 5: 5
+        - Entry 6: 6
+        - Entry 7: 7
+        - Entry 8: 8
+        - Entry 9: 0
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of whole numbers.
+    - Agents can read it.
+
+* Moves
+    Described as: “Tiles slid in this game.”
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+    - Agents can read it.
+
+* Best 3
+    Described as: “The fewest moves a game of three by three has been solved in.”
+    - Stored. It starts empty.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number, or nothing.
+    - Agents can read it.
+
+* Best 4
+    Described as: “The fewest moves a game of four by four has been solved in.”
+    - Stored. It starts empty.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number, or nothing.
+    - Agents can read it.
+
+* Note
+    Described as: “The quiet line under the board: what to do, why a press did nothing, or that the puzzle is solved.”
+    - Stored. It starts as empty text.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text.
+
+* Said
+    Described as: “The last thing that happened on the board, in words, for people who cannot see it.”
+    - Stored. It starts as empty text.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Mix
+    Described as: “The board while a deal mixes it, kept apart from the board on the screen so that nothing drawn is worked out again at each mixing move.”
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of whole numbers.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Luck
+    Described as: “The number the next mixing move of a deal is drawn from; a deal's seed starts it.”
+    - Stored. It starts as 1.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Goal
+    Described as: “The solved board: every tile in order, the gap last.”
+    - Calculated: (0 if it is size times size minus 1; otherwise it plus 1) for each of (the whole numbers from 0 up to but not including (size times size)).
+    - It holds a list of whole numbers.
+
+* Won
+    Described as: “Whether every tile is in its place.”
+    - Calculated: whether cells is goal.
+    - It holds yes or no.
+    - Agents can read it.
+
+* Gap
+    Described as: “The place of the gap, counted row by row from 0.”
+    - Calculated: the position of 0 in cells (counting from 0, or -1 if it is not there).
+    - It holds a whole number.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Best
+    Described as: “The fewest moves a game of the current size has been solved in.”
+    - Calculated: best 3 if size is 3; otherwise best 4.
+    - It holds a whole number, or nothing.
+
+* Scene
+    Described as: “Everything drawn on the board: the count of moves, the best, the frame, each tile at its place, the whole picture that shows once the puzzle is solved, and the quiet line under it.”
+    - Calculated from size, moves, the user's language setting, best, cells, won and note. The calculation is long; in words:
+        - A list of (a record with kind set to “group”, x set to 0, y set to 0, scale set to 1 and shapes set to ((a list of (a record with kind set to “text”, x set to 0.04, y set to 0.06, text set to the text “[moves] [“move” or “moves”, whichever fits the number moves in the user's language]”, size set to 0.036, align set to “start”, weight set to “emphasis” and fill set to “text”)) followed by (an empty list if best is not set; otherwise a list of (a record with kind set to “text”, x set to 0.96, y set to 0.06, text set to the text “Best [best]”, size set to 0.036, align set to “end” and fill set to “textMuted”)) followed by (a list of (a record with kind set to “rect”, x set to 0.04, y set to 0.11, width set to 0.92, height set to 0.92, radius set to 0.04, fill set to “surfaceSunken”, stroke set to “border” and stroke width set to 0.004)) followed by (((a record with kind set to “group”, id set to the text “tile[k]”, x set to (0.055 plus (the remainder of p divided by n) times cell), y set to (0.125 plus ((p divided by n) rounded down to a whole number) times cell), scale set to cell, shadow set to (nothing if won is true; otherwise “low”), motion set to (“slow” if moves is 0; otherwise “standard”) and shapes set to (a list of (a record with kind set to “rect”, id set to “face”, x set to 0.035, y set to 0.035, width set to 0.93, height set to 0.93, radius set to 0.12 and fill set to “accent”), (a record with kind set to “rect”, id set to “sweep”, x set to 0.035, y set to 0.035, width set to 0.93, height set to 0.93, radius set to 0.12 and fill set to (a record with gradient set to “linear”, angle set to 45 and stops set to (a list of (a record with color set to “category7” and opacity set to (home divided by (2 times n))) and (a record with color set to “category7” and opacity set to ((home plus 2) divided by (2 times n)))))) and (a record with kind set to “text”, id set to “number”, x set to 0.5, y set to 0.52, text set to (k as text), size set to 0.34, weight set to “emphasis” and fill set to “onAccent”))) without the fields that are set to nothing, where home is (the remainder of it divided by n) plus ((it divided by n) rounded down to a whole number), where p is the position of k in cells (counting from 0, or -1 if it is not there), where k is it plus 1) for each of (the whole numbers from 0 up to but not including (n times n minus 1))) followed by (a list of (a record with kind set to “group”, id set to “whole”, x set to 0.055, y set to 0.125, scale set to 0.89, opacity set to (1 if won is true; otherwise 0), motion set to “slow” and shapes set to (a list of (a record with kind set to “rect”, x set to 0, y set to 0, width set to 1, height set to 1, radius set to (0.025 divided by 0.89) and fill set to “accent”), (a record with kind set to “rect”, x set to 0, y set to 0, width set to 1, height set to 1, radius set to (0.025 divided by 0.89) and fill set to (a record with gradient set to “linear”, angle set to 45 and stops set to (a list of (a record with color set to “category7” and opacity set to 0) and (a record with color set to “category7” and opacity set to 1)))) and (a record with kind set to “path”, id set to “mark”, points set to (a list of (a record with x set to 0.43 and y set to 0.505), (a record with x set to 0.48 and y set to 0.555) and (a record with x set to 0.58 and y set to 0.455)), stroke set to “onAccent”, stroke width set to 0.022, cap set to “round”, join set to “round”, opacity set to (0.9 if won is true; otherwise 0) and motion set to (a record with over set to “PT0.6S” and ease set to “smooth”))))) followed by (an empty list if note is empty text; otherwise a list of (a record with kind set to “text”, x set to 0.5, y set to 1.085, text set to note, size set to 0.032, weight set to (“emphasis” if won is true; otherwise “body”) and fill set to (“text” if won is true; otherwise “textMuted”))))), where cell is 0.89 divided by n, where n is size.
+    - It holds a list of shapes.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Summary
+    Described as: “The board in words: what last happened, where the gap is, and each row from the top.”
+    - Calculated from won, said, gap, size and cells. The calculation is long; in words:
+        - Said if won is true; otherwise the text “[said] The gap is in row [((gap divided by size) rounded down to a whole number) plus 1], column [(the remainder of gap divided by size) plus 1]. [the text in the formula `` range(state.size).map(r, `Row ${r + 1}: ${join(range(state.size).map(c, state.cells[r * state.size + c] == 0 ? 'gap' : string(state.cells[r * state.size + c])), ', ')}.`) `` joined with “ ” between each]”.
+    - It holds text.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+WHAT IT CAN DO (5)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* New game
+    Described as: “Deal a new game: the solved board mixed by random legal moves, so it can always be solved. The same seed and size always deal the same game.”
+    - It needs:
+        - Size: one of a fixed set of values. Described as: “Tiles along each side: 3 or 4.”
+        - Seed: a whole number, or nothing (if left out, nothing). Described as: “A number from 1 to 2147483646 that names the deal. Left out, the deal is new.”
+    - It gives back text.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The seed given is not set or (the seed given is at least 1 and the seed given is at most 2147483646). Otherwise it is refused with the message “A seed is a number from 1 to 2147483646.”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Keep the size given as n for the steps that follow
+        - Set mix to (0 if it is n times n minus 1; otherwise it plus 1) for each of (the whole numbers from 0 up to but not including (n times n))
+        - Set luck to 1 plus (((a random number from 0 up to but not including 1) times 2147483646) rounded down to a whole number) if the seed given is not set; otherwise the seed given
+        - For each entry of the whole numbers from 0 up to but not including (400 if n is 3; otherwise 1000), called step:
+            - If step is less than (120 if n is 3; otherwise 400) or (the sum of (0 if the entry of mix for it is 0; otherwise the absolute value of ((the remainder of it divided by n) minus (the remainder of (the entry of mix for it minus 1) divided by n)) plus the absolute value of (((it divided by n) rounded down to a whole number) minus (((the entry of mix for it minus 1) divided by n) rounded down to a whole number))) for each of (the whole numbers from 0 up to but not including (n times n))) is less than (12 if n is 3; otherwise 30):
+                - Keep the position of 0 in mix (counting from 0, or -1 if it is not there) as g for the steps that follow
+                - Keep ((a list of (g minus n)) if g is at least n; otherwise an empty list) followed by ((a list of (g plus n)) if g is less than n times n minus n; otherwise an empty list) followed by ((a list of (g minus 1)) if (the remainder of g divided by n) is more than 0; otherwise an empty list) followed by ((a list of (g plus 1)) if (the remainder of g divided by n) is less than n minus 1; otherwise an empty list) as near for the steps that follow
+                - Keep the remainder of luck times 48271 divided by 2147483647 as draw for the steps that follow
+                - Keep the entry at position ((draw times the size of near divided by 2147483647) rounded down to a whole number) (counting from 0) of near as p for the steps that follow
+                - Set luck to draw
+                - Set mix to (the entry of mix for p if it is g; 0 if it is p; otherwise the entry of mix for it) for each of (the whole numbers from 0 up to but not including (n times n))
+        - Set size to n
+        - Set cells to mix
+        - Set mix to an empty list
+        - Set moves to 0
+        - Set note to the text “Put the tiles in order, 1 to [n times n minus 1].”
+        - Set said to the text “A new [n] by [n] game. Put the tiles in order from 1 to [n times n minus 1], with the gap at the end.”
+        - Finish, giving back said
+
+* Slide
+    Described as: “Slide a tile toward the gap. A tile in the gap's row or column slides, and so does every tile between it and the gap. Returns what happened, in words.”
+    - It needs:
+        - Tile: a whole number. Described as: “The number on the tile.”
+    - It gives back text.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - Won is false. Otherwise it is refused with the message “The puzzle is solved. Deal a new game to play again.”
+        - The tile given is at least 1 and the tile given is less than size times size. Otherwise it is refused with the message “There is no tile [the tile given]: the tiles are 1 to [size times size minus 1].”
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Keep size as n for the steps that follow
+        - Keep the position of the tile given in cells (counting from 0, or -1 if it is not there) as p for the steps that follow
+        - Keep gap as g for the steps that follow
+        - Keep 1 if ((p divided by n) rounded down to a whole number) is ((g divided by n) rounded down to a whole number); n if (the remainder of p divided by n) is (the remainder of g divided by n); otherwise 0 as u for the steps that follow
+        - If u is 0:
+            - Set note to the text “Tile [the tile given] is not in line with the gap.”
+            - Set said to the text “Tile [the tile given] cannot slide: it is not in the gap's row or column.”
+        - Otherwise:
+            - Keep u if g is more than p; otherwise the negative of u as s for the steps that follow
+            - Keep the entry at position (g minus s minus it times s) (counting from 0) of cells for each of (the whole numbers from 0 up to but not including (the absolute value of (g minus p) divided by u)) as moved for the steps that follow
+            - Keep (0 if it is p; the entry at position (it minus s) (counting from 0) of cells if (the remainder of (it minus p) divided by u) is 0 and ((it is more than p and it is at most g) if s is more than 0; otherwise (it is less than p and it is at least g)); otherwise the entry of cells for it) for each of (the whole numbers from 0 up to but not including (n times n)) as next for the steps that follow
+            - Keep moves plus the size of moved as total for the steps that follow
+            - Keep the text “[the text “Tile [the first entry of moved]” if the size of moved is 1; otherwise the text “Tiles [the text in ((it as text) for each of (moved without its last entry)) joined with “, ” between each] and [the last entry of moved]”] moved [(“right” if s is more than 0; otherwise “left”) if u is 1; “down” if s is more than 0; otherwise “up”]. [total] [“move” or “moves”, whichever fits the number total in the user's language].” as what for the steps that follow
+            - Set cells to next
+            - Set moves to total
+            - If next is goal:
+                - Keep best 3 if n is 3; otherwise best 4 as before for the steps that follow
+                - Keep whether before is not set or total is less than before as better for the steps that follow
+                - If better is true and n is 3:
+                    - Set best 3 to total
+                - If better is true and n is 4:
+                    - Set best 4 to total
+                - Set note to the text “Solved in [total] [“move” or “moves”, whichever fits the number total in the user's language].[“ A new best.” if better is true and before is set; otherwise empty text]”
+                - Set said to the text “[what] Solved! Every tile is in order. [the text “That is your best for [n] by [n].” if better is true; otherwise the text “Your best for [n] by [n] is [before] moves.”]”
+            - Otherwise:
+                - Set note to empty text
+                - Set said to what
+        - Finish, giving back said
+
+* Press board
+    Described as: “Handle a press on the board: a press on a tile slides it toward the gap, and once the puzzle is solved a press says so.”
+    - It needs:
+        - Target: text, or nothing. Described as: “The name of the shape pressed, if any.”
+        - Phase: text. Described as: “down, move, up or cancel.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - It runs the action slide, which has checks of its own: if they do not pass, that step fails.
+    - What it does:
+        - If the phase given is “down” and won is true:
+            - Run the action say done
+        - If the phase given is “down”, won is false, the target given is set and the target given starts with “tile”:
+            - Run the action slide, with:
+                - Tile: the whole-number part of the formula `substring(input.target, 4, size(input.target))`
+
+* Press key
+    Described as: “Handle an arrow key on the board: the tile beside the gap slides the way the arrow points, so the left arrow slides the tile right of the gap to the left.”
+    - It needs:
+        - Key: text. Described as: “The key, as a W3C UI Events key value.”
+        - Phase: text. Described as: “down or up.”
+        - Repeat: yes or no (if left out, false). Described as: “Whether the key is held and this is an automatic repeat.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - It runs the action slide, which has checks of its own: if they do not pass, that step fails.
+    - What it does:
+        - If the phase given is “down” and the repeat given is false:
+            - If won is true:
+                - Run the action say done
+            - Otherwise:
+                - Keep size as n for the steps that follow
+                - Keep gap as g for the steps that follow
+                - Keep the entry of (a record with arrow left set to (g plus 1 if (the remainder of g divided by n) is less than n minus 1; otherwise -1), arrow right set to (g minus 1 if (the remainder of g divided by n) is more than 0; otherwise -1), arrow up set to (g plus n if g is less than n times n minus n; otherwise -1) and arrow down set to (g minus n if g is at least n; otherwise -1)) for the key given, or -1 if there is none as from for the steps that follow
+                - If from is at least 0:
+                    - Run the action slide, with:
+                        - Tile: the entry of cells for from
+                - Otherwise:
+                    - Set note to the text “No tile can move [the entry of (a record with arrow left set to “left”, arrow right set to “right”, arrow up set to “up” and arrow down set to “down”) for the key given, or “that way” if there is none].”
+                    - Set said to the text “No tile can move [the entry of (a record with arrow left set to “left”, arrow right set to “right”, arrow up set to “up” and arrow down set to “down”) for the key given, or “that way” if there is none]: the gap is at the edge.”
+
+* Say done
+    Described as: “Say that the puzzle is solved and how to play again.”
+    - It needs no input.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - What it does:
+        - Set note to the text “Solved in [moves] [“move” or “moves”, whichever fits the number moves in the user's language]. New game deals another.”
+        - Set said to the text “The puzzle is solved, in [moves] moves. Press New game to play again.”
+
+WHAT IT DOES ON ITS OWN (1)
+---------------------------
+
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
+
+* First deal
+    Described as: “Deal the first game when the app is set up, so the board is mixed the first time it opens.”
+    - When the app is installed, it does this:
+        - Run the action new game, with:
+            - Size: 3
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (2)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen play
+    - This is the first screen.
+    - Its title is “Slide”.
+    - From here you can start: press board, press key and new game.
+    - It shows content named by scene (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+
+* AI agents
+    Instructions for agents: “The board is cells, read row by row from the top left, with 0 for the gap. Use slide with a tile's number to slide it toward the gap; tiles in the gap's row or column can slide, and the tiles between slide with them. Use newGame to deal another game; a seed deals a game that can be dealt again with the same seed and size.”
+    - Agents can call these actions as tools:
+        - New game (the tool “newGame”).
+        - Slide (the tool “slide”).
+    - Agents can read: size, cells, moves, best 3, best 4 and won.
+    - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

@@ -1,0 +1,21 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.orrery",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Orrery",
+    "description": "A small moving model of the Solar System: the eight planets go round the Sun at their true pace against each other. Play and pause, make time run faster or slower, set the planets where they are today, and press a planet to read a few facts about it.",
+    "license": "Apache-2.0",
+    "tags": [
+      "science",
+      "space",
+      "learning"
+    ],
+    "icon": "star"
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

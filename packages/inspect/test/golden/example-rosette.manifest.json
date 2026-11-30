@@ -1,0 +1,21 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.rosette",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Rosette",
+    "description": "A small studio for one kind of picture: move a few sliders and pick a palette, and the canvas draws a rosette, one petal repeated round a middle in rings, the way such ornaments are drawn in tiles, lace and rose windows.",
+    "license": "Apache-2.0",
+    "tags": [
+      "drawing",
+      "pattern",
+      "canvas"
+    ],
+    "icon": "star"
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

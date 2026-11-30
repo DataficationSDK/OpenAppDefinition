@@ -1,0 +1,248 @@
+App: “Orrery”
+=============
+
+SUMMARY
+-------
+
+- “Orrery” is an app with the id “com.example.orrery”, version “1.0.0”.
+- Its author describes it as: “A small moving model of the Solar System: the eight planets go round the Sun at their true pace against each other. Play and pause, make time run faster or slower, set the planets where they are today, and press a planet to read a few facts about it.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 14 values and offers 7 actions.
+- On its own: it follows 1 rule that acts without being asked. The rule step runs only while someone has the app open, whatever permission the app holds.
+- Outside services: none.
+- Permissions: it asks for none.
+- People use it on 1 screen.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (14)
+------------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Planets
+    Described as: “The eight planets from the Sun out. Their pace round the Sun is true to each other; the sizes of the orbits and of the planets are not to scale.”
+    - Calculated from nothing else. The calculation is long; in words:
+        - A list of (a record with the fields id, name, place, color, orbit, size, start, rate, year, day, width, moons and note (their values are not shown here)), (a record with the fields id, name, place, color, orbit, size, start, rate, year, day, width, moons and note (their values are not shown here)), (a record with the fields id, name, place, color, orbit, size, start, rate, year, day, width, moons and note (their values are not shown here)), (a record with the fields id, name, place, color, orbit, size, start, rate, year, day, width, moons and note (their values are not shown here)), (a record with the fields id, name, place, color, orbit, size, start, rate, year, day, width, moons and note (their values are not shown here)), (a record with the fields id, name, place, color, orbit, size, start, rate, year, day, width, moons and note (their values are not shown here)), (a record with the fields id, name, place, color, orbit, size, start, rate, year, day, width, moons and note (their values are not shown here)) and (a record with the fields id, name, place, color, orbit, size, start, rate, year, day, width, moons and note (their values are not shown here)).
+    - It holds a list of planets.
+
+* Day
+    Described as: “The moment the model shows, in days since the start of 1 January 2000, with part of a day as a fraction. It starts on the person's own date, in their time zone.”
+    - Stored. It starts as the number of days from “2000-01-01” to (the calendar date of the current time in the user's time zone).
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+
+* Playing
+    Described as: “Whether time runs in the model.”
+    - Stored. It starts as true.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds yes or no.
+
+* Speed
+    Described as: “How many days of the model pass in a second.”
+    - Stored. It starts as 7.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+
+* Last at
+    Described as: “When the model last moved on, so that it moves by the time that passed, however often the timer fires.”
+    - Stored. It starts as the current time.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a date and time.
+
+* Picked
+    Described as: “The planet whose card is open, by its id.”
+    - Stored. It starts as nothing.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text, or nothing.
+
+* Ids
+    Described as: “The planets in order from the Sun, by id.”
+    - Calculated: id for each of planets.
+    - It holds a list of text values.
+
+* Shown
+    Described as: “The planet whose card is open.”
+    - Calculated: the first entry of planets where its id is picked, or nothing if there is none.
+    - It holds a planet, or nothing.
+
+* Today day
+    Described as: “Today, counted as the model counts days.”
+    - Calculated: the number of days from “2000-01-01” to today's date.
+    - It holds a whole number.
+
+* Model date
+    Described as: “The date the model shows.”
+    - Calculated: “2000-01-01” plus (day rounded down to a whole number) days.
+    - It holds a date.
+
+* Ahead
+    Described as: “How many days the model is ahead of today.”
+    - Calculated: (day rounded down to a whole number) minus today day.
+    - It holds a whole number.
+
+* Pace
+    Described as: “The speed in words.”
+    - Calculated: the text “[speed] [“day” or “days”, whichever fits the number speed in the user's language] a second”.
+    - It holds text.
+
+* Scene
+    Described as: “The model as the canvas draws it: faint stars, the glow of the Sun, the orbits, the Sun, and each planet turned round the Sun to where it is, its night side away from the Sun.”
+    - Calculated from planets, picked, day, model date, the user's language setting, the user's time zone and shown. The calculation is long; in words:
+        - (a list of (a record with kind set to “use”, symbol set to “stars”, x set to 0 and y set to 0)) followed by (a list of (a record with kind set to “group”, x set to 0.5, y set to 0.5, scale set to 0.7692 and shapes set to ((a list of (a record with kind set to “circle”, x set to 0, y set to 0, r set to 0.17 and fill set to (a record with gradient set to “radial” and stops set to (a list of (a record with color set to “category2” and opacity set to 0.5), (a record with color set to “category2”, opacity set to 0.16 and at set to 0.4) and (a record with color set to “category2” and opacity set to 0))))) followed by (for each of planets, a record with kind set to “arc”, id set to (id followed by “Orbit”), x set to 0, y set to 0, radius set to orbit, from set to 0, to set to 360, stroke set to (“accent” if id is picked; otherwise “outline”), stroke width set to 0.002 and opacity set to (0.75 if id is picked; otherwise 0.35)) followed by (a list of (a record with kind set to “circle”, id set to “sun”, x set to 0, y set to 0, r set to 0.045 and fill set to (a record with gradient set to “radial” and stops set to (a list of “category2”, (a record with color set to “category2” and at set to 0.65) and (a record with color set to “category2” and opacity set to 0.75))))) followed by ((a record with kind set to “group”, id set to id, x set to 0, y set to 0, rotation set to the negative of a and shapes set to ((a list of (a record with kind set to “circle”, x set to orbit, y set to 0, r set to (0.034 if orbit is less than 0.25; otherwise 0.044) and fill set to (a record with gradient set to “radial” and stops set to (a list of (a record with color set to color and opacity set to (0.3 if id is picked; otherwise 0.16)) and (a record with color set to color and opacity set to 0))))) followed by ((a list of (a record with kind set to “group”, id set to “ringBehind”, x set to orbit, y set to 0, rotation set to (a minus 20) and shapes set to (a list of (a record with kind set to “path”, points set to (a list of (a record with x set to -0.054 and y set to 0) and (a record with x set to 0.054, y set to 0, c 1 x set to -0.054, c 1 y set to -0.02, c 2 x set to 0.054 and c 2 y set to -0.02)), stroke set to “category4”, stroke width set to 0.0045 and opacity set to 0.9)))) if id is “saturn”; otherwise an empty list) followed by (a list of (a record with kind set to “use”, symbol set to “planet”, x set to orbit, y set to 0, scale set to size and color set to color)) followed by ((a list of (a record with kind set to “group”, id set to “ringFront”, x set to orbit, y set to 0, rotation set to (a minus 20) and shapes set to (a list of (a record with kind set to “path”, points set to (a list of (a record with x set to -0.054 and y set to 0) and (a record with x set to 0.054, y set to 0, c 1 x set to -0.054, c 1 y set to 0.02, c 2 x set to 0.054 and c 2 y set to 0.02)), stroke set to “category4”, stroke width set to 0.0045 and opacity set to 0.9)))) if id is “saturn”; otherwise an empty list) followed by ((a list of (a record with kind set to “circle”, x set to orbit, y set to 0, r set to (0.058 if id is “saturn”; otherwise size plus 0.011), stroke set to “accent” and stroke width set to 0.003)) if id is picked; otherwise an empty list)), where a is the remainder of (start plus rate times day) divided by 360) for each of planets)))) followed by (a list of (a record with kind set to “text”, id set to “date”, x set to 0.967, y set to 0.06, text set to (model date written out for display), size set to 0.036, align set to “end” and fill set to “textMuted”)) followed by (an empty list if shown is not set; otherwise a list of (a record with kind set to “circle”, x set to 0.033, y set to 0.06, r set to 0.011 and fill set to color of shown) and (a record with kind set to “text”, id set to “name”, x set to 0.054, y set to 0.06, text set to name of shown, size set to 0.038, align set to “start”, weight set to “emphasis” and fill set to “text”)).
+    - It holds a list of shapes.
+
+* Summary
+    Described as: “What the model shows, in words, for a person who cannot see it.”
+    - Calculated: (“The planets are going round the Sun at ” followed by pace followed by “. ” if playing is true; otherwise the text “Paused on [model date written out for display in long form]. ”) followed by (“Press a planet, or use the arrow keys, to read about it.” if shown is not set; otherwise name of shown followed by “ is picked; its card is under the model.”).
+    - It holds text.
+
+WHAT IT CAN DO (7)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Play
+    Described as: “Let time run in the model again.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Set last at to the current time
+        - Set playing to true
+
+* Pause
+    Described as: “Stop time in the model, with the planets where they are.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Set playing to false
+
+* Today
+    Described as: “Set the planets roughly where they are today, from their average pace round the Sun.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Set day to today day
+        - Set last at to the current time
+
+* Set speed
+    Described as: “Choose how many days of the model pass in a second.”
+    - It needs:
+        - Days: a whole number. Described as: “Days a second, from 1 to 30.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The days given is at least 1 and the days given is at most 30. Otherwise it is refused with the message “The model runs at 1 to 30 days a second.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Set speed to the days given
+
+* Pick
+    Described as: “Open a planet's card, or close it with no planet.”
+    - It needs:
+        - Planet: text, or nothing (if left out, nothing). Described as: “The planet, by id, such as mars; none closes the card.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The planet given is not set or ids includes the planet given. Otherwise it is refused with the message “There is no such planet.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Set picked to the planet given
+
+* Press model
+    Described as: “Handle a press on the model: a press on a planet, or on its orbit, opens its card.”
+    - It needs:
+        - Target: text, or nothing. Described as: “The name of the shape that was pressed, if any.”
+        - Phase: text. Described as: “down, move, up or cancel.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - It runs the action pick, which has checks of its own: if they do not pass, that step fails.
+    - What it does:
+        - Keep nothing if the target given is not set; otherwise the first entry of ids where the target given is it or the target given is it followed by “Orbit”, or nothing if there is none as planet for the steps that follow
+        - If the phase given is “down” and planet is set:
+            - Run the action pick, with:
+                - Planet: planet
+
+* Press key
+    Described as: “Handle a key on the model: the arrow keys go from planet to planet, Space plays and pauses, Escape closes the card.”
+    - It needs:
+        - Key: text. Described as: “The key, as a W3C UI Events key value.”
+        - Phase: text. Described as: “down or up.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - It runs the action pick, which has checks of its own: if they do not pass, that step fails.
+    - What it does:
+        - If the phase given is “down”:
+            - If the key given is “ArrowRight” or the key given is “ArrowDown”:
+                - Run the action pick, with:
+                    - Planet: the entry at position (the remainder of ((the position of (picked, or empty text if there is none) in ids (counting from 0, or -1 if it is not there)) plus 1) divided by 8) (counting from 0) of ids
+            - If the key given is “ArrowLeft” or the key given is “ArrowUp”:
+                - Run the action pick, with:
+                    - Planet: “neptune” if picked is not set; otherwise the entry at position (the remainder of ((the position of picked in ids (counting from 0, or -1 if it is not there)) plus 7) divided by 8) (counting from 0) of ids
+            - If the key given is “Space”:
+                - If playing is true:
+                    - Run the action pause
+                - Otherwise:
+                    - Run the action play
+            - If the key given is “Escape”:
+                - Run the action pick, with:
+                    - Planet: nothing
+
+WHAT IT DOES ON ITS OWN (1)
+---------------------------
+
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
+
+* Step
+    Described as: “About once a second while the model plays, move it on by the time that passed at the chosen speed; the canvas glides each planet there.”
+    - Every second, if playing is true, then:
+        - Keep the smaller of (the larger of (the number of seconds from last at to the current time) and 0) and 1.1 as passed for the steps that follow
+        - Set day to day plus speed times passed
+        - Set last at to the current time
+    - This rule runs only while someone has the app open, as its author intends, once per interval for each person who has it open; it never runs unattended, whatever permission the app holds.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (1)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen model
+    - This is the first screen.
+    - Its title is “Orrery”.
+    - From here you can start: press model, press key, pause, play, today, set speed and pick.
+    - It shows content named by a record (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+    - It shows content named by scene (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

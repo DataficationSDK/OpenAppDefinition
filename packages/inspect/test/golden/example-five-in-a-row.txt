@@ -1,0 +1,364 @@
+App: “Five in a row”
+====================
+
+SUMMARY
+-------
+
+- “Five in a row” is an app with the id “com.example.five-in-a-row”, version “1.0.0”.
+- Its author describes it as: “The old board game against the computer: take turns placing stones where the lines cross, and the first to make an unbroken line of five, across, down or diagonally, wins.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 20 values and offers 6 actions.
+- On its own: it follows 2 rules that act without being asked. The rule computer turn runs only while someone has the app open, whatever permission the app holds.
+- Outside services: none.
+- Permissions: it asks for 1 permission; 1 runs the app’s own code (computer player): nobody is asked for it, because the code runs in the host’s sandbox, with no network and no access to anyone’s files.
+- None of the permissions it asks for lets it change outside data or send, pay or publish anything.
+- People use it on 1 screen.
+- It runs 1 code module of its own, in a sandbox.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (20)
+------------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Moves
+    Described as: “The stones of the game being played, in the order they were placed.”
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of stones.
+
+* Starter
+    Described as: “Who moved first in this game: you or computer.”
+    - Stored. It starts as “you”.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text.
+
+* Computer first
+    Described as: “Whether the computer makes the first move of a new game.”
+    - Stored. It starts as false.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds yes or no.
+
+* Won
+    Described as: “Games you have won.”
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Lost
+    Described as: “Games the computer has won.”
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Drawn
+    Described as: “Games that ended with the board full.”
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Handed at
+    Described as: “When the computer's turn began, so that it answers after a short pause.”
+    - Stored. It starts as nothing.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a date and time, or nothing.
+
+* Cursor
+    Described as: “The crossing the keyboard marker is on.”
+    - Stored. It starts as a record with:
+        - Col: 5
+        - Row: 5
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds a crossing.
+
+* Cursor shown
+    Described as: “Whether the keyboard marker is shown: from the first arrow key until the board is pressed.”
+    - Stored. It starts as false.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds yes or no.
+
+* Aim
+    Described as: “The crossing under a press that has not ended yet.”
+    - Stored. It starts as nothing.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds a crossing, or nothing.
+
+* Tried
+    Described as: “A taken crossing that was just pressed.”
+    - Stored. It starts as nothing.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds a crossing, or nothing.
+
+* Heard
+    Described as: “What the description of the board speaks of: move, cursor, taken, back or over.”
+    - Stored. It starts as “move”.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds text.
+
+* Five line
+    Described as: “The five crossings of a line of five made by the last stone, or none.”
+    - Calculated: the formula `` let(m, last(state.moves), m == null ? [] : let(mine, state.moves.filter(s, s.side == m.side).indexBy(s, `${s.col},${s.row}`), default(flatten([[1, 0], [0, 1], [1, 1], [1, -1]].map(d, range(5).map(k, range(5).map(i, {col: m.col + (i - k) * d[0], row: m.row + (i - k) * d[1]})))).find(w, w.all(c, `${c. [shortened] ``.
+    - It holds a list of crossings.
+
+* Result
+    Described as: “playing, or how the game ended: you, computer or draw.”
+    - Calculated: side of the last entry of moves if the number of entries in five line is more than 0; “draw” if the number of entries in moves is at least 121; otherwise “playing”.
+    - It holds text.
+
+* Turn
+    Described as: “Whose move it is: you, computer, or over when the game has ended.”
+    - Calculated: “over” if result is not “playing”; “you” if ((the remainder of the number of entries in moves divided by 2) is 0) is (starter is “you”); otherwise “computer”.
+    - It holds text.
+
+* Can take back
+    Described as: “Whether there is a move of yours to take back.”
+    - Calculated: whether result is “playing” and (moves has an entry where its side is “you”).
+    - It holds yes or no.
+
+* Status
+    Described as: “The words above the board, short enough for one line on a phone: whose turn it is, or how the game ended. The summary says the same in whole sentences.”
+    - Calculated from result, turn, heard, tried and moves. The calculation is long; in words:
+        - “You win!” if result is “you”; “The computer wins.” if result is “computer”; “A draw.” if result is “draw”; “The computer is thinking.” if turn is “computer”; the text “[the formula `substring('ABCDEFGHIJK', state.tried.col, state.tried.col + 1)`][11 minus row of tried] is taken.” if heard is “taken” and tried is set; “Place a stone anywhere.” if the number of entries in moves is 0; otherwise “Your turn.”
+    - It holds text.
+
+* Tally
+    Described as: “The games won, lost and drawn, drawn above the board and said at the end of a game.”
+    - Calculated: the text “Won [won], lost [lost], drawn [drawn]”.
+    - It holds text.
+
+* Summary
+    Described as: “What just happened on the board, in words, for people who cannot see it.”
+    - Calculated from heard, cursor, moves, tried, turn, result, five line and tally. The calculation is long; in words:
+        - The text “[the formula `substring('ABCDEFGHIJK', state.cursor.col, state.cursor.col + 1)`][11 minus row of cursor], [((“your black stone” if side of the entry of t for the text “[col of cursor],[row of cursor]” is “you”; otherwise “a white stone of the computer”) if t includes the text “[col of cursor],[row of cursor]”; otherwise “empty”), where t is moves as a lookup by the text “[col],[row]” (the last entry wins when several share one)].” if heard is “cursor”; the text “[the formula `substring('ABCDEFGHIJK', state.tried.col, state.tried.col + 1)`][11 minus row of tried] is taken. Your turn.” if heard is “taken” and tried is set; “The game is over. Press New game to play again.” if heard is “over”; (“Taken back. The board is empty. Your turn.” if the number of entries in moves is 0; otherwise the text “Taken back. Last stone: [the formula `` let(m, last(state.moves), m.side == 'you' ? `Black at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}` : `White at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}`) ``]. Your turn.”) if heard is “back”; (“A new game. You play black and move first. Press a crossing, or use the arrow keys and Enter.” if turn is “you”; otherwise “A new game. The computer plays white and moves first.”) if the number of entries in moves is 0; the text “[the formula `` let(m, last(state.moves), m.side == 'you' ? `Black at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}` : `White at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}`) ``]. Five in a row [the text “from [the formula `substring('ABCDEFGHIJK', state.fiveLine[0].col, state.fiveLine[0].col + 1)`][11 minus row of the first entry of five line] to [the formula `substring('ABCDEFGHIJK', state.fiveLine[4].col, state.fiveLine[4].col + 1)`][11 minus row of the fifth entry of five line]”]: you win. [tally].” if result is “you”; the text “[the formula `` let(m, last(state.moves), m.side == 'you' ? `Black at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}` : `White at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}`) ``]. Five in a row [the text “from [the formula `substring('ABCDEFGHIJK', state.fiveLine[0].col, state.fiveLine[0].col + 1)`][11 minus row of the first entry of five line] to [the formula `substring('ABCDEFGHIJK', state.fiveLine[4].col, state.fiveLine[4].col + 1)`][11 minus row of the fifth entry of five line]”]: the computer wins. [tally].” if result is “computer”; the text “[the formula `` let(m, last(state.moves), m.side == 'you' ? `Black at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}` : `White at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}`) ``]. The board is full: a draw. [tally].” if result is “draw”; the text “[the formula `` let(m, last(state.moves), m.side == 'you' ? `Black at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}` : `White at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}`) ``]. The computer is thinking.” if turn is “computer”; otherwise the text “[the formula `` let(m, last(state.moves), m.side == 'you' ? `Black at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}` : `White at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}`) ``]. Your turn.”
+    - It holds text.
+
+* Scene
+    Described as: “The board, the stones and the marks drawn on it, with the line of words above the board and the stones waiting below it.”
+    - Calculated from status, tally, turn, moves, aim, five line, cursor shown and cursor. The calculation is long; in words:
+        - A list of (a record with kind set to “group”, x set to 0.118, y set to 0.177, scale set to 0.076 and shapes set to ((a list of (a record with kind set to “rect”, x set to -1.25, y set to -1.25, width set to 12.5, height set to 12.5, radius set to 0.25, fill set to “category4”, stroke set to “text”, stroke width set to 0.04 and opacity set to 0.55)) followed by (for each of (the whole numbers from 0 up to but not including 11), a record with kind set to “line”, x set to it, y set to 0, x 2 set to it, y 2 set to 10, stroke set to “text”, stroke width set to (0.05 if it is 0 or it is 10; otherwise 0.03), opacity set to 0.7 and cap set to “square”) followed by (for each of (the whole numbers from 0 up to but not including 11), a record with kind set to “line”, x set to 0, y set to it, x 2 set to 10, y 2 set to it, stroke set to “text”, stroke width set to (0.05 if it is 0 or it is 10; otherwise 0.03), opacity set to 0.7 and cap set to “square”) followed by (for each of (a list of (a list of 2 and 2), (a list of 8 and 2), (a list of 5 and 5), (a list of 2 and 8) and (a list of 8 and 8)), a record with kind set to “circle”, x set to the first entry of it, y set to the second entry of it, r set to 0.09, fill set to “text” and opacity set to 0.75) followed by the formula `range(11).map(i, {kind: 'text', x: i, y: 10.855, text: substring('ABCDEFGHIJK', i, i + 1), size: 0.46, fill: 'text', opacity: 0.75})` followed by (for each of (the whole numbers from 0 up to but not including 11), a record with kind set to “text”, x set to -0.855, y set to it, text set to ((11 minus it) as text), size set to 0.46, fill set to “text” and opacity set to 0.75) followed by (a list of (a record with kind set to “text”, id set to “status”, x set to -1.25, y set to -1.875, text set to status, size set to 0.5, align set to “start”, fill set to “text” and weight set to “emphasis”), (a record with kind set to “text”, id set to “tally”, x set to 11.25, y set to -1.875, text set to tally, size set to 0.46, align set to “end”, fill set to “text” and opacity set to 0.75), (a record with kind set to “use”, symbol set to “black”, x set to 0, y set to 11.975 and shadow set to “low”), (a record with kind set to “text”, x set to 0.72, y set to 11.975, text set to “You”, size set to 0.46, align set to “start”, fill set to “text”, weight set to (“emphasis” if turn is “you”; otherwise “body”) and opacity set to (1 if turn is “you”; otherwise 0.75)), (a record with kind set to “use”, symbol set to “white”, x set to 10, y set to 11.975 and shadow set to “low”) and (a record with kind set to “text”, x set to 9.28, y set to 11.975, text set to “Computer”, size set to 0.46, align set to “end”, fill set to “text”, weight set to (“emphasis” if turn is “computer”; otherwise “body”) and opacity set to (1 if turn is “computer”; otherwise 0.75))) followed by (for each of (each entry of moves together with its position (counting from 0)), a record with kind set to “use”, id set to the text “stone[index]”, symbol set to (“black” if side of value is “you”; otherwise “white”), x set to col of value, y set to row of value and shadow set to “low”) followed by (an empty list if turn is “over”; otherwise a list of (a record with kind set to “use”, id set to the text “stone[the number of entries in moves]”, symbol set to (“black” if turn is “you”; otherwise “white”), x set to (col of aim if aimed is true; 0 if turn is “you”; otherwise 10), y set to (row of aim if aimed is true; otherwise 11.975), opacity set to (0.6 if aimed is true; otherwise 1), shadow set to (“medium” if aimed is true; otherwise “low”) and motion set to (“quick” if aim is set; otherwise “slow”)), where aimed is turn is “you”, aim is set and t does not include the text “[col of aim],[row of aim]”, where t is moves as a lookup by the text “[col],[row]” (the last entry wins when several share one)) followed by (an empty list if the number of entries in moves is 0; otherwise a list of (a record with kind set to “circle”, x set to col of the last entry of moves, y set to row of the last entry of moves, r set to 0.12 and fill set to “category8”)) followed by (an empty list if the number of entries in five line is 0; otherwise a list of (a record with kind set to “line”, x set to col of the first entry of five line, y set to row of the first entry of five line, x 2 set to col of the fifth entry of five line, y 2 set to row of the fifth entry of five line, stroke set to “category8”, stroke width set to 0.16 and opacity set to 0.85)) followed by ((a list of (a record with kind set to “circle”, id set to “cursor”, x set to col of cursor, y set to row of cursor, r set to 0.52, stroke set to “surface”, stroke width set to 0.08 and motion set to “quick”)) if cursor shown is true; otherwise an empty list))).
+    - It holds a list of shapes.
+
+WHAT IT CAN DO (6)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Play
+    Described as: “Put your black stone on an empty crossing. Columns run from 0 at the left (A) to 10 (K), rows from 0 at the top (row 11) to 10 at the bottom (row 1).”
+    - It needs:
+        - Col: a whole number. Described as: “The column, from 0 at the left.”
+        - Row: a whole number. Described as: “The row, from 0 at the top.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - Result is “playing”. Otherwise it is refused with the message “The game is over. Start a new game.”
+        - Turn is “you”. Otherwise it is refused with the message “It is the computer's turn.”
+        - The col given is at least 0, the col given is at most 10, the row given is at least 0 and the row given is at most 10. Otherwise it is refused with the message “Columns and rows run from 0 to 10.”
+        - (moves as a lookup by the text “[col],[row]” (the last entry wins when several share one)) does not include the text “[the col given],[the row given]”. Otherwise it is refused with the message “That crossing is taken.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Add an entry to moves with:
+            - Col: the col given
+            - Row: the row given
+            - Side: “you”
+        - Set cursor to a record with:
+            - Col: the col given
+            - Row: the row given
+        - Set handed at to the current time
+        - Set heard to “move”
+        - Clear tried
+        - If result is “you”:
+            - Set won to won plus 1
+        - If result is “draw”:
+            - Set drawn to drawn plus 1
+
+* New game
+    Described as: “Clear the board and start again. The computer moves first when that is chosen.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Set moves to an empty list
+        - Set starter to “computer” if computer first is true; otherwise “you”
+        - Set handed at to the current time
+        - Set heard to “move”
+        - Clear tried
+        - Clear aim
+
+* Take back
+    Described as: “Take back your last move, and the computer's answer to it.”
+    - It needs no input.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - Can take back is true. Otherwise it is refused with the message “There is no move of yours to take back in this game.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Set moves to the formula `slice(state.moves, 0, last(enumerate(state.moves).filter(e, e.value.side == 'you')).index)`
+        - Set heard to “back”
+        - Clear tried
+
+* Computer plays
+    Described as: “The computer places its white stone, where its player chooses, or next to the last stone when the player cannot run.”
+    - It needs no input.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - What it does:
+        - If turn is “computer”:
+            - Run the code module choose move, keeping the result as pick, with:
+                - Size: 11
+                - Stones: moves
+                - If that fails, it carries on with the next step, with pick set to the entry of ((for each of (the whole numbers from 0 up to but not including 121), a record with col set to (the remainder of it divided by 11) and row set to ((it divided by 11) rounded down to a whole number)) where taken does not include the text “[its col],[its row]”) with the smallest (the absolute value of (col minus col of near) plus the absolute value of (row minus row of near) plus 0.01 times (the absolute value of (col minus 5) plus the absolute value of (row minus 5))), or nothing if it is empty, where near is the last entry of moves, or (a record with col set to 5 and row set to 5) if there is none, where taken is moves as a lookup by the text “[col],[row]” (the last entry wins when several share one).
+            - Keep pick if col of pick is at least 0, col of pick is at most 10, row of pick is at least 0, row of pick is at most 10 and (moves as a lookup by the text “[col],[row]” (the last entry wins when several share one)) does not include the text “[col of pick],[row of pick]”; otherwise the entry of ((for each of (the whole numbers from 0 up to but not including 121), a record with col set to (the remainder of it divided by 11) and row set to ((it divided by 11) rounded down to a whole number)) where taken does not include the text “[its col],[its row]”) with the smallest (the absolute value of (col minus col of near) plus the absolute value of (row minus row of near) plus 0.01 times (the absolute value of (col minus 5) plus the absolute value of (row minus 5))), or nothing if it is empty, where near is the last entry of moves, or (a record with col set to 5 and row set to 5) if there is none, where taken is moves as a lookup by the text “[col],[row]” (the last entry wins when several share one) as spot for the steps that follow
+            - Add an entry to moves with:
+                - Col: col of spot
+                - Row: row of spot
+                - Side: “computer”
+            - Set heard to “move”
+            - If result is “computer”:
+                - Set lost to lost plus 1
+            - If result is “draw”:
+                - Set drawn to drawn plus 1
+
+* Point at
+    Described as: “Follow a press on the board: while it lasts the stone stands at the crossing under it, and where it ends the stone is placed.”
+    - It needs:
+        - Phase: text. Described as: “down, move, up or cancel.”
+        - X: a number. Described as: “Where, as a fraction of the board's width.”
+        - Y: a number. Described as: “Where, as a fraction of the board's height.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - It runs the action play, which has checks of its own: if they do not pass, that step fails.
+    - What it does:
+        - Keep a record as at for the steps that follow, with:
+            - Col: ((the x given minus 0.118) divided by 0.076) rounded to a whole number
+            - Row: ((the y given minus 0.177) divided by 0.829 divided by 0.076) rounded to a whole number
+        - Keep whether col of at is at least 0, col of at is at most 10, row of at is at least 0 and row of at is at most 10 as on board for the steps that follow
+        - Set cursor shown to false
+        - If the phase given is “down” or the phase given is “move”:
+            - Set aim to at if on board is true; otherwise nothing
+            - If on board is true:
+                - Set cursor to at
+        - If the phase given is “up” and on board is true:
+            - If turn is “over”:
+                - Set heard to “over”
+            - If turn is “you”:
+                - If (moves as a lookup by the text “[col],[row]” (the last entry wins when several share one)) includes the text “[col of at],[row of at]”:
+                    - Set tried to at
+                    - Set heard to “taken”
+                - Otherwise:
+                    - Run the action play, with:
+                        - Col: col of at
+                        - Row: row of at
+        - If the phase given is “up” or the phase given is “cancel”:
+            - Clear aim
+
+* Press key
+    Described as: “Follow a key on the board: the arrow keys move the marker, and Enter or Space places the stone at it.”
+    - It needs:
+        - Key: text. Described as: “The key, as a W3C UI Events key value.”
+        - Phase: text. Described as: “down or up.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - It runs the action play, which has checks of its own: if they do not pass, that step fails.
+    - What it does:
+        - If the phase given is “down”:
+            - If cursor shown is false:
+                - Set cursor shown to true
+                - Set heard to “cursor”
+            - Otherwise:
+                - If the key given starts with “Arrow”:
+                    - Set cursor to a record with:
+                        - Col: the larger of 0 and (the smaller of 10 and (col of cursor plus (-1 if the key given is “ArrowLeft”; 1 if the key given is “ArrowRight”; otherwise 0)))
+                        - Row: the larger of 0 and (the smaller of 10 and (row of cursor plus (-1 if the key given is “ArrowUp”; 1 if the key given is “ArrowDown”; otherwise 0)))
+                    - Set heard to “cursor”
+                - Otherwise:
+                    - If turn is “over”:
+                        - Set heard to “over”
+                    - If turn is “you”:
+                        - If (moves as a lookup by the text “[col],[row]” (the last entry wins when several share one)) includes the text “[col of cursor],[row of cursor]”:
+                            - Set tried to cursor
+                            - Set heard to “taken”
+                        - Otherwise:
+                            - Run the action play, with:
+                                - Col: col of cursor
+                                - Row: row of cursor
+
+WHAT IT DOES ON ITS OWN (2)
+---------------------------
+
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
+
+* Computer turn
+    Described as: “A moment after you have played, the computer answers. Checked five times a second while the game is open; it acts only on the computer's turn, once its pause has passed.”
+    - Every 0.2 seconds, if turn is “computer” and ((the number of seconds from handed at to the current time), or 1 if there is none) is at least 0.4, then:
+        - Run the action computer plays
+    - This rule runs only while someone has the app open, as its author intends, once per interval for each person who has it open; it never runs unattended, whatever permission the app holds.
+
+* Who starts
+    Described as: “When who moves first is changed before you have played, the game starts again that way.”
+    - When computer first changes, if moves has no entry where its side is “you”, then:
+        - Run the action new game
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR (1)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Computer player
+    Reason given: “Runs the computer's player, a small function inside the app that looks at the board and picks the computer's move. It can reach nothing else.”
+    - It asks to run the code module choose move.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - Nobody is asked for it, because the code runs in the host’s sandbox: it has no network, no storage, no clock and no access to anyone’s files, so an answer would protect nothing. A host may ask for it all the same. It can be withdrawn like any other permission.
+    - Required: if it is withdrawn, the app does not load.
+
+CODE IT RUNS (1)
+----------------
+
+Code runs in a sandbox, only with a permission naming it. By the rules of the standard it cannot reach the network, storage, the clock or randomness, and it cannot use outside services: it only turns its input into its output.
+
+* Choose move
+    Described as: “Picks the computer's move: it completes a five of its own, then blocks one of yours, then makes or stops a line of four or an open three, and otherwise builds its own lines near the stones already played. It weighs each of your lines on its own, so a move of yours that makes two threats at once can beat it, and it would rather build an open three of its own than stop one of yours. The same board always gets the same move.”
+    - Written in JavaScript.
+    - Its code is written into the definition (3306 characters).
+    - It takes:
+        - Size: a whole number. Described as: “Crossings along each side of the board.”
+        - Stones: a list of stones. Described as: “Every stone on the board.”
+    - It gives back a crossing.
+    - Each run may take at most 100 milliseconds and 16 megabytes.
+    - It runs only with the permission computer player.
+    - It is run by the action computer plays.
+
+HOW IT CAN BE USED (1)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen play
+    - This is the first screen.
+    - Its title is “Five in a row”.
+    - From here you can start: point at, press key, new game and take back.
+    - It changes these values directly as you use it: computer first.
+    - It shows content named by scene (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+    - It shows content named by a record (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

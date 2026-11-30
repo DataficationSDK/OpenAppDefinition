@@ -1,0 +1,20 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.stackfall",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Stackfall",
+    "description": "A falling-blocks game of stars, pairs, rods, corners and five-block pieces in a well nine cells wide. Full rows clear, a star in a cleared row clears its column above it, and the pace rises every eight rows.",
+    "license": "Apache-2.0",
+    "tags": [
+      "game",
+      "canvas"
+    ],
+    "icon": "play"
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

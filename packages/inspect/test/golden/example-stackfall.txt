@@ -1,0 +1,429 @@
+App: “Stackfall”
+================
+
+SUMMARY
+-------
+
+- “Stackfall” is an app with the id “com.example.stackfall”, version “1.0.0”.
+- Its author describes it as: “A falling-blocks game of stars, pairs, rods, corners and five-block pieces in a well nine cells wide. Full rows clear, a star in a cleared row clears its column above it, and the pace rises every eight rows.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 28 values and offers 8 actions.
+- On its own: it follows 1 rule that acts without being asked. The rule fall runs only while someone has the app open, whatever permission the app holds.
+- Outside services: none.
+- Permissions: it asks for none.
+- People use it on 1 screen.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (28)
+------------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Status
+    Described as: “Whether a game is about to start, running, paused or over.”
+    - Stored. It starts as “ready”.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a status.
+
+* Board
+    Described as: “The well, 9 cells across and 17 down, row by row from the top. 0 is an empty cell; a settled block is its own number times 16 plus its piece's number plus one, so that each block keeps its name as the rows under it clear.”
+    - Stored. It starts as 0 for each of (the whole numbers from 0 up to but not including 153).
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of whole numbers.
+
+* Piece
+    Described as: “The falling piece: which of the eight, how far it is turned, and where its box is.”
+    - Stored. It starts as a record with:
+        - Kind: 0
+        - Rot: 0
+        - X: 4
+        - Y: 0
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a piece.
+
+* Next
+    Described as: “Which piece comes next.”
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Piece no
+    Described as: “How many pieces have come in, so that each new piece is drawn as a new one and its blocks are numbered apart.”
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Score
+    Described as: “Points in this game.”
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Rows
+    Described as: “Rows cleared in this game.”
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Best
+    Described as: “The best score so far.”
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* New best
+    Described as: “Whether the game that ended beat the best score before it.”
+    - Stored. It starts as false.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds yes or no.
+
+* Last rows
+    Described as: “How many rows the piece that settled last cleared.”
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Last gain
+    Described as: “The points the piece that settled last made.”
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Flash
+    Described as: “The last clear, drawn as a flash that fades: the rows it cleared, the columns its stars cleared, and the piece that made it.”
+    - Stored. It starts as a record with:
+        - Rows: an empty list
+        - Beams: an empty list
+        - No: 0
+        - Lit: false
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a flash.
+
+* Flash at
+    Described as: “When the last clear was made.”
+    - Stored. It starts as the current time.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a date and time.
+
+* Last step
+    Described as: “When the falling piece last moved down a row, or the game last started or carried on.”
+    - Stored. It starts as the current time.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a date and time.
+
+* Stage
+    Described as: “The stage, one more every eight rows cleared; a higher stage falls faster and scores more.”
+    - Calculated: 1 plus ((rows divided by 8) rounded down to a whole number).
+    - It holds a whole number.
+
+* Step seconds
+    Described as: “Seconds between rows at this stage.”
+    - Calculated: the entry at position (the smallest value in a list of (stage minus 1) and 7) (counting from 0) of (a list of 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3 and 0.2).
+    - It holds a number.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Shapes
+    Described as: “The cells of each piece unturned, in its box: star, pair, rod, corner, flag, cup, hook, pole.”
+    - Calculated from nothing else. The calculation is long; in words:
+        - A list of (a list of (a record with x set to 0 and y set to 0)), (a list of (a record with x set to 0 and y set to 0) and (a record with x set to 1 and y set to 0)), (a list of (a record with x set to 0 and y set to 1), (a record with x set to 1 and y set to 1) and (a record with x set to 2 and y set to 1)), (a list of (a record with x set to 0 and y set to 0), (a record with x set to 0 and y set to 1) and (a record with x set to 1 and y set to 1)), (a list of (a record with x set to 0 and y set to 0), (a record with x set to 1 and y set to 0), (a record with x set to 0 and y set to 1), (a record with x set to 1 and y set to 1) and (a record with x set to 0 and y set to 2)), (a list of (a record with x set to 0 and y set to 0), (a record with x set to 2 and y set to 0), (a record with x set to 0 and y set to 1), (a record with x set to 1 and y set to 1) and (a record with x set to 2 and y set to 1)), (a list of (a record with x set to 3 and y set to 0), (a record with x set to 0 and y set to 1), (a record with x set to 1 and y set to 1), (a record with x set to 2 and y set to 1) and (a record with x set to 3 and y set to 1)) and (a list of (a record with x set to 0 and y set to 2), (a record with x set to 1 and y set to 2), (a record with x set to 2 and y set to 2), (a record with x set to 3 and y set to 2) and (a record with x set to 4 and y set to 2)).
+    - It holds a list of cellses.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Box size
+    Described as: “The size of each piece's box, which it turns inside.”
+    - Calculated: a list of 1, 2, 3, 2, 3, 3, 4 and 5.
+    - It holds a list of whole numbers.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Top
+    Described as: “The first row of each piece's box that holds a cell, so that a new piece comes in at the top of the well.”
+    - Calculated: a list of 0, 0, 1, 0, 0, 0, 0 and 2.
+    - It holds a list of whole numbers.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Spawn x
+    Described as: “Where each piece's box comes in across the well, near the middle.”
+    - Calculated: a list of 4, 3, 3, 3, 3, 3, 2 and 2.
+    - It holds a list of whole numbers.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Mids
+    Described as: “The middle of each piece's cells in its box, to draw it centered.”
+    - Calculated: a list of (a record with x set to 0.5 and y set to 0.5), (a record with x set to 1 and y set to 0.5), (a record with x set to 1.5 and y set to 1.5), (a record with x set to 1 and y set to 1), (a record with x set to 1 and y set to 1.5), (a record with x set to 1.5 and y set to 1), (a record with x set to 2 and y set to 1) and (a record with x set to 2.5 and y set to 2.5).
+    - It holds a list of middles.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Colors
+    Described as: “The color of each piece.”
+    - Calculated: a list of “category4”, “category1”, “category3”, “category6”, “category5”, “category2”, “category7” and “category8”.
+    - It holds a list of text values.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Names
+    Described as: “The name of each piece, as the summary says it.”
+    - Calculated: a list of “star”, “pair”, “rod”, “corner”, “flag”, “cup”, “hook” and “pole”.
+    - It holds a list of text values.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Piece cells
+    Described as: “Where the falling piece's cells are in the well.”
+    - Calculated from piece, box size and shapes. The calculation is long; in words:
+        - ((a record with x set to (x of p plus x) and y set to (y of p plus y)) if rot of p is 0; (a record with x set to (x of p plus n minus 1 minus y) and y set to (y of p plus x)) if rot of p is 1; (a record with x set to (x of p plus n minus 1 minus x) and y set to (y of p plus n minus 1 minus y)) if rot of p is 2; otherwise a record with x set to (x of p plus y) and y set to (y of p plus n minus 1 minus x)) for each of the entry of shapes for kind of p, where n is the entry of box size for kind of p, where p is piece.
+    - It holds a list of cells.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Turned cells
+    Described as: “Where the falling piece's cells would be after a quarter turn.”
+    - Calculated from piece, box size and shapes. The calculation is long; in words:
+        - ((a record with x set to (x of p plus x) and y set to (y of p plus y)) if r is 0; (a record with x set to (x of p plus n minus 1 minus y) and y set to (y of p plus x)) if r is 1; (a record with x set to (x of p plus n minus 1 minus x) and y set to (y of p plus n minus 1 minus y)) if r is 2; otherwise a record with x set to (x of p plus y) and y set to (y of p plus n minus 1 minus x)) for each of the entry of shapes for kind of p, where r is the remainder of (rot of p plus 1) divided by 4, where n is the entry of box size for kind of p, where p is piece.
+    - It holds a list of cells.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Drop distance
+    Described as: “How many rows the falling piece can still fall.”
+    - Calculated: the formula `range(18).find(d, !state.pieceCells.all(c, let(y, c.y + d + 1, y < 17 && (y < 0 ? true : state.board[y * 9 + c.x] == 0))))`, or 0 if there is none.
+    - It holds a whole number.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Scene
+    Described as: “What the canvas draws: the well with its blocks and the falling piece, the mark under the piece, the flash of a clear, and the panel beside the well.”
+    - Calculated from status, piece, box size, piece cells, flash, board, colors, piece no, step seconds, shapes, mids, next, score, rows, stage, best and new best. The calculation is long; in words:
+        - (a list of (a record with kind set to “rect”, x set to 0, y set to 0, width set to 0.64286, height set to 0.94444 and fill set to “surfaceSunken”), (a record with kind set to “rect”, x set to 0.64286, y set to 0, width set to 0.35714, height set to 1 and fill set to “surfaceRaised”), (a record with kind set to “line”, x set to 0.64286, y set to 0, x 2 set to 0.64286, y 2 set to 1, stroke set to “border” and stroke width set to 0.004) and (a record with kind set to “line”, x set to 0, y set to 0.94444, x 2 set to 0.64286, y 2 set to 0.94444, stroke set to “border” and stroke width set to 0.004)) followed by (a list of (a record with kind set to “group”, id set to “board”, x set to 0, y set to 0, scale set to 0.07143 and shapes set to ((for each of (the whole numbers from 0 up to but not including 8), a record with kind set to “line”, x set to (it plus 1), y set to 0, x 2 set to (it plus 1), y 2 set to 17, stroke set to “border”, stroke width set to 0.03, dash set to “dotted” and cap set to “round”) followed by (for each of (the whole numbers from 0 up to but not including 16), a record with kind set to “line”, x set to 0, y set to (it plus 1), x 2 set to 9, y 2 set to (it plus 1), stroke set to “border”, stroke width set to 0.03, dash set to “dotted” and cap set to “round”) followed by (for each of rows of flash, a record with kind set to “rect”, id set to the text “row[no of flash]at[it]”, x set to 0, y set to it, width set to 9, height set to 1, fill set to (a record with gradient set to “linear”, angle set to 0 and stops set to (a list of “accent”, (a record with color set to “accent” and opacity set to 0.35) and “accent”)), opacity set to (0.9 if lit of flash is true; otherwise 0) and motion set to (a record with over set to “PT0.45S” and ease set to “smooth”)) followed by (for each of beams of flash, a record with kind set to “rect”, id set to the text “beam[no of flash]at[col]”, x set to (col plus 0.1), y set to 0, width set to 0.8, height set to (row plus 1), radius set to 0.4, fill set to (a record with gradient set to “linear”, angle set to 270 and stops set to (a list of “category4” and (a record with color set to “category4” and opacity set to 0))), opacity set to (0.95 if lit of flash is true; otherwise 0) and motion set to (a record with over set to “PT0.45S” and ease set to “smooth”)) followed by ((a record with kind set to “use”, id set to the text “b[(v divided by 16) rounded down to a whole number]”, symbol set to (“star” if (the remainder of v divided by 16) is 1; otherwise “block”), x set to ((the remainder of it divided by 9) plus 0.5), y set to (((it divided by 9) rounded down to a whole number) plus 0.5) and color set to the entry at position ((the remainder of v divided by 16) minus 1) (counting from 0) of colors, where v is the entry of board for it) for each of ((the whole numbers from 0 up to but not including 153) where the entry of board for it is not 0)) followed by (a list of (a record with kind set to “rect”, x set to 0.12, y set to (17 plus 0.3), width set to 8.76, height set to 0.42, radius set to 0.21 and fill set to “border”)) followed by ((a list of (a record with kind set to “rect”, id set to “foot”, x set to (the smallest value in cols plus 0.12), y set to (17 plus 0.3), width set to (the largest value in cols minus the smallest value in cols plus 0.76), height set to 0.42, radius set to 0.21, fill set to the entry of colors for kind of p, opacity set to 0.9 and motion set to “quick”)) if live is true; otherwise an empty list) followed by ((a list of (a record with kind set to “group”, id set to the text “fall[piece no]”, x set to 0, y set to y of p, shadow set to “medium”, motion set to (a record with over set to the text “PT[(step seconds times 0.9) rounded to 2 decimal places]S” and ease set to “linear”) and shapes set to (a list of (a record with kind set to “group”, id set to the text “turn[piece no]”, x set to (x of p plus pn divided by 2), y set to (pn divided by 2), rotation set to (rot of p times 90), motion set to “quick” and shapes set to (for each of (each entry of the entry of shapes for kind of p together with its position (counting from 0)), a record with kind set to “use”, id set to the text “cell[index]”, symbol set to (“star” if kind of p is 0; otherwise “block”), x set to (x of value plus 0.5 minus pn divided by 2), y set to (y of value plus 0.5 minus pn divided by 2), rotation set to (the negative of rot of p times 90), motion set to “quick” and color set to the entry of colors for kind of p))))) if live is true; otherwise an empty list)))) followed by (an empty list if status is “ready”; otherwise a list of (a record with kind set to “rect”, x set to 0.66786, y set to 0.08611, width set to 0.30714, height set to 0.16667, radius set to 0.02, fill set to “surfaceSunken”, stroke set to “border” and stroke width set to 0.002), (a record with kind set to “group”, x set to 0.82143, y set to 0.16944, scale set to 0.05143 and shapes set to (for each of the entry at position next (counting from 0) of shapes, a record with kind set to “use”, symbol set to (“star” if next is 0; otherwise “block”), x set to (x plus 0.5 minus x of m), y set to (y plus 0.5 minus y of m) and color set to the entry at position next (counting from 0) of colors, where m is the entry at position next (counting from 0) of mids)) and (a record with kind set to “text”, x set to 0.82143, y set to 0.05, text set to “NEXT”, size set to 0.03, align set to “center” and fill set to “textMuted”)) followed by (a list of (a record with kind set to “text”, x set to 0.82143, y set to 0.33, text set to “SCORE”, size set to 0.03, align set to “center” and fill set to “textMuted”), (a record with kind set to “text”, x set to 0.82143, y set to 0.39667, text set to (score as text), size set to 0.055, align set to “center”, weight set to “emphasis” and fill set to “text”), (a record with kind set to “text”, x set to 0.82143, y set to 0.51, text set to “ROWS”, size set to 0.03, align set to “center” and fill set to “textMuted”), (a record with kind set to “text”, x set to 0.82143, y set to 0.57667, text set to (rows as text), size set to 0.055, align set to “center”, weight set to “emphasis” and fill set to “text”), (a record with kind set to “text”, x set to 0.82143, y set to 0.69, text set to “STAGE”, size set to 0.03, align set to “center” and fill set to “textMuted”), (a record with kind set to “text”, x set to 0.82143, y set to 0.75667, text set to (stage as text), size set to 0.055, align set to “center”, weight set to “emphasis” and fill set to “accent”), (a record with kind set to “text”, x set to 0.82143, y set to 0.87, text set to “BEST”, size set to 0.03, align set to “center” and fill set to “textMuted”) and (a record with kind set to “text”, x set to 0.82143, y set to 0.93667, text set to ((the largest value in a list of best and score) as text), size set to 0.045, align set to “center”, weight set to “emphasis” and fill set to “text”)) followed by (an empty list if status is “playing”; otherwise (a list of (a record with kind set to “rect”, x set to 0, y set to 0, width set to 0.64286, height set to 0.94444, fill set to “surface” and opacity set to 0.6), (a record with kind set to “rect”, x set to 0.05, y set to 0.26111, width set to 0.54286, height set to ((7.6 if status is “ready”; 5.4 if status is “over”; otherwise 4.1) divided by 18), radius set to 0.03, fill set to “surface”, stroke set to “border”, stroke width set to 0.002 and shadow set to “medium”) and (a record with kind set to “text”, x set to 0.32143, y set to 0.34444, text set to (“GAME OVER” if status is “over”; “PAUSED” if status is “paused”; otherwise “STACKFALL”), size set to 0.068, align set to “center”, weight set to “emphasis” and fill set to (“danger” if status is “over”; otherwise “accent”))) followed by ((a list of (a record with kind set to “text”, x set to 0.32143, y set to 0.41944, text set to (the text “A new best: [score]” if new best is true; otherwise the text “[score] points”), size set to 0.045, align set to “center”, weight set to “emphasis” and fill set to (“success” if new best is true; otherwise “text”))) if status is “over”; otherwise an empty list) followed by (a list of (a record with kind set to “text”, x set to 0.32143, y set to (0.49167 if status is “over”; otherwise 0.41944), text set to (“Press P to carry on” if status is “paused”; otherwise “Press Enter or Start”), size set to 0.034, align set to “center” and fill set to “textMuted”)) followed by ((for each of (each entry of (a list of (a record with x set to 1.9 and y set to 9.7), (a record with x set to 3.3 and y set to 9.7), (a record with x set to 5.1 and y set to 9.7), (a record with x set to 6.9 and y set to 9.7), (a record with x set to 1.5 and y set to 11.2), (a record with x set to 2.9 and y set to 11.2), (a record with x set to 4.7 and y set to 11.2) and (a record with x set to 6.9 and y set to 11.2)) together with its position (counting from 0)), a record with kind set to “group”, x set to (x of value divided by 14), y set to (y of value divided by 18), scale set to 0.02857 and shapes set to (for each of the entry of shapes for k, a record with kind set to “use”, symbol set to (“star” if k is 0; otherwise “block”), x set to (x plus 0.5 minus x of m), y set to (y plus 0.5 minus y of m) and color set to the entry of colors for k, where m is the entry of mids for k, where k is index)) if status is “ready”; otherwise an empty list)), where cols is x for each of piece cells, where pn is the entry of box size for kind of p, where p is piece, where live is status is “playing” or status is “paused”.
+    - It holds a list of shapes.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Summary
+    Described as: “What the canvas shows, in words, for people who cannot see it.”
+    - Calculated from status, best, score, new best, last rows, the user's language setting, last gain, flash, stage, rows, names, piece, piece cells and next. The calculation is long; in words:
+        - The text “Stackfall. Press Enter or Start to play.[the text “ Best [best].” if best is more than 0; otherwise empty text]” if status is “ready”; the text “Game over with [score] points[“, a new best” if new best is true; otherwise empty text]. Press Enter or Start to play again.” if status is “over”; the text “Paused at [score] points. Press P or Carry on to play on.” if status is “paused”; otherwise the text “[empty text if last rows is 0; otherwise the text “[last rows] [“row” or “rows”, whichever fits the number last rows in the user's language] cleared for [last gain] points[empty text if the number of entries in beams of flash is 0; otherwise the text “, and the star cleared [“column” if the number of entries in beams of flash is 1; otherwise “columns”] [the text in (((col plus 1) as text) for each of beams of flash) joined with “ and ” between each]”]. ”]Score [score], stage [stage], [rows] [“row” or “rows”, whichever fits the number rows in the user's language]. The [the entry at position kind of piece (counting from 0) of names] is over [(the text “column [a]” if a is b; otherwise the text “columns [a] to [b]”), where b is (the largest value in x for each of piece cells) plus 1, where a is (the smallest value in x for each of piece cells) plus 1]; next, the [the entry at position next (counting from 0) of names].”
+    - It holds text.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+WHAT IT CAN DO (8)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Start
+    Described as: “Start a new game.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Keep ((a random number from 0 up to but not including 1) times 8) rounded down to a whole number as k for the steps that follow
+        - Set board to 0 for each of (the whole numbers from 0 up to but not including 153)
+        - Set piece to a record with:
+            - Kind: k
+            - Rot: 0
+            - X: the entry of spawn x for k
+            - Y: the negative of the entry of top for k
+        - Set next to (r plus 1 if r is at least k; otherwise r), where r is ((a random number from 0 up to but not including 1) times 7) rounded down to a whole number
+        - Set score to 0
+        - Set rows to 0
+        - Set last rows to 0
+        - Set last gain to 0
+        - Set new best to false
+        - Set flash to a record with:
+            - Rows: an empty list
+            - Beams: an empty list
+            - No: 0
+            - Lit: false
+        - Set last step to the current time
+        - Set piece no to piece no plus 1
+        - Set status to “playing”
+
+* Move
+    Described as: “Slide the falling piece one cell left (-1) or right (1).”
+    - It needs:
+        - Dx: a whole number. Described as: “-1 for left, 1 for right.”
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - If status is “playing” and (for every entry of piece cells, x is at least 0, x is less than 9, its y is less than 17 and (true if its y is less than 0; otherwise the entry at position (its y times 9 plus x) (counting from 0) of board is 0), where x is its x plus the dx given):
+            - Set x of piece to x of piece plus the dx given
+
+* Rotate
+    Described as: “Turn the falling piece a quarter turn clockwise, nudging it off a wall or a block when it must.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Keep the formula `[0, -1, 1, -2, 2].find(k, state.turnedCells.all(c, let(x, c.x + k, x >= 0 && x < 9 && c.y < 17 && (c.y < 0 ? true : state.board[c.y * 9 + x] == 0))))` as kick for the steps that follow
+        - If status is “playing” and kick is set:
+            - Change piece, setting:
+                - Rot: the remainder of (rot of piece plus 1) divided by 4
+                - X: x of piece plus kick
+
+* Soft drop
+    Described as: “Move the falling piece down one row now; it settles when it can fall no further.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - If status is “playing”:
+            - If drop distance is more than 0:
+                - Set y of piece to y of piece plus 1
+                - Set last step to the current time
+            - Otherwise:
+                - Run the action settle, with:
+                    - Dy: 0
+
+* Hard drop
+    Described as: “Drop the falling piece straight down and settle it.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - If status is “playing”:
+            - Run the action settle, with:
+                - Dy: drop distance
+
+* Pause
+    Described as: “Pause the game, or carry on.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - If status is “playing”:
+            - Set status to “paused”
+        - Otherwise:
+            - If status is “paused”:
+                - Set status to “playing”
+                - Set last step to the current time
+
+* Key
+    Described as: “Play with the keyboard: the arrows slide, turn and drop, Space drops, P pauses, Enter starts.”
+    - It needs:
+        - Key: text. Described as: “The key.”
+        - Phase: text. Described as: “down or up.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - What it does:
+        - If the phase given is “down”:
+            - If the key given is “ArrowLeft”:
+                - Run the action move, with:
+                    - Dx: -1
+            - If the key given is “ArrowRight”:
+                - Run the action move, with:
+                    - Dx: 1
+            - If the key given is “ArrowUp” or the key given is “x”:
+                - Run the action rotate
+            - If the key given is “ArrowDown”:
+                - Run the action soft drop
+            - If the key given is “Space”:
+                - Run the action hard drop
+            - If the key given is “p”:
+                - Run the action pause
+            - If the key given is “Enter” and (status is “ready” or status is “over”):
+                - Run the action start
+
+* Settle
+    Described as: “Settle the falling piece some rows below where it is, clear the full rows and the columns above their stars, score them and bring in the next piece.”
+    - It needs:
+        - Dy: a whole number. Described as: “How many rows below its place the piece settles.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - What it does:
+        - Keep kind of piece as k for the steps that follow
+        - Keep for each of piece cells, a record with x set to x and y set to (y plus the dy given) as cs for the steps that follow
+        - Keep (y times 9 plus x) for each of cs as at for the steps that follow
+        - Keep ((piece no times 8 plus (the position of it in at (counting from 0, or -1 if it is not there))) times 16 plus k plus 1 if at includes it; otherwise the entry of board for it) for each of (the whole numbers from 0 up to but not including 153) as placed for the steps that follow
+        - Keep the formula `range(17).filter(r, range(9).all(col, placed[r * 9 + col] != 0))` as full for the steps that follow
+        - Keep the size of full as n for the steps that follow
+        - Keep the entries of the lists in the formula `full.map(r, range(9).filter(col, placed[r * 9 + col] % 16 == 1 && range(r).exists(above, placed[above * 9 + col] != 0)).map(col, {col: col, row: r}))` as beams for the steps that follow
+        - Keep the formula `range(153).map(i, let(r, floor(i / 9), r in full || beams.exists(b, b.col == i % 9 && r < b.row)))` as gone for the steps that follow
+        - Keep the number of entries of (the whole numbers from 0 up to but not including 153) where the entry of gone for it is true and the entry of placed for it is not 0 as swept for the steps that follow
+        - Keep (0 for each of (the whole numbers from 0 up to but not including (n times 9))) followed by the entries of the lists in the formula `range(17).filter(r, !(r in full)).map(r, range(9).map(col, gone[r * 9 + col] ? 0 : placed[r * 9 + col]))` as kept for the steps that follow
+        - Keep swept times n times stage as gained for the steps that follow
+        - Keep score plus gained as total for the steps that follow
+        - Keep next as nk for the steps that follow
+        - Keep whether (cs has an entry where its y is less than 0) or (it is not true that for every entry of the entry of shapes for nk, (true if y is less than 0; otherwise the entry at position (y times 9 plus the entry of spawn x for nk plus its x) (counting from 0) of kept is 0), where y is its y minus the entry of top for nk) as blocked for the steps that follow
+        - Set board to kept
+        - Set rows to rows plus n
+        - Set score to total
+        - Set last rows to n
+        - Set last gain to gained
+        - If n is more than 0:
+            - Set flash to a record with:
+                - Rows: full
+                - Beams: beams
+                - No: piece no
+                - Lit: true
+            - Set flash at to the current time
+        - Set piece to a record with:
+            - Kind: nk
+            - Rot: 0
+            - X: the entry of spawn x for nk
+            - Y: the negative of the entry of top for nk
+        - Set next to (r plus 1 if r is at least nk; otherwise r), where r is ((a random number from 0 up to but not including 1) times 7) rounded down to a whole number
+        - Set last step to the current time
+        - Set piece no to piece no plus 1
+        - If blocked is true:
+            - Set status to “over”
+            - Set new best to whether total is more than best
+            - Set best to the largest value in a list of best and total
+
+WHAT IT DOES ON ITS OWN (1)
+---------------------------
+
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
+
+* Fall
+    Described as: “While a game runs, the falling piece drops a row at the pace of the stage and settles when it lands, and the flash of a clear fades.”
+    - Every 0.1 seconds, if status is “playing”, then:
+        - If lit of flash is true and (the number of seconds from flash at to the current time) is at least 0.15:
+            - Set lit of flash to false
+        - If (the number of seconds from last step to the current time) is at least step seconds minus 0.05:
+            - Set last step to the current time
+            - If drop distance is more than 0:
+                - Set y of piece to y of piece plus 1
+            - Otherwise:
+                - Run the action settle, with:
+                    - Dy: 0
+    - This rule runs only while someone has the app open, as its author intends, once per interval for each person who has it open; it never runs unattended, whatever permission the app holds.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (1)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen home
+    - This is the first screen.
+    - Its title is “Stackfall”.
+    - From here you can start: key, start, pause, move, rotate, soft drop and hard drop.
+    - It shows content named by scene (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+    - It shows content named by a record (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

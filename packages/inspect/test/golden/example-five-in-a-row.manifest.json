@@ -1,0 +1,29 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.five-in-a-row",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Five in a row",
+    "description": "The old board game against the computer: take turns placing stones where the lines cross, and the first to make an unbroken line of five, across, down or diagonally, wins.",
+    "license": "Apache-2.0",
+    "tags": [
+      "game",
+      "board game"
+    ],
+    "icon": "play"
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [
+    {
+      "name": "computerPlayer",
+      "kind": "code",
+      "reason": "Runs the computer's player, a small function inside the app that looks at the board and picks the computer's move. It can reach nothing else.",
+      "required": true,
+      "personal": false,
+      "code": "chooseMove"
+    }
+  ],
+  "grants": null
+}
