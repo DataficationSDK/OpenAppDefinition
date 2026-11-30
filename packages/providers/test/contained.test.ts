@@ -117,9 +117,14 @@ test('the examples on their own samples: only what reaches something real is ask
     'component-gallery': { asked: [], contained: [], byUse: [] },
     // Optional requests wait to be asked, so only required ones show among `asked` here.
     'expense-agent': { asked: [], contained: ['fileClaims', 'followClaims', 'readPolicy', 'reminders'], byUse: [] },
+    'five-in-a-row': { asked: [], contained: ['computerPlayer'], byUse: [] },
     'grid-sketch': { asked: [], contained: [], byUse: ['saveFiles'] },
+    'orrery': { asked: [], contained: [], byUse: [] },
     'purchase-approval': { asked: ['escalateUnattended', 'notifyApprovers'], contained: ['lookUpPeople'], byUse: [] },
+    'rosette': { asked: [], contained: [], byUse: [] },
     'site-inspection': { asked: [], contained: ['fileReports', 'siteLocation'], byUse: ['problemPhotos'] },
+    'slide': { asked: [], contained: [], byUse: [] },
+    'stackfall': { asked: [], contained: [], byUse: [] },
     'support-dashboard': { asked: [], contained: ['readTickets'], byUse: [] },
     'support-dashboard-premium': { asked: [], contained: ['readTickets'], byUse: ['chartExport'] },
     // The trip planner declines its part's notices.

@@ -11,7 +11,7 @@ import { look } from '../src/look.ts';
 
 export const here = dirname(fileURLToPath(import.meta.url));
 export const repo = resolve(here, '../../..');
-export const EXAMPLES = ['component-gallery', 'expense-agent', 'grid-sketch', 'purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'trip-planner', 'trip-savings', 'word-game'];
+export const EXAMPLES = ['component-gallery', 'expense-agent', 'five-in-a-row', 'grid-sketch', 'orrery', 'purchase-approval', 'rosette', 'site-inspection', 'slide', 'stackfall', 'support-dashboard', 'support-dashboard-premium', 'trip-planner', 'trip-savings', 'word-game'];
 
 export function exampleDefinition(name: string): string {
   return join(repo, 'examples', name, `${name}.oad.json`);

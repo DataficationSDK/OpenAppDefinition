@@ -98,7 +98,7 @@ export async function ticks(n = 10): Promise<void> {
 }
 
 /** The example apps under examples/. */
-export const EXAMPLES = ['component-gallery', 'expense-agent', 'grid-sketch', 'purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'trip-planner', 'trip-savings', 'word-game'];
+export const EXAMPLES = ['component-gallery', 'expense-agent', 'five-in-a-row', 'grid-sketch', 'orrery', 'purchase-approval', 'rosette', 'site-inspection', 'slide', 'stackfall', 'support-dashboard', 'support-dashboard-premium', 'trip-planner', 'trip-savings', 'word-game'];
 
 /** The core catalog and design, the example catalogs and every example definition. */
 export function exampleRegistry(): MemoryRegistry {
