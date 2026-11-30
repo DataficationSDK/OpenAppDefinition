@@ -705,7 +705,7 @@ Take a person somewhere: another view of this app, or a web address outside it. 
 
 ### list
 
-Show a collection of items one after another, each drawn by the item template, and let a person pick one, or move one to another list. Use for feeds, inboxes, simple records and the columns of a board. Pass the items as a prop; repeating the node itself with each would make several lists.
+Show a collection of items one after another, each drawn by the item template, and let a person pick one, move one to another list, or put one at a place of their choosing. Use for feeds, inboxes, simple records, the columns of a board and lists a person orders, such as priorities. Pass the items as a prop; repeating the node itself with each would make several lists.
 
 **Props**
 
@@ -716,13 +716,14 @@ Show a collection of items one after another, each drawn by the item template, a
 | `label` | `string` | optional | Optional name of the list, announced to assistive technology. |
 | `empty` | `string` | optional | What to show when there are no items, such as No deposits yet. When absent the host shows its own empty state. |
 | `moveGroup` | `string` | optional | A name the app chooses for lists whose items a person may move between, such as tasks. Lists of one view that share it and handle move take items from each other: the host lets the person drag an item onto another list of the group and offers, from each item, a way to move it to each other list without dragging, naming each by its label. An item moves only by its itemKey; one without a key of its own stays where it is. |
+| `reorderable` | `boolean` | `false` | Whether a person may put an item of this list at a place of their choosing, such as the order of a to-do list or of the cards of one column. A reorderable list that handles move takes part in moving items even without a moveGroup, and then moves its items only within itself: the host lets the person drag an item to its new place, showing where it will stand, and offers, from each item, a way to move it one place earlier or later without dragging. The list shows its items in the order the app passes them, so the handler keeps the order move gives. |
 
 **Events**
 
 | Event | Payload | Description |
 | --- | --- | --- |
 | `select` | `{ item: any, index: integer }` | The person picked an item. |
-| `move` | `{ item: any }` | The person moved an item here from another list of the same moveGroup, by dragging it or by choosing this list. It is raised by the list the item lands in, so the handler reads this list's names, and usually changes the field the lists filter their items on. Where the item lands inside the list means nothing; the app orders its lists itself. |
+| `move` | `{ item: any, index: integer?, order: any[]? }` | The person moved an item here from another list of the same moveGroup, or to another place in this list when it is reorderable, by dragging it or without dragging. It is raised by the list the item lands in, so the handler reads this list's names, and usually changes the field the lists filter their items on. In a list that is not reorderable, where the item lands means nothing; the app orders its lists itself. In a reorderable list, index and order say where it stands, and nothing is raised when the item would stay where it was. |
 
 **Slots**
 
@@ -733,7 +734,7 @@ Show a collection of items one after another, each drawn by the item template, a
 
 **Children:** none.
 
-**Surfaces:** visual full: Long lists scroll; the host may load rows as they come into view. With actions, the label is shown as the list's title. With moveGroup, each item offers to move to the other lists of its group, and the host may let the person drag it. voice degraded: Read a few items at a time; the person can ask for more or pick one by name or number. Its actions are offered after the list is named, by their labels. With moveGroup, the person can move an item to another list of its group by that list's label.
+**Surfaces:** visual full: Long lists scroll; the host may load rows as they come into view. With actions, the label is shown as the list's title. With moveGroup, each item offers to move to the other lists of its group, and the host may let the person drag it. With reorderable, each item offers to move one place earlier or later, and the host may let the person drag it to a new place. voice degraded: Read a few items at a time; the person can ask for more or pick one by name or number. Its actions are offered after the list is named, by their labels. With moveGroup, the person can move an item to another list of its group by that list's label. With reorderable, the person can move an item earlier or later, or to the first or last place.
 
 **Accessibility:** role `list` (the host may use `listbox` for another presentation), name from `label`. Keyboard: ArrowDown: Moves to the next item; ArrowUp: Moves to the previous item; Enter: Picks the focused item.
 

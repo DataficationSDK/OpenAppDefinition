@@ -1416,7 +1416,7 @@
     },
     "list": {
       "kind": "control",
-      "intent": "Show a collection of items one after another, each drawn by the item template, and let a person pick one, or move one to another list. Use for feeds, inboxes, simple records and the columns of a board. Pass the items as a prop; repeating the node itself with each would make several lists.",
+      "intent": "Show a collection of items one after another, each drawn by the item template, and let a person pick one, move one to another list, or put one at a place of their choosing. Use for feeds, inboxes, simple records, the columns of a board and lists a person orders, such as priorities. Pass the items as a prop; repeating the node itself with each would make several lists.",
       "since": "0.1.0",
       "interface": {
         "props": {
@@ -1424,7 +1424,8 @@
           "itemKey": { "type": "string", "description": "Name of the field that identifies each item, so the host can keep track of items as the list changes.", "default": "id" },
           "label": { "type": "string", "description": "Optional name of the list, announced to assistive technology.", "required": false },
           "empty": { "type": "string", "description": "What to show when there are no items, such as No deposits yet. When absent the host shows its own empty state.", "required": false },
-          "moveGroup": { "type": "string", "description": "A name the app chooses for lists whose items a person may move between, such as tasks. Lists of one view that share it and handle move take items from each other: the host lets the person drag an item onto another list of the group and offers, from each item, a way to move it to each other list without dragging, naming each by its label. An item moves only by its itemKey; one without a key of its own stays where it is.", "required": false }
+          "moveGroup": { "type": "string", "description": "A name the app chooses for lists whose items a person may move between, such as tasks. Lists of one view that share it and handle move take items from each other: the host lets the person drag an item onto another list of the group and offers, from each item, a way to move it to each other list without dragging, naming each by its label. An item moves only by its itemKey; one without a key of its own stays where it is.", "required": false },
+          "reorderable": { "type": "boolean", "description": "Whether a person may put an item of this list at a place of their choosing, such as the order of a to-do list or of the cards of one column. A reorderable list that handles move takes part in moving items even without a moveGroup, and then moves its items only within itself: the host lets the person drag an item to its new place, showing where it will stand, and offers, from each item, a way to move it one place earlier or later without dragging. The list shows its items in the order the app passes them, so the handler keeps the order move gives.", "default": false }
         },
         "events": {
           "select": {
@@ -1435,9 +1436,11 @@
             }
           },
           "move": {
-            "description": "The person moved an item here from another list of the same moveGroup, by dragging it or by choosing this list. It is raised by the list the item lands in, so the handler reads this list's names, and usually changes the field the lists filter their items on. Where the item lands inside the list means nothing; the app orders its lists itself.",
+            "description": "The person moved an item here from another list of the same moveGroup, or to another place in this list when it is reorderable, by dragging it or without dragging. It is raised by the list the item lands in, so the handler reads this list's names, and usually changes the field the lists filter their items on. In a list that is not reorderable, where the item lands means nothing; the app orders its lists itself. In a reorderable list, index and order say where it stands, and nothing is raised when the item would stay where it was.",
             "payload": {
-              "item": { "type": "any", "description": "The element of items of the list it came from, exactly as the app passed it there, so a handler can read any of its fields." }
+              "item": { "type": "any", "description": "The element of items of the list it came from, exactly as the app passed it there, so a handler can read any of its fields." },
+              "index": { "type": "integer?", "description": "The place the item takes among this list's items in the new order, counting from 0, or null when this list is not reorderable." },
+              "order": { "type": "any[]?", "description": "The itemKey of every item of this list in the new order, the moved item among them, each exactly as it is in the item, so a handler can keep that order: state.goals.sortBy(g, indexOf(event.order, g.id)). An item whose key is missing, or is not a short string, a number or a boolean, has null at its place. Null when this list is not reorderable." }
             }
           }
         },
@@ -1448,8 +1451,8 @@
         "children": "none"
       },
       "surfaces": {
-        "visual": { "support": "full", "note": "Long lists scroll; the host may load rows as they come into view. With actions, the label is shown as the list's title. With moveGroup, each item offers to move to the other lists of its group, and the host may let the person drag it." },
-        "voice": { "support": "degraded", "note": "Read a few items at a time; the person can ask for more or pick one by name or number. Its actions are offered after the list is named, by their labels. With moveGroup, the person can move an item to another list of its group by that list's label." }
+        "visual": { "support": "full", "note": "Long lists scroll; the host may load rows as they come into view. With actions, the label is shown as the list's title. With moveGroup, each item offers to move to the other lists of its group, and the host may let the person drag it. With reorderable, each item offers to move one place earlier or later, and the host may let the person drag it to a new place." },
+        "voice": { "support": "degraded", "note": "Read a few items at a time; the person can ask for more or pick one by name or number. Its actions are offered after the list is named, by their labels. With moveGroup, the person can move an item to another list of its group by that list's label. With reorderable, the person can move an item earlier or later, or to the first or last place." }
       },
       "accessibility": {
         "role": "list",
