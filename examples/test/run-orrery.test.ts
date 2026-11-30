@@ -164,28 +164,36 @@ test('it opens on today, playing, asking for nothing, with the Earth where it is
   assert.deepEqual(page.get('model').props['motion'], { over: 'PT1.2S', ease: 'linear' });
 });
 
-test('today is the day on the person\'s own calendar: just after midnight UTC, west of it, it is still the day before', async (t) => {
-  // The reference host takes the time zone of the machine it runs on. The app opens on `dateIn(env.now)` and Today reads
-  // `env.today`, both the date in that zone.
-  // 02:22 UTC on the 30th is 21:22 on the 29th in New York.
-  process.env.TZ = 'America/New_York';
-  t.after(() => {
-    process.env.TZ = 'UTC';
+/**
+ * The model opens on `env.today` and Today sets it back there: the date in the zone the host gives the app (the
+ * reference host takes the zone of the machine it runs on), whatever the date in UTC.
+ */
+function onTheirOwnDay(zone: string, clock: string, date: { short: string; long: string; later: string }, words: string): void {
+  test(`today is the day on the person's own calendar: ${words}`, async (t) => {
+    process.env.TZ = zone;
+    t.after(() => {
+      process.env.TZ = 'UTC';
+    });
+    const app = await start(t, { example: 'orrery', clock });
+    const page = app.page;
+    assert.equal(shows(page), date.short);
+    assert.equal(ahead(page), 'Today');
+    assert.deepEqual(await page.press(button('Pause')), { ok: true });
+    assert.match(summary(page), new RegExp(`^Paused on ${date.long}\\. `));
+    assert.deepEqual(await page.press(button('Play')), { ok: true });
+    await seconds(app, page, 1);
+    assert.equal(shows(page), date.later);
+    assert.deepEqual(await page.press(button('Today')), { ok: true });
+    assert.deepEqual(await page.press(button('Pause')), { ok: true });
+    assert.equal(shows(page), date.short);
+    assert.match(summary(page), new RegExp(`^Paused on ${date.long}\\. `), "Today puts the model on the person's day, not on the date in UTC");
   });
-  const app = await start(t, { example: 'orrery', clock: '2026-11-30T02:22:00Z' });
-  const page = app.page;
-  assert.equal(shows(page), 'Nov 29, 2026');
-  assert.equal(ahead(page), 'Today');
-  assert.deepEqual(await page.press(button('Pause')), { ok: true });
-  assert.match(summary(page), /^Paused on November 29, 2026\. /);
-  assert.deepEqual(await page.press(button('Play')), { ok: true });
-  await seconds(app, page, 1);
-  assert.equal(shows(page), 'Dec 6, 2026');
-  assert.deepEqual(await page.press(button('Today')), { ok: true });
-  assert.deepEqual(await page.press(button('Pause')), { ok: true });
-  assert.equal(shows(page), 'Nov 29, 2026');
-  assert.match(summary(page), /^Paused on November 29, 2026\. /, 'Today puts the model on the person\'s day, not on the date in UTC');
-});
+}
+
+// 02:22 UTC on the 30th is 21:22 on the 29th in New York.
+onTheirOwnDay('America/New_York', '2026-11-30T02:22:00Z', { short: 'Nov 29, 2026', long: 'November 29, 2026', later: 'Dec 6, 2026' }, 'just after midnight UTC, west of it, it is still the day before');
+// 20:30 UTC on the 29th is 05:30 on the 30th in Tokyo.
+onTheirOwnDay('Asia/Tokyo', '2026-11-29T20:30:00Z', { short: 'Nov 30, 2026', long: 'November 30, 2026', later: 'Dec 7, 2026' }, 'in the evening UTC, east of it, it is already the next day');
 
 test('each second the model moves on by the speed, the date and the count follow, and a pause stops it, by its button and by Space', async (t) => {
   const app = await start(t, { example: 'orrery', clock: START });

@@ -43,5 +43,5 @@ Every number on a card is rounded and said so that it stays true: a count of moo
 ## Notes
 
 - The model's state belongs to each person, so it is where they left it the next time they open the app.
-- Today is the person's own date, in the time zone the host gives the app: the model opens on `dateIn(env.now)` and Today sets it to `env.today`, so late in the evening west of Greenwich it is still that evening's date, not the next day's in UTC.
+- Today is the person's own date, `env.today`, which is the date in the time zone the host gives the app: the model opens on it and Today sets it back to it, so late in the evening west of Greenwich it is still that evening's date, not the next day's in UTC.
 - Each step sends a scene of about 4.7 KB, 41 shapes as written: the glow, the eight orbits, the Sun, eight planet groups inside the group that scales the model, and the date, with the stars placed once as a symbol. A picked planet adds its ring, its dot and its name, a few hundred bytes.

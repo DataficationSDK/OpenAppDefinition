@@ -570,6 +570,7 @@ Five later apps are drawn on a canvas and were written against 0.2: `stackfall` 
 - **Wrote:** `dateIn(env.now)`. In the reference runtime an `initial` value is worked out in an environment whose `today` is the date in UTC while its `timezone` names the person's zone; the views and actions of a session see the date in the zone. The web playground gives the runtime no zone at all, so there `env.timezone` is UTC and both are the date in UTC: in the evening west of Greenwich, the model opens on tomorrow and Today puts it there.
 - **Severity:** awkward. Every app that keeps "today" meets it.
 - **Proposal:** the runtime works out `today` in the zone in every environment it makes, and the web host gives the runtime the browser's zone and locale.
+- **Status:** resolved in 0.2. Every environment the reference runtime makes, also the one an app is set up in, has as `today` the date in its `timezone`, and the web playground and the component gallery give the runtime the browser's zone. `orrery` `/state/day/initial` now reads `env.today`.
 
 ### 12.7 Motion matches ids only among shapes of the same level
 

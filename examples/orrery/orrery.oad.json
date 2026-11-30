@@ -106,7 +106,7 @@
     },
     "day": {
       "type": "number",
-      "initial": "=daysBetween('2000-01-01', dateIn(env.now))",
+      "initial": "=daysBetween('2000-01-01', env.today)",
       "description": "The moment the model shows, in days since the start of 1 January 2000, with part of a day as a fraction. It starts on the person's own date, in their time zone."
     },
     "playing": {

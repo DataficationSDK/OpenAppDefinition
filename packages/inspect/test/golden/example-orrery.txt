@@ -28,7 +28,7 @@ Each value is stored (kept and changed by the app), calculated from other values
 
 * Day
     Described as: “The moment the model shows, in days since the start of 1 January 2000, with part of a day as a fraction. It starts on the person's own date, in their time zone.”
-    - Stored. It starts as the number of days from “2000-01-01” to (the calendar date of the current time in the user's time zone).
+    - Stored. It starts as the number of days from “2000-01-01” to today's date.
     - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a number.
 
