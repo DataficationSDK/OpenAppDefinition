@@ -33,7 +33,7 @@ import { compileNode } from './compile.ts';
 import { DEFAULT_INTERACTIVE_TIMEOUT_MS } from './gate.ts';
 import type { NodeModel } from './compile.ts';
 import { typeProblem, validateFields } from './fields.ts';
-import { Instance, isDynamic } from './instance.ts';
+import { Instance, isDynamic, makeEnvironment } from './instance.ts';
 import { AppNode } from './node.ts';
 import type { Binding } from './node.ts';
 import { placeOf, refKey, standIn } from './place.ts';
@@ -590,8 +590,7 @@ async function checkCode(h: HostServices, node: AppNode, items: ReportItem[]): P
 }
 
 function makeEnv(clock: Clock, cfg: EnvConfig): Record<string, unknown> {
-  const now = clock.now();
-  return { now, today: now.slice(0, 10), timezone: cfg.timezone ?? 'UTC', locale: cfg.locale ?? 'en-US', currency: cfg.currency ?? null, online: cfg.online ?? true, surface: null, invocation: null, host: cfg.host ?? { name: 'oad-reference-runtime', version: '0.2.0' } };
+  return makeEnvironment(clock.now(), cfg);
 }
 
 /** A person principal for a reference: answers and grants by use are given in a person's name. */

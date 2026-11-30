@@ -94,6 +94,27 @@ export const MAX_REPLACED = 100;
 
 const DEFAULT_HOST = { name: 'oad-reference-runtime', version: '0.2.0' };
 
+/**
+ * The environment at `now` for a configuration. Every environment the
+ * runtime makes comes from here: while an app is set up, in a session, for
+ * work with nobody present. `today` is the calendar date in `timezone`
+ * (an unknown zone falls back to UTC).
+ */
+export function makeEnvironment(now: string, cfg: EnvConfig, surface: Surface | null = null): Record<string, unknown> {
+  const tz = cfg.timezone ?? 'UTC';
+  return deepFreeze({
+    now,
+    today: dateIn(now, tz),
+    timezone: tz,
+    locale: cfg.locale ?? 'en-US',
+    currency: cfg.currency === undefined ? null : cfg.currency,
+    online: cfg.online ?? true,
+    surface,
+    invocation: null,
+    host: cfg.host ?? DEFAULT_HOST,
+  });
+}
+
 export interface InstanceOptions {
   app: AppRef;
   root: AppNode;
@@ -988,19 +1009,7 @@ export class Instance implements Runtime {
   }
 
   makeEnv(cfg: EnvConfig, surface: Surface | null = null): Record<string, unknown> {
-    const now = this.clock.now();
-    const tz = cfg.timezone ?? 'UTC';
-    return deepFreeze({
-      now,
-      today: dateIn(now, tz),
-      timezone: tz,
-      locale: cfg.locale ?? 'en-US',
-      currency: cfg.currency === undefined ? null : cfg.currency,
-      online: cfg.online ?? true,
-      surface,
-      invocation: null,
-      host: cfg.host ?? DEFAULT_HOST,
-    });
+    return makeEnvironment(this.clock.now(), cfg, surface);
   }
 
   /**
