@@ -239,3 +239,68 @@ test('a button that shows its icon alone is named by its label, shows the label 
   for (let i = 0; i < 500 && (await evaluate(working)) !== false; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(await evaluate(working), false);
 });
+
+/** A table titled "Team" whose actions hold one button without a box, as the component gallery's table has. */
+const team = (): ViewNode => {
+  const names = ['Amara Okafor', 'Ben Carter', 'Chloe Nguyen', 'Diego Ramos', 'Elif Kaya'];
+  const rows = names.map((name, index) => ({ id: String(index), index, selected: false, cells: [{ field: 'name', value: name, slot: null }] }));
+  const table = node('table', { label: 'Team', columns: [{ field: 'name', label: 'Name' }] as never }, { key: '/t', display: { rows, count: rows.length, page: 1, pageCount: 1, pageSize: null, total: rows.length, sort: null, complete: true } as never });
+  return withActions(table, node('button', { label: 'Clear the selection', emphasis: 'low' }, { key: '/t/clear', events: ['press'], handled: ['press'] }));
+};
+
+/**
+ * Reads, on every frame for `ms`, where the table's actions are and how they
+ * are marked, the table's height and the page's scroll, and returns each
+ * value's distinct readings with how often it changed.
+ */
+const watchFrames = (ms: number): Promise<Record<string, { seen: string[]; changes: number }>> =>
+  evaluate(`new Promise((done) => {
+    const read = () => { const t = window.__q('/t'); const a = t.querySelector('.oad-c-actions'); const r = a.getBoundingClientRect(); const s = document.scrollingElement;
+      return { wrapped: String(a.hasAttribute('data-wrapped')), actions: [r.left, r.top, r.width, r.height].join(), table: String(t.getBoundingClientRect().height), scrollHeight: String(s.scrollHeight), scrollTop: String(s.scrollTop) }; };
+    const out = {};
+    let last = null;
+    const end = performance.now() + ${ms};
+    const step = () => {
+      const now = read();
+      for (const k of Object.keys(now)) { const o = out[k] || (out[k] = { seen: [], changes: 0 }); if (!o.seen.includes(now[k])) o.seen.push(now[k]); if (last !== null && last[k] !== now[k]) o.changes++; }
+      last = now;
+      if (performance.now() < end) requestAnimationFrame(step); else done(out);
+    };
+    requestAnimationFrame(step);
+  })`);
+
+test('actions that fit beside the title only without the offset they take under it stay in one place: the line is the same whichever way it was reached, and nothing takes turns after a scroll to the end', { skip: SKIP, timeout: 60_000 }, async () => {
+  const below = Array.from({ length: 40 }, (_, i) => node('text', { value: `Line ${i + 1} under the table.` }, { key: `/below/${i}` }));
+  // Beside the title at a wide width: the room the actions take there.
+  await show(1280, team(), ...below);
+  const wide = await box('/t', '.oad-c-actions');
+  assert.equal(await evaluate(`window.__q('/t').querySelector('.oad-c-actions').hasAttribute('data-wrapped')`), false);
+  // The line at a narrow width, and how much narrower it is than the page.
+  await show(420, team(), ...below);
+  const line = await box('/t', '.oad-c-headline');
+  // The title keeps half of the line and a gap of 12 before the actions: they fit beside it from a line of twice their width and 24.
+  // A line 7 narrower is too narrow for them, by less than the 14 their button's words are moved to the start under the title.
+  const width = Math.round(420 - line.width + (2 * wide.width + 24 - 7));
+  const settle = async (): Promise<{ wrapped: boolean; title: Box; actions: Box; button: Box }> => ({
+    wrapped: await evaluate<boolean>(`window.__q('/t').querySelector('.oad-c-actions').hasAttribute('data-wrapped')`),
+    title: await box('/t', '.oad-c-head-title'),
+    actions: await box('/t', '.oad-c-actions'),
+    button: await box('/t/clear'),
+  });
+  // Reached from a wider page and from a narrower one: the same layout.
+  await show(1280, team(), ...below);
+  await show(width, team(), ...below);
+  const fromWide = await settle();
+  await show(300, team(), ...below);
+  await show(width, team(), ...below);
+  const fromNarrow = await settle();
+  assert.deepEqual(fromNarrow, fromWide, 'the same layout whichever way it was reached');
+  assert.equal(fromWide.wrapped, true, 'under the title');
+  assert.ok(fromWide.actions.top >= fromWide.title.bottom, 'the actions are drawn under the title');
+  // A button without a box lines its words up with the title, as before.
+  assert.ok(Math.abs(fromWide.button.left + 14 - fromWide.title.left) <= 0.5, `the words start where the title starts (${fromWide.button.left} and ${fromWide.title.left})`);
+  // Scrolled to the end at once, as a fast fling ends: for two seconds every reading stays the same.
+  await evaluate('(document.scrollingElement.scrollTop = document.scrollingElement.scrollHeight, true)');
+  const seen = await watchFrames(2000);
+  for (const [k, v] of Object.entries(seen)) assert.equal(v.changes, 0, `${k} took turns between ${v.seen.join(' and ')}`);
+});

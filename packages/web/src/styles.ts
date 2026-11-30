@@ -734,7 +734,7 @@ const RULES = `
 /* A control's actions (see controls/header.ts): the title takes the room left and wraps as before; the actions keep their size, one line of the title high and centred on it, or under the title, at its start, when they need more than half of the line. */
 .oad-root .oad-c-headline { display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 0 12px; min-width: 0; }
 .oad-root .oad-c-headline > :first-child { flex: 1 1 0%; min-width: 50%; }
-.oad-root .oad-c-actions { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; height: 1lh; max-width: 100%; min-width: 0; }
+.oad-root .oad-c-actions { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; height: 1lh; max-width: 100%; min-width: 0; --oad-actions-lead: 0px; --oad-actions-pull: 0px; }
 .oad-root .oad-c-actions[data-wrapped] { height: auto; justify-content: flex-start; margin-top: 8px; }
 .oad-root .oad-c-actions[data-alone] { height: auto; margin-inline-start: auto; }
 .oad-root :where(.oad-c-actions) > * { font-family: var(--oad-ui-family); font-size: var(--oad-ui-size); font-weight: var(--oad-type-body-weight, 400); line-height: var(--oad-type-body-line-height, 1.5); }
@@ -744,10 +744,14 @@ const RULES = `
 .oad-root .oad-c-actions .oad-c-button:not(.oad-c-button--icon) { min-height: 36px; padding-inline: 14px; font-size: var(--oad-ui-small); }
 .oad-root .oad-c-actions .oad-c-button .oad-icon { width: 16px; height: 16px; }
 .oad-root .oad-c-actions .oad-c-button--icon .oad-icon { width: 20px; height: 20px; }
-/* A button with no box at either end of the actions lines its icon or words up with the edge, as the control to dismiss an alert does. */
-.oad-root .oad-c-actions:not([data-wrapped]) :is(.oad-c-button--icon.oad-btn--quiet:last-child, .oad-c-stack > .oad-c-button--icon.oad-btn--quiet:last-child) { margin-inline-end: -12px; }
-.oad-root .oad-c-actions[data-wrapped] :is(.oad-btn--quiet:first-child, .oad-c-stack > .oad-btn--quiet:first-child) { margin-inline-start: -14px; }
-.oad-root .oad-c-actions[data-wrapped] :is(.oad-c-button--icon.oad-btn--quiet:first-child, .oad-c-stack > .oad-c-button--icon.oad-btn--quiet:first-child) { margin-inline-start: -12px; }
+/* A button with no box at either end of the actions lines its icon or words up with the edge, as the control to dismiss an alert does.
+   Whether the actions sit beside the title or under it is read from where the line put them, so nothing their place changes may change the room they take on the line:
+   the trailing button keeps its pull in both places, and under the title the group is moved to the start with a relative offset, which takes no room. A margin there
+   would make the group narrower under the title than beside it, and a group that fits beside the title only when narrower would move between the two places on every frame. */
+.oad-root .oad-c-actions :is(.oad-c-button--icon.oad-btn--quiet:last-child, .oad-c-stack > .oad-c-button--icon.oad-btn--quiet:last-child) { margin-inline-end: -12px; }
+.oad-root .oad-c-actions[data-wrapped] { position: relative; inset-inline-start: calc(var(--oad-actions-lead) + var(--oad-actions-pull)); }
+.oad-root .oad-c-actions[data-wrapped]:has(> .oad-btn--quiet:first-child, > .oad-c-stack:first-child > .oad-btn--quiet:first-child) { --oad-actions-lead: -14px; }
+.oad-root .oad-c-actions[data-wrapped]:has(> .oad-c-button--icon.oad-btn--quiet:first-child, > .oad-c-stack:first-child > .oad-c-button--icon.oad-btn--quiet:first-child) { --oad-actions-lead: -12px; }
 .oad-root .oad-c-actions .oad-btn--quiet:not(.oad-btn--caution) { color: var(--oad-ui-secondary); }
 .oad-root .oad-c-actions .oad-btn--quiet:not(.oad-btn--caution):hover { color: var(--oad-ui-text); }
 .oad-root .oad-c-actions .oad-label { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -969,8 +973,8 @@ const RULES = `
 .oad-root .oad-c-canvas-card[data-card] { max-width: calc(48rem + 2px); margin: 0 auto; overflow: clip; border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-box); background: var(--oad-ui-surface); }
 .oad-root .oad-c-canvas-card[data-card] > .oad-c-head { margin: 0; min-height: 48px; padding: 2px 4px 2px 16px; align-items: center; border-bottom: 1px solid var(--oad-ui-hairline); }
 .oad-root .oad-c-canvas-card[data-card] > .oad-c-head > .oad-c-actions { height: auto; }
-.oad-root .oad-c-canvas-card[data-card] > .oad-c-head > .oad-c-actions[data-wrapped] { margin: 4px 0 6px -12px; }
-.oad-root .oad-c-canvas-card[data-card] > .oad-c-head > .oad-c-actions:not([data-wrapped]) :is(.oad-c-button--icon.oad-btn--quiet:last-child, .oad-c-stack > .oad-c-button--icon.oad-btn--quiet:last-child) { margin-inline-end: 0; }
+.oad-root .oad-c-canvas-card[data-card] > .oad-c-head > .oad-c-actions[data-wrapped] { margin: 4px 0 6px; --oad-actions-pull: -12px; }
+.oad-root .oad-c-canvas-card[data-card] > .oad-c-head > .oad-c-actions :is(.oad-c-button--icon.oad-btn--quiet:last-child, .oad-c-stack > .oad-c-button--icon.oad-btn--quiet:last-child) { margin-inline-end: 0; }
 .oad-root .oad-c-canvas-card[data-card] .oad-c-canvas-frame { max-width: none; border: 0; border-radius: 0; }
 /* Tools: a strip at the start edge of the surface, its controls one under another with a rule between them; the card is as wide as strip and surface. The strip has a width of its own, one column of 44 pixel cells with its padding and its rule, or two where a palette in it has more than eight options, so nothing in it changes its width. Where the canvas is narrow the strip is a bar above the surface whose controls wrap. In the strip a control's own label and hint are its accessible name and description only. */
 .oad-root .oad-c-canvas-card[data-tools] { width: fit-content; max-width: 100%; }
@@ -1462,7 +1466,7 @@ const RULES = `
 .oad-root :is(.oad-c-canvas-card, .oad-c-chart, .oad-c-table, .oad-c-list, .oad-c-group)[data-app-card] { border: 1px solid var(--oad-ui-card-edge); border-radius: var(--oad-ui-r-l); background: var(--oad-ui-surface); box-shadow: var(--oad-ui-shadow); }
 .oad-root .oad-c-canvas-card[data-app-card] { max-width: none; width: 100%; }
 .oad-root .oad-c-canvas-card[data-app-card] > .oad-c-head { min-height: 56px; padding: 4px 6px 4px 16px; }
-.oad-root .oad-c-canvas-card[data-app-card] > .oad-c-head > .oad-c-actions[data-wrapped] { margin-inline-start: 0; }
+.oad-root .oad-c-canvas-card[data-app-card] > .oad-c-head > .oad-c-actions[data-wrapped] { --oad-actions-pull: 0px; }
 /* The head of the app's card keeps its actions on the title's line whenever both fit there; only when they do not do the actions go under the title, lined up with it. */
 .oad-root [data-app-card] > .oad-c-headline > :first-child { flex: 1 1 auto; min-width: 0; }
 /* A canvas that is the card fits the window with the line under it: the surface keeps its aspect and is no taller than the window leaves (--oad-card-rest, measured by the painter), and never narrower than 18rem, below which the page scrolls. A frame whose height follows its content, as in a chat, has no window height to fit, and neither has an app drawn inside another page (the painter marks the surface of an app that is the page itself with data-window). */

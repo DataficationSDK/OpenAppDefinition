@@ -11,7 +11,9 @@
  * header is no taller than without it. When the actions take more than half
  * of the line, the line wraps and they go under the title, at its start; a
  * watcher of the line's size marks them `data-wrapped` while they share the
- * title's columns, so they take their own height there. A control without a title draws them alone, at the
+ * title's columns, so they take their own height there. The mark never
+ * changes the room the actions take on the line, so it cannot move them back
+ * beside the title. A control without a title draws them alone, at the
  * trailing end (`data-alone`).
  *
  * A control takes the slot by declaring it in its contract, drawing its
@@ -75,8 +77,10 @@ export function headerActions(ctx: RenderContext, title: () => Element | null): 
     for (const box of Array.from(element.querySelectorAll<HTMLElement>('.oad-c-options'))) balance(box);
     const t = title();
     if (t === null) return;
-    // On one line the actions sit beside the title; wrapped, they sit under it and share its columns. Their own
-    // style while wrapped changes only their height and spacing, so the answer does not depend on it.
+    // On one line the actions sit beside the title; wrapped, they sit under it and share its columns. The line
+    // decides where they go from the room they take on it, and their style while wrapped changes their height,
+    // their space above and their offset (a relative one, which takes no room), never that room, so the answer
+    // does not depend on the mark it sets: the same line always ends in the same place.
     const a = element.getBoundingClientRect();
     const b = t.getBoundingClientRect();
     const wrapped = a.width > 0 && b.width > 0 && a.left < b.right - 1 && a.right > b.left + 1;
