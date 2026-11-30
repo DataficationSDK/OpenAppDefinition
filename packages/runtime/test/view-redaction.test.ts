@@ -317,3 +317,42 @@ test('an item moved from a list with labelled content keeps its label in a list 
   assert.deepEqual(await move(4, 'P-1'), { v: '[redacted]' });
   for (const secret of ['S-1', 'S-2']) assert.equal(JSON.stringify(host.audit.query({})).includes(secret), false, secret);
 });
+
+/**
+ * A list a person puts in order with no move group: the item and the order
+ * a `move` handler receives come from that list alone, so they carry what
+ * that list was given, and a list beside it of clean items carries nothing.
+ */
+function ordered() {
+  const list = (items: string) => ({
+    control: 'core:list',
+    props: { label: 'L', reorderable: true, items },
+    on: { move: [{ run: 'note', with: { v: '=event.order' } }] },
+    slots: { item: { control: 'core:text', props: { value: '=item' } } },
+  });
+  return def({
+    state: {
+      secrets: { type: 'string[]', initial: ['S-1', 'S-2'], sensitive: true },
+      plain: { type: 'string[]', initial: ['P-1', 'P-2'] },
+      notes: { type: 'string[]', initial: [] },
+    },
+    actions: { note: { description: 'N.', input: { v: { type: 'any', description: 'v' } }, steps: [{ append: 'state.notes', value: '=string(input.v)' }] } },
+    surfaces: { visual: { start: 'home', views: { home: { body: { control: 'core:stack', children: [list('=state.secrets'), list('=state.plain')] } } } } },
+  });
+}
+
+test('the order a reorderable list with no move group gives its handler carries what that list was given', async () => {
+  const { makeHost } = await import('./helpers.ts');
+  const { host } = makeHost();
+  const a = await loadOk(host, ordered(), alice, 'o');
+  await a.open('visual');
+  const ctx = { surface: 'visual' as const, view: {}, viewState: {} };
+  const move = async (at: number, order: string[]): Promise<unknown> => {
+    const r = await a.dispatch(`${H}/${at}/on/move`, { ...ctx, event: { item: order[0]!, index: 0, order } });
+    assert.equal(r.ok, true, String(at));
+    return noteInputs(host).at(-1);
+  };
+  assert.deepEqual(await move(0, ['S-2', 'S-1']), { v: '[redacted]' });
+  assert.deepEqual(await move(1, ['P-2', 'P-1']), { v: ['P-2', 'P-1'] });
+  for (const secret of ['S-1', 'S-2']) assert.equal(JSON.stringify(host.audit.query({})).includes(secret), false, secret);
+});
