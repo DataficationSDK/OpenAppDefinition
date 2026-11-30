@@ -88,6 +88,21 @@ test('the support dashboard answers from its tickets: a search narrows the list 
   await b.waitFor('the open tickets again', "/Need to change account owner/.test(window.__pg.appText())", 15_000);
 });
 
+test('five in a row asks nothing and plays: a press on the board places a stone, and the computer answers with its code', { skip: SKIP }, async () => {
+  const b = browser as Browser;
+  await b.open(`${server?.base}playground.html?example=five-in-a-row`);
+  await b.waitFor('the app to run', "window.__pg.state() === 'ready' || !!window.__pg.dialog()", 30_000);
+  assert.equal(await b.value('!!window.__pg.dialog()'), false, 'nothing is asked: the computer’s code runs in the sandbox, which reaches nothing');
+  const said = "(() => { const p = window.__pg.appRoot().querySelector('.oad-c-canvas > p[aria-live]'); return p ? p.textContent : ''; })()";
+  await b.waitFor('the board', "!!window.__pg.appRoot().querySelector('canvas.oad-c-canvas-board')", 15_000);
+  assert.match(String(await b.value(said)), /You play black/, 'the board says who plays which stones');
+  // The middle of the board is a crossing; a press goes to the nearest one.
+  await b.press('the board', "window.__pg.appRoot().querySelector('canvas.oad-c-canvas-board')");
+  await b.waitFor('the person’s stone', `/^Black at [A-K]\\d+\\./.test(${said})`, 15_000);
+  await b.waitFor('the computer’s answer', `/White at [A-K]\\d+\\. Your turn\\./.test(${said})`, 15_000);
+  assert.deepEqual(await b.value('window.__pg.failed()'), [], 'no control failed to draw');
+});
+
 test('no sample asked another origin for anything', { skip: SKIP }, async () => {
   const b = browser as Browser;
   assert.ok(b.requests.length > 40, 'the requests were recorded');

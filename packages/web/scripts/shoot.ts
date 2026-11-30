@@ -280,6 +280,8 @@ const PAGE_HELPERS = `(() => {
     button: (text) => [...shadow().querySelectorAll('.oad-surface button')].find((b) => b.textContent.trim() === text && visible(b) && !b.disabled) || null,
     buttonStarting: (text) => [...shadow().querySelectorAll('.oad-surface button')].find((b) => b.textContent.trim().startsWith(text) && visible(b) && !b.disabled) || null,
     center: (el) => { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); const r = el.getBoundingClientRect(); const f = frame(); const o = f && el.ownerDocument !== document ? f.getBoundingClientRect() : { left: 0, top: 0 }; return { x: o.left + r.left + r.width / 2, y: o.top + r.top + r.height / 2 }; },
+    within: (el, fx, fy) => { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); const r = el.getBoundingClientRect(); const f = frame(); const o = f && el.ownerDocument !== document ? f.getBoundingClientRect() : { left: 0, top: 0 }; return { x: o.left + r.left + r.width * fx, y: o.top + r.top + r.height * fy }; },
+    board: () => [...shadow().querySelectorAll('.oad-surface canvas.oad-c-canvas-board')].find((c) => visible(c)) || null,
     data: (name) => { const p = pg(); return p ? p.dataset[name] : undefined; },
     text: () => shadow().querySelector('.oad-surface-main').innerText,
   };
@@ -306,9 +308,16 @@ const INTERACTIONS: Record<string, Interaction> = {
   'trip-savings': { steps: [{ press: 'Add cash' }, { type: '25', into: 'Amount' }, { type: 'Birthday money', into: 'Note' }, { press: 'Add' }], expectView: 'home', expectText: 'Birthday money' },
   // The game's messages are drawn on its canvas; the round starting shows the Pause button.
   'word-game': { steps: [{ press: 'Start' }, { type: 'zzz', into: 'Type a word' }, { press: 'Try it' }], expectText: 'Pause', codeRuns: 1 },
+  // The other canvas apps: what a visitor presses first, and the words the canvas then says for a person who cannot see it.
+  'stackfall': { steps: [{ press: 'Start' }], expectText: 'Pause' },
+  'orrery': { steps: [{ press: 'Pause' }], expectText: 'Paused on' },
+  // The middle of the board is a crossing; the computer answers with its code, through the worker.
+  'five-in-a-row': { steps: [{ board: [0.5, 0.55] }], expectText: 'White at', codeRuns: 1 },
+  'rosette': { steps: [{ press: 'Surprise me' }], expectText: '8 petals in 4 rings' },
+  'slide': { steps: [{ press: 'New game' }], expectText: 'A new 3 by 3 game' },
 };
 
-const VISUAL_EXAMPLES = ['component-gallery', 'expense-agent', 'grid-sketch', 'purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'support-desk', 'trip-planner', 'trip-savings', 'word-game'];
+const VISUAL_EXAMPLES = ['component-gallery', 'expense-agent', 'five-in-a-row', 'grid-sketch', 'orrery', 'purchase-approval', 'rosette', 'site-inspection', 'slide', 'stackfall', 'support-dashboard', 'support-dashboard-premium', 'support-desk', 'trip-planner', 'trip-savings', 'word-game'];
 
 async function waitFor(evaluate: Evaluate, expression: string, ms: number): Promise<boolean> {
   for (let i = 0; i < ms / 100; i++) {
@@ -352,7 +361,8 @@ async function capture(cdp: Protocol, t: Target, name: string, log: string[], fu
   log.push(`${name}: ${savePicture(name, shot.data)}`);
 }
 
-type Step = { press: string } | { pressStarting: string } | { type: string; into: string } | { choose: string; in: string } | { row: number };
+/** `board` presses the app's canvas at a share of its width and of its height. */
+type Step = { press: string } | { pressStarting: string } | { type: string; into: string } | { choose: string; in: string } | { row: number } | { board: [number, number] };
 
 /** Drives steps through the protocol the way a person would. Returns false when one could not be taken. */
 async function runSteps(cdp: Protocol, t: Target, name: string, steps: readonly Step[], failures: string[], approve = true): Promise<boolean> {
@@ -367,6 +377,14 @@ async function runSteps(cdp: Protocol, t: Target, name: string, steps: readonly 
       await clickAt(cdp, t.sessionId, at.x, at.y);
       if (approve) await approveDialogs(t.evaluate, '!window.__oad.dialog()', 3000);
       await wait(400);
+    } else if ('board' in step) {
+      if (!(await waitFor(t.evaluate, '!!window.__oad.board()', 5000))) {
+        failures.push(`${name}: no canvas to press`);
+        return false;
+      }
+      const at = (await t.evaluate(`window.__oad.within(window.__oad.board(), ${step.board[0]}, ${step.board[1]})`)) as { x: number; y: number };
+      await clickAt(cdp, t.sessionId, at.x, at.y);
+      await wait(1500);
     } else if ('row' in step) {
       const finder = `[...window.__oad.shadow().querySelectorAll('.oad-surface tbody tr[aria-selected]')][${step.row}]`;
       if (!(await waitFor(t.evaluate, `!!${finder}`, 5000))) {

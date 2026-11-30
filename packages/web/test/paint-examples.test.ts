@@ -1,5 +1,5 @@
 /**
- * The ten example apps with a visual surface, loaded with the runtime and
+ * The fifteen example apps with a visual surface, loaded with the runtime and
  * scripted providers, drawn by the painter in happy-dom. Every node of each
  * tree must be drawn (a stack in a canvas's tools slot that holds settings
  * as well as tools is drawn as its controls, each in its place); then every button and every form the view offers is
@@ -105,8 +105,8 @@ function fill(window: Window, form: Element): void {
 
 const visual = exampleNames().filter((n) => example(n).definition.surfaces?.visual !== undefined);
 
-test('the examples with a visual surface are the ten expected', () => {
-  assert.deepEqual(visual, ['component-gallery', 'expense-agent', 'grid-sketch', 'purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'trip-planner', 'trip-savings', 'word-game']);
+test('the examples with a visual surface are the fifteen expected', () => {
+  assert.deepEqual(visual, ['component-gallery', 'expense-agent', 'five-in-a-row', 'grid-sketch', 'orrery', 'purchase-approval', 'rosette', 'site-inspection', 'slide', 'stackfall', 'support-dashboard', 'support-dashboard-premium', 'trip-planner', 'trip-savings', 'word-game']);
 });
 
 for (const name of visual) {

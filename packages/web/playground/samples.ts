@@ -35,14 +35,24 @@ export interface SampleEntry extends SampleWords {
   icon: string | null;
 }
 
-/** The order of the list: the samples that tell most about the format first. */
+/**
+ * The order of the list: the samples that tell most about the format first,
+ * with apps for work and apps drawn on a canvas side by side from the first
+ * row of three on. The first is the one the playground opens when the
+ * address names none.
+ */
 export const SAMPLE_ORDER: readonly string[] = [
   'component-gallery',
-  'grid-sketch',
+  'stackfall',
   'purchase-approval',
+  'orrery',
   'support-dashboard',
-  'word-game',
+  'five-in-a-row',
   'trip-planner',
+  'rosette',
+  'word-game',
+  'grid-sketch',
+  'slide',
   'site-inspection',
   'expense-agent',
   'trip-savings',
@@ -60,7 +70,12 @@ export const DEFAULT_PEOPLE: readonly [SamplePerson, SamplePerson] = [
 
 export const SAMPLE_WORDS: Readonly<Record<string, SampleWords>> = {
   'component-gallery': { line: 'Every built-in control, page by page: words and figures, inputs, forms, lists and tables, charts, layout and a canvas.' },
-  'grid-sketch': { line: 'A pixel editor on a canvas with pointer and key events: tools, layers, undo, a design system of its own and pictures saved as files.' },
+  'stackfall': { line: 'A falling-blocks game on a canvas: symbols, groups, motion paced by one rule, and keys and touch buttons.' },
+  'orrery': { line: 'The Solar System in motion: groups turned by a rule each second, gradients, and planets picked by pointer or keys.' },
+  'five-in-a-row': { line: 'Five in a row against a computer whose move is code in a sandbox: stones as symbols that glide into place.' },
+  'rosette': { line: 'A pattern studio: sliders and a palette place one petal, drawn once as a symbol, in turned rings that glide.' },
+  'slide': { line: 'The sliding tile puzzle on a canvas: tiles that glide by their ids, a sweep of color, and each move in words.' },
+  'grid-sketch': { line:'A pixel editor on a canvas with pointer and key events: tools, layers, undo, a design system of its own and pictures saved as files.' },
   'purchase-approval': {
     line: 'A flow with approvals: requests over the limit go to the manager, then finance, with roles, shared state and a timed escalation.',
     people: [

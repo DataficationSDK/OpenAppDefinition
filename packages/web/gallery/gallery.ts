@@ -54,6 +54,11 @@ import tripPlannerData from '../../../examples/trip-planner/sample-data.json' wi
 import tripSavings from '../../../examples/trip-savings/trip-savings.oad.json' with { type: 'json' };
 import tripSavingsData from '../../../examples/trip-savings/sample-data.json' with { type: 'json' };
 import wordGame from '../../../examples/word-game/word-game.oad.json' with { type: 'json' };
+import fiveInARow from '../../../examples/five-in-a-row/five-in-a-row.oad.json' with { type: 'json' };
+import orrery from '../../../examples/orrery/orrery.oad.json' with { type: 'json' };
+import rosette from '../../../examples/rosette/rosette.oad.json' with { type: 'json' };
+import slide from '../../../examples/slide/slide.oad.json' with { type: 'json' };
+import stackfall from '../../../examples/stackfall/stackfall.oad.json' with { type: 'json' };
 
 interface Example {
   name: string;
@@ -72,6 +77,11 @@ const EXAMPLES: Example[] = [
   { name: 'site-inspection', definition: siteInspection as unknown as Definition, sample: siteInspectionData as Record<string, unknown> },
   { name: 'expense-agent', definition: expenseAgent as unknown as Definition, sample: expenseAgentData as Record<string, unknown> },
   { name: 'word-game', definition: wordGame as unknown as Definition, sample: {} },
+  { name: 'stackfall', definition: stackfall as unknown as Definition, sample: {} },
+  { name: 'orrery', definition: orrery as unknown as Definition, sample: {} },
+  { name: 'five-in-a-row', definition: fiveInARow as unknown as Definition, sample: {} },
+  { name: 'rosette', definition: rosette as unknown as Definition, sample: {} },
+  { name: 'slide', definition: slide as unknown as Definition, sample: {} },
 ];
 
 const alice: Principal = { id: 'alice', kind: 'person', name: 'Alice Moreau', roles: [], onBehalfOf: null };
