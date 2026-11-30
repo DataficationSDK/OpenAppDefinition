@@ -1,0 +1,894 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
+  "oad": "0.2",
+  "id": "com.example.orrery",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Orrery",
+    "description": "A small moving model of the Solar System: the eight planets go round the Sun at their true pace against each other. Play and pause, make time run faster or slower, set the planets where they are today, and press a planet to read a few facts about it.",
+    "license": "Apache-2.0",
+    "tags": [
+      "science",
+      "space",
+      "learning"
+    ],
+    "icon": "star"
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    },
+    "design": {
+      "id": "org.openappdefinition.design.default",
+      "version": "^0.2.0"
+    }
+  },
+  "types": {
+    "Planet": {
+      "type": "object",
+      "description": "One planet: how the model draws it and moves it, and what the card says about it.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "place": {
+          "type": "string",
+          "description": "Where it is counted from the Sun, in words."
+        },
+        "color": {
+          "type": "string",
+          "description": "The color of the design system it is drawn in."
+        },
+        "orbit": {
+          "type": "number",
+          "description": "The radius of its orbit in the model, as a share of the width; not to scale."
+        },
+        "size": {
+          "type": "number",
+          "description": "Its radius in the model, as a share of the width; not to scale."
+        },
+        "start": {
+          "type": "number",
+          "description": "Its mean longitude in degrees at the start of 1 January 2000."
+        },
+        "rate": {
+          "type": "number",
+          "description": "How far it goes round in a day, in degrees."
+        },
+        "year": {
+          "type": "string"
+        },
+        "day": {
+          "type": "string",
+          "description": "From one sunrise to the next."
+        },
+        "width": {
+          "type": "string",
+          "description": "Its width at the equator."
+        },
+        "moons": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string",
+          "description": "One thing that makes it memorable."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "place",
+        "color",
+        "orbit",
+        "size",
+        "start",
+        "rate",
+        "year",
+        "day",
+        "width",
+        "moons",
+        "note"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "planets": {
+      "type": "Planet[]",
+      "derive": "[{id: 'mercury', name: 'Mercury', place: 'The first planet from the Sun', color: 'neutral', orbit: 0.09, size: 0.011, start: 250.2042, rate: 4.09233878, year: '88 days', day: '176 days', width: '4,900 km', moons: 'None', note: 'From one sunrise to the next takes two of its years.'}, {id: 'venus', name: 'Venus', place: 'The second planet from the Sun', color: 'category4', orbit: 0.135, size: 0.0155, start: 181.178, rate: 1.60213047, year: '225 days', day: '117 days', width: '12,100 km', moons: 'None', note: 'The hottest planet, and it turns backward: there the Sun rises in the west.'}, {id: 'earth', name: 'Earth', place: 'The third planet from the Sun', color: 'category3', orbit: 0.18, size: 0.0165, start: 99.9718, rate: 0.9856091, year: '365¼ days', day: '24 hours', width: '12,800 km', moons: 'One', note: 'The only world known to hold life.'}, {id: 'mars', name: 'Mars', place: 'The fourth planet from the Sun', color: 'category8', orbit: 0.225, size: 0.013, start: 355.1846, rate: 0.52403293, year: '687 days', day: '24 h 40 min', width: '6,800 km', moons: 'Two', note: 'Its red color comes from rusty iron in its dust.'}, {id: 'jupiter', name: 'Jupiter', place: 'The fifth planet from the Sun', color: 'category2', orbit: 0.29, size: 0.031, start: 34.3549, rate: 0.08308682, year: '12 years', day: '10 hours', width: '143,000 km', moons: 'Over 90', note: 'More than twice as massive as all the other planets together.'}, {id: 'saturn', name: 'Saturn', place: 'The sixth planet from the Sun', color: 'warning', orbit: 0.35, size: 0.025, start: 49.9375, rate: 0.03347005, year: '29½ years', day: '10½ hours', width: '120,500 km', moons: 'Over 200', note: 'Less dense than water: in an ocean big enough, it would float.'}, {id: 'uranus', name: 'Uranus', place: 'The seventh planet from the Sun', color: 'category1', orbit: 0.405, size: 0.0195, start: 313.2322, rate: 0.0117312, year: '84 years', day: '17 hours', width: '51,100 km', moons: 'Over 25', note: 'It spins on its side, so each pole has about 42 years of day, then 42 of night.'}, {id: 'neptune', name: 'Neptune', place: 'The eighth planet from the Sun', color: 'category7', orbit: 0.455, size: 0.019, start: 304.877, rate: 0.00598109, year: '165 years', day: '16 hours', width: '49,500 km', moons: 'Over 15', note: 'Found by working it out on paper before anyone saw it in a telescope.'}]",
+      "description": "The eight planets from the Sun out. Their pace round the Sun is true to each other; the sizes of the orbits and of the planets are not to scale."
+    },
+    "day": {
+      "type": "number",
+      "initial": "=daysBetween('2000-01-01', dateIn(env.now))",
+      "description": "The moment the model shows, in days since the start of 1 January 2000, with part of a day as a fraction. It starts on the person's own date, in their time zone."
+    },
+    "playing": {
+      "type": "boolean",
+      "initial": true,
+      "description": "Whether time runs in the model."
+    },
+    "speed": {
+      "type": "number",
+      "initial": 7,
+      "description": "How many days of the model pass in a second."
+    },
+    "lastAt": {
+      "type": "datetime",
+      "initial": "=env.now",
+      "description": "When the model last moved on, so that it moves by the time that passed, however often the timer fires."
+    },
+    "picked": {
+      "type": "string?",
+      "initial": null,
+      "description": "The planet whose card is open, by its id."
+    },
+    "ids": {
+      "type": "string[]",
+      "derive": "state.planets.map(p, p.id)",
+      "description": "The planets in order from the Sun, by id."
+    },
+    "shown": {
+      "type": "Planet?",
+      "derive": "state.planets.find(p, p.id == state.picked)",
+      "description": "The planet whose card is open."
+    },
+    "todayDay": {
+      "type": "integer",
+      "derive": "daysBetween('2000-01-01', env.today)",
+      "description": "Today, counted as the model counts days."
+    },
+    "modelDate": {
+      "type": "date",
+      "derive": "addDays('2000-01-01', floor(state.day))",
+      "description": "The date the model shows."
+    },
+    "ahead": {
+      "type": "integer",
+      "derive": "floor(state.day) - state.todayDay",
+      "description": "How many days the model is ahead of today."
+    },
+    "pace": {
+      "type": "string",
+      "derive": "`${state.speed} ${plural(state.speed, {one: 'day', other: 'days'})} a second`",
+      "description": "The speed in words."
+    },
+    "scene": {
+      "type": "core:Shape[]",
+      "derive": "[{kind: 'use', symbol: 'stars', x: 0, y: 0}] + [{kind: 'group', x: 0.5, y: 0.5, scale: 0.7692, shapes: [{kind: 'circle', x: 0, y: 0, r: 0.17, fill: {gradient: 'radial', stops: [{color: 'category2', opacity: 0.5}, {color: 'category2', opacity: 0.16, at: 0.4}, {color: 'category2', opacity: 0}]}}] + state.planets.map(p, {kind: 'arc', id: p.id + 'Orbit', x: 0, y: 0, radius: p.orbit, from: 0, to: 360, stroke: p.id == state.picked ? 'accent' : 'outline', strokeWidth: 0.002, opacity: p.id == state.picked ? 0.75 : 0.35}) + [{kind: 'circle', id: 'sun', x: 0, y: 0, r: 0.045, fill: {gradient: 'radial', stops: ['category2', {color: 'category2', at: 0.65}, {color: 'category2', opacity: 0.75}]}}] + state.planets.map(p, let(a, (p.start + p.rate * state.day) % 360, {kind: 'group', id: p.id, x: 0, y: 0, rotation: -a, shapes: [{kind: 'circle', x: p.orbit, y: 0, r: (p.orbit < 0.25 ? 0.034 : 0.044), fill: {gradient: 'radial', stops: [{color: p.color, opacity: p.id == state.picked ? 0.3 : 0.16}, {color: p.color, opacity: 0}]}}] + (p.id == 'saturn' ? [{kind: 'group', id: 'ringBehind', x: p.orbit, y: 0, rotation: a - 20, shapes: [{kind: 'path', points: [{x: -0.054, y: 0}, {x: 0.054, y: 0, c1x: -0.054, c1y: -0.0200, c2x: 0.054, c2y: -0.0200}], stroke: 'category4', strokeWidth: 0.0045, opacity: 0.9}]}] : []) + [{kind: 'use', symbol: 'planet', x: p.orbit, y: 0, scale: p.size, color: p.color}] + (p.id == 'saturn' ? [{kind: 'group', id: 'ringFront', x: p.orbit, y: 0, rotation: a - 20, shapes: [{kind: 'path', points: [{x: -0.054, y: 0}, {x: 0.054, y: 0, c1x: -0.054, c1y: 0.0200, c2x: 0.054, c2y: 0.0200}], stroke: 'category4', strokeWidth: 0.0045, opacity: 0.9}]}] : []) + (p.id == state.picked ? [{kind: 'circle', x: p.orbit, y: 0, r: (p.id == 'saturn' ? 0.058 : p.size + 0.011), stroke: 'accent', strokeWidth: 0.003}] : [])}))}] + [{kind: 'text', id: 'date', x: 0.967, y: 0.06, text: formatDate(state.modelDate, 'medium'), size: 0.036, align: 'end', fill: 'textMuted'}] + (state.shown == null ? [] : [{kind: 'circle', x: 0.033, y: 0.06, r: 0.011, fill: state.shown.color}, {kind: 'text', id: 'name', x: 0.054, y: 0.06, text: state.shown.name, size: 0.038, align: 'start', weight: 'emphasis', fill: 'text'}])",
+      "description": "The model as the canvas draws it: faint stars, the glow of the Sun, the orbits, the Sun, and each planet turned round the Sun to where it is, its night side away from the Sun."
+    },
+    "summary": {
+      "type": "string",
+      "derive": "(state.playing ? 'The planets are going round the Sun at ' + state.pace + '. ' : `Paused on ${formatDate(state.modelDate, 'long')}. `) + (state.shown == null ? 'Press a planet, or use the arrow keys, to read about it.' : state.shown.name + ' is picked; its card is under the model.')",
+      "description": "What the model shows, in words, for a person who cannot see it."
+    }
+  },
+  "actions": {
+    "play": {
+      "description": "Let time run in the model again.",
+      "steps": [
+        {
+          "set": "state.lastAt",
+          "to": "=env.now"
+        },
+        {
+          "set": "state.playing",
+          "to": true
+        }
+      ]
+    },
+    "pause": {
+      "description": "Stop time in the model, with the planets where they are.",
+      "steps": [
+        {
+          "set": "state.playing",
+          "to": false
+        }
+      ]
+    },
+    "today": {
+      "description": "Set the planets roughly where they are today, from their average pace round the Sun.",
+      "steps": [
+        {
+          "set": "state.day",
+          "to": "=state.todayDay"
+        },
+        {
+          "set": "state.lastAt",
+          "to": "=env.now"
+        }
+      ]
+    },
+    "setSpeed": {
+      "description": "Choose how many days of the model pass in a second.",
+      "input": {
+        "days": {
+          "type": "integer",
+          "description": "Days a second, from 1 to 30."
+        }
+      },
+      "require": [
+        {
+          "that": "input.days >= 1 && input.days <= 30",
+          "message": "The model runs at 1 to 30 days a second."
+        }
+      ],
+      "steps": [
+        {
+          "set": "state.speed",
+          "to": "=input.days"
+        }
+      ]
+    },
+    "pick": {
+      "description": "Open a planet's card, or close it with no planet.",
+      "input": {
+        "planet": {
+          "type": "string?",
+          "description": "The planet, by id, such as mars; none closes the card.",
+          "default": null
+        }
+      },
+      "require": [
+        {
+          "that": "input.planet == null || input.planet in state.ids",
+          "message": "There is no such planet."
+        }
+      ],
+      "steps": [
+        {
+          "set": "state.picked",
+          "to": "=input.planet"
+        }
+      ]
+    },
+    "pressModel": {
+      "description": "Handle a press on the model: a press on a planet, or on its orbit, opens its card.",
+      "internal": true,
+      "input": {
+        "target": {
+          "type": "string?",
+          "description": "The name of the shape that was pressed, if any."
+        },
+        "phase": {
+          "type": "string",
+          "description": "down, move, up or cancel."
+        }
+      },
+      "steps": [
+        {
+          "let": "planet",
+          "to": "=input.target == null ? null : state.ids.find(i, input.target == i || input.target == i + 'Orbit')"
+        },
+        {
+          "if": "input.phase == 'down' && planet != null",
+          "then": [
+            {
+              "run": "pick",
+              "with": {
+                "planet": "=planet"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "pressKey": {
+      "description": "Handle a key on the model: the arrow keys go from planet to planet, Space plays and pauses, Escape closes the card.",
+      "internal": true,
+      "input": {
+        "key": {
+          "type": "string",
+          "description": "The key, as a W3C UI Events key value."
+        },
+        "phase": {
+          "type": "string",
+          "description": "down or up."
+        }
+      },
+      "steps": [
+        {
+          "if": "input.phase == 'down'",
+          "then": [
+            {
+              "if": "input.key == 'ArrowRight' || input.key == 'ArrowDown'",
+              "then": [
+                {
+                  "run": "pick",
+                  "with": {
+                    "planet": "=state.ids[(indexOf(state.ids, default(state.picked, '')) + 1) % 8]"
+                  }
+                }
+              ]
+            },
+            {
+              "if": "input.key == 'ArrowLeft' || input.key == 'ArrowUp'",
+              "then": [
+                {
+                  "run": "pick",
+                  "with": {
+                    "planet": "=state.picked == null ? 'neptune' : state.ids[(indexOf(state.ids, state.picked) + 7) % 8]"
+                  }
+                }
+              ]
+            },
+            {
+              "if": "input.key == 'Space'",
+              "then": [
+                {
+                  "if": "state.playing",
+                  "then": [
+                    {
+                      "run": "pause"
+                    }
+                  ],
+                  "else": [
+                    {
+                      "run": "play"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "if": "input.key == 'Escape'",
+              "then": [
+                {
+                  "run": "pick",
+                  "with": {
+                    "planet": null
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "rules": {
+    "step": {
+      "description": "About once a second while the model plays, move it on by the time that passed at the chosen speed; the canvas glides each planet there.",
+      "when": {
+        "every": "PT1S",
+        "foreground": true
+      },
+      "if": "state.playing",
+      "do": [
+        {
+          "let": "passed",
+          "to": "=min(max(durationBetween(state.lastAt, env.now), 0), 1.1)"
+        },
+        {
+          "set": "state.day",
+          "to": "=state.day + state.speed * passed"
+        },
+        {
+          "set": "state.lastAt",
+          "to": "=env.now"
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "model",
+      "views": {
+        "model": {
+          "title": "Orrery",
+          "body": {
+            "control": "core:stack",
+            "props": {
+              "gap": "medium"
+            },
+            "children": [
+              {
+                "control": "core:canvas",
+                "id": "model",
+                "props": {
+                  "label": "The Solar System",
+                  "summary": "=state.summary",
+                  "aspect": 1.3,
+                  "background": "surfaceSunken",
+                  "motion": {
+                    "over": "PT1.2S",
+                    "ease": "linear"
+                  },
+                  "keys": [
+                    "ArrowLeft",
+                    "ArrowRight",
+                    "ArrowUp",
+                    "ArrowDown",
+                    "Space",
+                    "Escape"
+                  ],
+                  "symbols": {
+                    "planet": [
+                      {
+                        "kind": "circle",
+                        "x": 0,
+                        "y": 0,
+                        "r": 1,
+                        "fill": "given"
+                      }
+                    ],
+                    "stars": [
+                      {
+                        "kind": "circle",
+                        "x": 0.01,
+                        "y": 0.64,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.765,
+                        "y": 0.21,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.55
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.52,
+                        "y": 0.779,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.274,
+                        "y": 0.349,
+                        "r": 0.0028,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.029,
+                        "y": 0.919,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.55
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.784,
+                        "y": 0.489,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.539,
+                        "y": 0.059,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.294,
+                        "y": 0.629,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.55
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.049,
+                        "y": 0.198,
+                        "r": 0.0028,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.804,
+                        "y": 0.768,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.559,
+                        "y": 0.338,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.55
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.313,
+                        "y": 0.908,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.068,
+                        "y": 0.478,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.333,
+                        "y": 0.187,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.088,
+                        "y": 0.757,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.55
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.843,
+                        "y": 0.327,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.598,
+                        "y": 0.897,
+                        "r": 0.0028,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.862,
+                        "y": 0.606,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.617,
+                        "y": 0.176,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.55
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.372,
+                        "y": 0.746,
+                        "r": 0.0028,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.127,
+                        "y": 0.316,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.882,
+                        "y": 0.886,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.55
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.391,
+                        "y": 0.025,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.146,
+                        "y": 0.595,
+                        "r": 0.0028,
+                        "fill": "textMuted",
+                        "opacity": 0.55
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.901,
+                        "y": 0.165,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.656,
+                        "y": 0.735,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.411,
+                        "y": 0.305,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.55
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.166,
+                        "y": 0.875,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.921,
+                        "y": 0.444,
+                        "r": 0.0028,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.676,
+                        "y": 0.014,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.55
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.185,
+                        "y": 0.154,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.94,
+                        "y": 0.724,
+                        "r": 0.0018,
+                        "fill": "textMuted",
+                        "opacity": 0.55
+                      },
+                      {
+                        "kind": "circle",
+                        "x": 0.695,
+                        "y": 0.294,
+                        "r": 0.0028,
+                        "fill": "textMuted",
+                        "opacity": 0.3
+                      }
+                    ]
+                  },
+                  "scene": "=state.scene"
+                },
+                "on": {
+                  "pointer": {
+                    "run": "pressModel",
+                    "with": {
+                      "target": "=event.target",
+                      "phase": "=event.phase"
+                    }
+                  },
+                  "key": {
+                    "run": "pressKey",
+                    "with": {
+                      "key": "=event.key",
+                      "phase": "=event.phase"
+                    }
+                  }
+                },
+                "slots": {
+                  "actions": {
+                    "control": "core:stack",
+                    "props": {
+                      "direction": "horizontal",
+                      "gap": "small"
+                    },
+                    "children": [
+                      {
+                        "control": "core:button",
+                        "when": "state.playing",
+                        "props": {
+                          "label": "Pause",
+                          "icon": "pause",
+                          "iconOnly": true,
+                          "emphasis": "low"
+                        },
+                        "on": {
+                          "press": {
+                            "run": "pause"
+                          }
+                        }
+                      },
+                      {
+                        "control": "core:button",
+                        "when": "!state.playing",
+                        "props": {
+                          "label": "Play",
+                          "icon": "play",
+                          "iconOnly": true,
+                          "emphasis": "low"
+                        },
+                        "on": {
+                          "press": {
+                            "run": "play"
+                          }
+                        }
+                      },
+                      {
+                        "control": "core:button",
+                        "props": {
+                          "label": "Today",
+                          "emphasis": "low"
+                        },
+                        "on": {
+                          "press": {
+                            "run": "today"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "tools": {
+                    "control": "core:stack",
+                    "props": {
+                      "direction": "vertical"
+                    },
+                    "children": [
+                      {
+                        "control": "core:slider",
+                        "props": {
+                          "label": "Days a second",
+                          "value": "=state.speed",
+                          "min": 1,
+                          "max": 30,
+                          "step": 1
+                        },
+                        "on": {
+                          "change": {
+                            "run": "setSpeed",
+                            "with": {
+                              "days": "=event.value"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "control": "core:choice",
+                        "props": {
+                          "label": "Read about a planet",
+                          "value": "=state.picked",
+                          "options": "=state.planets.map(p, {value: p.id, label: p.name})"
+                        },
+                        "on": {
+                          "change": {
+                            "run": "pick",
+                            "with": {
+                              "planet": "=event.value"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "control": "core:stat",
+                "props": {
+                  "label": "Days from today",
+                  "value": "=state.ahead == 0 ? 'Today' : (state.ahead > 0 ? '+' : '') + formatNumber(state.ahead)"
+                }
+              },
+              {
+                "control": "core:group",
+                "when": "state.shown != null",
+                "props": {
+                  "title": "=state.shown.name",
+                  "description": "=state.shown.place"
+                },
+                "slots": {
+                  "actions": {
+                    "control": "core:button",
+                    "props": {
+                      "label": "Close",
+                      "icon": "close",
+                      "iconOnly": true,
+                      "emphasis": "low"
+                    },
+                    "on": {
+                      "press": {
+                        "run": "pick",
+                        "with": {
+                          "planet": null
+                        }
+                      }
+                    }
+                  }
+                },
+                "children": [
+                  {
+                    "control": "core:grid",
+                    "props": {
+                      "columns": 2
+                    },
+                    "children": [
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "A year",
+                          "value": "=state.shown.year"
+                        }
+                      },
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "A day, sunrise to sunrise",
+                          "value": "=state.shown.day"
+                        }
+                      },
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "Width",
+                          "value": "=state.shown.width"
+                        }
+                      },
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "Moons",
+                          "value": "=state.shown.moons"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=state.shown.note"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:text",
+                "props": {
+                  "value": "Days and years are Earth's. Sizes and distances are not to scale; the pace of each planet is.",
+                  "style": "caption"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

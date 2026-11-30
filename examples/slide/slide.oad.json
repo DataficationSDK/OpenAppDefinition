@@ -1,0 +1,257 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
+  "oad": "0.2",
+  "id": "com.example.slide",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Slide",
+    "description": "The traditional sliding tile puzzle: square tiles in a frame with one gap. Slide the tiles back into order, three by three or four by four, in as few moves as you can.",
+    "license": "Apache-2.0",
+    "tags": ["game", "puzzle"],
+    "icon": "dashboard"
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    },
+    "design": { "id": "org.openappdefinition.design.default", "version": "^0.2.0" }
+  },
+  "state": {
+    "size": { "type": "integer", "initial": 3, "description": "Tiles along each side of the board: 3 or 4." },
+    "cells": {
+      "type": "integer[]",
+      "initial": [1, 2, 3, 4, 5, 6, 7, 8, 0],
+      "description": "The board row by row from the top left: the number of the tile in each place, 0 for the gap."
+    },
+    "moves": { "type": "integer", "initial": 0, "description": "Tiles slid in this game." },
+    "best3": { "type": "integer?", "description": "The fewest moves a game of three by three has been solved in." },
+    "best4": { "type": "integer?", "description": "The fewest moves a game of four by four has been solved in." },
+    "note": { "type": "string", "initial": "", "description": "The quiet line under the board: what to do, why a press did nothing, or that the puzzle is solved." },
+    "said": { "type": "string", "initial": "", "internal": true, "description": "The last thing that happened on the board, in words, for people who cannot see it." },
+    "mix": { "type": "integer[]", "initial": [], "internal": true, "description": "The board while a deal mixes it, kept apart from the board on the screen so that nothing drawn is worked out again at each mixing move." },
+    "luck": { "type": "integer", "initial": 1, "internal": true, "description": "The number the next mixing move of a deal is drawn from; a deal's seed starts it." },
+    "goal": {
+      "type": "integer[]",
+      "derive": "range(state.size * state.size).map(i, i == state.size * state.size - 1 ? 0 : i + 1)",
+      "description": "The solved board: every tile in order, the gap last."
+    },
+    "won": { "type": "boolean", "derive": "state.cells == state.goal", "description": "Whether every tile is in its place." },
+    "gap": { "type": "integer", "derive": "indexOf(state.cells, 0)", "internal": true, "description": "The place of the gap, counted row by row from 0." },
+    "best": {
+      "type": "integer?",
+      "derive": "state.size == 3 ? state.best3 : state.best4",
+      "description": "The fewest moves a game of the current size has been solved in."
+    },
+    "scene": {
+      "type": "core:Shape[]",
+      "internal": true,
+      "derive": "let(n, state.size, let(cell, 0.89 / n, [{kind: 'group', x: 0, y: 0, scale: 1, shapes: [{kind: 'text', x: 0.04, y: 0.06, text: `${state.moves} ${plural(state.moves, {one: 'move', other: 'moves'})}`, size: 0.036, align: 'start', weight: 'emphasis', fill: 'text'}] + (state.best == null ? [] : [{kind: 'text', x: 0.96, y: 0.06, text: `Best ${state.best}`, size: 0.036, align: 'end', fill: 'textMuted'}]) + [{kind: 'rect', x: 0.04, y: 0.11, width: 0.92, height: 0.92, radius: 0.04, fill: 'surfaceSunken', stroke: 'border', strokeWidth: 0.004}] + range(n * n - 1).map(j, let(k, j + 1, let(p, indexOf(state.cells, k), let(home, j % n + floor(j / n), compact({kind: 'group', id: `tile${k}`, x: 0.055 + p % n * cell, y: 0.125 + floor(p / n) * cell, scale: cell, shadow: state.won ? null : 'low', motion: state.moves == 0 ? 'slow' : 'standard', shapes: [{kind: 'rect', id: 'face', x: 0.035, y: 0.035, width: 0.93, height: 0.93, radius: 0.12, fill: 'accent'}, {kind: 'rect', id: 'sweep', x: 0.035, y: 0.035, width: 0.93, height: 0.93, radius: 0.12, fill: {gradient: 'linear', angle: 45, stops: [{color: 'category7', opacity: home / (2 * n)}, {color: 'category7', opacity: (home + 2) / (2 * n)}]}}, {kind: 'text', id: 'number', x: 0.5, y: 0.52, text: string(k), size: 0.34, weight: 'emphasis', fill: 'onAccent'}]}))))) + [{kind: 'group', id: 'whole', x: 0.055, y: 0.125, scale: 0.89, opacity: state.won ? 1 : 0, motion: 'slow', shapes: [{kind: 'rect', x: 0, y: 0, width: 1, height: 1, radius: 0.025 / 0.89, fill: 'accent'}, {kind: 'rect', x: 0, y: 0, width: 1, height: 1, radius: 0.025 / 0.89, fill: {gradient: 'linear', angle: 45, stops: [{color: 'category7', opacity: 0}, {color: 'category7', opacity: 1}]}}, {kind: 'path', id: 'mark', points: [{x: 0.43, y: 0.505}, {x: 0.48, y: 0.555}, {x: 0.58, y: 0.455}], stroke: 'onAccent', strokeWidth: 0.022, cap: 'round', join: 'round', opacity: state.won ? 0.9 : 0, motion: {over: 'PT0.6S', ease: 'smooth'}}]}] + (state.note == '' ? [] : [{kind: 'text', x: 0.5, y: 1.085, text: state.note, size: 0.032, weight: state.won ? 'emphasis' : 'body', fill: state.won ? 'text' : 'textMuted'}])}]))",
+      "description": "Everything drawn on the board: the count of moves, the best, the frame, each tile at its place, the whole picture that shows once the puzzle is solved, and the quiet line under it."
+    },
+    "summary": {
+      "type": "string",
+      "internal": true,
+      "derive": "state.won ? state.said : `${state.said} The gap is in row ${floor(state.gap / state.size) + 1}, column ${state.gap % state.size + 1}. ${join(range(state.size).map(r, `Row ${r + 1}: ${join(range(state.size).map(c, state.cells[r * state.size + c] == 0 ? 'gap' : string(state.cells[r * state.size + c])), ', ')}.`), ' ')}`",
+      "description": "The board in words: what last happened, where the gap is, and each row from the top."
+    }
+  },
+  "actions": {
+    "newGame": {
+      "description": "Deal a new game: the solved board mixed by random legal moves, so it can always be solved. The same seed and size always deal the same game.",
+      "input": {
+        "size": { "type": { "type": "integer", "enum": [3, 4] }, "description": "Tiles along each side: 3 or 4." },
+        "seed": { "type": "integer?", "default": null, "description": "A number from 1 to 2147483646 that names the deal. Left out, the deal is new." }
+      },
+      "output": "string",
+      "require": [
+        { "that": "input.seed == null || (input.seed >= 1 && input.seed <= 2147483646)", "message": "A seed is a number from 1 to 2147483646." }
+      ],
+      "steps": [
+        { "let": "n", "to": "=input.size" },
+        { "set": "state.mix", "to": "=range(n * n).map(i, i == n * n - 1 ? 0 : i + 1)" },
+        { "set": "state.luck", "to": "=input.seed == null ? 1 + floor(random() * 2147483646) : input.seed" },
+        {
+          "each": "range(n == 3 ? 400 : 1000)",
+          "as": "step",
+          "do": [
+            {
+              "if": "step < (n == 3 ? 120 : 400) || sum(range(n * n).map(i, state.mix[i] == 0 ? 0 : abs(i % n - (state.mix[i] - 1) % n) + abs(floor(i / n) - floor((state.mix[i] - 1) / n)))) < (n == 3 ? 12 : 30)",
+              "then": [
+                { "let": "g", "to": "=indexOf(state.mix, 0)" },
+                { "let": "near", "to": "=(g >= n ? [g - n] : []) + (g < n * n - n ? [g + n] : []) + (g % n > 0 ? [g - 1] : []) + (g % n < n - 1 ? [g + 1] : [])" },
+                { "let": "draw", "to": "=state.luck * 48271 % 2147483647" },
+                { "let": "p", "to": "=near[floor(draw * size(near) / 2147483647)]" },
+                { "set": "state.luck", "to": "=draw" },
+                { "set": "state.mix", "to": "=range(n * n).map(i, i == g ? state.mix[p] : (i == p ? 0 : state.mix[i]))" }
+              ]
+            }
+          ]
+        },
+        { "set": "state.size", "to": "=n" },
+        { "set": "state.cells", "to": "=state.mix" },
+        { "set": "state.mix", "to": [] },
+        { "set": "state.moves", "to": 0 },
+        { "set": "state.note", "to": "=`Put the tiles in order, 1 to ${n * n - 1}.`" },
+        { "set": "state.said", "to": "=`A new ${n} by ${n} game. Put the tiles in order from 1 to ${n * n - 1}, with the gap at the end.`" },
+        { "return": "=state.said" }
+      ]
+    },
+    "slide": {
+      "description": "Slide a tile toward the gap. A tile in the gap's row or column slides, and so does every tile between it and the gap. Returns what happened, in words.",
+      "input": {
+        "tile": { "type": "integer", "description": "The number on the tile." }
+      },
+      "output": "string",
+      "require": [
+        { "that": "!state.won", "message": "The puzzle is solved. Deal a new game to play again." },
+        { "that": "input.tile >= 1 && input.tile < state.size * state.size", "message": "=`There is no tile ${input.tile}: the tiles are 1 to ${state.size * state.size - 1}.`" }
+      ],
+      "steps": [
+        { "let": "n", "to": "=state.size" },
+        { "let": "p", "to": "=indexOf(state.cells, input.tile)" },
+        { "let": "g", "to": "=state.gap" },
+        { "let": "u", "to": "=floor(p / n) == floor(g / n) ? 1 : (p % n == g % n ? n : 0)" },
+        {
+          "if": "u == 0",
+          "then": [
+            { "set": "state.note", "to": "=`Tile ${input.tile} is not in line with the gap.`" },
+            { "set": "state.said", "to": "=`Tile ${input.tile} cannot slide: it is not in the gap's row or column.`" }
+          ],
+          "else": [
+            { "let": "s", "to": "=g > p ? u : -u" },
+            { "let": "moved", "to": "=range(abs(g - p) / u).map(j, state.cells[g - s - j * s])" },
+            { "let": "next", "to": "=range(n * n).map(i, i == p ? 0 : ((i - p) % u == 0 && (s > 0 ? i > p && i <= g : i < p && i >= g) ? state.cells[i - s] : state.cells[i]))" },
+            { "let": "total", "to": "=state.moves + size(moved)" },
+            { "let": "what", "to": "=`${size(moved) == 1 ? `Tile ${moved[0]}` : `Tiles ${join(slice(moved, 0, -1).map(m, string(m)), ', ')} and ${last(moved)}`} moved ${u == 1 ? (s > 0 ? 'right' : 'left') : (s > 0 ? 'down' : 'up')}. ${total} ${plural(total, {one: 'move', other: 'moves'})}.`" },
+            { "set": "state.cells", "to": "=next" },
+            { "set": "state.moves", "to": "=total" },
+            {
+              "if": "next == state.goal",
+              "then": [
+                { "let": "before", "to": "=n == 3 ? state.best3 : state.best4" },
+                { "let": "better", "to": "=before == null || total < before" },
+                { "if": "better && n == 3", "then": [ { "set": "state.best3", "to": "=total" } ] },
+                { "if": "better && n == 4", "then": [ { "set": "state.best4", "to": "=total" } ] },
+                { "set": "state.note", "to": "=`Solved in ${total} ${plural(total, {one: 'move', other: 'moves'})}.${better && before != null ? ' A new best.' : ''}`" },
+                { "set": "state.said", "to": "=`${what} Solved! Every tile is in order. ${better ? `That is your best for ${n} by ${n}.` : `Your best for ${n} by ${n} is ${before} moves.`}`" }
+              ],
+              "else": [
+                { "set": "state.note", "to": "" },
+                { "set": "state.said", "to": "=what" }
+              ]
+            }
+          ]
+        },
+        { "return": "=state.said" }
+      ]
+    },
+    "pressBoard": {
+      "description": "Handle a press on the board: a press on a tile slides it toward the gap, and once the puzzle is solved a press says so.",
+      "internal": true,
+      "input": {
+        "target": { "type": "string?", "description": "The name of the shape pressed, if any." },
+        "phase": { "type": "string", "description": "down, move, up or cancel." }
+      },
+      "steps": [
+        { "if": "input.phase == 'down' && state.won", "then": [ { "run": "sayDone" } ] },
+        {
+          "if": "input.phase == 'down' && !state.won && input.target != null && startsWith(input.target, 'tile')",
+          "then": [ { "run": "slide", "with": { "tile": "=int(substring(input.target, 4, size(input.target)))" } } ]
+        }
+      ]
+    },
+    "pressKey": {
+      "description": "Handle an arrow key on the board: the tile beside the gap slides the way the arrow points, so the left arrow slides the tile right of the gap to the left.",
+      "internal": true,
+      "input": {
+        "key": { "type": "string", "description": "The key, as a W3C UI Events key value." },
+        "phase": { "type": "string", "description": "down or up." },
+        "repeat": { "type": "boolean", "default": false, "description": "Whether the key is held and this is an automatic repeat." }
+      },
+      "steps": [
+        {
+          "if": "input.phase == 'down' && !input.repeat",
+          "then": [
+            {
+              "if": "state.won",
+              "then": [ { "run": "sayDone" } ],
+              "else": [
+                { "let": "n", "to": "=state.size" },
+                { "let": "g", "to": "=state.gap" },
+                { "let": "from", "to": "=default({ArrowLeft: g % n < n - 1 ? g + 1 : -1, ArrowRight: g % n > 0 ? g - 1 : -1, ArrowUp: g < n * n - n ? g + n : -1, ArrowDown: g >= n ? g - n : -1}[input.key], -1)" },
+                {
+                  "if": "from >= 0",
+                  "then": [ { "run": "slide", "with": { "tile": "=state.cells[from]" } } ],
+                  "else": [
+                    { "set": "state.note", "to": "=`No tile can move ${default({ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down'}[input.key], 'that way')}.`" },
+                    { "set": "state.said", "to": "=`No tile can move ${default({ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down'}[input.key], 'that way')}: the gap is at the edge.`" }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "sayDone": {
+      "description": "Say that the puzzle is solved and how to play again.",
+      "internal": true,
+      "steps": [
+        { "set": "state.note", "to": "=`Solved in ${state.moves} ${plural(state.moves, {one: 'move', other: 'moves'})}. New game deals another.`" },
+        { "set": "state.said", "to": "=`The puzzle is solved, in ${state.moves} moves. Press New game to play again.`" }
+      ]
+    }
+  },
+  "rules": {
+    "firstDeal": {
+      "description": "Deal the first game when the app is set up, so the board is mixed the first time it opens.",
+      "when": { "lifecycle": "install" },
+      "do": [ { "run": "newGame", "with": { "size": 3 } } ]
+    }
+  },
+  "surfaces": {
+    "agent": {
+      "instructions": "The board is cells, read row by row from the top left, with 0 for the gap. Use slide with a tile's number to slide it toward the gap; tiles in the gap's row or column can slide, and the tiles between slide with them. Use newGame to deal another game; a seed deals a game that can be dealt again with the same seed and size.",
+      "tools": { "include": ["newGame", "slide"] },
+      "resources": { "include": ["size", "cells", "moves", "won", "best3", "best4"] }
+    },
+    "visual": {
+      "start": "play",
+      "views": {
+        "play": {
+          "title": "Slide",
+          "body": {
+            "control": "core:canvas",
+            "id": "board",
+            "props": {
+              "label": "Puzzle board",
+              "summary": "=state.summary",
+              "scene": "=state.scene",
+              "aspect": 0.885,
+              "motion": "standard",
+              "keys": ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]
+            },
+            "on": {
+              "pointer": { "run": "pressBoard", "with": { "target": "=event.target", "phase": "=event.phase" } },
+              "key": { "run": "pressKey", "with": { "key": "=event.key", "phase": "=event.phase", "repeat": "=default(event.repeat, false)" } }
+            },
+            "slots": {
+              "actions": {
+                "control": "core:stack",
+                "props": { "direction": "horizontal" },
+                "children": [
+                  {
+                    "control": "core:choice",
+                    "props": { "label": "Size", "value": "=state.size", "options": [ { "value": 3, "label": "3 × 3" }, { "value": 4, "label": "4 × 4" } ] },
+                    "on": { "change": { "if": "default(event.value, null) in [3, 4]", "then": [ { "run": "newGame", "with": { "size": "=event.value" } } ] } }
+                  },
+                  { "control": "core:button", "props": { "label": "New game", "icon": "refresh", "emphasis": "=state.won ? 'high' : 'medium'" }, "on": { "press": { "run": "newGame", "with": { "size": "=state.size" } } } }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,195 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
+  "oad": "0.2",
+  "id": "com.example.rosette",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Rosette",
+    "description": "A small studio for one kind of picture: move a few sliders and pick a palette, and the canvas draws a rosette, one petal repeated round a middle in rings, the way such ornaments are drawn in tiles, lace and rose windows.",
+    "license": "Apache-2.0",
+    "tags": ["drawing", "pattern", "canvas"],
+    "icon": "star"
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    },
+    "design": { "id": "org.openappdefinition.design.default", "version": "^0.2.0" }
+  },
+  "types": {
+    "Palette": {
+      "title": "Palette",
+      "description": "The colors a rosette is drawn in, all named colors of the design system.",
+      "type": "object",
+      "properties": {
+        "value": { "type": "string", "description": "The palette's code, such as dusk." },
+        "label": { "type": "string", "description": "The palette's name, such as Dusk." },
+        "rings": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "string" }, "description": "The colors of the rings from the outside in; a fourth ring takes the first again." },
+        "heart": { "type": "string", "description": "The color of the middle." }
+      },
+      "required": ["value", "label", "rings", "heart"],
+      "additionalProperties": false
+    },
+    "Pattern": {
+      "title": "Pattern",
+      "description": "Every setting of a rosette.",
+      "type": "object",
+      "properties": {
+        "petals": { "type": "integer", "minimum": 5, "maximum": 24, "description": "Petals in each ring." },
+        "rings": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Rings of petals." },
+        "point": { "type": "number", "minimum": 0, "maximum": 1, "description": "How pointed a petal is, from 0 (round) to 1 (sharp)." },
+        "turn": { "type": "integer", "minimum": 0, "maximum": 45, "description": "How far each ring is turned against the one outside it, in degrees." },
+        "palette": { "type": "string", "description": "The code of the palette." }
+      },
+      "required": ["petals", "rings", "point", "turn", "palette"],
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "petals": { "type": "integer", "initial": 12, "description": "How many petals each ring has, from 5 to 24." },
+    "rings": { "type": "integer", "initial": 3, "description": "How many rings of petals lie one inside the other, from 1 to 5." },
+    "point": { "type": "number", "initial": 0.5, "description": "How pointed a petal is: 0 round, 0.25 rounded, 0.5 almond, 0.75 pointed, 1 sharp." },
+    "turn": { "type": "integer", "initial": 15, "description": "How many degrees each ring is turned against the one outside it, from 0 to 45." },
+    "palette": { "type": "string", "initial": "dusk", "description": "The code of the palette the rosette is drawn in: dusk, lagoon, ember, meadow or harvest." },
+    "nextSurprise": { "type": "integer", "initial": 0, "internal": true, "description": "Which of the chosen patterns Surprise me shows next." },
+    "palettes": {
+      "type": "Palette[]",
+      "internal": true,
+      "derive": "[{value: 'dusk', label: 'Dusk', rings: ['category7', 'category5', 'category8'], heart: 'category4'}, {value: 'lagoon', label: 'Lagoon', rings: ['category3', 'category1', 'category6'], heart: 'category4'}, {value: 'ember', label: 'Ember', rings: ['danger', 'category8', 'category2'], heart: 'category4'}, {value: 'meadow', label: 'Meadow', rings: ['success', 'category6', 'category4'], heart: 'category2'}, {value: 'harvest', label: 'Harvest', rings: ['warning', 'category2', 'category4'], heart: 'category8'}]",
+      "description": "The palettes a person picks from."
+    },
+    "surprises": {
+      "type": "Pattern[]",
+      "internal": true,
+      "derive": "[{petals: 8, rings: 4, point: 0, turn: 20, palette: 'lagoon'}, {petals: 16, rings: 3, point: 1, turn: 10, palette: 'ember'}, {petals: 6, rings: 5, point: 0.5, turn: 30, palette: 'meadow'}, {petals: 20, rings: 2, point: 0.75, turn: 10, palette: 'dusk'}, {petals: 10, rings: 4, point: 0.25, turn: 20, palette: 'harvest'}, {petals: 24, rings: 5, point: 0.25, turn: 5, palette: 'ember'}]",
+      "description": "The patterns Surprise me shows, one after another."
+    },
+    "colors": {
+      "type": "Palette",
+      "internal": true,
+      "derive": "default(state.palettes.find(p, p.value == state.palette), state.palettes[0])",
+      "description": "The palette the rosette is drawn in now."
+    },
+    "shapeWord": {
+      "type": "string",
+      "derive": "['round', 'rounded', 'almond', 'pointed', 'sharp'][int(round(state.point * 4))]",
+      "description": "The petal's shape in a word."
+    },
+    "words": {
+      "type": "string",
+      "derive": "`${state.petals} petals in ${state.rings} ${plural(state.rings, {one: 'ring', other: 'rings'})}, ${state.shapeWord}${state.rings == 1 ? '' : (state.turn == 0 ? ', not turned' : `, turned ${state.turn} degrees`)}, in the palette ${state.colors.label}`",
+      "description": "What the rosette shows, in words, for a person who cannot see it."
+    }
+  },
+  "actions": {
+    "design": {
+      "description": "Change one or more settings of the rosette; a setting left out keeps its value.",
+      "input": {
+        "petals": { "type": "integer?", "default": null, "description": "Petals in each ring, from 5 to 24." },
+        "rings": { "type": "integer?", "default": null, "description": "Rings of petals, from 1 to 5." },
+        "point": { "type": "number?", "default": null, "description": "How pointed a petal is, from 0 (round) to 1 (sharp), in steps of 0.25." },
+        "turn": { "type": "integer?", "default": null, "description": "Degrees each ring is turned against the one outside it, from 0 to 45, in steps of 5." },
+        "palette": { "type": "string?", "default": null, "description": "The palette's code: dusk, lagoon, ember, meadow or harvest." }
+      },
+      "require": [
+        { "that": "input.petals == null || (input.petals >= 5 && input.petals <= 24)", "message": "A ring has from 5 to 24 petals." },
+        { "that": "input.rings == null || (input.rings >= 1 && input.rings <= 5)", "message": "A rosette has from 1 to 5 rings." },
+        { "that": "input.point == null || (input.point >= 0 && input.point <= 1 && input.point * 4 == floor(input.point * 4))", "message": "How pointed a petal is goes from 0 to 1 in steps of 0.25." },
+        { "that": "input.turn == null || (input.turn >= 0 && input.turn <= 45 && input.turn % 5 == 0)", "message": "A ring is turned from 0 to 45 degrees, in steps of 5." },
+        { "that": "input.palette == null || state.palettes.exists(p, p.value == input.palette)", "message": "Pick one of the palettes Dusk, Lagoon, Ember, Meadow and Harvest." }
+      ],
+      "steps": [
+        { "set": "state.petals", "to": "=default(input.petals, state.petals)" },
+        { "set": "state.rings", "to": "=default(input.rings, state.rings)" },
+        { "set": "state.point", "to": "=default(input.point, state.point)" },
+        { "set": "state.turn", "to": "=default(input.turn, state.turn)" },
+        { "set": "state.palette", "to": "=default(input.palette, state.palette)" }
+      ]
+    },
+    "surprise": {
+      "description": "Show the next of a few chosen patterns, every setting at once.",
+      "steps": [
+        { "let": "next", "to": "=state.surprises[state.nextSurprise % size(state.surprises)]" },
+        { "set": "state.petals", "to": "=next.petals" },
+        { "set": "state.rings", "to": "=next.rings" },
+        { "set": "state.point", "to": "=next.point" },
+        { "set": "state.turn", "to": "=next.turn" },
+        { "set": "state.palette", "to": "=next.palette" },
+        { "set": "state.nextSurprise", "to": "=(state.nextSurprise + 1) % size(state.surprises)" }
+      ]
+    },
+    "startAgain": {
+      "description": "Go back to the opening rosette: 12 almond petals in 3 rings, turned 15 degrees, in the palette Dusk.",
+      "steps": [
+        { "set": "state.petals", "to": 12 },
+        { "set": "state.rings", "to": 3 },
+        { "set": "state.point", "to": 0.5 },
+        { "set": "state.turn", "to": 15 },
+        { "set": "state.palette", "to": "dusk" },
+        { "set": "state.nextSurprise", "to": 0 }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Rosette",
+          "body": {
+            "control": "core:canvas",
+            "id": "rosette",
+            "props": {
+              "label": "Rosette",
+              "summary": "=state.words",
+              "aspect": 1,
+              "motion": { "over": "PT0.6S", "ease": "smooth" },
+              "symbols": "=let(w, min(0.55, 0.06 + 2.6 / state.petals), let(a, w * 1.25, let(bx, w * (0.95 - 0.8 * state.point), let(by, -1 + 0.32 * state.point, {petal: [{kind: 'path', closed: true, points: [{x: 0, y: 0, c1x: 0 - bx, c1y: by, c2x: 0 - a, c2y: -0.22}, {x: 0, y: -1, c1x: a, c1y: -0.22, c2x: bx, c2y: by}], fill: {gradient: 'linear', angle: 270, stops: ['given', {color: 'given', opacity: 0.72}]}, stroke: 'surface', strokeWidth: 0.018}, {kind: 'line', x: 0, y: -0.1, x2: 0, y2: -0.6, stroke: 'surface', strokeWidth: 0.012, opacity: 0.45}], seed: [{kind: 'circle', x: 0, y: -1, r: 0.16, fill: 'given'}]}))))",
+              "scene": "=let(n, state.petals, let(r, state.rings, let(c, state.colors, let(inner, 0.46 * 2.5 / (r + 1.5), range(r).map(k, {kind: 'group', id: `ring${k}`, x: 0.5, y: 0.5, scale: 0.46 * (r - k + 1.5) / (r + 1.5), rotation: k * state.turn, shadow: 'low', shapes: range(n).map(i, {kind: 'use', id: `petal${i}`, symbol: 'petal', rotation: 360 * i / n, color: c.rings[k % 3]})}) + [{kind: 'group', id: 'heart', x: 0.5, y: 0.5, scale: inner * 0.32, rotation: r * state.turn, shapes: [{kind: 'circle', x: 0, y: 0, r: 0.78, fill: {gradient: 'radial', stops: [c.heart, {color: c.heart, opacity: 0.8}]}, stroke: 'surface', strokeWidth: 0.05}] + range(n).map(i, {kind: 'use', id: `seed${i}`, symbol: 'seed', rotation: 360 * (i + 0.5) / n, color: c.rings[0]})}]))))"
+            },
+            "slots": {
+              "actions": {
+                "control": "core:stack",
+                "props": { "direction": "horizontal", "gap": "small" },
+                "children": [
+                  { "control": "core:button", "props": { "label": "Surprise me", "icon": "star" }, "on": { "press": { "run": "surprise" } } },
+                  { "control": "core:button", "props": { "label": "Start again", "icon": "refresh", "emphasis": "low" }, "on": { "press": { "run": "startAgain" } } }
+                ]
+              },
+              "tools": {
+                "control": "core:stack",
+                "children": [
+                  {
+                    "control": "core:choice",
+                    "props": { "label": "Palette", "value": "=state.palette", "options": "=state.palettes.map(p, {value: p.value, label: p.label, swatch: p.rings[0]})" },
+                    "on": { "change": { "run": "design", "with": { "palette": "=event.value" } } }
+                  },
+                  {
+                    "control": "core:slider",
+                    "props": { "label": "Petals", "value": "=state.petals", "min": 5, "max": 24, "step": 1 },
+                    "on": { "change": { "run": "design", "with": { "petals": "=event.value" } } }
+                  },
+                  {
+                    "control": "core:slider",
+                    "props": { "label": "Rings", "value": "=state.rings", "min": 1, "max": 5, "step": 1 },
+                    "on": { "change": { "run": "design", "with": { "rings": "=event.value" } } }
+                  },
+                  {
+                    "control": "core:slider",
+                    "props": { "label": "Turn", "value": "=state.turn", "min": 0, "max": 45, "step": 5 },
+                    "on": { "change": { "run": "design", "with": { "turn": "=event.value" } } }
+                  },
+                  {
+                    "control": "core:choice",
+                    "props": { "label": "Petal", "value": "=state.point", "options": [ { "value": 0, "label": "Round" }, { "value": 0.25, "label": "Rounded" }, { "value": 0.5, "label": "Almond" }, { "value": 0.75, "label": "Pointed" }, { "value": 1, "label": "Sharp" } ] },
+                    "on": { "change": { "run": "design", "with": { "point": "=event.value" } } }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

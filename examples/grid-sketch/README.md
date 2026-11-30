@@ -30,7 +30,7 @@ From the repository's root:
 node packages/cli/bin/oad.js run examples/grid-sketch/grid-sketch.oad.json
 ```
 
-Open the address it prints. In the playground of `packages/web`, it is the second sample.
+Open the address it prints. It is also among the samples of the playground of `packages/web`.
 
 ## What it exercises
 

@@ -1,0 +1,792 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
+  "oad": "0.2",
+  "id": "com.example.five-in-a-row",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Five in a row",
+    "description": "The old board game against the computer: take turns placing stones where the lines cross, and the first to make an unbroken line of five, across, down or diagonally, wins.",
+    "license": "Apache-2.0",
+    "tags": [
+      "game",
+      "board game"
+    ],
+    "icon": "play"
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    },
+    "design": {
+      "id": "org.openappdefinition.design.default",
+      "version": "^0.2.0"
+    }
+  },
+  "types": {
+    "Crossing": {
+      "title": "Crossing",
+      "description": "A place on the board where two lines cross.",
+      "type": "object",
+      "properties": {
+        "col": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "The column, from 0 at the left (A) to 10 at the right (K)."
+        },
+        "row": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "The row, from 0 at the top (row 11) to 10 at the bottom (row 1)."
+        }
+      },
+      "required": [
+        "col",
+        "row"
+      ],
+      "additionalProperties": false
+    },
+    "Stone": {
+      "title": "Stone",
+      "description": "A stone on the board and whose it is.",
+      "type": "object",
+      "properties": {
+        "col": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "The column, from 0 at the left."
+        },
+        "row": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "The row, from 0 at the top."
+        },
+        "side": {
+          "type": "string",
+          "enum": [
+            "you",
+            "computer"
+          ],
+          "description": "Who played it: you play black, the computer white."
+        }
+      },
+      "required": [
+        "col",
+        "row",
+        "side"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "grants": {
+    "computerPlayer": {
+      "code": "chooseMove",
+      "reason": "Runs the computer's player, a small function inside the app that looks at the board and picks the computer's move. It can reach nothing else."
+    }
+  },
+  "code": {
+    "chooseMove": {
+      "description": "Picks the computer's move: it completes a five of its own, then blocks one of yours, then makes or stops a line of four or an open three, and otherwise builds its own lines near the stones already played. It weighs each of your lines on its own, so a move of yours that makes two threats at once can beat it, and it would rather build an open three of its own than stop one of yours. The same board always gets the same move.",
+      "runtime": "js",
+      "input": {
+        "size": {
+          "type": "integer",
+          "description": "Crossings along each side of the board."
+        },
+        "stones": {
+          "type": "Stone[]",
+          "description": "Every stone on the board."
+        }
+      },
+      "output": "Crossing",
+      "source": "export default function ({ size, stones }) {\n  const n = size;\n  const board = [];\n  for (let r = 0; r < n; r++) board.push(new Array(n).fill(0));\n  for (const s of stones) if (s.col >= 0 && s.col < n && s.row >= 0 && s.row < n) board[s.row][s.col] = s.side === 'computer' ? 1 : 2;\n  const mid = Math.floor(n / 2);\n  if (stones.length === 0) return { col: mid, row: mid };\n  const dirs = [[1, 0], [0, 1], [1, 1], [1, -1]];\n  const at = (c, r) => (c < 0 || r < 0 || c >= n || r >= n ? -1 : board[r][c]);\n  // What one side would have along each line through an empty crossing if it played there.\n  const lines = (c, r, me) => {\n    const found = { five: 0, openFour: 0, four: 0, openThree: 0, three: 0, openTwo: 0, two: 0 };\n    for (const [dc, dr] of dirs) {\n      const cells = [];\n      for (let k = -5; k <= 5; k++) cells.push(k === 0 ? me : at(c + k * dc, r + k * dr));\n      let fives = 0, fours = 0, threes = 0, twos = 0;\n      for (let start = 1; start <= 5; start++) {\n        let mine = 0, blocked = false;\n        for (let i = start; i < start + 5; i++) {\n          if (cells[i] === me) mine++;\n          else if (cells[i] !== 0) { blocked = true; break; }\n        }\n        if (blocked) continue;\n        if (mine === 5) fives++;\n        else if (mine === 4) fours++;\n        else if (mine === 3) threes++;\n        else if (mine === 2) twos++;\n      }\n      if (fives > 0) found.five++;\n      else if (fours >= 2) found.openFour++;\n      else if (fours === 1) found.four++;\n      else if (threes >= 2) found.openThree++;\n      else if (threes === 1) found.three++;\n      else if (twos >= 2) found.openTwo++;\n      else if (twos === 1) found.two++;\n    }\n    return found;\n  };\n  // What a move is worth to the computer's own lines: a five; a move that wins next (an open four, two fours,\n  // or a four and an open three); two open threes; and otherwise the sum of what it builds.\n  const worth = (f) => {\n    if (f.five > 0) return 1e9;\n    if (f.openFour > 0 || f.four >= 2 || (f.four > 0 && f.openThree > 0)) return 1e7;\n    if (f.openThree >= 2) return 1e6;\n    return f.four * 1e5 + f.openThree * 4e4 + f.three * 1e3 + f.openTwo * 400 + f.two * 40;\n  };\n  // What it is worth to take that crossing from the person: their five, then their open four, and otherwise each of\n  // their lines on its own, so that two threats made at once count for no more than their sum.\n  const guard = (f) => {\n    if (f.five > 0) return 0.9e9;\n    if (f.openFour > 0) return 0.9e7;\n    return 0.8 * (f.four * 1e5 + f.openThree * 2e4 + f.three * 1e3 + f.openTwo * 400 + f.two * 40);\n  };\n  // The best crossing near the stones played; of equal ones, the nearest to the middle, then the first from the top left.\n  let best = null;\n  for (let r = 0; r < n; r++) {\n    for (let c = 0; c < n; c++) {\n      if (board[r][c] !== 0) continue;\n      let near = false;\n      for (let dr = -2; dr <= 2 && !near; dr++) for (let dc = -2; dc <= 2 && !near; dc++) if (at(c + dc, r + dr) > 0) near = true;\n      if (!near) continue;\n      const score = worth(lines(c, r, 1)) + guard(lines(c, r, 2)) - (Math.abs(c - mid) + Math.abs(r - mid)) * 0.5;\n      if (best === null || score > best.score) best = { col: c, row: r, score };\n    }\n  }\n  return best === null ? { col: mid, row: mid } : { col: best.col, row: best.row };\n}\n",
+      "limits": {
+        "timeMs": 100,
+        "memoryMb": 16
+      }
+    }
+  },
+  "state": {
+    "moves": {
+      "type": "Stone[]",
+      "initial": [],
+      "description": "The stones of the game being played, in the order they were placed."
+    },
+    "starter": {
+      "type": "string",
+      "initial": "you",
+      "description": "Who moved first in this game: you or computer."
+    },
+    "computerFirst": {
+      "type": "boolean",
+      "initial": false,
+      "description": "Whether the computer makes the first move of a new game."
+    },
+    "won": {
+      "type": "integer",
+      "initial": 0,
+      "description": "Games you have won."
+    },
+    "lost": {
+      "type": "integer",
+      "initial": 0,
+      "description": "Games the computer has won."
+    },
+    "drawn": {
+      "type": "integer",
+      "initial": 0,
+      "description": "Games that ended with the board full."
+    },
+    "handedAt": {
+      "type": "datetime?",
+      "initial": null,
+      "description": "When the computer's turn began, so that it answers after a short pause."
+    },
+    "cursor": {
+      "type": "Crossing",
+      "initial": {
+        "col": 5,
+        "row": 5
+      },
+      "scope": "session",
+      "description": "The crossing the keyboard marker is on."
+    },
+    "cursorShown": {
+      "type": "boolean",
+      "initial": false,
+      "scope": "session",
+      "description": "Whether the keyboard marker is shown: from the first arrow key until the board is pressed."
+    },
+    "aim": {
+      "type": "Crossing?",
+      "initial": null,
+      "scope": "session",
+      "description": "The crossing under a press that has not ended yet."
+    },
+    "tried": {
+      "type": "Crossing?",
+      "initial": null,
+      "scope": "session",
+      "description": "A taken crossing that was just pressed."
+    },
+    "heard": {
+      "type": "string",
+      "initial": "move",
+      "scope": "session",
+      "description": "What the description of the board speaks of: move, cursor, taken, back or over."
+    },
+    "fiveLine": {
+      "type": "Crossing[]",
+      "derive": "let(m, last(state.moves), m == null ? [] : let(mine, state.moves.filter(s, s.side == m.side).indexBy(s, `${s.col},${s.row}`), default(flatten([[1, 0], [0, 1], [1, 1], [1, -1]].map(d, range(5).map(k, range(5).map(i, {col: m.col + (i - k) * d[0], row: m.row + (i - k) * d[1]})))).find(w, w.all(c, `${c.col},${c.row}` in mine)), [])))",
+      "description": "The five crossings of a line of five made by the last stone, or none."
+    },
+    "result": {
+      "type": "string",
+      "derive": "size(state.fiveLine) > 0 ? last(state.moves).side : (size(state.moves) >= 121 ? 'draw' : 'playing')",
+      "description": "playing, or how the game ended: you, computer or draw."
+    },
+    "turn": {
+      "type": "string",
+      "derive": "state.result != 'playing' ? 'over' : ((size(state.moves) % 2 == 0) == (state.starter == 'you') ? 'you' : 'computer')",
+      "description": "Whose move it is: you, computer, or over when the game has ended."
+    },
+    "canTakeBack": {
+      "type": "boolean",
+      "derive": "state.result == 'playing' && state.moves.exists(s, s.side == 'you')",
+      "description": "Whether there is a move of yours to take back."
+    },
+    "status": {
+      "type": "string",
+      "derive": "state.result == 'you' ? 'You win!' : (state.result == 'computer' ? 'The computer wins.' : (state.result == 'draw' ? 'A draw.' : (state.turn == 'computer' ? 'The computer is thinking.' : (state.heard == 'taken' && state.tried != null ? `${substring('ABCDEFGHIJK', state.tried.col, state.tried.col + 1)}${11 - state.tried.row} is taken.` : (size(state.moves) == 0 ? 'Place a stone anywhere.' : 'Your turn.')))))",
+      "description": "The words above the board, short enough for one line on a phone: whose turn it is, or how the game ended. The summary says the same in whole sentences."
+    },
+    "tally": {
+      "type": "string",
+      "derive": "`Won ${state.won}, lost ${state.lost}, drawn ${state.drawn}`",
+      "description": "The games won, lost and drawn, drawn above the board and said at the end of a game."
+    },
+    "summary": {
+      "type": "string",
+      "derive": "state.heard == 'cursor' ? `${substring('ABCDEFGHIJK', state.cursor.col, state.cursor.col + 1)}${11 - state.cursor.row}, ${let(t, state.moves.indexBy(s, `${s.col},${s.row}`), `${state.cursor.col},${state.cursor.row}` in t ? (t[`${state.cursor.col},${state.cursor.row}`].side == 'you' ? 'your black stone' : 'a white stone of the computer') : 'empty')}.` : (state.heard == 'taken' && state.tried != null ? `${substring('ABCDEFGHIJK', state.tried.col, state.tried.col + 1)}${11 - state.tried.row} is taken. Your turn.` : (state.heard == 'over' ? 'The game is over. Press New game to play again.' : (state.heard == 'back' ? (size(state.moves) == 0 ? 'Taken back. The board is empty. Your turn.' : `Taken back. Last stone: ${let(m, last(state.moves), m.side == 'you' ? `Black at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}` : `White at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}`)}. Your turn.`) : (size(state.moves) == 0 ? (state.turn == 'you' ? 'A new game. You play black and move first. Press a crossing, or use the arrow keys and Enter.' : 'A new game. The computer plays white and moves first.') : (state.result == 'you' ? `${let(m, last(state.moves), m.side == 'you' ? `Black at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}` : `White at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}`)}. Five in a row ${`from ${substring('ABCDEFGHIJK', state.fiveLine[0].col, state.fiveLine[0].col + 1)}${11 - state.fiveLine[0].row} to ${substring('ABCDEFGHIJK', state.fiveLine[4].col, state.fiveLine[4].col + 1)}${11 - state.fiveLine[4].row}`}: you win. ${state.tally}.` : (state.result == 'computer' ? `${let(m, last(state.moves), m.side == 'you' ? `Black at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}` : `White at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}`)}. Five in a row ${`from ${substring('ABCDEFGHIJK', state.fiveLine[0].col, state.fiveLine[0].col + 1)}${11 - state.fiveLine[0].row} to ${substring('ABCDEFGHIJK', state.fiveLine[4].col, state.fiveLine[4].col + 1)}${11 - state.fiveLine[4].row}`}: the computer wins. ${state.tally}.` : (state.result == 'draw' ? `${let(m, last(state.moves), m.side == 'you' ? `Black at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}` : `White at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}`)}. The board is full: a draw. ${state.tally}.` : (state.turn == 'computer' ? `${let(m, last(state.moves), m.side == 'you' ? `Black at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}` : `White at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}`)}. The computer is thinking.` : `${let(m, last(state.moves), m.side == 'you' ? `Black at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}` : `White at ${substring('ABCDEFGHIJK', m.col, m.col + 1)}${11 - m.row}`)}. Your turn.`))))))))",
+      "description": "What just happened on the board, in words, for people who cannot see it."
+    },
+    "scene": {
+      "type": "core:Shape[]",
+      "derive": "[{kind: 'group', x: 0.118, y: 0.177, scale: 0.076, shapes: ([{kind: 'rect', x: -1.25, y: -1.25, width: 12.5, height: 12.5, radius: 0.25, fill: 'category4', stroke: 'text', strokeWidth: 0.04, opacity: 0.55}] + range(11).map(i, {kind: 'line', x: i, y: 0, x2: i, y2: 10, stroke: 'text', strokeWidth: i == 0 || i == 10 ? 0.05 : 0.03, opacity: 0.7, cap: 'square'}) + range(11).map(i, {kind: 'line', x: 0, y: i, x2: 10, y2: i, stroke: 'text', strokeWidth: i == 0 || i == 10 ? 0.05 : 0.03, opacity: 0.7, cap: 'square'}) + [[2, 2], [8, 2], [5, 5], [2, 8], [8, 8]].map(p, {kind: 'circle', x: p[0], y: p[1], r: 0.09, fill: 'text', opacity: 0.75}) + range(11).map(i, {kind: 'text', x: i, y: 10.855, text: substring('ABCDEFGHIJK', i, i + 1), size: 0.46, fill: 'text', opacity: 0.75}) + range(11).map(i, {kind: 'text', x: -0.855, y: i, text: string(11 - i), size: 0.46, fill: 'text', opacity: 0.75})) + [{kind: 'text', id: 'status', x: -1.25, y: -1.875, text: state.status, size: 0.5, align: 'start', fill: 'text', weight: 'emphasis'}, {kind: 'text', id: 'tally', x: 11.25, y: -1.875, text: state.tally, size: 0.46, align: 'end', fill: 'text', opacity: 0.75}, {kind: 'use', symbol: 'black', x: 0, y: 11.975, shadow: 'low'}, {kind: 'text', x: 0.72, y: 11.975, text: 'You', size: 0.46, align: 'start', fill: 'text', weight: state.turn == 'you' ? 'emphasis' : 'body', opacity: state.turn == 'you' ? 1 : 0.75}, {kind: 'use', symbol: 'white', x: 10, y: 11.975, shadow: 'low'}, {kind: 'text', x: 9.28, y: 11.975, text: 'Computer', size: 0.46, align: 'end', fill: 'text', weight: state.turn == 'computer' ? 'emphasis' : 'body', opacity: state.turn == 'computer' ? 1 : 0.75}] + enumerate(state.moves).map(e, {kind: 'use', id: `stone${e.index}`, symbol: e.value.side == 'you' ? 'black' : 'white', x: e.value.col, y: e.value.row, shadow: 'low'}) + (state.turn == 'over' ? [] : let(t, state.moves.indexBy(s, `${s.col},${s.row}`), let(aimed, state.turn == 'you' && state.aim != null && !(`${state.aim.col},${state.aim.row}` in t), [{kind: 'use', id: `stone${size(state.moves)}`, symbol: state.turn == 'you' ? 'black' : 'white', x: aimed ? state.aim.col : (state.turn == 'you' ? 0 : 10), y: aimed ? state.aim.row : 11.975, opacity: aimed ? 0.6 : 1, shadow: aimed ? 'medium' : 'low', motion: state.aim != null ? 'quick' : 'slow'}]))) + ((size(state.moves) == 0 ? [] : [{kind: 'circle', x: last(state.moves).col, y: last(state.moves).row, r: 0.12, fill: 'category8'}]) + (size(state.fiveLine) == 0 ? [] : [{kind: 'line', x: state.fiveLine[0].col, y: state.fiveLine[0].row, x2: state.fiveLine[4].col, y2: state.fiveLine[4].row, stroke: 'category8', strokeWidth: 0.16, opacity: 0.85}]) + (state.cursorShown ? [{kind: 'circle', id: 'cursor', x: state.cursor.col, y: state.cursor.row, r: 0.52, stroke: 'surface', strokeWidth: 0.08, motion: 'quick'}] : []))}]",
+      "description": "The board, the stones and the marks drawn on it, with the line of words above the board and the stones waiting below it."
+    }
+  },
+  "actions": {
+    "play": {
+      "description": "Put your black stone on an empty crossing. Columns run from 0 at the left (A) to 10 (K), rows from 0 at the top (row 11) to 10 at the bottom (row 1).",
+      "input": {
+        "col": {
+          "type": "integer",
+          "description": "The column, from 0 at the left."
+        },
+        "row": {
+          "type": "integer",
+          "description": "The row, from 0 at the top."
+        }
+      },
+      "require": [
+        {
+          "that": "state.result == 'playing'",
+          "message": "The game is over. Start a new game."
+        },
+        {
+          "that": "state.turn == 'you'",
+          "message": "It is the computer's turn."
+        },
+        {
+          "that": "input.col >= 0 && input.col <= 10 && input.row >= 0 && input.row <= 10",
+          "message": "Columns and rows run from 0 to 10."
+        },
+        {
+          "that": "!(`${input.col},${input.row}` in state.moves.indexBy(s, `${s.col},${s.row}`))",
+          "message": "That crossing is taken."
+        }
+      ],
+      "steps": [
+        {
+          "append": "state.moves",
+          "value": {
+            "col": "=input.col",
+            "row": "=input.row",
+            "side": "you"
+          }
+        },
+        {
+          "set": "state.cursor",
+          "to": {
+            "col": "=input.col",
+            "row": "=input.row"
+          }
+        },
+        {
+          "set": "state.handedAt",
+          "to": "=env.now"
+        },
+        {
+          "set": "state.heard",
+          "to": "move"
+        },
+        {
+          "set": "state.tried",
+          "to": null
+        },
+        {
+          "if": "state.result == 'you'",
+          "then": [
+            {
+              "set": "state.won",
+              "to": "=state.won + 1"
+            }
+          ]
+        },
+        {
+          "if": "state.result == 'draw'",
+          "then": [
+            {
+              "set": "state.drawn",
+              "to": "=state.drawn + 1"
+            }
+          ]
+        }
+      ]
+    },
+    "newGame": {
+      "description": "Clear the board and start again. The computer moves first when that is chosen.",
+      "steps": [
+        {
+          "set": "state.moves",
+          "to": []
+        },
+        {
+          "set": "state.starter",
+          "to": "=state.computerFirst ? 'computer' : 'you'"
+        },
+        {
+          "set": "state.handedAt",
+          "to": "=env.now"
+        },
+        {
+          "set": "state.heard",
+          "to": "move"
+        },
+        {
+          "set": "state.tried",
+          "to": null
+        },
+        {
+          "set": "state.aim",
+          "to": null
+        }
+      ]
+    },
+    "takeBack": {
+      "description": "Take back your last move, and the computer's answer to it.",
+      "require": [
+        {
+          "that": "state.canTakeBack",
+          "message": "There is no move of yours to take back in this game."
+        }
+      ],
+      "steps": [
+        {
+          "set": "state.moves",
+          "to": "=slice(state.moves, 0, last(enumerate(state.moves).filter(e, e.value.side == 'you')).index)"
+        },
+        {
+          "set": "state.heard",
+          "to": "back"
+        },
+        {
+          "set": "state.tried",
+          "to": null
+        }
+      ]
+    },
+    "computerPlays": {
+      "description": "The computer places its white stone, where its player chooses, or next to the last stone when the player cannot run.",
+      "internal": true,
+      "steps": [
+        {
+          "if": "state.turn == 'computer'",
+          "then": [
+            {
+              "code": "chooseMove",
+              "with": {
+                "size": 11,
+                "stones": "=state.moves"
+              },
+              "as": "pick",
+              "orElse": "=let(taken, state.moves.indexBy(s, `${s.col},${s.row}`), let(near, default(last(state.moves), {col: 5, row: 5}), range(121).map(i, {col: i % 11, row: floor(i / 11)}).filter(c, !(`${c.col},${c.row}` in taken)).minBy(c, abs(c.col - near.col) + abs(c.row - near.row) + 0.01 * (abs(c.col - 5) + abs(c.row - 5)))))"
+            },
+            {
+              "let": "spot",
+              "to": "=pick.col >= 0 && pick.col <= 10 && pick.row >= 0 && pick.row <= 10 && !(`${pick.col},${pick.row}` in state.moves.indexBy(s, `${s.col},${s.row}`)) ? pick : let(taken, state.moves.indexBy(s, `${s.col},${s.row}`), let(near, default(last(state.moves), {col: 5, row: 5}), range(121).map(i, {col: i % 11, row: floor(i / 11)}).filter(c, !(`${c.col},${c.row}` in taken)).minBy(c, abs(c.col - near.col) + abs(c.row - near.row) + 0.01 * (abs(c.col - 5) + abs(c.row - 5)))))"
+            },
+            {
+              "append": "state.moves",
+              "value": {
+                "col": "=spot.col",
+                "row": "=spot.row",
+                "side": "computer"
+              }
+            },
+            {
+              "set": "state.heard",
+              "to": "move"
+            },
+            {
+              "if": "state.result == 'computer'",
+              "then": [
+                {
+                  "set": "state.lost",
+                  "to": "=state.lost + 1"
+                }
+              ]
+            },
+            {
+              "if": "state.result == 'draw'",
+              "then": [
+                {
+                  "set": "state.drawn",
+                  "to": "=state.drawn + 1"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "pointAt": {
+      "description": "Follow a press on the board: while it lasts the stone stands at the crossing under it, and where it ends the stone is placed.",
+      "internal": true,
+      "input": {
+        "phase": {
+          "type": "string",
+          "description": "down, move, up or cancel."
+        },
+        "x": {
+          "type": "number",
+          "description": "Where, as a fraction of the board's width."
+        },
+        "y": {
+          "type": "number",
+          "description": "Where, as a fraction of the board's height."
+        }
+      },
+      "steps": [
+        {
+          "let": "at",
+          "to": {
+            "col": "=round((input.x - 0.118) / 0.076)",
+            "row": "=round((input.y - 0.177) / 0.829 / 0.076)"
+          }
+        },
+        {
+          "let": "onBoard",
+          "to": "=at.col >= 0 && at.col <= 10 && at.row >= 0 && at.row <= 10"
+        },
+        {
+          "set": "state.cursorShown",
+          "to": false
+        },
+        {
+          "if": "input.phase == 'down' || input.phase == 'move'",
+          "then": [
+            {
+              "set": "state.aim",
+              "to": "=onBoard ? at : null"
+            },
+            {
+              "if": "onBoard",
+              "then": [
+                {
+                  "set": "state.cursor",
+                  "to": "=at"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "if": "input.phase == 'up' && onBoard",
+          "then": [
+            {
+              "if": "state.turn == 'over'",
+              "then": [
+                {
+                  "set": "state.heard",
+                  "to": "over"
+                }
+              ]
+            },
+            {
+              "if": "state.turn == 'you'",
+              "then": [
+                {
+                  "if": "`${at.col},${at.row}` in state.moves.indexBy(s, `${s.col},${s.row}`)",
+                  "then": [
+                    {
+                      "set": "state.tried",
+                      "to": "=at"
+                    },
+                    {
+                      "set": "state.heard",
+                      "to": "taken"
+                    }
+                  ],
+                  "else": [
+                    {
+                      "run": "play",
+                      "with": {
+                        "col": "=at.col",
+                        "row": "=at.row"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "if": "input.phase == 'up' || input.phase == 'cancel'",
+          "then": [
+            {
+              "set": "state.aim",
+              "to": null
+            }
+          ]
+        }
+      ]
+    },
+    "pressKey": {
+      "description": "Follow a key on the board: the arrow keys move the marker, and Enter or Space places the stone at it.",
+      "internal": true,
+      "input": {
+        "key": {
+          "type": "string",
+          "description": "The key, as a W3C UI Events key value."
+        },
+        "phase": {
+          "type": "string",
+          "description": "down or up."
+        }
+      },
+      "steps": [
+        {
+          "if": "input.phase == 'down'",
+          "then": [
+            {
+              "if": "!state.cursorShown",
+              "then": [
+                {
+                  "set": "state.cursorShown",
+                  "to": true
+                },
+                {
+                  "set": "state.heard",
+                  "to": "cursor"
+                }
+              ],
+              "else": [
+                {
+                  "if": "startsWith(input.key, 'Arrow')",
+                  "then": [
+                    {
+                      "set": "state.cursor",
+                      "to": {
+                        "col": "=max(0, min(10, state.cursor.col + (input.key == 'ArrowLeft' ? -1 : (input.key == 'ArrowRight' ? 1 : 0))))",
+                        "row": "=max(0, min(10, state.cursor.row + (input.key == 'ArrowUp' ? -1 : (input.key == 'ArrowDown' ? 1 : 0))))"
+                      }
+                    },
+                    {
+                      "set": "state.heard",
+                      "to": "cursor"
+                    }
+                  ],
+                  "else": [
+                    {
+                      "if": "state.turn == 'over'",
+                      "then": [
+                        {
+                          "set": "state.heard",
+                          "to": "over"
+                        }
+                      ]
+                    },
+                    {
+                      "if": "state.turn == 'you'",
+                      "then": [
+                        {
+                          "if": "`${state.cursor.col},${state.cursor.row}` in state.moves.indexBy(s, `${s.col},${s.row}`)",
+                          "then": [
+                            {
+                              "set": "state.tried",
+                              "to": "=state.cursor"
+                            },
+                            {
+                              "set": "state.heard",
+                              "to": "taken"
+                            }
+                          ],
+                          "else": [
+                            {
+                              "run": "play",
+                              "with": {
+                                "col": "=state.cursor.col",
+                                "row": "=state.cursor.row"
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "rules": {
+    "computerTurn": {
+      "description": "A moment after you have played, the computer answers. Checked five times a second while the game is open; it acts only on the computer's turn, once its pause has passed.",
+      "when": {
+        "every": "PT0.2S",
+        "foreground": true
+      },
+      "if": "state.turn == 'computer' && default(durationBetween(state.handedAt, env.now), 1) >= 0.4",
+      "do": [
+        {
+          "run": "computerPlays"
+        }
+      ]
+    },
+    "whoStarts": {
+      "description": "When who moves first is changed before you have played, the game starts again that way.",
+      "when": {
+        "changes": "state.computerFirst"
+      },
+      "if": "!state.moves.exists(s, s.side == 'you')",
+      "do": [
+        {
+          "run": "newGame"
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "play",
+      "views": {
+        "play": {
+          "title": "Five in a row",
+          "body": {
+            "control": "core:canvas",
+            "id": "board",
+            "props": {
+              "scene": "=state.scene",
+              "symbols": {
+                "black": [
+                  {
+                    "kind": "circle",
+                    "x": 0,
+                    "y": 0,
+                    "r": 0.46,
+                    "fill": {
+                      "gradient": "linear",
+                      "angle": 225,
+                      "stops": [
+                        "text",
+                        {
+                          "color": "text",
+                          "at": 0.4
+                        },
+                        "neutral"
+                      ]
+                    }
+                  },
+                  {
+                    "kind": "ellipse",
+                    "x": -0.14,
+                    "y": -0.17,
+                    "radiusX": 0.17,
+                    "radiusY": 0.11,
+                    "rotation": -35,
+                    "fill": {
+                      "gradient": "radial",
+                      "stops": [
+                        {
+                          "color": "surface",
+                          "opacity": 0.5
+                        },
+                        {
+                          "color": "surface",
+                          "opacity": 0
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "white": [
+                  {
+                    "kind": "circle",
+                    "x": 0,
+                    "y": 0,
+                    "r": 0.46,
+                    "fill": {
+                      "gradient": "linear",
+                      "angle": 45,
+                      "stops": [
+                        "surface",
+                        {
+                          "color": "surface",
+                          "at": 0.45
+                        },
+                        "border"
+                      ]
+                    },
+                    "stroke": "border",
+                    "strokeWidth": 0.02
+                  }
+                ]
+              },
+              "label": "Board of 11 by 11 crossings",
+              "summary": "=state.summary",
+              "aspect": 0.829114,
+              "background": "category4",
+              "mode": "light",
+              "motion": "slow",
+              "keys": [
+                "ArrowLeft",
+                "ArrowRight",
+                "ArrowUp",
+                "ArrowDown",
+                "Enter",
+                "Space"
+              ]
+            },
+            "on": {
+              "pointer": {
+                "run": "pointAt",
+                "with": {
+                  "phase": "=event.phase",
+                  "x": "=event.x",
+                  "y": "=event.y"
+                }
+              },
+              "key": {
+                "run": "pressKey",
+                "with": {
+                  "key": "=event.key",
+                  "phase": "=event.phase"
+                }
+              }
+            },
+            "slots": {
+              "actions": {
+                "control": "core:stack",
+                "props": {
+                  "direction": "horizontal",
+                  "gap": "small"
+                },
+                "children": [
+                  {
+                    "control": "core:button",
+                    "props": {
+                      "label": "New game",
+                      "icon": "refresh",
+                      "emphasis": "=state.turn == 'over' ? 'high' : 'medium'"
+                    },
+                    "on": {
+                      "press": {
+                        "run": "newGame"
+                      }
+                    }
+                  },
+                  {
+                    "control": "core:button",
+                    "props": {
+                      "label": "Take back",
+                      "icon": "undo",
+                      "emphasis": "low",
+                      "disabled": "=!state.canTakeBack",
+                      "iconOnly": true
+                    },
+                    "on": {
+                      "press": {
+                        "run": "takeBack"
+                      }
+                    }
+                  }
+                ]
+              },
+              "tools": {
+                "control": "core:toggle",
+                "props": {
+                  "label": "Computer moves first"
+                },
+                "bind": {
+                  "value": "state.computerFirst"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
