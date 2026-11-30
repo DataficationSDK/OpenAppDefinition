@@ -513,6 +513,190 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 - **Severity:** papercut.
 - **Proposal:** let `prefer` name traits as well as provider ids, and let providers declare traits beyond their contract's.
 
+## 12. Canvas apps and games
+
+Five later apps are drawn on a canvas and were written against 0.2: `stackfall` (a falling-blocks game), `five-in-a-row` (a board game against a code module), `orrery` (the planets going round the Sun), `slide` (a sliding tile puzzle) and `rosette` (a pattern drawn from sliders). Each entry says how many of the five wanted it. The entries are ordered by severity, as within the other groups.
+
+### 12.1 A shape that appears cannot fade or grow in
+
+- **Wanted by:** three of the five (Stackfall, Five in a row, Rosette).
+- **Where:** `stackfall` `/state/flash`, `/state/flashAt` and `/rules/fall`; `five-in-a-row` `/state/scene/derive` (the stone waiting under the board); `rosette` `/state/scene/derive`.
+- **Needed:** a cleared row that flashes and fades by itself, a stone that arrives on the board instead of popping up, petals and rings that fade in and out as their count changes.
+- **Wrote:** Stackfall draws the flash at full strength and its rule writes it again at opacity 0 a moment later, so the second change fades. Five in a row keeps the next stone waiting under the board with the id it will keep, so placing it is a glide from there. Rosette's added and removed petals appear and vanish at once. Slide met the same edge from the other side: motion cannot wait, so its solved board starts fading in while the last tile still glides.
+- **Severity:** awkward. Every game and every drawing whose things come and go wants this.
+- **Proposal:** an optional `enter` on Motion, such as `"enter": { "opacity": 0, "scale": 0 }`, the starting numbers for a shape whose id was not in the previous scene, with `leave` for one that is gone; and an optional `delay`.
+
+### 12.2 No color is light, or dark, in both modes
+
+- **Wanted by:** two of the five (Stackfall, Orrery).
+- **Where:** `stackfall` `/surfaces/visual/views/home/body/props/symbols/block`; `orrery` `/surfaces/visual/views/model/body/children/0/props/symbols/planet`.
+- **Needed:** a shine on each block and a lit side on each planet.
+- **Wrote:** no shine and flat discs. `surface` at half strength shines in light mode but darkens the top of each block in dark mode, and no named color is lighter than every block color in both modes.
+- **Severity:** awkward. Any glossy piece or lit object meets it.
+- **Proposal:** two required color tokens, such as `highlight` (near white in both modes) and `shade` (near black in both modes).
+
+### 12.3 A canvas beside or above other content is not fitted to the window
+
+- **Wanted by:** two of the five (Five in a row, Orrery).
+- **Where:** `five-in-a-row` `/surfaces/visual/views/play/body`; `orrery` `/surfaces/visual/views/model/body`.
+- **Needed:** a square board with its buttons under it, and a model of the planets with its facts beside or under it, all in view at 1280 by 800.
+- **Wrote:** Five in a row made the board the whole body, so the web host fits it to the window, and moved its buttons into the canvas's `actions` and its switch into `tools`. The Orrery made its canvas wider than tall and moved its settings into `tools`; the card of a picked planet still starts below the fold at 1280 by 800. Standing beside its facts would have needed columns of unequal width, which `core:grid` does not have.
+- **Severity:** awkward. Any app with a picture and a panel meets it.
+- **Proposal:** the host fits a canvas that is the first child of a single view's body the same way as one that is the whole body; column weights on `core:grid`.
+
+### 12.4 A rotation glides the shorter way round
+
+- **Wanted by:** one of the five (Orrery); Rosette meets the same rule when a ring jumps more than half a turn.
+- **Where:** `orrery` `/surfaces/visual/views/model/body/children/0/props/motion` and the slider's `max` of 30.
+- **Needed:** a year in about three seconds at the fastest speed.
+- **Wrote:** a top speed of 30 days a second, a year in about 12 seconds, so that Mercury turns less than half a circle a step and never glides backwards.
+- **Severity:** awkward. Anything that spins (orbits, wheels, clocks, gauges) meets it.
+- **Proposal:** an optional `turn` on Motion: `shorter` (the default), `clockwise` or `counterclockwise`.
+
+### 12.5 A press finds a gliding shape where the scene puts it, not where it is drawn
+
+- **Wanted by:** one of the five (Orrery).
+- **Where:** `orrery` `/state/scene/derive` (each orbit an `arc` with an id).
+- **Needed:** a press on a moving planet to find the planet the person sees.
+- **Wrote:** each orbit is a pressable arc with an id of its own, so a press on a planet where it is drawn lands on its orbit, and the halos are larger.
+- **Severity:** awkward. Every scene with moving pieces a person presses meets it.
+- **Proposal:** the host finds a press among the in-between shapes it draws, or the spec allows it to.
+
+### 12.6 `env.today` while an app is set up is the date in UTC on the reference hosts
+
+- **Wanted by:** one of the five (Orrery).
+- **Where:** `orrery` `/state/day/initial`.
+- **Needed:** to open on the person's own date, which the spec gives as `env.today`, the date in `env.timezone`.
+- **Wrote:** `dateIn(env.now)`. In the reference runtime an `initial` value is worked out in an environment whose `today` is the date in UTC while its `timezone` names the person's zone; the views and actions of a session see the date in the zone. The web playground gives the runtime no zone at all, so there `env.timezone` is UTC and both are the date in UTC: in the evening west of Greenwich, the model opens on tomorrow and Today puts it there.
+- **Severity:** awkward. Every app that keeps "today" meets it.
+- **Proposal:** the runtime works out `today` in the zone in every environment it makes, and the web host gives the runtime the browser's zone and locale.
+
+### 12.7 Motion matches ids only among shapes of the same level
+
+- **Wanted by:** two of the five (Stackfall, Rosette).
+- **Where:** `stackfall` `/state/scene/derive` (the falling piece in its groups, the settled blocks in the well); `rosette` `/surfaces/visual/views/home/body/props/symbols`.
+- **Needed:** a dropped piece that glides down into the stack, and a petal whose shape glides from round to sharp.
+- **Wrote:** a drop that lands at once, and a petal shape that changes at once, because the host does not match a shape with an id at another level, nor the shapes inside a symbol between scenes.
+- **Severity:** papercut.
+- **Proposal:** opt-in matching of ids across the whole scene, and matching a `use`'s symbol shape by shape when the symbol changes.
+
+### 12.8 `every` takes only a fixed interval
+
+- **Wanted by:** one of the five (Stackfall).
+- **Where:** `stackfall` `/rules/fall/when/every`.
+- **Needed:** a step that falls due faster at each stage.
+- **Wrote:** a rule every tenth of a second that changes the state only when a step is due, so every step lasts a whole number of tenths.
+- **Severity:** papercut. Every game whose pace rises meets it.
+- **Proposal:** `every` accepting an expression, read again after each firing (compare 7.2).
+
+### 12.9 A flow's `after` timer cannot say it runs only in the foreground
+
+- **Wanted by:** one of the five (Five in a row).
+- **Where:** `five-in-a-row` `/rules/computerTurn`.
+- **Needed:** the computer's answer "a moment later", which is what `after` is for.
+- **Wrote:** a foreground `every` rule checked five times a second that acts once 0.4 seconds have passed since `/state/handedAt`, because an `after` timer always raises `trigger.noBackground` and has no `foreground` key. 1.2 proposed the key for both; `every` has it.
+- **Severity:** papercut.
+- **Proposal:** accept `"foreground": true` on `after` and leave the warning out.
+
+### 12.10 No random value that can be seeded
+
+- **Wanted by:** one of the five (Slide).
+- **Where:** `slide` `/state/luck`, `/actions/newGame`.
+- **Needed:** a numbered deal that can be dealt again or shared, and tests that fix chance.
+- **Wrote:** a generator of its own in state (`luck`, multiplied by 48271 modulo 2147483647) driven in steps, with a `seed` input on `newGame` that the tests pass through the agent surface.
+- **Severity:** papercut. Every game with a shareable deal, and its tests, meets it.
+- **Proposal:** a pure `random(seed, i)` in expressions, or a fold such as `reduce`; and a seeded random source as an option of the reference host's `runApp`.
+
+### 12.11 Derived values are worked out again after every write inside an action
+
+- **Wanted by:** one of the five (Slide).
+- **Where:** `slide` `/state/mix`, `/actions/newGame`.
+- **Needed:** a deal of up to 1000 moves in one action.
+- **Wrote:** the mixing in an internal entry that nothing derived reads, and the board written once at the end. Mixing the board in place worked the scene out at every move: a four by four deal took 3.4 seconds, and now takes about 0.15.
+- **Severity:** papercut. Any action that loops over state a large derived value reads meets it.
+- **Proposal:** the runtime works derived values out when they are read, or once at the end of the unit.
+
+### 12.12 A canvas has one set of words, for what it shows
+
+- **Wanted by:** one of the five (Slide).
+- **Where:** `slide` `/state/summary`.
+- **Needed:** "Tile 7 moved left." said on its own after a move.
+- **Wrote:** the move, then the whole board row by row, every time, since the `summary` is announced whenever it changes.
+- **Severity:** papercut. Every canvas game meets it.
+- **Proposal:** a canvas `said` prop: a short polite line for what just changed, apart from the `summary` of what is on the canvas.
+
+### 12.13 A canvas card has no line of words of its own
+
+- **Wanted by:** one of the five (Five in a row).
+- **Where:** `five-in-a-row` `/state/scene/derive` (the status and tally above the board).
+- **Needed:** "Your turn." and the games won, lost and drawn beside a board that is fitted to the window.
+- **Wrote:** both drawn on the canvas, since a text control in the body would stop the host from fitting the canvas.
+- **Severity:** papercut.
+- **Proposal:** a `status` prop on the canvas, drawn by the host as text in the card's head or under the canvas.
+
+### 12.14 The tools strip of a narrow canvas stands above it
+
+- **Wanted by:** one of the five (Stackfall).
+- **Where:** `stackfall` `/surfaces/visual/views/home/body/slots/tools`.
+- **Needed:** the Left, Turn, Right, Down and Drop buttons under the well, where a thumb is.
+- **Wrote:** the buttons in `tools`, which the host draws as a row above the canvas whenever the card is narrow.
+- **Severity:** papercut. Every touch game meets it.
+- **Proposal:** a canvas prop such as `toolsAt: "end"`.
+
+### 12.15 No sine or cosine
+
+- **Wanted by:** two of the five (Orrery, Rosette).
+- **Where:** `orrery` `/state/scene/derive`; `rosette` `/state/scene/derive` (the petal's width).
+- **Needed:** a place beside a turning thing, and a petal as wide as the gap between two neighbors.
+- **Wrote:** groups turned by an angle, which covered the orbits, and a petal width fitted to the count (`0.06 + 2.6/n`).
+- **Severity:** papercut.
+- **Proposal:** `sin` and `cos` in degrees.
+
+### 12.16 Colors do not glide
+
+- **Wanted by:** one of the five (Rosette).
+- **Where:** `rosette` `/state/colors`.
+- **Needed:** a palette that changes over the same motion as the rings.
+- **Wrote:** a palette that changes at once.
+- **Severity:** papercut.
+- **Proposal:** blend a color's values in the drawn mode over the motion, as numbers are.
+
+### 12.17 A slider shows only a number
+
+- **Wanted by:** one of the five (Rosette).
+- **Where:** `rosette` `/surfaces/visual/views/home/body/slots/tools`.
+- **Needed:** "15°" beside the Turn slider, and the petal's shape set by steps with names.
+- **Wrote:** the bare number, and the shape as a `core:choice` of five named options, which the host draws as a drop-down.
+- **Severity:** papercut.
+- **Proposal:** an optional `unit` on `core:slider`, as `core:chart` has, and optional labels for its steps.
+
+### 12.18 A figure wraps in a narrow column
+
+- **Wanted by:** one of the five (Orrery).
+- **Where:** `orrery` `/surfaces/visual/views/model/body/children/1`.
+- **Needed:** a date such as "Dec 14, 2026" on one line in half a phone's width.
+- **Wrote:** shorter figures, and the date moved onto the model.
+- **Severity:** papercut.
+- **Proposal:** a stat value that shrinks to its column, or a size hint.
+
+### 12.19 A group cannot clip what it holds
+
+- **Wanted by:** one of the five (Slide).
+- **Where:** `slide` `/state/scene/derive`.
+- **Needed:** a picture cut into tiles.
+- **Wrote:** numbers and a sweep of color on the tiles.
+- **Severity:** papercut. Picture puzzles, map windows and scrolling games meet it.
+- **Proposal:** `clip: true` on a group, clipping to its unit square.
+
+### 12.20 A swatch is one color
+
+- **Wanted by:** one of the five (Rosette).
+- **Where:** `rosette` `/state/palettes`.
+- **Needed:** each palette's dot showing its colors.
+- **Wrote:** the dot in the outer ring's color.
+- **Severity:** papercut.
+- **Proposal:** let a choice option's `swatch` take a list.
+
 ## What worked well
 
 - **Objects keyed by name.** Every problem above has a stable pointer, and edits stayed local. The checker's diagnostics point at the exact node.
