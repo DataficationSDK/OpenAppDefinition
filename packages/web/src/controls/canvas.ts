@@ -78,6 +78,7 @@ import type { CanvasMotion, FillGradient, ShadowLevel, SymbolTable } from '@open
 import { CORE, labelOf, setText } from './common.ts';
 import { labelHeadline } from './header.ts';
 import { hasIcon } from './icons.ts';
+import { snapToStep } from './inputs.ts';
 
 /** Tells the page a picture from the internet was held; what the page does with it never changes the drawing. */
 function held(fn: () => void): void {
@@ -920,6 +921,10 @@ export const canvas: ControlRenderer = (ctx) => {
   const settings = h('div', { class: 'oad-c-canvas-settings', attrs: { role: 'group' } });
   // The height the settings bar keeps, at the width it was measured at, once it has been drawn.
   let kept: { width: number; height: number } | undefined;
+  // The settings the bar holds, by key, as the last update gave them.
+  let barNodes = new Map<string, ViewNode>();
+  // The widest value each slider of the bar can show, by key, with what it was measured from.
+  const widest = new Map<string, { sig: string; width: number }>();
   const card = h('div', { class: 'oad-c-canvas-card' }, body);
   const element = h('div', { class: 'oad-c-canvas' }, card, summary);
   const headline = labelHeadline(ctx);
@@ -1959,10 +1964,82 @@ export const canvas: ControlRenderer = (ctx) => {
       top = t;
     }
   };
+  // The words a slider in the bar can show at the ends of its range and one step in from them: with tabular figures,
+  // no value between them is wider than the widest of these.
+  const valueWords = (n: ViewNode): string[] => {
+    const min = num(n.props, 'min') ?? 0;
+    const max = num(n.props, 'max') ?? 100;
+    const step = num(n.props, 'step');
+    const values = [min, max];
+    if (step !== undefined && step > 0) values.push(...[max, min + step, max - step].map((v) => snapToStep(v, step, min, min, max)));
+    else values.push(min + (max - min) * 0.0123457, max - (max - min) * 0.0123457);
+    return values.filter(Number.isFinite).map((v) => ctx.format.number(v, n.props['format'], n.props['currency']));
+  };
+  // Where the settings take more than one line, the captioned ones line up: each caption before its control is as wide as
+  // the widest of them, and each slider's value as wide as the widest value a slider of the bar can show, so tracks that
+  // stand one under the other start and end at the same place. Whether the bar wraps is read from the layout with natural
+  // widths, which widening only makes wrap more, so the answer cannot flip; a bar that fits one line is left as it is.
+  const align = (): void => {
+    // Only marks that are there are cleared, so a bar that was not lined up gets no write and no layout of its own here.
+    if (settings.hasAttribute('data-aligned')) settings.removeAttribute('data-aligned');
+    for (const p of ['--oad-settings-caption', '--oad-settings-value']) if (settings.style.getPropertyValue(p) !== '') settings.style.removeProperty(p);
+    const shown = (Array.from(settings.children) as HTMLElement[]).filter((c) => c.getClientRects().length > 0);
+    const boxes = shown.map((c) => c.getBoundingClientRect());
+    if (!boxes.some((b, i) => i > 0 && b.top >= boxes[i - 1]!.bottom - 0.5)) return;
+    const range = ctx.document.createRange();
+    const view = ctx.document.defaultView;
+    let caption = 0;
+    let value = 0;
+    const missing: { output: HTMLElement; key: string; sig: string; words: string[] }[] = [];
+    const live = new Set<string>();
+    for (const c of shown) {
+      const field = c.matches('.oad-field, .oad-c-choice-set') ? c : c.querySelector(':scope > :is(.oad-field, .oad-c-choice-set)');
+      const label = field?.querySelector(':scope > :is(.oad-label, legend):not(.oad-visually-hidden)');
+      if (label !== null && label !== undefined && label.getClientRects().length > 0) {
+        range.selectNodeContents(label);
+        caption = Math.max(caption, range.getBoundingClientRect().width);
+      }
+      const output = c.querySelector<HTMLElement>(':scope > .oad-c-range-row > .oad-c-range-value');
+      if (output === null || output.parentElement === null) continue;
+      value = Math.max(value, output.getBoundingClientRect().width);
+      const key = c.getAttribute('data-oad-key') ?? '';
+      const n = barNodes.get(key);
+      if (n === undefined) continue;
+      live.add(key);
+      // The widest value is kept for as long as the range, its format and the value's font stay as they are.
+      const style = view?.getComputedStyle(output);
+      const sig = JSON.stringify([n.props['min'], n.props['max'], n.props['step'], n.props['format'], n.props['currency'], style?.font, style?.fontVariantNumeric, style?.letterSpacing]);
+      const known = widest.get(key);
+      if (known !== undefined && known.sig === sig) value = Math.max(value, known.width);
+      else missing.push({ output, key, sig, words: valueWords(n) });
+    }
+    for (const key of [...widest.keys()]) if (!live.has(key)) widest.delete(key);
+    if (missing.length > 0) {
+      // Copies of the values, out of the flow and unseen, hold every word at once and are read in one layout; they are gone before the bar is painted.
+      const probes = missing.map((m) => m.words.map((words) => {
+        const probe = m.output.cloneNode(false) as HTMLElement;
+        for (const [k, v] of [['position', 'absolute'], ['visibility', 'hidden'], ['min-width', '0']]) probe.style.setProperty(k!, v!);
+        probe.textContent = words;
+        m.output.parentElement!.append(probe);
+        return probe;
+      }));
+      for (const [i, m] of missing.entries()) {
+        const width = Math.max(0, ...probes[i]!.map((p) => p.getBoundingClientRect().width));
+        widest.set(m.key, { sig: m.sig, width });
+        value = Math.max(value, width);
+      }
+      for (const p of probes.flat()) p.remove();
+    }
+    if (caption <= 0 && value <= 0) return;
+    setAttr(settings, 'data-aligned', true);
+    if (caption > 0) setStyle(settings, '--oad-settings-caption', `${Math.ceil(caption)}px`);
+    if (value > 0) setStyle(settings, '--oad-settings-value', `${Math.ceil(value)}px`);
+  };
   // The settings bar keeps the largest height it has had at the card's width, so a setting that comes and goes moves
   // nothing below it; at another width it takes the height its settings need there. A label cut short shows its whole text as its tip.
   const foot = (): void => {
     if (settings.parentNode === null || !element.isConnected) return;
+    align();
     const width = Math.round(card.getBoundingClientRect().width);
     const has = Array.from(settings.children).some((c) => c.getClientRects().length > 0);
     settings.style.removeProperty('min-height');
@@ -1983,6 +2060,13 @@ export const canvas: ControlRenderer = (ctx) => {
   observer?.observe(frame);
   observer?.observe(element);
   observer?.observe(settings);
+  // Captions and values are measured again in the design's fonts once they have loaded.
+  const fonts = (ctx.document as Document & { fonts?: FontFaceSet }).fonts;
+  const fontsLoaded = (): void => {
+    widest.clear();
+    foot();
+  };
+  fonts?.addEventListener?.('loadingdone', fontsLoaded);
   // A change of the page's mode changes the color of every token the scene names: the kept picture is let go and the scene drawn again.
   const stopHearing = ctx.onModeChange(() => {
     picture = undefined;
@@ -2033,11 +2117,13 @@ export const canvas: ControlRenderer = (ctx) => {
       const title = clean(labelOf(node), 200);
       // The settings bar is drawn from the first time the slot has a setting, and stays while the canvas is shown.
       if (inBar.length > 0 && settings.parentNode !== card) card.append(settings);
+      barNodes = new Map(inBar.map((n) => [n.key, n]));
       if (settings.parentNode === card) {
         ctx.children(settings, inBar);
         setAttr(settings, 'aria-label', title === '' ? 'Tool settings' : `Tool settings for ${title}`);
         setAttr(settings, 'data-empty', !inBar.some((n) => !n.hidden));
-        ctx.afterPaint(() => foot());
+        // With a strip, the strip's own pass measures the bar first; the bar is measured once either way.
+        if (strip.length === 0) ctx.afterPaint(() => foot());
       }
       if (strip.length > 0) {
         if (tools.parentNode !== body) body.insertBefore(tools, frame);
@@ -2073,6 +2159,7 @@ export const canvas: ControlRenderer = (ctx) => {
       pressed = undefined;
       moveWaiting = undefined;
       observer?.disconnect();
+      fonts?.removeEventListener?.('loadingdone', fontsLoaded);
       stopHearing();
       images.clear();
       headline.dispose();

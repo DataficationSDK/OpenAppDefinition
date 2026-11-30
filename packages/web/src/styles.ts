@@ -1017,7 +1017,7 @@ const RULES = `
 .oad-root .oad-c-canvas-card[data-narrow] .oad-c-canvas-tools [data-line-start]::before { content: none; }
 .oad-root .oad-c-canvas-card[data-narrow] .oad-c-palette-row { display: flex; flex-wrap: wrap; }
 .oad-root :is(.oad-c-group[data-emphasis="high"], .oad-view[data-card="view"], .oad-c-dialog) .oad-c-canvas-card[data-card] { border-color: transparent; }
-/* Settings: the controls of the tools slot that are not tools, in a bar across the foot of the card under strip and surface, with the title bar's height and inset; its own width never widens the card. Each is compact and still itself: a field's label is a short caption before it (cut with an ellipsis), a slider's track is 120 pixels with its value after it, and every box is as tall as an icon button. */
+/* Settings: the controls of the tools slot that are not tools, in a bar across the foot of the card under strip and surface, with the title bar's height and inset; its own width never widens the card. Each is compact and still itself: a field's label is a short caption before it (cut with an ellipsis), a slider's track is 120 pixels with its value after it, and every box is as tall as an icon button. The settings stand in a row that wraps; where they take more than one line, every caption before its control is as wide as the widest of them and every slider's value as wide as the widest value a slider of the bar can show, so the tracks line up (the control sets data-aligned and the two widths). */
 .oad-root .oad-c-canvas-settings { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 2px 24px; box-sizing: border-box; min-height: 48px; padding: 2px 16px; border-top: 1px solid var(--oad-ui-hairline); contain: inline-size; font-family: var(--oad-ui-family); font-size: var(--oad-ui-small); font-weight: var(--oad-type-body-weight, 400); line-height: 1.35; }
 .oad-root .oad-c-canvas-settings > * { flex: none; min-width: 0; max-width: 100%; margin: 0; }
 .oad-root .oad-c-canvas-settings :is(.oad-field, .oad-c-choice-set) { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding: 0; border: 0; min-width: 0; }
@@ -1036,6 +1036,8 @@ const RULES = `
 .oad-root .oad-c-canvas-settings .oad-c-switch { flex-direction: row-reverse; gap: 8px; color: var(--oad-ui-secondary); }
 .oad-root .oad-c-canvas-settings .oad-c-button:not(.oad-c-button--icon) { min-height: 36px; padding-inline: 14px; font-size: var(--oad-ui-small); }
 .oad-root .oad-c-canvas-settings .oad-c-text { max-width: 12rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--oad-ui-secondary); }
+.oad-root .oad-c-canvas-settings[data-aligned] :is(.oad-field, .oad-c-choice-set) > :is(.oad-label, legend):not(.oad-visually-hidden) { width: var(--oad-settings-caption, auto); }
+.oad-root .oad-c-canvas-settings[data-aligned] .oad-c-range-value { min-width: var(--oad-settings-value, 2ch); }
 
 
 /* Diagram: the chart's card and title; tinted bands; boxes on the surface with a thin edge and a top edge in their group's colour; quiet lines with labels on plates of the surface. Sizes match the layout's (diagram-layout.ts). */
