@@ -10,7 +10,16 @@
  *   elsewhere it always shows; assistive technology always finds it. Its
  *   name says which item it moves.
  * - The menu names every other place the item may go to ("Move to Done"),
- *   in the order of the page, and follows the menu button pattern: it opens
+ *   in the order of the page. In a place that takes an item at a position
+ *   (`reorder`) it starts with "Move up", "Move down", "Move to top" and
+ *   "Move to bottom", each where it would move the item and the last two
+ *   only where they do more than the first two; an item sent to
+ *   another such place takes the first position there. With the focus on
+ *   the control, Alt with the up or the down arrow moves the item one place
+ *   without opening the menu, as the rearrangeable list of the ARIA
+ *   Authoring Practices does. After a move the focus is on the item's
+ *   control where it went, so the same key goes on.
+ * - The menu follows the menu button pattern: it opens
  *   by click, tap, Enter, Space or the down arrow (the up arrow opens it at
  *   its last entry); the arrow keys, Home and End move among its entries;
  *   Escape closes it and gives the focus back to the control; Tab closes it
@@ -100,6 +109,20 @@ export function moveMenus(board: Board): Menus {
 
   const nameOf = (item: ItemEntry): string => item.name || MOVE_WORDS.unnamed(item.position);
 
+  /** The entries that put an item elsewhere in its own place, where they would move it: the words and the position, among the place's items without it. */
+  const orderOf = (item: ItemEntry): { word: string; kind: string; index: number }[] => {
+    const at = board.standing(item);
+    if (at === null) return [];
+    const last = at.of - 1;
+    const out: { word: string; kind: string; index: number }[] = [];
+    if (at.index > 0) out.push({ word: MOVE_WORDS.up, kind: 'up', index: at.index - 1 });
+    if (at.index < last) out.push({ word: MOVE_WORDS.down, kind: 'down', index: at.index + 1 });
+    // "Move to top" and "Move to bottom" only where they do more than the entry beside them: for the second item the top is one place up, and for the one before the last the bottom is one place down.
+    if (at.index > 1) out.push({ word: MOVE_WORDS.top, kind: 'top', index: 0 });
+    if (at.index < last - 1) out.push({ word: MOVE_WORDS.bottom, kind: 'bottom', index: last });
+    return out;
+  };
+
   const makeControl = (): HTMLButtonElement => {
     const c = e.h('button', { class: 'oad-move-control', attrs: { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-action': 'move' } });
     const icon = iconElement(e, 'grip', undefined, true);
@@ -117,9 +140,18 @@ export function moveMenus(board: Board): Menus {
       if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
       const item = board.itemOf(c);
       if (item === undefined) return;
+      const at = ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey ? board.standing(item) : null;
       ev.preventDefault();
       ev.stopPropagation();
-      show(item, ev.key === 'ArrowDown' ? 'first' : 'last');
+      if (at === null) {
+        show(item, ev.key === 'ArrowDown' ? 'first' : 'last');
+        return;
+      }
+      // Alt and an arrow: one place up or down in its own place, without the menu. At either end, and while on its way, nothing moves.
+      const index = ev.key === 'ArrowDown' ? at.index + 1 : at.index - 1;
+      if (index < 0 || index >= at.of || board.busy(item) || board.drag.active !== null) return;
+      close(false);
+      board.send(item, item.place, 'menu', { index });
     });
     return c;
   };
@@ -127,25 +159,33 @@ export function moveMenus(board: Board): Menus {
   const entriesOf = (menu: HTMLElement): HTMLButtonElement[] => Array.from(menu.querySelectorAll<HTMLButtonElement>(':scope > .oad-move-entry'));
 
   const fill = (o: Open, item: ItemEntry): void => {
+    const order = orderOf(item);
     const targets = board.targets(item);
-    const sig = JSON.stringify(targets.map((t) => [t.place.key, t.label]));
+    const sig = JSON.stringify([order.map((x) => [x.kind, x.index]), targets.map((t) => [t.place.key, t.label])]);
     if (sig === o.sig) return;
     const was = entriesOf(o.menu).indexOf(board.active() as HTMLButtonElement);
     o.sig = sig;
     o.menu.replaceChildren(
+      ...order.map((x) => {
+        const b = e.h('button', { class: 'oad-move-entry', attrs: { type: 'button', role: 'menuitem', tabindex: -1, dir: 'auto', 'data-order': x.kind } }, x.word);
+        b.addEventListener('click', () => choose(o, o.place, x.index));
+        return b;
+      }),
+      // A thin rule between the entries that order the place and those that name other places.
+      ...(order.length > 0 && targets.length > 0 ? [e.h('div', { class: 'oad-move-rule', attrs: { role: 'separator' } })] : []),
       ...targets.map((t) => {
         const b = e.h('button', { class: 'oad-move-entry', attrs: { type: 'button', role: 'menuitem', tabindex: -1, dir: 'auto', 'data-place': t.place.key } }, MOVE_WORDS.entry(t.label));
         b.addEventListener('click', () => choose(o, t.place));
         return b;
       }),
     );
-    if (was >= 0) entriesOf(o.menu)[Math.min(was, targets.length - 1)]?.focus();
+    if (was >= 0) entriesOf(o.menu)[Math.min(was, order.length + targets.length - 1)]?.focus();
   };
 
   const show = (item: ItemEntry, at: 'first' | 'last'): void => {
     if (board.busy(item) || board.drag.active !== null) return;
     const control = controls.get(item.element);
-    if (control === undefined || board.targets(item).length === 0) return;
+    if (control === undefined || (board.targets(item).length === 0 && board.standing(item) === null)) return;
     close(false);
     const menu = e.h('div', { class: 'oad-move-menu', attrs: { id: uniqueId('oad-move-menu'), role: 'menu', 'aria-label': MOVE_WORDS.control(nameOf(item)), hidden: true } });
     menu.addEventListener('keydown', onMenuKey);
@@ -299,10 +339,10 @@ export function moveMenus(board: Board): Menus {
     if (!framed(win)) close(false);
   };
 
-  const choose = (o: Open, to: PlaceEntry): void => {
+  const choose = (o: Open, to: PlaceEntry, index?: number): void => {
     const item = board.item(o.place, o.key);
     close(true);
-    if (item !== undefined) board.send(item, to, 'menu');
+    if (item !== undefined) board.send(item, to, 'menu', index === undefined ? undefined : { index });
   };
 
   const close = (focusBack: boolean): void => {
@@ -347,8 +387,9 @@ export function moveMenus(board: Board): Menus {
       if (c === undefined) return;
       const busy = board.busy(item);
       setAttr(c, 'aria-disabled', busy ? 'true' : null);
-      // Whether the item can go anywhere is the item's own word; places it names that are not drawn yet are judged when the menu opens.
-      setAttr(c, 'hidden', item.to.length === 0);
+      // Whether the item can go anywhere is the item's own word, or its place's when it may be put elsewhere there; places that are not in the page yet (a list is drawn before it is put there) are judged when the menu opens.
+      const orders = item.place.reorder && item.place.take !== null && board.drawn(item.place).length > 1;
+      setAttr(c, 'hidden', item.to.length === 0 && !orders);
     },
     controlOf: (el) => controls.get(el) ?? null,
     focusControl(item) {

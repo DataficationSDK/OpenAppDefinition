@@ -801,12 +801,21 @@ const RULES = `
 .oad-root[data-oad-dragging], .oad-root[data-oad-dragging] * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
 .oad-root .oad-move-lift { position: fixed; inset: auto; margin: 0; z-index: 2147483000; pointer-events: none; overflow: hidden; color: inherit; background: var(--oad-ui-surface); border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-box); box-shadow: var(--oad-ui-shadow-high); }
 .oad-root [data-oad-target] { border-radius: var(--oad-ui-r-box); background-color: var(--oad-ui-tint); box-shadow: 0 0 0 6px var(--oad-ui-tint); outline: 2px solid var(--oad-ui-accent); outline-offset: 6px; }
+/* Where a dragged item will stand: a line in the gap, out of the flow so that nothing shifts, above the list's items and the place's outline, and under the raised copy and the menu. */
+.oad-root .oad-move-line { position: fixed; left: 0; top: 0; height: 2px; margin: 0; padding: 0; border-radius: 1px; background: var(--oad-ui-accent); pointer-events: none; z-index: 2147482999; }
+.oad-root .oad-move-line[hidden] { display: none; }
+/* The line's faint trace, in the same place, over the raised copy: where the copy covers the line it still shows where the item will stand, and the copy's text stays whole. */
+.oad-root .oad-move-trace { position: fixed; left: 0; top: 0; height: 2px; margin: 0; padding: 0; border-radius: 1px; background: var(--oad-ui-accent); opacity: 0.25; box-shadow: none; pointer-events: none; z-index: 2147483001; }
+.oad-root .oad-move-trace[hidden] { display: none; }
 .oad-root [data-oad-landing][hidden] { display: block !important; }
 .oad-root .oad-c-list-items[data-oad-landing][hidden] { display: flex !important; }
 .oad-root .oad-c-list:has(> .oad-c-list-items[data-oad-landing]) > .oad-c-empty { display: none !important; }
 .oad-root .oad-move-menu { position: fixed; inset: auto; left: 0; top: 0; margin: 0; z-index: 2147483001; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; width: max-content; min-width: 184px; max-width: min(296px, calc(100vw - 16px)); padding: 6px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-box); background: var(--oad-ui-raised); color: var(--oad-ui-text); box-shadow: var(--oad-ui-shadow-high); font-family: var(--oad-ui-family); font-size: var(--oad-ui-size); font-weight: var(--oad-type-body-weight, 400); line-height: 1.35; text-align: start; white-space: normal; cursor: default; }
+/* In dark mode a shadow hardly shows on the dark ground: the menu and the raised copy have the edge the host's raised panels have there. */
+.oad-root[data-mode="dark"] :is(.oad-move-menu, .oad-move-lift), .oad-root .oad-shell[data-mode="dark"] :is(.oad-move-menu, .oad-move-lift), .oad-root .oad-surface[data-mode="dark"] :is(.oad-move-menu, .oad-move-lift) { border-color: var(--oad-ui-control); }
 .oad-root .oad-move-entry { display: flex; align-items: center; flex: none; width: 100%; min-height: 36px; padding: 6px 12px; border: 0; border-radius: var(--oad-ui-r-m); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .oad-root .oad-move-entry:hover { background: var(--oad-ui-hover); }
+.oad-root .oad-move-rule { flex: none; height: 1px; margin: 3px 8px; background: var(--oad-ui-hairline); }
 .oad-root .oad-move-entry:focus { outline: none; background: var(--oad-ui-press); }
 .oad-root .oad-move-entry:focus-visible { outline: 2px solid var(--oad-ui-focus); outline-offset: -2px; }
 @media (pointer: coarse) { .oad-root .oad-move-entry { min-height: 44px; } }
@@ -1419,6 +1428,8 @@ const RULES = `
   .oad-root .oad-move-control { color: ButtonText; }
   .oad-root .oad-move-entry:focus { outline: 2px solid Highlight; outline-offset: -2px; }
   .oad-root [data-oad-target] { outline-color: Highlight; }
+  .oad-root :is(.oad-move-line, .oad-move-trace) { forced-color-adjust: none; background: Highlight; }
+  .oad-root .oad-move-rule { forced-color-adjust: none; background: GrayText; }
   .oad-root .oad-c-dot { forced-color-adjust: none; border: 1px solid CanvasText; }
   .oad-root .oad-c-palette-item[data-checked] .oad-c-dot { outline-color: Highlight; }
   .oad-root .oad-c-palette-row[data-kind="icon"] { border: 1px solid CanvasText; }

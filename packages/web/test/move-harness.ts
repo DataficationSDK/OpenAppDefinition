@@ -298,11 +298,25 @@ export class MovePage {
     await this.touch('end', p);
   }
 
-  async key(name: string, shift = false): Promise<void> {
+  /** Presses a key, with Shift when `held` is true, or with the modifiers it names. */
+  async key(name: string, held: boolean | { shift?: boolean; alt?: boolean } = false): Promise<void> {
     const k = KEYS[name];
     if (k === undefined) throw new Error(`no key ${name}`);
-    const base = { key: name, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk, modifiers: shift ? 8 : 0 };
+    const mods = typeof held === 'boolean' ? { shift: held } : held;
+    const base = { key: name, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk, modifiers: (mods.shift === true ? 8 : 0) | (mods.alt === true ? 1 : 0) };
     await this.cdp.send('Input.dispatchKeyEvent', { type: k.text === undefined ? 'rawKeyDown' : 'keyDown', ...base, ...(k.text === undefined ? {} : { text: k.text, unmodifiedText: k.text }) }, this.page);
+    await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, this.page);
+  }
+
+  /** Holds a key down as a person does: a first press, then `repeats` presses that repeat it, `every` ms apart, then lets it go. */
+  async holdKey(name: string, repeats: number, every: number, held: { shift?: boolean; alt?: boolean } = {}): Promise<void> {
+    const k = KEYS[name];
+    if (k === undefined) throw new Error(`no key ${name}`);
+    const base = { key: name, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk, modifiers: (held.shift === true ? 8 : 0) | (held.alt === true ? 1 : 0) };
+    for (let i = 0; i <= repeats; i++) {
+      await this.cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base, autoRepeat: i > 0 }, this.page);
+      await sleep(every);
+    }
     await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, this.page);
   }
 

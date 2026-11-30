@@ -1,8 +1,9 @@
 /**
  * A board of four lists for the tests of moving items: cards of different
  * heights, a button inside each card, one list that starts empty and one
- * long enough to scroll, and actions that change what is drawn on demand
- * (a card or a list taken away, or the same board drawn again).
+ * long enough to scroll, an action that puts a card at a position in a
+ * list, and actions that change what is drawn on demand (a card or a list
+ * taken away, or the same board drawn again).
  */
 
 const card = (id: string, title: string, column: string, note = '', flagged = false): Record<string, unknown> => ({ id, title, column, note, flagged });
@@ -57,6 +58,17 @@ export const BOARD: Record<string, unknown> = JSON.parse(
       input: { id: which, column: { description: 'The list to move it to.', type: 'string' } },
       require: [exists],
       steps: [{ set: 'state.cards[id=input.id].column', to: '=input.column' }],
+    },
+    placeCard: {
+      description: 'Put a card in a list at a position, counted from 0 among the cards of that list without it.',
+      input: { id: which, column: { description: 'The list to put it in.', type: 'string' }, index: { description: 'Its position there.', type: 'integer' } },
+      require: [exists],
+      steps: [
+        {
+          set: 'state.cards',
+          to: '=let(col, state.cards.filter(c, c.column == input.column && c.id != input.id), state.cards.filter(c, c.column != input.column && c.id != input.id) + slice(col, 0, input.index) + state.cards.filter(c, c.id == input.id).map(c, {id: c.id, title: c.title, column: input.column, note: c.note, flagged: c.flagged}) + slice(col, input.index))',
+        },
+      ],
     },
     flag: { description: 'Flag a card, or take its flag away.', input: { id: which }, require: [exists], steps: [{ set: 'state.cards[id=input.id].flagged', to: '=!state.cards.find(c, c.id == input.id).flagged' }] },
     pick: { description: 'Pick a card.', input: { id: which }, steps: [{ set: 'state.picked', to: '=input.id' }] },

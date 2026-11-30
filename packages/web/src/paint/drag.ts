@@ -11,8 +11,17 @@
  *   page; a swipe anywhere else on the item scrolls as before.
  * - While dragging, a raised copy of the item follows the pointer, the item
  *   stays dimmed where it was so nothing moves, and the place under the
- *   pointer is marked when the item may go there. Near the edge of a
- *   scrolling ancestor or of the page, that ancestor scrolls.
+ *   pointer is marked when the item may go there. Over a place that takes
+ *   an item at a position (`reorder`), a line in the accent color shows the
+ *   gap nearest the pointer, where the item will stand; nothing else moves.
+ *   The line lies under the raised copy; a faint trace of it, in the same
+ *   place, lies over the copy, so that where the copy covers the line the
+ *   person still sees where the item will stand.
+ *   The item's own place is such a place too when it has `reorder`: there
+ *   only the line shows, and the gaps right before and after the item show
+ *   none, since letting go there leaves it where it stands. Near the edge of
+ *   a scrolling ancestor or of the page, that ancestor scrolls, and the line
+ *   follows.
  * - Letting go on a place the item may go to sends the move once. Escape, a
  *   canceled pointer, the window losing the focus (outside a frame: a frame
  *   loses it to the page around it without the person doing anything), or
@@ -25,8 +34,8 @@
  * are read again only after a scroll, a resize or a redraw.
  */
 import { fromInteractive } from '../controls/common.ts';
-import { setAttr } from '../dom.ts';
-import type { Board, PlaceEntry } from './move.ts';
+import { elements, setAttr } from '../dom.ts';
+import type { Board, PlaceEntry, Where } from './move.ts';
 import { glide, lift, liftedCopy, putAt } from './lift.ts';
 
 /** How far, in CSS pixels, a press moves before it is a drag rather than a click. */
@@ -39,6 +48,8 @@ const MAX_STEP = 18;
 const EDGE_GAP = 4;
 /** The least room kept around the content of the raised copy, in CSS pixels, so its text never touches its edge. */
 const COPY_ROOM = 12;
+/** How thick the line that shows where an item will stand is, in CSS pixels. */
+const LINE = 2;
 
 /** Whether the page is drawn in a frame of another page. */
 export function framed(win: Window | null): boolean {
@@ -101,8 +112,15 @@ interface Session {
   y: number;
   target: PlaceEntry | null;
   marked: HTMLElement | null;
-  /** The rectangle each place shows of itself, and whether it is the item's own place; null when to be read again. */
+  /** The rectangle each place shows of itself, with the place, or null over the item's own place when the item cannot be put elsewhere there; null when to be read again. */
   rects: { place: PlaceEntry | null; rect: Rect }[] | null;
+  /** The rectangles of the items drawn in each place that takes a position, and of the box they are drawn in, read with the places' rectangles. */
+  slots: Map<PlaceEntry, { items: { index: number; top: number; bottom: number }[]; box: Rect | null }>;
+  /** The line that shows where the item will stand, once shown, and the point of the window its box is placed against (null when to be read again). */
+  line: HTMLElement | null;
+  /** The line's faint trace over the raised copy: always where the line is, shown and hidden with it. */
+  trace: HTMLElement | null;
+  origin: { x: number; y: number } | null;
   /** The ancestors that clip each region, and the boxes that scroll; null when to be found again. */
   chains: Map<Element, Element[]> | null;
   scrollers: Scroller[] | null;
@@ -139,23 +157,26 @@ export function dragging(board: Board): Drag {
 
   const measure = (s: Session): void => {
     const item = board.item(s.from, s.key);
-    const places: (PlaceEntry | null)[] = [null];
-    if (item !== undefined) for (const t of board.targets(item)) places.push(t.place);
+    // The item's own place first: over it, nothing else is under the pointer.
+    const places: { place: PlaceEntry; target: boolean }[] = [{ place: s.from, target: item !== undefined && board.standing(item) !== null }];
+    if (item !== undefined) for (const t of board.targets(item)) places.push({ place: t.place, target: true });
     const chains = s.chains ?? new Map<Element, Element[]>();
     s.chains = chains;
+    s.slots.clear();
+    s.origin = null;
     const rects: { place: PlaceEntry | null; rect: Rect }[] = [];
     const vp = view();
     // Boxes that may scroll: the places' own boxes and every ancestor that clips them.
     const boxes = new Set<Element>();
-    for (const p of places) {
-      const region = regionOf(p ?? s.from);
+    for (const { place: p, target } of places) {
+      const region = regionOf(p);
       if (region === null || !region.isConnected) continue;
       let chain = chains.get(region);
       if (chain === undefined) {
         chain = clipping(region);
         chains.set(region, chain);
       }
-      for (const el of [(p ?? s.from).container, (p ?? s.from).element, region, ...chain]) if (el !== null && el.isConnected) boxes.add(el);
+      for (const el of [p.container, p.element, region, ...chain]) if (el !== null && el.isConnected) boxes.add(el);
       const r = region.getBoundingClientRect();
       if (r.width === 0 && r.height === 0) continue;
       const rect: Rect = { left: Math.max(r.left, vp.left), top: Math.max(r.top, vp.top), right: Math.min(r.right, vp.right), bottom: Math.min(r.bottom, vp.bottom) };
@@ -166,7 +187,7 @@ export function dragging(board: Board): Drag {
         rect.right = Math.min(rect.right, b.right);
         rect.bottom = Math.min(rect.bottom, b.bottom);
       }
-      if (rect.right > rect.left && rect.bottom > rect.top) rects.push({ place: p, rect });
+      if (rect.right > rect.left && rect.bottom > rect.top) rects.push({ place: target ? p : null, rect });
     }
     s.rects = rects;
     if (s.scrollers === null) {
@@ -249,8 +270,102 @@ export function dragging(board: Board): Drag {
     return moved;
   };
 
+  /**
+   * The gap nearest the point among the items a place that takes a position
+   * draws: its position among the place's items without the moved item, and
+   * where its line is drawn. The position is null in the item's own place
+   * right before and right after the item, where letting go moves nothing.
+   */
+  const gapAt = (s: Session, p: PlaceEntry, y: number): { index: number | null; y: number; left: number; right: number } => {
+    if (s.rects === null) measure(s);
+    const all = board.drawn(p);
+    let read = s.slots.get(p);
+    if (read === undefined) {
+      const items: { index: number; top: number; bottom: number }[] = [];
+      all.forEach((el, index) => {
+        if (!el.isConnected || el.hasAttribute('data-oad-away')) return;
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) items.push({ index, top: r.top, bottom: r.bottom });
+      });
+      // The line spans the box the items are drawn in, or the place's box when that is not drawn (an empty list).
+      const el = p.container !== null && p.container.isConnected && p.container.getClientRects().length > 0 ? p.container : p.element;
+      const b = el?.getBoundingClientRect();
+      read = { items, box: b === undefined ? null : { left: b.left, top: b.top, right: b.right, bottom: b.bottom } };
+      s.slots.set(p, read);
+    }
+    const slots = read.items;
+    const b = read.box;
+    // The gap before the first item whose middle is below the point, or after the last.
+    let gap = all.length;
+    let at: number | null = null;
+    for (let i = 0; i < slots.length; i++) {
+      const sl = slots[i] as { index: number; top: number; bottom: number };
+      if (y < (sl.top + sl.bottom) / 2) {
+        gap = sl.index;
+        const prev = slots[i - 1];
+        at = prev === undefined ? sl.top : (prev.bottom + sl.top) / 2;
+        break;
+      }
+    }
+    if (at === null) at = slots.length > 0 ? (slots[slots.length - 1] as { bottom: number }).bottom : (b?.top ?? y);
+    let left = b?.left ?? 0;
+    let right = b?.right ?? 0;
+    // Only what the place shows of itself: the line stays inside the boxes that clip it.
+    const shown = (s.rects ?? []).find((r) => r.place === p)?.rect;
+    if (shown !== undefined) {
+      left = Math.max(left, shown.left);
+      right = Math.min(right, shown.right);
+      at = Math.max(shown.top + LINE / 2, Math.min(at, shown.bottom - LINE / 2));
+    }
+    const own = p === s.from ? all.indexOf(board.item(s.from, s.key)?.element as HTMLElement) : -1;
+    let index: number | null = own >= 0 && gap > own ? gap - 1 : gap;
+    if (own >= 0 && index === own) index = null;
+    return { index, y: at, left, right };
+  };
+
+  /** Shows the line in the gap under the pointer of a place that takes a position, or hides it. */
+  const showGap = (s: Session): void => {
+    const p = s.target;
+    const gap = p !== null && p.reorder ? gapAt(s, p, s.y) : null;
+    if (gap === null || gap.index === null || p === null || p.element === null || gap.right <= gap.left) {
+      if (s.line !== null) s.line.hidden = true;
+      if (s.trace !== null) s.trace.hidden = true;
+      return;
+    }
+    let line = s.line;
+    if (line === null) {
+      line = elements(doc).h('div', { class: 'oad-move-line', attrs: { 'aria-hidden': 'true' } });
+      s.line = line;
+    }
+    let trace = s.trace;
+    if (trace === null) {
+      trace = elements(doc).h('div', { class: 'oad-move-trace', attrs: { 'aria-hidden': 'true' } });
+      s.trace = trace;
+    }
+    line.hidden = false;
+    trace.hidden = false;
+    // The two share one parent, so the point their boxes are placed against is the same.
+    if (line.parentElement !== p.element || trace.parentElement !== p.element) {
+      p.element.append(line, trace);
+      s.origin = null;
+    }
+    if (s.origin === null) {
+      // A fixed box inside an element that contains its layout is placed against that element: the offset is taken back.
+      line.style.transform = 'none';
+      const o = line.getBoundingClientRect();
+      s.origin = { x: o.left, y: o.top };
+    }
+    const width = `${Math.round(gap.right - gap.left)}px`;
+    const transform = `translate(${Math.round(gap.left - s.origin.x)}px, ${Math.round(gap.y - LINE / 2 - s.origin.y)}px)`;
+    for (const el of [line, trace]) {
+      el.style.width = width;
+      el.style.transform = transform;
+    }
+  };
+
   const setTarget = (s: Session, p: PlaceEntry | null): void => {
-    const region = p === null ? null : regionOf(p);
+    // The item's own place is not marked: there the line alone shows where it will stand.
+    const region = p === null || p === s.from ? null : regionOf(p);
     if (s.marked !== region) {
       if (s.marked !== null) setAttr(s.marked, 'data-oad-target', false);
       if (region !== null) setAttr(region, 'data-oad-target', true);
@@ -267,6 +382,7 @@ export function dragging(board: Board): Drag {
     const scrolled = edgeScroll(s);
     if (scrolled) s.rects = null;
     setTarget(s, hit(s, s.x, s.y));
+    showGap(s);
     // A copy that fits the window's width stays inside it, so a card held by its grip on a phone is never pushed off the screen.
     let x = s.x - s.dx;
     const vw = view().right;
@@ -290,7 +406,7 @@ export function dragging(board: Board): Drag {
     const t = pe.target as Element | null;
     if (t === null || typeof t.closest !== 'function') return;
     const item = board.itemOf(t);
-    if (item === undefined || board.busy(item) || board.targets(item).length === 0) return;
+    if (item === undefined || board.busy(item) || (board.targets(item).length === 0 && board.standing(item) === null)) return;
     const control = board.menus.controlOf(item.element);
     const onControl = control !== null && control.contains(t);
     if (!onControl) {
@@ -365,7 +481,7 @@ export function dragging(board: Board): Drag {
       return;
     }
     t.element.removeEventListener('dragstart', preventNative);
-    const s: Session = { id: t.id, key: t.key, from: t.from, type: t.type, copy, dx: t.x - at.left, dy: t.y - at.top, width: at.width, x: e.clientX, y: e.clientY, target: null, marked: null, rects: null, chains: null, scrollers: null, frame: null };
+    const s: Session = { id: t.id, key: t.key, from: t.from, type: t.type, copy, dx: t.x - at.left, dy: t.y - at.top, width: at.width, x: e.clientX, y: e.clientY, target: null, marked: null, rects: null, slots: new Map(), line: null, trace: null, origin: null, chains: null, scrollers: null, frame: null };
     session = s;
     track = null;
     try {
@@ -400,13 +516,24 @@ export function dragging(board: Board): Drag {
     s.y = e.clientY;
     s.rects = null;
     const target = hit(s, s.x, s.y);
-    if (s.type !== 'touch') swallowClick();
     const item = board.item(s.from, s.key);
+    // By touch the browser may still take the press for a tap: a click on the item that follows reaches nothing either, so that no menu opens.
+    swallowClick(s.type === 'touch' ? (item?.element ?? null) : undefined);
     if (target !== null && item !== undefined) {
+      let where: Where = { x: s.x, y: s.y };
+      if (target.reorder) {
+        const gap = gapAt(s, target, s.y);
+        // Right before or right after where it stands in its own place: it goes back, and nothing is sent.
+        if (gap.index === null) {
+          end('back');
+          return;
+        }
+        where = { index: gap.index };
+      }
       // The drag's marks go first, so that the item is marked as on its way, not as lifted.
       const copy = s.copy;
       end('sent');
-      const onWay = board.send(item, target, 'drag', { x: s.x, y: s.y });
+      const onWay = board.send(item, target, 'drag', where);
       if (onWay !== null) {
         landOn(copy, onWay);
         return;
@@ -444,11 +571,12 @@ export function dragging(board: Board): Drag {
     soon(session);
   };
 
-  /** The click a browser sends after the pointer that dragged is let go reaches nothing. */
-  const swallowClick = (): void => {
-    if (win === null) return;
+  /** The click a browser sends after the pointer that dragged is let go reaches nothing; with `only`, a click inside that element alone (null: none). */
+  const swallowClick = (only?: Element | null): void => {
+    if (win === null || only === null) return;
     const w = win;
     const swallow = (e: Event): void => {
+      if (only !== undefined && !e.composedPath().includes(only)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       stop();
@@ -483,6 +611,10 @@ export function dragging(board: Board): Drag {
     doc.removeEventListener('visibilitychange', onVisibility);
     setAttr(board.rootElement, 'data-oad-dragging', false);
     setTarget(s, null);
+    s.line?.remove();
+    s.line = null;
+    s.trace?.remove();
+    s.trace = null;
     board.mark(s.from, s.key);
     if (how === 'back') backTo(s.copy, s);
     else if (how === 'quiet') s.copy.remove();
@@ -538,7 +670,7 @@ export function dragging(board: Board): Drag {
       s.scrollers = null;
       if (s.target !== null) {
         const item = board.item(s.from, s.key);
-        if (item === undefined || !board.targets(item).some((t) => t.place === s.target)) setTarget(s, null);
+        if (item === undefined || !(board.targets(item).some((t) => t.place === s.target) || (s.target === s.from && board.standing(item) !== null))) setTarget(s, null);
       }
       soon(s);
     },

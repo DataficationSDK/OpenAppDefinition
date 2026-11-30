@@ -16,6 +16,15 @@
  * - the Move control's menu (`move-menu.ts`), which names the other places
  *   ("Move to Done"), so that a single press does what a drag does.
  *
+ * A place may also take an item at a position (`reorder`): a person puts an
+ * item where they choose among the place's items, in its own place or in
+ * another one. A drag shows a line in the gap the item will stand in, the
+ * menu adds "Move up", "Move down", "Move to top" and "Move to bottom", and
+ * Alt with the up or the down arrow on the Move control moves the item one
+ * place. The position is counted from 0 among every item the place draws
+ * (`drawn`), also those that cannot move, as they are without the moved
+ * item.
+ *
  * Until the app answers, the item is shown on its way in the place it was
  * sent to: a quiet copy stands there, and the item's own element is hidden
  * from sight where it was (it keeps the focus and stays what assistive
@@ -44,9 +53,9 @@ export interface MovableItem {
   readonly key: string;
   /** The item's element as drawn now. */
   readonly element: HTMLElement;
-  /** The item's name for a screen reader, or the empty string when it has none (its position is read then). */
+  /** The item's name for a screen reader, or the empty string when it has none: its first line of text is read then, or its position when it shows no text. */
   readonly name: string;
-  /** Its position in its place, counting from 1, as read when it has no name. Default: its place among the items given. */
+  /** Its position in its place, counting from 1, as read when it has no name and shows no text. Default: its place among the items drawn (`PlaceState.drawn`). */
   readonly position?: number;
   /** The places the item may go to. The place it is in and places that are not registered are left out. */
   readonly to: readonly MoveTarget[];
@@ -59,6 +68,17 @@ export interface PlaceState {
   /** The items drawn in the place now, in their order. */
   readonly items: readonly MovableItem[];
   /**
+   * The elements of every item the place draws now, in their order, those
+   * that cannot move among them. Positions count them all. Default: the
+   * elements of `items`. Ignored unless it holds the element of every item.
+   */
+  readonly drawn?: readonly HTMLElement[] | null;
+  /**
+   * Whether the place takes an item at a position, and its own items may be
+   * put elsewhere in it. Default false: an item is taken without a position.
+   */
+  readonly reorder?: boolean;
+  /**
    * The element the place's items are drawn in, where an item on its way is
    * shown. Default: the parent of the first item, or `element` when there is none.
    */
@@ -67,11 +87,14 @@ export interface PlaceState {
   readonly region?: HTMLElement | null;
   /**
    * Called once on the place an item is moved to, when the person moved the
-   * item `item` (a key of the place `from`) here. Resolves true when the app
-   * moved it, false (or rejects) when it refused; showing the reason is the
-   * caller's. A place without it takes no items.
+   * item `item` (a key of the place `from`, which is this place when the item
+   * was put elsewhere in its own place) here. For a place with `reorder`,
+   * `index` is where the item is to stand: counted from 0 among the items
+   * the place draws as they are without the moved item. Resolves true when
+   * the app moved it, false (or rejects) when it refused; showing the reason
+   * is the caller's. A place without it takes no items.
    */
-  readonly take?: ((from: string, item: string) => Promise<boolean>) | null;
+  readonly take?: ((from: string, item: string, index?: number) => Promise<boolean>) | null;
 }
 
 export interface Place {
@@ -104,7 +127,17 @@ export const MOVE_WORDS = Object.freeze({
   entry: (label: string): string => `Move to ${label}`,
   /** Said politely once a move made with the menu is done. A refusal is shown and said by the caller, as any refused act is. */
   moved: (label: string): string => `Moved to ${label}.`,
+  /** The entries of the menu that put an item elsewhere in its own place. */
+  up: 'Move up',
+  down: 'Move down',
+  top: 'Move to top',
+  bottom: 'Move to bottom',
+  /** Said politely once an item put elsewhere in its own place by the menu or the keys is there: its position from 1, of how many. */
+  placed: (position: number, of: number): string => `Moved to position ${position} of ${of}.`,
 });
+
+/** The most of an item's first line of text that names it. */
+const NAME_MAX = 80;
 
 /** How long an answered move waits for the painter to draw the item in its new place before what is drawn is taken as it is. */
 const ARRIVAL_WAIT_MS = 2000;
@@ -116,7 +149,10 @@ export interface PlaceEntry {
   region: HTMLElement | null;
   container: HTMLElement | null;
   items: Map<string, ItemEntry>;
-  take: ((from: string, item: string) => Promise<boolean>) | null;
+  /** The elements of every item drawn, in order. */
+  drawn: HTMLElement[];
+  reorder: boolean;
+  take: ((from: string, item: string, index?: number) => Promise<boolean>) | null;
   disposed: boolean;
 }
 
@@ -131,6 +167,9 @@ export interface ItemEntry {
   readonly to: readonly MoveTarget[];
 }
 
+/** Where an item is sent: under a point (a drag), or at a position among the place's items without it. */
+export type Where = { readonly x: number; readonly y: number } | { readonly index: number };
+
 /** A move sent and not yet over. */
 interface Pending {
   readonly key: string;
@@ -139,8 +178,12 @@ interface Pending {
   readonly label: string;
   readonly name: string;
   readonly how: 'drag' | 'menu';
-  /** Where the copy on its way stands among the items of `to`. */
+  /** Where the copy on its way stands among the items of `to`, and, for a place with `reorder`, the position it was sent to. */
   readonly index: number;
+  /** Whether the item was put elsewhere in its own place. Its arrival is then known by its being drawn at `index`. */
+  readonly within: boolean;
+  /** How many items its place draws with it, for a move within its place. */
+  readonly total: number;
   /**
    * Whether `to` already held an item of the same key when the move was sent.
    * Its arrival is then known by its leaving `from`, since that key showing in
@@ -169,12 +212,20 @@ export interface Board {
   itemOf(el: Element | null): ItemEntry | undefined;
   /** The latest entry of an item in a place. */
   item(place: PlaceEntry, key: string): ItemEntry | undefined;
-  /** The places an item may go to now, in the order of the page, with their labels. */
+  /** The places an item may go to now, in the order of the page, with their labels. Its own place is not among them. */
   targets(item: ItemEntry): { place: PlaceEntry; label: string }[];
+  /** Where an item stands in its own place when it may be put elsewhere there: its index among every item drawn, and how many are drawn. Null otherwise. */
+  standing(item: ItemEntry): { index: number; of: number } | null;
+  /** The elements of every item a place draws, in order. */
+  drawn(place: PlaceEntry): readonly HTMLElement[];
   /** Whether a move of this item is on its way: from its place, or into it. */
   busy(item: ItemEntry): boolean;
-  /** Sends a move; returns the copy shown on its way, or null when nothing was sent. */
-  send(item: ItemEntry, to: PlaceEntry, how: 'drag' | 'menu', at?: { x: number; y: number }): HTMLElement | null;
+  /**
+   * Sends a move; returns the copy shown on its way, or null when nothing was
+   * sent (also for a move within its own place that would leave it where it
+   * stands). Without `where` an item takes the first position.
+   */
+  send(item: ItemEntry, to: PlaceEntry, how: 'drag' | 'menu', where?: Where): HTMLElement | null;
   /** Brings the marks of the item with this key in this place up to date, and of the item a move of it is on its way to. */
   mark(place: PlaceEntry, key: string): void;
   /** The element focus is on, through shadow roots. */
@@ -186,6 +237,25 @@ export interface Board {
   /** The drag under way, if any. */
   readonly drag: Drag;
   readonly menus: Menus;
+}
+
+/**
+ * The first line of text an item shows, outside its Move control and menu,
+ * with its spaces drawn together: what names an item that has no name of
+ * its own. The empty string when it shows no text.
+ */
+export function firstLine(el: HTMLElement): string {
+  const doc = el.ownerDocument;
+  const walker = doc.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);
+  for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
+    const parent = n.parentElement;
+    const apart = parent?.closest('.oad-move-control, .oad-move-menu, [aria-hidden="true"]') ?? null;
+    if (parent === null || (apart !== null && el.contains(apart))) continue;
+    const line = (n.nodeValue ?? '').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).find((l) => l !== '');
+    if (line === undefined) continue;
+    return [...line].slice(0, NAME_MAX).join('').trim();
+  }
+  return '';
 }
 
 const shared = new WeakMap<HTMLElement, Moves>();
@@ -254,11 +324,17 @@ export function createMoves(layer: HTMLElement, options: MovesOptions = {}): Mov
   const held = (place: PlaceEntry, key: string): string => JSON.stringify([place.key, key]);
   /** The move of an item of this key on its way into this place, once that key may stand for it there. */
   const incoming = (place: PlaceEntry, key: string): Pending | undefined => {
-    for (const m of pending.values()) if (m.to === place && m.key === key && !m.taken) return m;
+    for (const m of pending.values()) if (m.to === place && m.key === key && !m.taken && !m.within) return m;
     return undefined;
   };
-  /** Whether the place a move went to draws the item now. */
-  const landed = (m: Pending): boolean => !m.taken && m.to.items.has(m.key);
+  /** The elements of every item a place draws. */
+  const drawnOf = (p: PlaceEntry): HTMLElement[] => p.drawn;
+  /** Whether the place a move went to draws the item now: within its own place, at the position it was sent to. */
+  const landed = (m: Pending): boolean => {
+    if (!m.within) return !m.taken && m.to.items.has(m.key);
+    const now = m.to.items.get(m.key);
+    return now !== undefined && drawnOf(m.to).indexOf(now.element) === m.index;
+  };
   const current = (m: Pending): boolean => pending.get(held(m.from, m.key)) === m;
 
   const board: Board = {
@@ -287,6 +363,14 @@ export function createMoves(layer: HTMLElement, options: MovesOptions = {}): Mov
       out.sort((a, b) => (a.el === b.el ? 0 : a.el.compareDocumentPosition(b.el) & 4 ? -1 : 1));
       return out.map(({ place, label }) => ({ place, label }));
     },
+    standing(item) {
+      const p = item.place;
+      if (!p.reorder || p.take === null || !usable(p)) return null;
+      const all = drawnOf(p);
+      const index = all.indexOf(item.element);
+      return index < 0 || all.length < 2 ? null : { index, of: all.length };
+    },
+    drawn: drawnOf,
     busy: (item) => pending.has(held(item.place, item.key)) || incoming(item.place, item.key) !== undefined,
     send,
     mark,
@@ -323,9 +407,11 @@ export function createMoves(layer: HTMLElement, options: MovesOptions = {}): Mov
     const a = drag.active;
     const away = pending.get(held(place, key));
     const into = incoming(place, key);
+    // Put elsewhere in its own place and drawn there: the item itself shows the move on its way.
+    const here = away !== undefined && away.within && landed(away);
     setAttr(el, 'data-oad-lifted', a !== null && a.key === key && a.from === place);
-    setAttr(el, 'data-oad-away', away !== undefined && away.answer !== 'refused' && away.away === el);
-    setAttr(el, 'data-oad-moving', into !== undefined && into.answer === null);
+    setAttr(el, 'data-oad-away', away !== undefined && away.answer !== 'refused' && away.away === el && !here);
+    setAttr(el, 'data-oad-moving', (into !== undefined && into.answer === null) || (here && away.answer === null));
     setAttr(el, 'aria-busy', away?.answer === null || into?.answer === null ? 'true' : null);
     menus.state(entry);
   }
@@ -342,7 +428,8 @@ export function createMoves(layer: HTMLElement, options: MovesOptions = {}): Mov
     const copy = m.copy;
     const box = containerOf(m.to);
     if (copy === null || box === null) return;
-    const others = [...m.to.items.values()].map((e) => e.element).filter((el) => el.parentElement === box);
+    // In a place that takes a position, the position counts every item drawn there, without the item itself.
+    const others = (m.to.reorder ? drawnOf(m.to).filter((el) => el !== m.away) : [...m.to.items.values()].map((e) => e.element)).filter((el) => el.parentElement === box);
     const before = others[m.index] ?? null;
     if (copy.parentElement !== box || copy.nextElementSibling !== before) box.insertBefore(copy, before);
     setAttr(box, 'data-oad-landing', true);
@@ -357,14 +444,31 @@ export function createMoves(layer: HTMLElement, options: MovesOptions = {}): Mov
     if (box !== null && box.querySelector(':scope > .oad-move-on-way') === null) setAttr(box, 'data-oad-landing', false);
   }
 
-  function send(item: ItemEntry, to: PlaceEntry, how: 'drag' | 'menu', at?: { x: number; y: number }): HTMLElement | null {
+  function send(item: ItemEntry, to: PlaceEntry, how: 'drag' | 'menu', where?: Where): HTMLElement | null {
     const take = to.take;
-    if (disposed || board.busy(item) || take === null || !usable(to) || to === item.place) return null;
-    const target = board.targets(item).find((t) => t.place === to);
-    if (target === undefined) return null;
-    // Where it stands on its way: under the pointer for a drag, first for the menu.
+    if (disposed || board.busy(item) || take === null || !usable(to)) return null;
+    const within = to === item.place;
+    let label = '';
+    let total = 0;
+    if (within) {
+      const standing = board.standing(item);
+      if (standing === null) return null;
+      total = standing.of;
+    } else {
+      const target = board.targets(item).find((t) => t.place === to);
+      if (target === undefined) return null;
+      label = target.label;
+    }
+    // Where it stands on its way: at the position chosen in a place that takes one; otherwise under the pointer for a drag, first for the menu.
     let index = 0;
-    if (at !== undefined) {
+    const at = where !== undefined && 'x' in where ? where : undefined;
+    if (to.reorder) {
+      const others = drawnOf(to).filter((el) => el !== item.element);
+      const asked = where !== undefined && 'index' in where ? where.index : 0;
+      index = Number.isInteger(asked) ? Math.max(0, Math.min(asked, others.length)) : 0;
+      // Put where it stands already: nothing moves.
+      if (within && index === drawnOf(to).indexOf(item.element)) return null;
+    } else if (at !== undefined) {
       const box = containerOf(to);
       const els = [...to.items.values()].map((e) => e.element).filter((el) => el.parentElement === box);
       index = els.length;
@@ -378,13 +482,14 @@ export function createMoves(layer: HTMLElement, options: MovesOptions = {}): Mov
     }
     const copy = liftedCopy(item.element);
     copy.classList.add('oad-move-on-way');
-    const m: Pending = { key: item.key, from: item.place, to, label: target.label, name: item.name === '' ? MOVE_WORDS.unnamed(item.position) : item.name, how, index, taken: to.items.has(item.key), copy, away: item.element, answer: null, timer: undefined, focused: false };
+    const m: Pending = { key: item.key, from: item.place, to, label, name: item.name === '' ? MOVE_WORDS.unnamed(item.position) : item.name, how, index, within, total, taken: !within && to.items.has(item.key), copy, away: item.element, answer: null, timer: undefined, focused: false };
     pending.set(held(item.place, item.key), m);
     standCopy(m);
     mark(item.place, item.key);
     let answer: Promise<boolean>;
     try {
-      answer = Promise.resolve(take(item.place.key, item.key));
+      // A place without `reorder` is called as it always was, without a position.
+      answer = Promise.resolve(to.reorder ? take(item.place.key, item.key, index) : take(item.place.key, item.key));
     } catch {
       answer = Promise.resolve(false);
     }
@@ -449,7 +554,7 @@ export function createMoves(layer: HTMLElement, options: MovesOptions = {}): Mov
       dropCopy(m);
       markIn(m.from, m.key);
       markIn(m.to, m.key);
-      if (m.how === 'menu') say(MOVE_WORDS.moved(m.label));
+      if (m.how === 'menu') say(m.within ? MOVE_WORDS.placed(m.index + 1, m.total) : MOVE_WORDS.moved(m.label));
       return;
     }
     dropCopy(m);
@@ -513,7 +618,7 @@ export function createMoves(layer: HTMLElement, options: MovesOptions = {}): Mov
   }
 
   function makePlace(key: string): Place {
-    const entry: PlaceEntry = { key, element: null, region: null, container: null, items: new Map(), take: null, disposed: false };
+    const entry: PlaceEntry = { key, element: null, region: null, container: null, items: new Map(), drawn: [], reorder: false, take: null, disposed: false };
     places.set(key, entry);
     return {
       set(state) {
@@ -528,16 +633,25 @@ export function createMoves(layer: HTMLElement, options: MovesOptions = {}): Mov
         entry.region = state.region ?? null;
         entry.container = state.container ?? null;
         entry.take = typeof state.take === 'function' ? state.take : null;
+        entry.reorder = state.reorder === true;
         setAttr(state.element, 'data-oad-place', true);
         if (oldRegion !== null && oldRegion !== (entry.region ?? entry.element)) setAttr(oldRegion, 'data-oad-target', false);
         const before = entry.items;
         const next = new Map<string, ItemEntry>();
-        const list = Array.isArray(state.items) ? state.items : [];
+        const list = (Array.isArray(state.items) ? state.items : []).filter(
+          // The copies the moves draw of an item stand for it and are never an item themselves.
+          (it) => it !== null && typeof it === 'object' && typeof it.key === 'string' && it.element !== null && typeof it.element === 'object' && it.element.nodeType === 1 && !it.element.classList.contains('oad-move-on-way') && !it.element.classList.contains('oad-move-lift'),
+        );
+        const own = list.map((it) => it.element);
+        const given = Array.isArray(state.drawn) ? [...new Set(state.drawn)].filter((el) => el !== null && typeof el === 'object' && el.nodeType === 1 && !el.classList.contains('oad-move-on-way') && !el.classList.contains('oad-move-lift')) : null;
+        const shown = new Set(given ?? []);
+        entry.drawn = given !== null && own.every((el) => shown.has(el)) ? given : [...new Set(own)];
         for (const it of list) {
-          if (it === null || typeof it !== 'object' || typeof it.key !== 'string' || it.element === null || typeof it.element !== 'object' || it.element.nodeType !== 1 || next.has(it.key)) continue;
+          if (next.has(it.key)) continue;
           const to = Array.isArray(it.to) ? it.to.filter((t: MoveTarget) => t !== null && typeof t === 'object' && typeof t.place === 'string' && typeof t.label === 'string' && t.place !== key) : [];
-          const position = typeof it.position === 'number' && Number.isInteger(it.position) && it.position >= 1 ? it.position : next.size + 1;
-          const item: ItemEntry = { key: it.key, place: entry, element: it.element, name: typeof it.name === 'string' ? it.name.trim().slice(0, 200) : '', position, to };
+          const position = typeof it.position === 'number' && Number.isInteger(it.position) && it.position >= 1 ? it.position : entry.drawn.indexOf(it.element) + 1;
+          const named = typeof it.name === 'string' ? it.name.trim().slice(0, 200) : '';
+          const item: ItemEntry = { key: it.key, place: entry, element: it.element, name: named === '' ? firstLine(it.element) : named, position, to };
           next.set(it.key, item);
           owners.set(it.element, { place: entry, key: it.key });
           setAttr(it.element, 'data-oad-movable', true);
@@ -565,6 +679,7 @@ export function createMoves(layer: HTMLElement, options: MovesOptions = {}): Mov
         const region = entry.region ?? entry.element;
         if (region !== null) setAttr(region, 'data-oad-target', false);
         entry.items = new Map();
+        entry.drawn = [];
         queueCheck();
         // The moves of a layer with no place left end with the draw, so that nothing of them outlives the surface.
         if (places.size === 0) queueMicrotask(() => {

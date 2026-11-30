@@ -42,10 +42,10 @@ const activeIs = (expression: string): Promise<boolean> => page.eval<boolean>(`w
 const menuOpen = (): Promise<boolean> => page.eval<boolean>(`window.__q('.oad-move-menu:not([hidden])') !== null`);
 const entries = (): Promise<string[]> => page.eval<string[]>(`window.__qa('.oad-move-menu .oad-move-entry').map((e) => e.textContent)`);
 
-test('a list whose items may go elsewhere gives each a Move control named by its position, and a drag reaches the app once, through the list it lands in', { skip: SKIP, timeout: 90_000 }, async () => {
+test('a list whose items may go elsewhere gives each a Move control named by its first line of text, and a drag reaches the app once, through the list it lands in', { skip: SKIP, timeout: 90_000 }, async () => {
   await open();
-  assert.equal(await page.eval(`${ctl('Write the release notes')}.getAttribute('aria-label')`), 'Move item 1');
-  assert.equal(await page.eval(`${ctl('Pick a date for the beta')}.getAttribute('aria-label')`), 'Move item 2');
+  assert.equal(await page.eval(`${ctl('Write the release notes')}.getAttribute('aria-label')`), 'Move Write the release notes');
+  assert.equal(await page.eval(`${ctl('Pick a date for the beta')}.getAttribute('aria-label')`), 'Move Pick a date for the beta');
   await page.drag(await at(card('Pick a date for the beta'), 0.3, 0.3), await at(list('Doing'), 0.5, 0.6));
   await page.settle(300);
   assert.deepEqual(await titles('Doing'), ['Pick a date for the beta', 'Fix the slow first load', 'Translate the sign-in page']);
@@ -156,8 +156,8 @@ test('an item without a key of its own has no Move control and cannot be lifted'
   await page.mouse('up', await at(list('Doing'), 0.5, 0.6));
   await page.settle(200);
   assert.equal((await sent()).length, 0);
-  // Its neighbors are still named by their positions in the list.
-  assert.equal(await page.eval(`${ctl('Pick a date for the beta')}.getAttribute('aria-label')`), 'Move item 2');
+  // Its neighbors are still named, by their first lines of text.
+  assert.equal(await page.eval(`${ctl('Pick a date for the beta')}.getAttribute('aria-label')`), 'Move Pick a date for the beta');
 });
 
 test('a list in a dialog moves items only within the dialog, and the lists behind it take no part while it is open', { skip: SKIP, timeout: 90_000 }, async () => {

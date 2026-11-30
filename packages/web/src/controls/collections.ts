@@ -15,30 +15,46 @@ import { labelHeadline, ownName } from './header.ts';
 
 /** What a list's Move menus offer, as the page draws them. */
 export interface ListMoveOffer {
-  /** The lists its items may go to, in the order of the view: the key to raise `move` on and the label the menu names. */
-  readonly to: readonly { readonly list: string; readonly label: string }[];
-  /** The items that may move, in order: the id of each one's instance of the item slot, and its position in the list from 1. */
+  /** Whether a person puts the list's own items in order: a move onto it, or within it, names the place the item takes. */
+  readonly reorderable: boolean;
+  /**
+   * The lists its items may go to, in the order of the view: the key to raise
+   * `move` on, the label the menu names, and whether a person orders that
+   * list (a move onto it then names the place the item takes there).
+   */
+  readonly to: readonly { readonly list: string; readonly label: string; readonly reorderable: boolean }[];
+  /** The items that may move, in order: the id of each one's instance of the item slot, and its position in the list from 1, counting every item the list draws. */
   readonly items: readonly { readonly id: string; readonly position: number }[];
 }
 
 /**
  * What the page offers for moving the items of a list: null when the list
- * takes no part or has nowhere to send them. Every item not held in place
- * (`fixed`) gets a Move control, whose menu names each list of `to`.
+ * takes no part, or has nowhere to send them and is not one a person puts
+ * in order. Every item not held in place (`fixed`) gets a Move control,
+ * whose menu orders the list when it is reorderable and names each list of
+ * `to`.
  */
 export function listMoveOffer(node: ViewNode): ListMoveOffer | null {
   const move = listMove(node);
-  if (move === null || move.to.length === 0) return null;
+  if (move === null || (move.to.length === 0 && !move.reorderable)) return null;
   const fixed = new Set(move.fixed);
-  return { to: move.to, items: slot(node, 'item').flatMap((inst, i) => (fixed.has(inst.id) ? [] : [{ id: inst.id, position: i + 1 }])) };
+  return {
+    reorderable: move.reorderable,
+    to: move.to.map((t) => ({ list: t.list, label: t.label, reorderable: t.reorderable })),
+    items: slot(node, 'item').flatMap((inst, i) => (fixed.has(inst.id) ? [] : [{ id: inst.id, position: i + 1 }])),
+  };
 }
 
 /**
  * A list. When the presenter says its items may go to other lists of its
- * move group (`listMove`), the list is a place of the surface's moves
- * (`paint/move.ts`): each item not held in place gets a Move control and can
- * be dragged, and a move is raised as `move` on the list the item lands in,
- * naming the list it came from and the item's slot instance id.
+ * move group, or that a person puts it in order (`listMove`), the list is a
+ * place of the surface's moves (`paint/move.ts`): each item not held in
+ * place gets a Move control and can be dragged, and a move is raised as
+ * `move` on the list the item lands in, naming the list it came from and
+ * the item's slot instance id, and, when that list is reorderable, the
+ * place the item takes there. The list draws every item it is given, so a
+ * place counted among the elements it draws is the place the presenter
+ * counts among the list's items.
  */
 export const listControl: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
@@ -54,9 +70,10 @@ export const listControl: ControlRenderer = (ctx) => {
     const index = Number(li.getAttribute('data-index'));
     if (selectable && Number.isInteger(index)) void ctx.event('select', { index });
   };
-  // An item moved here from another list: raised through this list's own node, and answered by the app.
-  const take = (from: string, id: string): Promise<boolean> => ctx.event('move', { from, id }).then((r) => r?.ok === true);
-  const moves = (node: ViewNode): void => {
+  // An item moved here, from another list or from elsewhere in this one: raised through this list's own node, and answered by the app. The place is given only to a list a person orders.
+  const take = (from: string, id: string, index?: number): Promise<boolean> =>
+    ctx.event('move', index === undefined ? { from, id } : { from, id, index }).then((r) => r?.ok === true);
+  const moves = (node: ViewNode, instances: readonly { id: string }[]): void => {
     const offer = listMoveOffer(node);
     if (offer === null) {
       place?.place.dispose();
@@ -72,10 +89,12 @@ export const listControl: ControlRenderer = (ctx) => {
     const movable: MovableItem[] = [];
     for (const it of offer.items) {
       const li = items.get(it.id);
-      // The list gives its items no name of their own: the Move control names one by its position.
+      // An item is named by its first line of text, read by the moves; its position names it only when it shows no text.
       if (li !== undefined) movable.push({ key: it.id, element: li, name: '', position: it.position, to });
     }
-    place.place.set({ element, container: ul, items: movable, take });
+    // Every item drawn, those held in place among them, in the order of the list: the places a move counts.
+    const drawn = instances.map((i) => items.get(i.id)).filter((li): li is HTMLElement => li !== undefined);
+    place.place.set({ element, container: ul, items: movable, drawn, reorder: offer.reorderable, take });
   };
   ul.addEventListener('click', (event) => {
     if (!selectable) return;
@@ -128,7 +147,7 @@ export const listControl: ControlRenderer = (ctx) => {
       setText(empty, text(node, 'empty', 500) || 'Nothing to show yet.');
       setAttr(empty, 'hidden', !isEmpty);
       setAttr(ul, 'hidden', isEmpty);
-      moves(node);
+      moves(node, instances);
     },
     dispose() {
       place?.place.dispose();
