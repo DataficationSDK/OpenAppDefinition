@@ -45,9 +45,10 @@ import { createPageTools, isPageTool, pageCallRecord, pageToolList } from './ser
 import type { PageCall } from './server-page-tools.ts';
 import { DraftRuns, MAX_START_CHECK_MS, slowWords, stoppedWords } from './server-runs.ts';
 import type { Replaced } from './server-runs.ts';
-import { DESCRIPTIONS, INSTRUCTIONS, MAX_RESULT_CHARS, SHOWN_DESCRIPTIONS, askedLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
+import { DESCRIPTIONS, INSTRUCTIONS, MAX_RESULT_CHARS, SERVER_DESCRIPTION, SERVER_TITLE, SERVER_WEBSITE, SHOWN_DESCRIPTIONS, titled, askedLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
 import { CHANGED_SENTENCE, CREATED_OPEN_SENTENCE, ELSEWHERE_SENTENCE, IMPORTED_SENTENCE, OPENED_SENTENCE, SCREEN_SENTENCE, closedWords, notShownSentence } from './server-text.ts';
 import { SCREEN_SERVER_CAPABILITIES } from './screen-server.ts';
+import { serverIcons } from './server-icon.ts';
 import { lookLimits } from './look-run.ts';
 import { USE_REPORT_TOOL, markShown, readShown, useLine, useOf, useReportText } from './use-report.ts';
 import { omittedOf, wireScreen } from './server-screen.ts';
@@ -262,7 +263,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const runs = new DraftRuns({ drafts, ...(options.maxRunning === undefined ? {} : { maxRunning: options.maxRunning }), ...(options.host === undefined ? {} : { host: options.host }), ...(options.maxStartCheckMs === undefined ? {} : { maxStartCheckMs: options.maxStartCheckMs }) });
   const serverVersion = version();
   const screenOn = options.screen !== false;
-  const server = new Server({ name: 'oad-author', version: serverVersion }, { capabilities: screenOn ? { tools: {}, resources: {}, ...SCREEN_SERVER_CAPABILITIES } : { tools: {} }, instructions: INSTRUCTIONS });
+  const server = new Server({ name: 'oad-author', title: SERVER_TITLE, version: serverVersion, description: SERVER_DESCRIPTION, websiteUrl: SERVER_WEBSITE, icons: serverIcons() }, { capabilities: screenOn ? { tools: {}, resources: {}, ...SCREEN_SERVER_CAPABILITIES } : { tools: {} }, instructions: INSTRUCTIONS });
   const clock = options.clock ?? Date.now;
   const journal = options.recordCalls === true ? new CallJournal(drafts.folder, options.maxCallsFileBytes === undefined ? {} : { maxBytes: options.maxCallsFileBytes }) : undefined;
   let inFlight = 0;
@@ -328,10 +329,10 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     return { kind: 'agent', id: id === TOOLS_AUTHOR.id || id === DEFAULT_AUTHOR_ID ? `client-${id}` : id };
   };
 
-  const tools: Tool[] = (Object.keys(INPUT_SCHEMAS) as ToolName[]).map((name) => ({ name, description: DESCRIPTIONS[name], inputSchema: (name === 'add_asset' ? addAssetSchema(fetching) : INPUT_SCHEMAS[name]) as unknown as Tool['inputSchema'] }));
+  const tools: Tool[] = (Object.keys(INPUT_SCHEMAS) as ToolName[]).map((name) => titled({ name, description: DESCRIPTIONS[name], inputSchema: (name === 'add_asset' ? addAssetSchema(fetching) : INPUT_SCHEMAS[name]) as unknown as Tool['inputSchema'] }));
   // A client that is shown apps in the chat reads of the chat where the others read of an address.
   const shownTools: Tool[] = tools.map((t) => ({ ...t, description: SHOWN_DESCRIPTIONS[t.name as ToolName] ?? t.description }));
-  server.setRequestHandler(ListToolsRequestSchema, async () => (screen?.draws() === true ? { tools: await screen.tools(shownTools, pageToolList()) } : { tools }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => (screen?.draws() === true ? { tools: await screen.tools(shownTools, pageToolList().map(titled)) } : { tools }));
 
   const nameOf = (tool: string, args: Record<string, unknown>): { ok: true; name: string } | { ok: false; result: CallToolResult } => {
     const problem = draftNameProblem(args['name']);

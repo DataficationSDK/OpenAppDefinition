@@ -10,6 +10,7 @@ import { MAX_PAINT_CELLS, MAX_PAINT_GRID } from './look.ts';
 import type { LookResult } from './look.ts';
 import { slowWords } from './server-runs.ts';
 import type { Replaced } from './server-runs.ts';
+import type { PageToolName } from './server-page-tools.ts';
 
 export const INSTRUCTIONS = [
   'These tools write apps in Open App Definition (OAD), where one JSON document describes a whole app, and run them for the person to use: in the chat, when the chat shows them, or in the person\'s browser on this computer.',
@@ -110,6 +111,91 @@ export const DESCRIPTIONS = {
     'It names no person and holds nothing a person typed and no words of the app.',
   ].join(' '),
 } as const;
+
+/** The server's name for a person, beside its technical name `oad-author`. */
+export const SERVER_TITLE = 'Open App Definition';
+/** What the server is for, in one sentence for a person who sees it listed in a chat product. */
+export const SERVER_DESCRIPTION = 'Lets an assistant write a small app for you, show it running in the chat or in your browser, and change it as you ask.';
+/** The project's website. */
+export const SERVER_WEBSITE = 'https://openappdefinition.org';
+
+/** The longest title a tool has. */
+export const MAX_TITLE_CHARS = 32;
+
+/**
+ * What a chat product may show for each tool in place of its name: what it
+ * does, in a person's words, a verb first. The model's tools first, then the
+ * tools the app's page in the chat calls for itself.
+ */
+export const TITLES: Record<keyof typeof DESCRIPTIONS | PageToolName, string> = {
+  guide: 'Read the guide',
+  list_apps: 'List the apps',
+  read_app: 'Read an app',
+  create_app: 'Create an app',
+  import_app: 'Import an app file',
+  change_app: 'Change an app',
+  undo_change: 'Undo the last change',
+  add_asset: 'Add a picture',
+  look_at_app: 'Look at an app',
+  open_app: 'Open an app',
+  read_use_report: 'Read the use report',
+  app_view: 'Show and use the app',
+  app_answer: "Give the person's answer",
+  app_file: 'Read a picture of the app',
+  app_open_in_browser: 'Open the app in the browser',
+  app_document: 'Read the app file to save',
+};
+
+/**
+ * What kind of thing each tool does, for a chat product that decides by it
+ * whether to ask the person first. Read only: changes no draft, no file of
+ * the person's and no running app. Not destructive: it only adds, or what it
+ * changes the tools can take back. Idempotent: a second call with the same
+ * input changes nothing more. Open world: it can reach beyond this computer,
+ * or start an app that can. Where the code leaves a doubt, the more careful
+ * value is given.
+ */
+export const HINTS: Record<keyof typeof DESCRIPTIONS | PageToolName, Readonly<{ readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean }>> = {
+  // Reads the guide's files of this package.
+  guide: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Reads the drafts folder and asks which drafts run.
+  list_apps: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Reads one definition.
+  read_app: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Makes a draft under a name not in use and starts it, which may stop the app used least recently; its data is kept and open_app starts it again. A second call is refused, since the name is taken.
+  create_app: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  // As create_app, from a file of the person's that it reads and never changes.
+  import_app: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  // A change of the definition is kept in its history, but a sample document it replaces or removes is not, and the running app is replaced by the new version.
+  change_app: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  // Takes back the newest change with no way to bring it back, and a picture the tools no longer keep comes back without it.
+  undo_change: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  // May fetch from the web, and may replace an asset whose picture the tools keep only for a while.
+  add_asset: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  // Runs the app in a copy kept in memory, whose services answer from the sample document only; nothing is written.
+  look_at_app: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Starts the app when it is not running, which may stop the app used least recently, as create_app does.
+  open_app: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  // Reads the host's record of real use; the note of what it has shown is the tools' own.
+  read_use_report: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Opens the app when asked, and passes on what the person does in it, such as removing an entry or adding a file.
+  app_view: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  // Gives the person's answer to a permission request or a confirmation, which may let the app reach outside or remove something.
+  app_answer: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  // Reads a picture from the app that runs on this computer, or from the draft; never starts the app.
+  app_file: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Starts the app when it is not running, as open_app does, and gives its address.
+  app_open_in_browser: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  // Reads a part of the definition file.
+  app_document: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+};
+
+/** A tool as `tools/list` gives it, with its title and its hints. */
+export function titled<T extends { name: string }>(tool: T): T & { title: string; annotations: { title: string; readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean } } {
+  const name = tool.name as keyof typeof TITLES;
+  if (!Object.hasOwn(TITLES, name) || !Object.hasOwn(HINTS, name)) throw new Error(`The tool ${tool.name} has no title or no hints.`);
+  return { ...tool, title: TITLES[name], annotations: { title: TITLES[name], ...HINTS[name] } };
+}
 
 /**
  * The descriptions that differ for a client that shows the app in the chat,
