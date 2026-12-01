@@ -687,7 +687,7 @@ Take a person somewhere: another view of this app, or a web address outside it. 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
 | `label` | `string` | required | Where the link goes, in words. |
-| `view` | `string` | optional | Name of a view in this app to open. Following the link opens it with input, as a navigate step would. |
+| `view` | `string` | optional | Name of a view in this app to open. Following the link opens it with input, as a navigate step would: a view the app's navigation offers as a section, with that section's input, is that section chosen, and any other view opens on top of the current one with a way back. |
 | `input` | `any` | optional | Values passed to the view as its input. |
 | `url` | `string` | optional | Absolute address outside the app. A person must activate it; the host shows where it leads before leaving and does not fetch it beforehand. |
 
