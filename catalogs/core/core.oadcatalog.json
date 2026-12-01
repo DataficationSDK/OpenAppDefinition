@@ -325,7 +325,7 @@
             "y": { "type": "number", "description": "Top edge." },
             "width": { "type": "number", "minimum": 0, "description": "Width, as a fraction of the canvas width." },
             "height": { "type": "number", "minimum": 0, "description": "Height, as a fraction of the canvas height." },
-            "source": { "type": "string", "description": "The uri of a file reference returned by a capability, which needs no grant, or an absolute http or https address, which the host loads only under an http.read grant for that origin. It is the only part of a scene that can cause a fetch, and the address the egress rule applies to." },
+            "source": { "type": "string", "description": "asset: followed by the name of a picture the app carries, or the uri of a file reference returned by a capability, neither of which needs a grant; or an absolute http or https address, which the host loads only under an http.read grant for that origin. It is the only part of a scene that can cause a fetch, and the address the egress rule applies to." },
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the shape's center. Defaults to 0." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." },
             "motion": { "$ref": "#/types/Motion", "description": "How this shape moves when the scene changes and it stays in it, as the canvas's motion says; given here, it overrides the canvas's motion for this shape." },
@@ -875,7 +875,7 @@
       "since": "0.1.0",
       "interface": {
         "props": {
-          "source": { "type": "string", "description": "Where the image comes from: the uri of a file reference returned by a capability, which needs no grant, or an absolute http or https address, which the host loads only when the app holds an http.read grant for that origin. Any other value is not loaded, and a refused image shows its alt text.", "remote": true },
+          "source": { "type": "string", "description": "Where the image comes from: asset: followed by the name of a picture the app carries in its assets, such as asset:logo, or the uri of a file reference returned by a capability, neither of which needs a grant; or an absolute http or https address, which the host loads only when the app holds an http.read grant for that origin. Any other value is not loaded, and a refused image shows its alt text.", "remote": true },
           "alt": { "type": "string", "description": "What the image shows, for people who cannot see it. Use an empty string only for a purely decorative image, which the host then hides from assistive technology." },
           "fit": {
             "type": { "type": "string", "enum": ["contain", "cover"] },
@@ -1647,7 +1647,7 @@
         "props": {
           "scene": {
             "type": "Shape[]",
-            "description": "Everything drawn on the canvas, in drawing order. Normally an expression over state, so the drawing follows the app's state as rules and actions change it. Only the source of an image shape can cause a fetch: a remote address loads only when the app holds an http.read grant for that origin, and file references returned by a capability need none.",
+            "description": "Everything drawn on the canvas, in drawing order. Normally an expression over state, so the drawing follows the app's state as rules and actions change it. The source of an image shape may be asset: followed by the name of a picture the app carries, which needs no grant. Only that source can cause a fetch: a remote address loads only when the app holds an http.read grant for that origin, and file references returned by a capability need none.",
             "remote": true
           },
           "label": { "type": "string", "description": "What the canvas is, such as Snake game board; the accessible name." },
@@ -1670,7 +1670,7 @@
           },
           "symbols": {
             "type": { "type": "object", "additionalProperties": { "type": "array", "items": { "$ref": "#/types/Shape" } } },
-            "description": "Drawings made once and placed many times by use shapes, by name: each a list of shapes in the space a group gives its shapes, around its origin at 0, 0. A shape of a symbol whose fill or stroke is the name given is drawn in the color of the placement. A symbol may place other symbols, as groups nest. Use one for a figure a scene shows many times, such as a block of a game with its light and shade, a playing piece or a marker: the scene then says only where each one is and in what color. Only the source of an image shape can cause a fetch, as in scene.",
+            "description": "Drawings made once and placed many times by use shapes, by name: each a list of shapes in the space a group gives its shapes, around its origin at 0, 0. A shape of a symbol whose fill or stroke is the name given is drawn in the color of the placement. A symbol may place other symbols, as groups nest. Use one for a figure a scene shows many times, such as a block of a game with its light and shade, a playing piece or a marker: the scene then says only where each one is and in what color. The source of an image shape may be asset: and the name of a picture the app carries, and only that source can cause a fetch, as in scene.",
             "required": false,
             "remote": true
           },
