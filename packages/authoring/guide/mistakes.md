@@ -88,6 +88,12 @@ flatten(state.ink.map(s, range(size(s.points) - 1).map(i, {kind: 'line', x: s.po
 { "each": { "in": "state.notes", "as": "n", "key": "n.id" }, "view": "notebook", "with": { "id": "=n.notebook" }, "label": "=n.text", "icon": "file" }
 ```
 
+**A part that exports an action which writes an input its parent drives.** The jar exporting `setGoal`: alone it works, but inside the gift fund, whose `with` drives the goal, every run fails with `state.readonly`. Fix: export only actions that leave driven inputs alone; the parent changes the input through what it gives in `with` (see `parts`).
+
+```json quiet=jar#/exports/actions
+["putIn", "setGoal"]
+```
+
 ## The document
 
 **`schema.invalid`**: a key the format does not have, a required key left out, or a value of the wrong shape. The commonest: an action without `description`.
@@ -242,6 +248,26 @@ Fix: `"valueLabel": "Glasses", "unit": "glasses", "goal": { "value": 8, "label":
 
 Fix: add `"foreground": true` beside `every` when that is what you mean, or ask for `core:scheduler` (see `capabilities`).
 
+## Parts
+
+**`part.notExported`**: the parent reads, runs, hears or places something the part does not list in its `exports`. Fix: add it to the part's `exports`, or use what the part exports.
+
+```json wrong=gift#/state/weeksLeft/derive expect=part.notExported
+"ceil(parts.jar.state.goal / 20)"
+```
+
+**`action.unknown`** for a part's action run without the part's name. Fix: `jar.putIn`, the part's name, a dot and the action.
+
+```json wrong=gift#/actions/saveWeek/steps expect=action.unknown
+[ { "run": "putIn", "with": { "amount": 20 } } ]
+```
+
+**`part.unknownDefinition`**: a part's `definition` names the app or its id, not the alias under `uses.definitions`. Fix: `"definition": "jarApp"`.
+
+```json wrong=gift#/parts/jar/definition expect=part.unknownDefinition
+"jar"
+```
+
 ## Other codes the check reports
 
 | Code | Cause | Fix |
@@ -259,6 +285,7 @@ Fix: add `"foreground": true` beside `every` when that is what you mean, or ask 
 | `action.confirmBypassed` | A rule, a flow or an action without `confirm` runs an action that has one. | Let a person run it from a screen. |
 | `flow.fieldWrite` | A step writes the field that holds a flow's stage. | Move the stage with `send`. |
 | `flow.unknownEvent` | A `send` of an event no stage of the flow handles. | Fix the name. |
+| `export.notStored` | An exported input whose path is not a stored entry, such as `"goal"` for `"state.goal"`. | Give the path of a stored entry, such as `state.goal`. |
 | `view.tabUnnamed` (warning) | A child of `core:tabs` with nothing to name its tab, such as a plain `core:stack`. | Wrap it in a `core:group` with a `title` (see `views`). |
 
 ## When the app runs
@@ -282,3 +309,4 @@ These come from a running app, not from the check. The person or agent sees the 
 
 - `start` for how to work and the rules of thumb.
 - `expressions`, `state`, `actions`, `views` and `capabilities` for each area in full.
+- `parts` for an app that includes another.

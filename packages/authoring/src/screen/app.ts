@@ -41,6 +41,9 @@ export const TIMERS_PER_TURN = 64;
 /** Lines said through `say` in any one second, at most; more are dropped. */
 export const LINES_PER_SECOND = 3;
 
+/** Included definitions the page takes from its data, at most: as many as an app may include. A list longer than that, or one that holds anything but objects, is not taken. */
+export const MAX_INCLUDED = 16;
+
 /** Problems named when a definition does not pass its checks, at most. */
 export const PROBLEMS_SHOWN = 3;
 
@@ -253,18 +256,16 @@ export function withoutInternet(app: App, refused: () => boolean | void): App {
     }
     return target.egress(url);
   };
+  // The record of parts is fixed when the app loads, and may be frozen, which a proxy could not answer for with other values: it is seen as a frozen record of its own.
   const parts = (record: Record<string, App>): Record<string, App> => {
     const known = seen.get(record);
     if (known !== undefined) return known as Record<string, App>;
-    const made = new Proxy(record, {
-      get(t, key) {
-        const v = Reflect.get(t, key, t) as unknown;
-        return typeof key === 'string' && Object.hasOwn(t, key) && v !== null && typeof v === 'object' ? wrap(v as App) : v;
-      },
-      set: () => false,
-      defineProperty: () => false,
-      deleteProperty: () => false,
-    });
+    const made: Record<string, App> = {};
+    for (const key of Object.keys(record)) {
+      const v = record[key] as unknown;
+      made[key] = (v !== null && typeof v === 'object' ? wrap(v as App) : v) as App;
+    }
+    Object.freeze(made);
     seen.set(record, made);
     return made;
   };
@@ -423,10 +424,14 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
   let memory: MemoryHost | undefined;
   let app: App | undefined;
   try {
-    // The registry: the core catalog and the default design system, and nothing else.
+    // The registry: the core catalog, the default design system and the definitions the app includes as parts, which travel with it, and nothing else.
     const registry = new MemoryRegistry();
     registry.tryAdd(coreCatalog);
     registry.tryAdd(defaultDesign);
+    const included = (data as { included?: unknown } | null)?.included;
+    if (Array.isArray(included) && included.length <= MAX_INCLUDED && included.every((d) => d !== null && typeof d === 'object' && !Array.isArray(d) && typeof (d as { oad?: unknown }).oad === 'string')) {
+      for (const d of included) registry.tryAdd(d);
+    }
     const checked = check(definition, registry);
     if (needsMore(checked.diagnostics)) {
       // The page holds only the built-in documents; the app itself finds the rest where it runs.

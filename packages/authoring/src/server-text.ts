@@ -33,6 +33,7 @@ export const DESCRIPTIONS = {
     'The definition is checked by opening it as a person would see it. When the checks fail, nothing is made and the result lists each diagnostic with its code, its JSON pointer and its message: fix them and call again.',
     'On success the result gives the address to give the person (it works while this server runs), what the person will be asked to allow in the app\'s page, the first screen, and the problems the look found, which you fix next with change_app.',
     'Give sample only when the app uses a service: the sample document answers for it, so the app runs without the real one.',
+    'An app that includes another app as a part (guide topic "parts") finds it among the apps here by its id and version range, so create the included app first.',
     'The definition and the sample are each at most 1 MiB as JSON, and the whole call at most 4 MiB; a longer call is refused unread.',
     'The name must be new; list_apps lists the names in use.',
     'At most three apps run at once: starting a fourth stops the one used least recently, and the result names it; open_app starts it again.',
@@ -87,6 +88,7 @@ export const DESCRIPTIONS = {
   undo_change: [
     'Take back the last change of an app\'s definition, and start the version before it in place of the running one; the open page follows by itself.',
     'It never takes back the creation of the app. When the file differs from the end of its history (it was changed outside these tools, or a change was not finished), that difference counts as the last change.',
+    'An app that includes other apps as parts is brought back with those apps as they are now: taking back a change of one app never changes another.',
     'When taking back widens what the app may do, or whether it does could not be worked out, it is recorded in the history as a change of its own, the result lists what to tell the person, and taking back again would bring back what was just taken back.',
   ].join(' '),
   read_use_report: [
@@ -110,6 +112,7 @@ export const SHOWN_DESCRIPTIONS: Partial<Record<keyof typeof DESCRIPTIONS, strin
     'The definition is checked by opening it as a person would see it. When the checks fail, nothing is made and the result lists each diagnostic with its code, its JSON pointer and its message: fix them and call again.',
     'On success the result gives what the person will be asked to allow (they are asked in the app, where they see it, in the chat or in their browser, and never by you), the first screen, and the problems the look found, which you fix next with change_app.',
     'Give sample only when the app uses a service: the sample document answers for it, so the app runs without the real one.',
+    'An app that includes another app as a part (guide topic "parts") finds it among the apps here by its id and version range, so create the included app first.',
     'The definition and the sample are each at most 1 MiB as JSON, and the whole call at most 4 MiB; a longer call is refused unread.',
     'The name must be new; list_apps lists the names in use.',
   ].join(' '),
@@ -141,6 +144,7 @@ export const SHOWN_DESCRIPTIONS: Partial<Record<keyof typeof DESCRIPTIONS, strin
   undo_change: [
     'Take back the last change of an app\'s definition. The person sees the version before it in the chat, under this call; the app shown above it in the conversation folds to one line, and the page in their browser follows by itself when the app is open there.',
     'It never takes back the creation of the app. When the file differs from the end of its history (it was changed outside these tools, or a change was not finished), that difference counts as the last change.',
+    'An app that includes other apps as parts is brought back with those apps as they are now: taking back a change of one app never changes another.',
     'When taking back widens what the app may do, or whether it does could not be worked out, it is recorded in the history as a change of its own, the result lists what to tell the person, and taking back again would bring back what was just taken back.',
   ].join(' '),
 };

@@ -51,11 +51,12 @@ const TOPICS: readonly { id: string; title: string; summary: string }[] = [
   { id: 'flows', title: 'Flows', summary: 'State machines for processes with named stages: singleton and collection flows, transitions, guards and timers.' },
   { id: 'people', title: 'People and roles', summary: 'Several people on one app: shared state, ids and names, roles, only the owner may, who uses the app, and who may act.' },
   { id: 'agents', title: 'Agents', summary: 'What an app gives an agent: tools, resources, events and instructions, and how to keep what is private off the agent surface.' },
+  { id: 'parts', title: 'Parts: apps inside apps', summary: 'Including a whole app inside another, for a piece several apps share or one that is useful alone and inside a larger app (most apps need none): exports, uses.definitions, parts, and how to work with both apps as drafts.' },
   { id: 'changing', title: 'Changing an app', summary: 'Editing an app in small steps with patches, the changes that need a person\'s yes, history, versions, and what happens to the data of people who use it.' },
 ];
 
 /** The example apps, in the order the guide introduces them. */
-const EXAMPLES: readonly string[] = ['water', 'reading', 'timeoff', 'weather', 'plants', 'groceries', 'booking', 'notes'];
+const EXAMPLES: readonly string[] = ['water', 'reading', 'timeoff', 'weather', 'plants', 'groceries', 'booking', 'notes', 'jar', 'gift'];
 
 const GENERATED = /^<!-- generated: ([a-z-]+) -->$/;
 const CHECK_COMMENT = /^<!-- (expr|names)\b[^>]*-->$/;

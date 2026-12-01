@@ -18,6 +18,8 @@ export interface ScreenData {
   definition: unknown;
   /** The sample document that answers for the services, when the app has one. */
   sample?: unknown;
+  /** The definitions the app includes as parts, at every depth, as the drafts folder holds them now, when it includes any. */
+  included?: unknown[];
   /** The version the tools gave the app with this change. */
   version?: string;
   /** Where the running app is served on this computer, when it is running. */

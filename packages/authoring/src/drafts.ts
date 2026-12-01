@@ -49,6 +49,8 @@ import {
   setAside,
   wholeEntry,
 } from './drafts-history.ts';
+import { DraftIndex, NO_PARTS, appDigest, findParts, includedDefinitions, invalidPartWords, partsWords } from './drafts-parts.ts';
+import type { Parts } from './drafts-parts.ts';
 import { DEFAULT_TIMEOUT_MS, MAX_LOOK_FILE_BYTES, look } from './look.ts';
 import type { LookOptions, LookResult } from './look.ts';
 
@@ -134,6 +136,7 @@ export type RefusalCode =
   | 'not-started'
   | 'not-timed'
   | 'nothing-to-undo'
+  | 'parts'
   | 'patch'
   | 'sample'
   | 'stopping'
@@ -294,6 +297,10 @@ export interface StartCopy {
   digest: string;
   /** The key its time is kept under: see `timeKey`. */
   key: string;
+  /** The definitions of the drafts it includes, as they were when it was copied: what the host is given with it. */
+  included: unknown[];
+  /** The key of those parts (see `appDigest`); empty when it includes none. */
+  partsKey: string;
   dispose(): Promise<void>;
 }
 
@@ -436,9 +443,12 @@ interface LookFor {
  * A look that failed on reading the sample document blames the sample, not
  * the definition. The look's words must already name the draft's own files.
  */
-function lookRefusal(result: LookResult, tried: LookFor): DraftRefusal {
+function lookRefusal(result: LookResult, tried: LookFor, parts: Parts = NO_PARTS): DraftRefusal {
   const outcome = tried.work === 'start' ? 'the app was not started' : 'nothing was written';
   if (result.diagnostics !== undefined && result.diagnostics.length > 0) {
+    // An included draft that does not pass its checks is named, with what to fix first.
+    const invalid = invalidPartWords(result.diagnostics, parts, outcome);
+    if (invalid !== undefined) return refusal('parts', invalid, { diagnostics: diagnosticLines(result.diagnostics), look: result });
     const fix = tried.work === 'start' ? 'Fix each diagnostic below with change_app and open the app again' : 'Fix each diagnostic below and try again';
     return refusal('checks', `${tried.what} does not pass its checks, so ${outcome}. ${fix}; the guide topic "mistakes" explains the common ones.`, { diagnostics: diagnosticLines(result.diagnostics), look: result });
   }
@@ -455,6 +465,13 @@ function lookRefusal(result: LookResult, tried: LookFor): DraftRefusal {
     return refusal('sample', words[tried.work], { look: result });
   }
   return refusal('not-open', `${tried.what} did not open, so ${outcome}: ${failure}`, { look: result });
+}
+
+/** What a thread that loads a definition is given of its parts: the definitions included and their key; nothing when there are none. */
+function partsInput(p: Parts | { included: unknown[]; partsKey: string }): { included?: unknown[]; parts?: string } {
+  const included = 'drafts' in p ? includedDefinitions(p) : p.included;
+  const key = 'drafts' in p ? p.key : p.partsKey;
+  return included.length === 0 ? {} : { included, parts: key };
 }
 
 function inputProblem(field: string, problem: string): DraftRefusal {
@@ -822,6 +839,8 @@ export class Drafts {
   private readonly maxStartCheckMs: number;
   /** Aborted once the store's threads are ended: each still running is ended at once, and none is started after. */
   private readonly ending = new AbortController();
+  /** The id of each draft's definition, for finding the drafts an app includes. */
+  private readonly index: DraftIndex;
 
   constructor(folder: string, options: DraftsOptions) {
     this.folder = folder;
@@ -832,6 +851,17 @@ export class Drafts {
     this.threadEntry = options.threadEntry;
     this.threadWaitMs = options.threadWaitMs;
     this.maxStartCheckMs = options.maxStartCheckMs ?? DEFAULT_START_CHECK_MS;
+    this.index = new DraftIndex(folder);
+  }
+
+  /**
+   * The drafts `definition` includes, as they are now, found in this drafts
+   * folder (see drafts-parts.ts); a refusal that says why they cannot be,
+   * and that `outcome` followed. `owner` is the draft the definition is of.
+   */
+  async partsOf(definition: unknown, owner: string, outcome = 'nothing was written'): Promise<Refusable<{ ok: true; parts: Parts }>> {
+    const found = await findParts(this.index, definition, owner);
+    return found.ok ? found : refusal('parts', partsWords(found, outcome));
   }
 
   /**
@@ -908,6 +938,9 @@ export class Drafts {
       if (!at.ok) return at;
       const cur = await this.current(at.files, name);
       if (!cur.ok) return cur;
+      const found = await this.partsOf(cur.current.value, name, 'the app was not started');
+      if (!found.ok) return found;
+      const parts = found.parts;
       const read = await this.sampleText(at.files, name);
       if (typeof read === 'object') return read;
       const sampleText = read === false ? undefined : read;
@@ -924,18 +957,19 @@ export class Drafts {
         await dispose();
         return refusal('unwritable', `The app "${name}" was not started: its files could not be copied for the start in the drafts folder (${terminalText(this.folder, 300)}). The person can check that the folder can be written to.`);
       }
-      const digestNow = cur.current.digest;
+      // An app with parts is known by its parts too: a change of one is looked at, timed and started as a change of the app.
+      const digestNow = appDigest(cur.current.digest, parts);
       if (this.looked.get(name) !== digestNow) {
-        const result = await this.lookAt(definition, sample, { acts: [] }, at.files);
+        const result = await this.lookAt(definition, sample, { acts: [] }, at.files, parts);
         if (!result.ok) {
           await dispose();
-          return lookRefusal(result, { name, what: `The definition of "${name}" as it is now`, work: 'start' });
+          return lookRefusal(result, { name, what: `The definition of "${name}" as it is now`, work: 'start' }, parts);
         }
         this.looked.set(name, digestNow);
       }
       const key = timeKey(digestNow, sampleText);
       this.lastRead.set(name, { digest: digestNow, key });
-      return { ok: true, copy: { definition, sample, digest: digestNow, key, dispose } };
+      return { ok: true, copy: { definition, sample, digest: digestNow, key, included: includedDefinitions(parts), partsKey: parts.key, dispose } };
     });
   }
 
@@ -952,7 +986,7 @@ export class Drafts {
       const known = this.checkTimes.get(name)?.get(copy.key);
       if (typeof known === 'number' || (known === 'not-in-time' && !again)) return known;
       const files = this.files(name);
-      const timed = await checkInThread({ definition: copy.definition, sample: copy.sample, within: this.folder, data: files.data }, this.explainTimeoutMs, this.threadOptions());
+      const timed = await checkInThread({ definition: copy.definition, sample: copy.sample, within: this.folder, data: files.data, ...partsInput(copy) }, this.explainTimeoutMs, this.threadOptions());
       return this.keepTime(name, copy.key, timed);
     });
   }
@@ -1066,8 +1100,8 @@ export class Drafts {
    * result names the draft's own file in place of a copy, since the copies
    * are not the person's files and are gone once the work is done.
    */
-  private async lookAt(definition: string, sample: string | false, options?: LookOptions, of?: DraftFiles): Promise<LookResult> {
-    const result = await look({ definition, sample, within: this.folder }, this.lookOptions(options));
+  private async lookAt(definition: string, sample: string | false, options?: LookOptions, of?: DraftFiles, parts: Parts = NO_PARTS): Promise<LookResult> {
+    const result = await look({ definition, sample, within: this.folder, ...(parts.drafts.length === 0 ? {} : { included: includedDefinitions(parts) }) }, this.lookOptions(options));
     if (of === undefined) return result;
     const copies: CopyOf[] = [];
     if (definition !== of.definition) copies.push([definition, of.definition]);
@@ -1090,16 +1124,19 @@ export class Drafts {
       if (!at.ok) return at;
       const cur = await this.current(at.files, name);
       if (!cur.ok) return cur;
+      const found = await this.partsOf(cur.current.value, name, 'the app was not started');
+      if (!found.ok) return found;
       const sample = await this.sampleText(at.files, name);
       if (typeof sample === 'object') return sample;
+      const seen = appDigest(cur.current.digest, found.parts);
       // The key of the files as they were read here, which `checkTime` takes when it is given none.
-      const key = timeKey(cur.current.digest, sample === false ? undefined : sample);
-      this.lastRead.set(name, { digest: cur.current.digest, key });
-      if (this.looked.get(name) === cur.current.digest) return { ok: true, digest: cur.current.digest, key };
-      const result = await this.lookAt(at.files.definition, (await this.hasSample(at.files)) ? at.files.sample : false, { acts: [] });
-      if (!result.ok) return lookRefusal(result, { name, what: `The definition of "${name}" as it is now`, work: 'start' });
-      this.looked.set(name, cur.current.digest);
-      return { ok: true, digest: cur.current.digest, key, look: result };
+      const key = timeKey(seen, sample === false ? undefined : sample);
+      this.lastRead.set(name, { digest: seen, key });
+      if (this.looked.get(name) === seen) return { ok: true, digest: seen, key };
+      const result = await this.lookAt(at.files.definition, (await this.hasSample(at.files)) ? at.files.sample : false, { acts: [] }, undefined, found.parts);
+      if (!result.ok) return lookRefusal(result, { name, what: `The definition of "${name}" as it is now`, work: 'start' }, found.parts);
+      this.looked.set(name, seen);
+      return { ok: true, digest: seen, key, look: result };
     });
   }
 
@@ -1192,6 +1229,9 @@ export class Drafts {
     for (const other of await this.names()) if (other !== name && !(await emptyFolder(join(this.folder, other)))) count++;
     if (count >= MAX_DRAFTS) return refusal('full', `The drafts folder holds ${count} apps, the most it keeps. The person can remove apps they no longer want from ${terminalText(this.folder, 300)}.`);
 
+    const found = await this.partsOf(input.definition, name);
+    if (!found.ok) return found;
+    const parts = found.parts;
     const staging = join(this.folder, `.new-${randomBytes(8).toString('hex')}`);
     try {
       await mkdir(staging, { mode: 0o700 });
@@ -1202,8 +1242,8 @@ export class Drafts {
       const definition = input.definition as Record<string, unknown>;
       if (!(await written(() => writeAtomic(join(staging, DEFINITION_FILE), documentText(definition, MAX_LOOK_FILE_BYTES))))) return unwritable(this.folder, true);
       if (sampleText !== undefined && !(await written(() => writeAtomic(join(staging, SAMPLE_FILE), sampleText)))) return unwritable(this.folder, true);
-      const result = await this.lookAt(join(staging, DEFINITION_FILE), sampleText === undefined ? false : join(staging, SAMPLE_FILE));
-      if (!result.ok) return lookRefusal(result, { name, what: 'The definition', work: 'create' });
+      const result = await this.lookAt(join(staging, DEFINITION_FILE), sampleText === undefined ? false : join(staging, SAMPLE_FILE), undefined, undefined, parts);
+      if (!result.ok) return lookRefusal(result, { name, what: 'The definition', work: 'create' }, parts);
       const history = createHistory(String(definition['id']));
       history.entries.push(await wholeEntry(definition, by, input.fromFile === undefined ? input.intent : fileIntent(input.fromFile.digest, input.intent), nowUtc(), 'add'));
       const historyFile = historyText(history);
@@ -1218,7 +1258,7 @@ export class Drafts {
         const code = (e as NodeJS.ErrnoException).code;
         return code === 'ENOTEMPTY' || code === 'EEXIST' ? appeared : unwritable(this.folder, true);
       }
-      this.looked.set(name, await digest(definition));
+      this.looked.set(name, appDigest(await digest(definition), parts));
       return {
         ok: true,
         name,
@@ -1358,20 +1398,39 @@ export class Drafts {
    * after a look opened each in this process, and the work is done in a
    * thread of its own, ended at its time limit; this thread only waits.
    */
-  private async explain(name: string, files: DraftFiles, before: Current, candidate: string, afterSample: string | false, afterDigest: string, majorIfBreaking = false): Promise<Explained> {
-    if (this.looked.get(name) !== before.digest) {
-      const seen = await this.lookAt(files.definition, (await this.hasSample(files)) ? files.sample : false, { acts: [] });
-      if (!seen.ok) {
+  private async explain(name: string, files: DraftFiles, before: Current, candidate: string, afterSample: string | false, afterDigest: string, majorIfBreaking: boolean, afterParts: Parts): Promise<Explained> {
+    // The version before is compared with the drafts it includes as they are now; when they cannot be found, it does not load, and nothing is compared.
+    const found = await this.partsOf(before.value, name);
+    const beforeParts = found.ok ? found.parts : NO_PARTS;
+    if (!found.ok || this.looked.get(name) !== appDigest(before.digest, beforeParts)) {
+      const seen = found.ok ? await this.lookAt(files.definition, (await this.hasSample(files)) ? files.sample : false, { acts: [] }, undefined, beforeParts) : undefined;
+      if (seen === undefined || !seen.ok) {
         // Nothing is compared, but the version after is still timed: a start of it costs as much.
-        const timed = await checkInThread({ definition: candidate, sample: afterSample, within: this.folder, data: files.data }, this.explainTimeoutMs, this.threadOptions());
+        const timed = await checkInThread({ definition: candidate, sample: afterSample, within: this.folder, data: files.data, ...partsInput(afterParts) }, this.explainTimeoutMs, this.threadOptions());
         if (timed === 'busy') return { told: [], busy: true };
         return { told: [], toldUnknown: 'the definition as it was before this change did not pass its checks, so what the change widens could not be worked out', timed };
       }
-      this.looked.set(name, before.digest);
+      this.looked.set(name, appDigest(before.digest, beforeParts));
     }
     this.explainsRunning++;
     try {
-      return await explainInThread({ before: files.definition, after: candidate, afterSample, within: this.folder, data: files.data, beforeDigest: before.digest, afterDigest, majorIfBreaking }, this.explainTimeoutMs, this.threadOptions());
+      const after = partsInput(afterParts);
+      return await explainInThread(
+        {
+          before: files.definition,
+          after: candidate,
+          afterSample,
+          within: this.folder,
+          data: files.data,
+          beforeDigest: before.digest,
+          afterDigest,
+          majorIfBreaking,
+          ...(beforeParts.drafts.length === 0 ? {} : { beforeIncluded: includedDefinitions(beforeParts) }),
+          ...(after.included === undefined ? {} : { afterIncluded: after.included, afterParts: after.parts! }),
+        },
+        this.explainTimeoutMs,
+        this.threadOptions(),
+      );
     } finally {
       this.explainsRunning--;
     }
@@ -1451,6 +1510,10 @@ export class Drafts {
       }
     }
     let definition = after as Record<string, unknown>;
+    // The drafts the changed definition includes, as they are now.
+    const found = await this.partsOf(definition, name);
+    if (!found.ok) return found;
+    const parts = found.parts;
     await removeStaleCopies(files.folder);
     const suffix = randomBytes(8).toString('hex');
     const candidate = join(files.folder, `.candidate-${suffix}.oad.json`);
@@ -1468,8 +1531,8 @@ export class Drafts {
         sampleForLook = copied.path;
         keptSampleText = copied.text;
       }
-      let result = await this.lookAt(definitionChanged ? candidate : files.definition, sampleForLook, undefined, files);
-      if (!result.ok) return lookRefusal(result, { name, what: definitionChanged ? 'The changed definition' : 'The definition with the new sample', work: 'change' });
+      let result = await this.lookAt(definitionChanged ? candidate : files.definition, sampleForLook, undefined, files, parts);
+      if (!result.ok) return lookRefusal(result, { name, what: definitionChanged ? 'The changed definition' : 'The definition with the new sample', work: 'change' }, parts);
       let afterDigest = await digest(definition);
       const sample: ChangeResult['sample'] = sampleText !== undefined ? (hadSample ? 'replaced' : 'added') : input.sample === null && hadSample ? 'removed' : 'kept';
       const steps: { write: () => Promise<void>; undo: () => Promise<void> }[] = [];
@@ -1479,27 +1542,28 @@ export class Drafts {
       }
       if (!definitionChanged) {
         // A start checks the sample against the definition: with a new sample, that is timed anew.
-        const timed = await checkInThread({ definition: candidate, sample: sampleForLook, within: this.folder, data: files.data }, this.explainTimeoutMs, this.threadOptions());
+        const timed = await checkInThread({ definition: candidate, sample: sampleForLook, within: this.folder, data: files.data, ...partsInput(parts) }, this.explainTimeoutMs, this.threadOptions());
         const moved = await this.stillAsRead(name, files, start);
         if (moved !== undefined) return moved;
         const failed = await this.commit(files, steps);
         if (failed !== undefined) return failed;
-        this.looked.set(name, before.digest);
+        const seen = appDigest(before.digest, parts);
+        this.looked.set(name, seen);
         // Without a thread in time nothing was timed, and a start times it.
-        this.keepTime(name, timeKey(before.digest, keptSampleText), timed);
-        this.lastRead.set(name, { digest: before.digest, key: timeKey(before.digest, keptSampleText) });
+        this.keepTime(name, timeKey(seen, keptSampleText), timed);
+        this.lastRead.set(name, { digest: seen, key: timeKey(seen, keptSampleText) });
         return { ok: true, name, version: before.version, previousVersion: before.version, definitionChanged: false, versionRaised: false, sample, told: [], recordedOutside: false, look: result };
       }
-      const explained = await this.explain(name, files, before, candidate, sampleForLook, afterDigest, major !== undefined);
+      const explained = await this.explain(name, files, before, candidate, sampleForLook, afterDigest, major !== undefined, parts);
       if (explained.busy === true) return this.busyRefusal('change', name);
-      const timedKey = timeKey(afterDigest, keptSampleText);
+      const timedKey = timeKey(appDigest(afterDigest, parts), keptSampleText);
       let majorRaised = false;
       if (explained.breaking === true && major !== undefined) {
         // The change removes what others may rely on: the major number goes up instead, and that version is looked at as every version is.
         definition = { ...definition, version: major };
         if (!(await written(() => writeAtomic(candidate, documentText(definition, MAX_LOOK_FILE_BYTES))))) return unwritable(files.folder);
-        result = await this.lookAt(candidate, sampleForLook, undefined, files);
-        if (!result.ok) return lookRefusal(result, { name, what: 'The changed definition', work: 'change' });
+        result = await this.lookAt(candidate, sampleForLook, undefined, files, parts);
+        if (!result.ok) return lookRefusal(result, { name, what: 'The changed definition', work: 'change' }, parts);
         afterDigest = await digest(definition);
         majorRaised = true;
       }
@@ -1516,8 +1580,8 @@ export class Drafts {
       if (moved !== undefined) return moved;
       const failed = await this.commit(files, steps);
       if (failed !== undefined) return failed;
-      this.looked.set(name, afterDigest);
-      this.lastRead.set(name, { digest: afterDigest, key: timeKey(afterDigest, keptSampleText) });
+      this.looked.set(name, appDigest(afterDigest, parts));
+      this.lastRead.set(name, { digest: appDigest(afterDigest, parts), key: timeKey(appDigest(afterDigest, parts), keptSampleText) });
       const out: ChangeResult = {
         ok: true,
         name,
@@ -1620,12 +1684,17 @@ export class Drafts {
       // The sample is looked at, timed and compared with as a private copy, so that the time is kept for the sample it was timed with.
       const sampleNow = await this.candidateSample(files, name, candidateSample);
       if (!sampleNow.ok) return sampleNow;
-      const result = await this.lookAt(candidate, sampleNow.path, undefined, files);
-      if (!result.ok) return lookRefusal(result, { name, what: 'The app as it was before the last change', work: 'undo' });
+      // The version brought back includes the drafts as they are now, not as they were when it was current.
+      const found = await this.partsOf(document, name);
+      if (!found.ok) return found;
+      const parts = found.parts;
+      const result = await this.lookAt(candidate, sampleNow.path, undefined, files, parts);
+      if (!result.ok) return lookRefusal(result, { name, what: 'The app as it was before the last change', work: 'undo' }, parts);
       const afterDigest = await digest(document);
-      const explained = await this.explain(name, files, current, candidate, sampleNow.path, afterDigest);
+      const explained = await this.explain(name, files, current, candidate, sampleNow.path, afterDigest, false, parts);
       if (explained.busy === true) return this.busyRefusal('undo', name);
-      this.keepTime(name, timeKey(afterDigest, sampleNow.text), explained.timed ?? 'not-in-time');
+      const seen = appDigest(afterDigest, parts);
+      this.keepTime(name, timeKey(seen, sampleNow.text), explained.timed ?? 'not-in-time');
       // A reversal is recorded when it widens what the app may do, and when that could not be worked out.
       const recordedWhy: UndoResult['recordedWhy'] = explained.told.length > 0 ? 'widens' : explained.toldUnknown !== undefined ? 'unknown' : undefined;
       const widens = recordedWhy !== undefined;
@@ -1648,8 +1717,8 @@ export class Drafts {
       if (moved !== undefined) return moved;
       const failed = await this.commit(files, steps);
       if (failed !== undefined) return failed;
-      this.looked.set(name, afterDigest);
-      this.lastRead.set(name, { digest: afterDigest, key: timeKey(afterDigest, sampleNow.text) });
+      this.looked.set(name, seen);
+      this.lastRead.set(name, { digest: seen, key: timeKey(seen, sampleNow.text) });
       const out: UndoResult = {
         ok: true,
         name,
@@ -1679,8 +1748,13 @@ export class Drafts {
       if (!at.ok) return at;
       const cur = await this.current(at.files, name);
       if (!cur.ok) return cur;
-      const result = await this.lookAt(at.files.definition, (await this.hasSample(at.files)) ? at.files.sample : false, options);
-      if (result.ok) this.looked.set(name, cur.current.digest);
+      const found = await this.partsOf(cur.current.value, name, 'it was not opened');
+      if (!found.ok) return found;
+      const result = await this.lookAt(at.files.definition, (await this.hasSample(at.files)) ? at.files.sample : false, options, undefined, found.parts);
+      if (result.ok) this.looked.set(name, appDigest(cur.current.digest, found.parts));
+      // An included draft that does not pass its checks is named, with what to fix first.
+      const invalid = result.ok ? undefined : invalidPartWords(result.diagnostics ?? [], found.parts, 'it was not opened');
+      if (invalid !== undefined) return refusal('parts', invalid, { diagnostics: diagnosticLines(result.diagnostics ?? []), look: result });
       return result;
     });
   }

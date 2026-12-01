@@ -15,6 +15,7 @@ import { ListResourceTemplatesRequestSchema, ListResourcesRequestSchema, McpErro
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { MAX_SAMPLE_BYTES, timeKey } from './drafts.ts';
 import type { Drafts } from './drafts.ts';
+import { appDigest, includedDefinitions } from './drafts-parts.ts';
 import { entryKind, readJsonBounded } from './drafts-files.ts';
 import { clientDrawsScreens, fallbackScreenHtml, isScreenUri, keySlots, screenContent, screenResource, screenToolMeta } from './screen-server.ts';
 import type { ScreenPage, ScreenResource } from './screen-server.ts';
@@ -304,18 +305,24 @@ function withHandle(result: CallToolResult, handle: string | undefined): CallToo
 
 /**
  * A draft's definition and sample document as they are read now, with the
- * definition's digest and the key a time of their checks is kept under
- * (see `timeKey`), taken from the very text of the sample that was read: a
- * sample that is not a plain file counts as none, as it does for a start.
- * Undefined when either cannot be read.
+ * definitions of the drafts it includes as they are now, the digest of the
+ * app with its parts (see `appDigest`) and the key a time of their checks
+ * is kept under (see `timeKey`), taken from the very text of the sample that
+ * was read: a sample that is not a plain file counts as none, as it does for
+ * a start. Undefined when either cannot be read, or the drafts it includes
+ * cannot be found.
  */
-export async function filesNow(drafts: Drafts, name: string): Promise<{ definition: Record<string, unknown>; version: string; digest: string; key: string; sample?: { value: unknown } } | undefined> {
+export async function filesNow(drafts: Drafts, name: string): Promise<{ definition: Record<string, unknown>; version: string; digest: string; key: string; sample?: { value: unknown }; included: unknown[] } | undefined> {
   try {
     const read = await drafts.readDraft(name);
     if (!read.ok) return undefined;
+    // The drafts it includes, as they are now: they travel with it, and the digest names them too, as a start's does.
+    const found = await drafts.partsOf(read.definition, name);
+    if (!found.ok) return undefined;
+    const seen = appDigest(read.digest, found.parts);
     const path = drafts.files(name).sample;
     const sample = (await entryKind(path)) === 'file' ? await readJsonBounded(path, MAX_SAMPLE_BYTES, 'sample-data.json') : undefined;
-    return { definition: read.definition, version: read.version, digest: read.digest, key: timeKey(read.digest, sample?.text), ...(sample === undefined ? {} : { sample: { value: sample.value } }) };
+    return { definition: read.definition, version: read.version, digest: seen, key: timeKey(seen, sample?.text), ...(sample === undefined ? {} : { sample: { value: sample.value } }), included: includedDefinitions(found.parts) };
   } catch {
     return undefined;
   }
@@ -333,7 +340,7 @@ export async function screenDataOf(drafts: Drafts, name: string, address: string
     const read = await filesNow(drafts, name);
     if (read === undefined || !startable(read.digest, read.key)) return undefined;
     const sample = read.sample;
-    const data = screenContent({ app: name, definition: read.definition, version: read.version, ...(sample === undefined ? {} : { sample: sample.value }), ...(address === undefined ? {} : { address }) });
+    const data = screenContent({ app: name, definition: read.definition, version: read.version, ...(sample === undefined ? {} : { sample: sample.value }), ...(read.included.length === 0 ? {} : { included: read.included }), ...(address === undefined ? {} : { address }) });
     if (JSON.stringify(data).length <= MAX_SCREEN_CONTENT_CHARS) return data;
     return marker(name, 'too-large', address) as ScreenMarker;
   } catch {

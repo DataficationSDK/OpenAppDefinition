@@ -1,0 +1,93 @@
+{
+  "oad": "0.2",
+  "id": "com.example.jar",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Savings jar",
+    "description": "Money put aside toward a goal: what is saved, what is left, and a word when the goal is reached."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "capabilities": {
+    "notify": { "contract": "core:notify", "description": "Tells you when the jar reaches its goal.", "required": false }
+  },
+  "grants": {
+    "goalNotice": { "capability": "notify", "scopes": ["notify.self"], "reason": "Tell you when the jar reaches its goal.", "rate": { "count": 3, "per": "P1D" }, "required": false }
+  },
+  "state": {
+    "goal": { "type": "number", "initial": 100, "description": "How much to save, in US dollars." },
+    "saved": { "type": "number", "initial": 0, "description": "How much is in the jar, in US dollars." },
+    "remaining": { "type": "number", "derive": "max(state.goal - state.saved, 0)", "description": "How much is still to save." }
+  },
+  "actions": {
+    "putIn": {
+      "description": "Put money in the jar.",
+      "input": { "amount": { "type": "number", "description": "How much, in US dollars." } },
+      "steps": [
+        { "set": "state.saved", "to": "=state.saved + input.amount" },
+        {
+          "if": "state.saved >= state.goal && state.saved - input.amount < state.goal",
+          "then": [
+            { "emit": "goalReached", "with": { "saved": "=state.saved" } },
+            { "call": "notify.send", "with": { "title": "Goal reached", "body": "=`The jar holds ${state.saved} dollars.`" }, "onError": [] }
+          ]
+        }
+      ]
+    },
+    "setGoal": {
+      "description": "Change how much to save.",
+      "input": { "goal": { "type": "number", "description": "The new goal, in US dollars." } },
+      "steps": [ { "set": "state.goal", "to": "=input.goal" } ]
+    },
+    "empty": {
+      "description": "Take everything out of the jar.",
+      "confirm": { "message": "=`The ${state.saved} dollars in the jar are taken out.`" },
+      "steps": [ { "set": "state.saved", "to": 0 } ]
+    }
+  },
+  "exports": {
+    "inputs": { "goal": "state.goal" },
+    "state": ["saved", "remaining"],
+    "actions": ["putIn"],
+    "events": ["goalReached"],
+    "views": ["summary"]
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Savings jar",
+          "state": { "goal": { "type": "number?", "description": "The goal being typed." } },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "core:progress", "props": { "label": "Saved", "value": "=state.saved", "max": "=state.goal", "format": "currency", "currency": "USD" } },
+              { "control": "core:button", "props": { "label": "Put in 10 dollars", "emphasis": "high" }, "on": { "press": { "run": "putIn", "with": { "amount": 10 } } } },
+              {
+                "control": "core:form",
+                "props": { "submitLabel": "Set the goal" },
+                "on": { "submit": [ { "run": "setGoal", "with": { "goal": "=default(view.goal, state.goal)" } }, { "set": "view.goal", "to": null } ] },
+                "children": [ { "control": "core:numberInput", "props": { "label": "Goal in dollars", "min": 1, "required": true }, "bind": { "value": "view.goal" } } ]
+              },
+              { "control": "core:button", "props": { "label": "Empty the jar", "emphasis": "low", "destructive": true }, "on": { "press": { "run": "empty" } } }
+            ]
+          }
+        },
+        "summary": {
+          "title": "Savings jar",
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "core:progress", "props": { "label": "Saved", "value": "=state.saved", "max": "=state.goal", "format": "currency", "currency": "USD" } },
+              { "control": "core:text", "props": { "value": "=state.remaining == 0 ? 'The goal is reached.' : `${state.remaining} dollars to go.`" } }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

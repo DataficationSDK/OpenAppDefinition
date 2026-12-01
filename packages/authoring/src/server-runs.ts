@@ -279,6 +279,8 @@ export class DraftRuns {
       people: [{ id: DEFAULT_PERSON.id, name: DEFAULT_PERSON.name, devices: [BROWSER_DEVICE, CHAT_DEVICE] }],
       confined: true,
       within: this.drafts.folder,
+      // The drafts it includes, as they were read for this start: what was looked at and timed with it.
+      ...(copy.included.length === 0 ? {} : { included: copy.included }),
       logUrl: false,
       log: (line: string) => {
         kept.push(terminalText(line, 500));

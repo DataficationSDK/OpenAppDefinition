@@ -239,12 +239,13 @@ Each example is a whole app, read by its name from the guide tool you were given
 | `plants` | A reminder per plant, permissions asked when needed | Reminders, or work done by itself at a time | `rules`, `capabilities` |
 | `timeoff` | Roles, a flow, a section for approvers | Records that move through stages and are decided by someone | `people`, `flows` |
 | `weather` | A web service and its sample document | Something read from the web | `capabilities`, `sample-data` |
+| `gift` | The app `jar` inside it as a part | An app that uses another whole app | `parts` |
 
 A time of day has no type: keep it as text `HH:MM`, as a `time` input gives it. To act at that time every day, schedule a wake whose rule schedules the next (see `rules`). A `sample-data.json` beside the definition is used without being named (see `sample-data`).
 
 ## Keys and names
 
-`meta` may also hold `icon`, `tags`, `authors` and `license`. The keys `code`, `parts` and `exports` are covered by no topic yet.
+`meta` may also hold `icon`, `tags`, `authors` and `license`. The keys `parts` and `exports` are covered by `parts`, and `code` by no topic yet.
 
 Names of things (state entries, actions, views, fields) start with a lowercase letter and hold only letters and digits, such as `countedOn`: no spaces, dashes or underscores. Type names start with a capital letter. Unknown keys are an error everywhere.
 

@@ -6,6 +6,7 @@
  * (`io.modelcontextprotocol/ui`, version 2026-01-26).
  */
 import { createHash } from 'node:crypto';
+import { MAX_INCLUDED_DRAFTS } from './drafts-parts.ts';
 import type { ScreenData } from './screen/types.ts';
 
 /** The extension's identifier. */
@@ -131,9 +132,14 @@ export interface ScreenContentInput {
   app: string;
   definition: unknown;
   sample?: unknown;
+  /** The definitions the app includes as parts, at every depth. */
+  included?: unknown[];
   version?: string;
   address?: string;
 }
+
+/** Included definitions the screen's data holds, at most: as many as an app may include. */
+export const MAX_SCREEN_INCLUDED = MAX_INCLUDED_DRAFTS;
 
 /** Deepest nesting of the JSON the screen's data may hold. */
 export const MAX_SCREEN_DEPTH = 256;
@@ -173,6 +179,10 @@ export function screenContent(input: ScreenContentInput): ScreenData {
   if (input.definition === undefined) throw new TypeError('the screen needs the definition');
   const out: ScreenData = { oadScreen: 1, app: input.app, definition: plain(input.definition, 'definition', 0, new Set()) };
   if (input.sample !== undefined) out.sample = plain(input.sample, 'sample', 0, new Set());
+  if (input.included !== undefined && input.included.length > 0) {
+    if (!Array.isArray(input.included) || input.included.length > MAX_SCREEN_INCLUDED) throw new TypeError(`the screen takes at most ${MAX_SCREEN_INCLUDED} included definitions`);
+    out.included = input.included.map((d, i) => plain(d, `included definition ${i + 1}`, 0, new Set()));
+  }
   if (input.version !== undefined) {
     if (typeof input.version !== 'string') throw new TypeError('the version is not text');
     out.version = input.version;

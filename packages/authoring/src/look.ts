@@ -15,6 +15,7 @@
  */
 import { realpath, stat } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
+import { MAX_INCLUDED_DEFINITIONS } from '@openappdefinition/host';
 import { clean, fileName } from './look-clean.ts';
 import { fitResult, lookLines } from './look-fit.ts';
 import { beyondActsWords, lookLimits } from './look-run.ts';
@@ -32,6 +33,12 @@ export interface LookSource {
    * looked up, and nothing outside this folder is read but the core catalog. The caller sets it, never the model it serves.
    */
   within?: string;
+  /**
+   * The definitions the app includes as parts, at every depth, as the caller found them, at most 64: for a caller that keeps its
+   * apps in a store of its own and finds each included definition there by its id and version. With them, no `source` hint is
+   * followed. The caller sets it, never the model it serves.
+   */
+  included?: unknown[];
 }
 
 export type LookAct =
@@ -256,6 +263,13 @@ function checkSource(source: unknown): LookSource | string {
   if (s['within'] !== undefined) {
     if (!path(s['within'])) return `The look could not start: within must be the path of the folder the apps are kept in, at most ${MAX_LOOK_PATH} characters.`;
     out.within = s['within'] as string;
+  }
+  if (s['included'] !== undefined) {
+    const list = s['included'];
+    if (!Array.isArray(list) || list.length > MAX_INCLUDED_DEFINITIONS || !list.every((d) => d !== null && typeof d === 'object' && !Array.isArray(d))) {
+      return `The look could not start: included must be a list of at most ${MAX_INCLUDED_DEFINITIONS} definitions.`;
+    }
+    if (list.length > 0) out.included = list;
   }
   return out;
 }

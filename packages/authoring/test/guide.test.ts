@@ -22,18 +22,20 @@ import { commandProblem, spanProblem } from './guide-names.ts';
 import { ERROR_CODES } from '@openappdefinition/runtime';
 
 const registry = await loadRegistryFromDirectory(CORE_CATALOG_DIRECTORY);
+// An example that includes another as a part finds it among the examples, as an app finds its parts among the person's apps.
+for (const ex of guideExamples()) registry.add(JSON.parse(ex.definition));
 
 const KB = 1024;
 /** The first topic, as a reader gets it, in characters. */
-const START_LIMIT = 17972;
+const START_LIMIT = 18040;
 /** Every topic's source together, in characters: what is written by hand, without the generated parts. */
-const GUIDE_LIMIT = 138219;
+const GUIDE_LIMIT = 154900;
 const TOPIC_LIMIT = 16 * KB;
 /** The controls and capabilities topics hold references generated from the catalog, and may be longer. */
 const CONTROLS_LIMIT = 24 * KB + 2154;
 const CAPABILITIES_LIMIT = 20 * KB;
 /** The mistakes topic holds an entry for each thing that is often written wrongly, and grows with what the catalog offers. */
-const MISTAKES_LIMIT = 18 * KB + 1845;
+const MISTAKES_LIMIT = 21 * KB + 180;
 const EXAMPLE_LIMIT = 11 * KB;
 
 const examples = new Map(guideExamples().map((e) => [e.name, e]));

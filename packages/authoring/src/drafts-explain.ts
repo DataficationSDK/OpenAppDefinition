@@ -67,6 +67,11 @@ export interface ExplainInput {
   majorIfBreaking?: boolean;
   /** The sample document the version after is started with, checked against it as the host does as it starts it; false for none. */
   afterSample?: string | false;
+  /** The definitions the version before includes, as the drafts folder holds them now; none when it includes none. */
+  beforeIncluded?: unknown[];
+  /** The definitions the version after includes, and the key of those parts (see `appDigest`). */
+  afterIncluded?: unknown[];
+  afterParts?: string;
 }
 
 /** What the thread that times a check is given: a definition file, its sample document or false, the folder every read must lie in, and the data folder. */
@@ -75,6 +80,9 @@ export interface CheckInput {
   sample: string | false;
   within: string;
   data: string;
+  /** The definitions it includes, and the key of those parts (see `appDigest`); none when it includes none. */
+  included?: unknown[];
+  parts?: string;
 }
 
 /** Heap of the thread that works out a change, in megabytes: as much as a look's. */
@@ -117,14 +125,15 @@ export function timeKey(definitionDigest: string, sampleText: string | undefined
 }
 
 /** The definition's digest and the key of a definition file and sample document as they are read now; undefined when either cannot be read as one. */
-async function filesKey(definition: string, sample: string | false): Promise<{ digest: string; sample: unknown; key: string } | undefined> {
+async function filesKey(definition: string, sample: string | false, parts = ''): Promise<{ digest: string; sample: unknown; key: string } | undefined> {
   try {
     const text = await readBounded(definition, MAX_LOOK_FILE_BYTES, 'definition');
     if (text === undefined) return undefined;
     const sampleText = sample === false ? undefined : await readBounded(sample, MAX_LOOK_FILE_BYTES, 'sample');
     if (sample !== false && sampleText === undefined) return undefined;
     const d = await digest(JSON.parse(text));
-    return { digest: d, sample: sampleText === undefined ? undefined : JSON.parse(sampleText), key: timeKey(d, sampleText) };
+    // The key of an app with parts names them too, so that a time is kept for the parts it was taken with.
+    return { digest: d, sample: sampleText === undefined ? undefined : JSON.parse(sampleText), key: timeKey(parts === '' ? d : `${d}+${parts}`, sampleText) };
   } catch {
     return undefined;
   }
@@ -193,27 +202,27 @@ function toldOf(change: ChangeExplanation): ToldChange[] {
  */
 export async function explainFiles(input: ExplainInput, loaded: (checkMs: number, key: string | undefined) => void = () => {}, beforeLoaded: () => void = () => {}, troubled: () => void = () => {}): Promise<Explained> {
   try {
-    const source = (definition: string, sample: string | false = false) => ({ definition, sample, confined: true, within: input.within, data: input.data });
+    const source = (definition: string, sample: string | false, included: unknown[] | undefined) => ({ definition, sample, confined: true, within: input.within, data: input.data, ...(included === undefined || included.length === 0 ? {} : { included }) });
     // The version after is loaded and timed even when the version before does not load: the time is what a start costs.
     let was: Awaited<ReturnType<typeof loadSource>> | undefined;
     try {
-      was = await loadSource(source(input.before));
+      was = await loadSource(source(input.before, false, input.beforeIncluded));
     } catch (e) {
       if (!expected(e)) troubled();
       was = undefined;
     }
     beforeLoaded();
-    const read = await filesKey(input.after, input.afterSample ?? false);
+    const read = await filesKey(input.after, input.afterSample ?? false, input.afterParts);
     const at = threadMs();
     let now: Awaited<ReturnType<typeof loadSource>> | undefined;
     try {
-      now = await loadSource(source(input.after, input.afterSample ?? false));
+      now = await loadSource(source(input.after, input.afterSample ?? false, input.afterIncluded));
     } catch (e) {
       if (!expected(e)) troubled();
       now = undefined;
     }
     const checkMs = Math.ceil(threadMs() - at);
-    const kept = read !== undefined && (now === undefined ? (await filesKey(input.after, input.afterSample ?? false))?.key === read.key : await loadedAsRead(read, now));
+    const kept = read !== undefined && (now === undefined ? (await filesKey(input.after, input.afterSample ?? false, input.afterParts))?.key === read.key : await loadedAsRead(read, now));
     loaded(checkMs, kept ? read.key : undefined);
     if (was === undefined || now === undefined) return { told: [], toldUnknown: 'the change could not be compared with the definition before it' };
     if ((await digest(was.definition)) !== input.beforeDigest || (await digest(now.definition)) !== input.afterDigest) {
@@ -344,7 +353,7 @@ export async function explainInThread(input: ExplainInput, timeoutMs: number, op
     ...poolOptions(options),
     ...(options.started === undefined ? {} : { started: options.started }),
     // The version after is timed once more when its time from a new thread is over the bound: what was worked out is kept, and the second time is given.
-    again: (r) => (overBound(r.timed, options) ? retime({ definition: input.after, sample: input.afterSample ?? false, within: input.within, data: input.data }, (t) => ({ ...r, timed: t })) : undefined),
+    again: (r) => (overBound(r.timed, options) ? retime({ definition: input.after, sample: input.afterSample ?? false, within: input.within, data: input.data, ...(input.afterIncluded === undefined ? {} : { included: input.afterIncluded }), ...(input.afterParts === undefined ? {} : { parts: input.afterParts }) }, (t) => ({ ...r, timed: t })) : undefined),
     handle: (m) => {
       // The thread says when the version before has loaded, then how long the version after took to load and check.
       if (m['kind'] === 'before-loaded') return undefined;
@@ -361,18 +370,18 @@ export async function explainInThread(input: ExplainInput, timeoutMs: number, op
 
 /** Loads a definition with its sample document, as the host does as it starts it, and gives the processor time that took in milliseconds, with the key of the files it loaded. */
 export async function checkFiles(input: CheckInput): Promise<{ checkMs: number; key: string | undefined; clean: boolean }> {
-  const read = await filesKey(input.definition, input.sample);
+  const read = await filesKey(input.definition, input.sample, input.parts);
   const at = threadMs();
   let loaded: Awaited<ReturnType<typeof loadSource>> | undefined;
   let clean = true;
   try {
-    loaded = await loadSource({ definition: input.definition, sample: input.sample, confined: true, within: input.within, data: input.data });
+    loaded = await loadSource({ definition: input.definition, sample: input.sample, confined: true, within: input.within, data: input.data, ...(input.included === undefined || input.included.length === 0 ? {} : { included: input.included }) });
   } catch (e) {
     // A load that fails took its time too: the host's start fails the same way, after as long.
     clean = expected(e);
   }
   const checkMs = Math.ceil(threadMs() - at);
-  const kept = read !== undefined && (loaded === undefined ? (await filesKey(input.definition, input.sample))?.key === read.key : await loadedAsRead(read, loaded));
+  const kept = read !== undefined && (loaded === undefined ? (await filesKey(input.definition, input.sample, input.parts))?.key === read.key : await loadedAsRead(read, loaded));
   return { checkMs, key: kept ? read.key : undefined, clean };
 }
 

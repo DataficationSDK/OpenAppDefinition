@@ -1214,7 +1214,7 @@ interface Held {
   /** The definition being looked at, once it was read. */
   definition?: unknown;
   /** What was asked, every request the definition declares, as it stood before the sessions ended. */
-  asked?: { list: AskedRequest[]; beyond: number; unasked: string[] };
+  asked?: { list: AskedRequest[]; beyond: number; unasked: string[]; declinedByParent: string[] };
   /** The look's people, once the source was read. */
   people?: Person[];
   /** The keys of the requests that would have covered an operation refused for want of a permission. */
@@ -1286,8 +1286,12 @@ export async function runLook(source: LookSource, options: LookOptions | undefin
     await release(held, reserve);
   }
   if (held.host !== undefined) {
-    const asked = held.asked ?? { list: held.host.asked, beyond: held.host.askedBeyond, unasked: [] };
+    const asked = held.asked ?? { list: held.host.asked, beyond: held.host.askedBeyond, unasked: [], declinedByParent: [] };
     result.asked = asked.list;
+    if (asked.declinedByParent.length > 0) {
+      const one = asked.declinedByParent.length === 1;
+      notes.add(`the part's request${one ? '' : 's'} ${asked.declinedByParent.slice(0, MAX_UNASKED_NAMED).join(', ')}${asked.declinedByParent.length > MAX_UNASKED_NAMED ? ` and ${asked.declinedByParent.length - MAX_UNASKED_NAMED} more` : ''} ${one ? 'is' : 'are'} declined by this app with false in its parts, so nobody is ever asked for ${one ? 'it' : 'them'}`);
+    }
     if (result.ok && asked.unasked.length > 0) {
       const refusedFor = held.refusedFor ?? new Set<string>();
       const named = (keys: string[]): string => `${keys.slice(0, MAX_UNASKED_NAMED).join(', ')}${keys.length > MAX_UNASKED_NAMED ? ` and ${keys.length - MAX_UNASKED_NAMED} more` : ''}`;
@@ -1320,7 +1324,7 @@ export async function runLook(source: LookSource, options: LookOptions | undefin
  * app asked for it, `not asked` when nothing needed it. When no session
  * opened, the requests are read from the definition itself.
  */
-function askedOf(held: Held): { list: AskedRequest[]; beyond: number; unasked: string[] } {
+function askedOf(held: Held): { list: AskedRequest[]; beyond: number; unasked: string[]; declinedByParent: string[] } {
   const host = held.host!;
   const list: AskedRequest[] = [];
   let beyond = host.askedBeyond;
@@ -1332,6 +1336,7 @@ function askedOf(held: Held): { list: AskedRequest[]; beyond: number; unasked: s
   const wasAsked = (key: string): AskedRequest | undefined => host.asked.find((a) => a.key === clean(key, 200));
   // Optional requests nobody was asked, leaving out those given by use or contained, which nobody is ever asked.
   const unasked: string[] = [];
+  const declinedByParent: string[] = [];
   const unanswered = (key: string, required: boolean, never: boolean): void => {
     const k = clean(key, 200);
     if (!required && !never && wasAsked(key) === undefined && !unasked.includes(k)) unasked.push(k);
@@ -1348,6 +1353,12 @@ function askedOf(held: Held): { list: AskedRequest[]; beyond: number; unasked: s
   }
   if (Array.isArray(views)) {
     for (const v of views) {
+      // A part's request that the app including it declines is never put to anyone: it is not among what the person is asked.
+      if (v.status === 'declinedByParent') {
+        const k = clean(v.key, 200);
+        if (!declinedByParent.includes(k) && declinedByParent.length < MAX_ASKED) declinedByParent.push(k);
+        continue;
+      }
       unanswered(v.key, v.required === true, v.byUse === true || v.contained === true);
       add(
         wasAsked(v.key) ?? {
@@ -1367,7 +1378,7 @@ function askedOf(held: Held): { list: AskedRequest[]; beyond: number; unasked: s
     }
   }
   for (const a of host.asked) add(a);
-  return { list, beyond, unasked };
+  return { list, beyond, unasked, declinedByParent };
 }
 
 /**
@@ -1711,6 +1722,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
         // A look reads nothing outside the app's folder, and with `within` nothing outside the folder the caller keeps its apps in.
         confined: true,
         ...(s['within'] === undefined ? {} : { within: s['within'] as string }),
+        ...(s['included'] === undefined ? {} : { included: s['included'] as unknown[] }),
       }),
     );
   } catch (e) {
