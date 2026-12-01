@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { UsageError } from './args.ts';
 import { approveCommand, runCommand, serveMcpCommand } from './commands/host.ts';
+import { assetCommand } from './commands/asset.ts';
 import { authorCommand, guideCommand, lookCommand } from './commands/author.ts';
 import { diffCommand, digestCommand, explainCommand, manifestCommand } from './commands/inspect.ts';
 import { catalogCommand } from './commands/catalog.ts';
@@ -27,6 +28,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   undo: undoCommand,
   upgrade: upgradeCommand,
   catalog: catalogCommand,
+  asset: assetCommand,
   run: runCommand,
   'serve-mcp': serveMcpCommand,
   approve: approveCommand,

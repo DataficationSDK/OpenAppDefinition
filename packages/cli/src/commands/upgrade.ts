@@ -10,6 +10,10 @@
  * `--in-place` replaces the file only when the result passes its checks with
  * no decision open: the 0.1 file is the only record of what the open
  * decisions are about, so it is kept until they are made.
+ *
+ * A definition that carries pictures is upgraded without their data and
+ * written with them; the upgraded document printed, and the history beside
+ * the file, never hold picture data.
  */
 import { basename, dirname, join } from 'node:path';
 import { MAX_DOCUMENT_DEPTH, appendHistory, replayHistory, signatureSidecarName } from '@openappdefinition/core';
@@ -24,7 +28,9 @@ import { inline, json } from '../text.ts';
 import type { Paint } from '../text.ts';
 import { decisionsFromDiagnostics, upgradeDocument, upgradeKind } from '../upgrade.ts';
 import type { Decision, Note, Rewrite, UpgradeKind, Wider } from '../upgrade.ts';
-import { parseApprover, serializeHistory, verifyHistory } from './patch.ts';
+import { definitionFileText, historyWithoutData, namesWithData, putTogether, takeApart } from '../pictures.ts';
+import type { TakenApart } from '../pictures.ts';
+import { cleanedLine, leftOutNote, parseApprover, serializeHistory, verifyHistory } from './patch.ts';
 
 export const UPGRADE_OPTIONS: OptionSpecs = {
   help: {},
@@ -59,9 +65,11 @@ interface Outcome {
   /** Whether a person's yes is needed before the result is written or printed, and who gave it. */
   consent: { needed: boolean; approvedBy?: HistoryApprover };
   diagnostics: Diagnostic[];
-  history?: { path: string; entries: number };
-  /** The upgraded document, when it is printed rather than written. */
+  history?: { path: string; entries: number; cleaned?: number };
+  /** The upgraded document, when it is printed rather than written, without the data of its pictures. */
   document?: unknown;
+  /** The assets whose picture data the printed document leaves out. */
+  picturesLeftOut?: string[];
 }
 
 function parseAuthor(value: string): HistoryAuthor {
@@ -122,9 +130,25 @@ export async function upgradeCommand(argv: readonly string[], ctx: Context): Pro
     return finish(ctx, parsed, { ...base, kind: found.kind, message: 'a signature covers the exact content it signed, so it cannot be upgraded; upgrade the document it signs, then sign that again (its signature is named after it with .sig.json)' });
   }
 
+  let parts: TakenApart | undefined;
+  if (found.kind === 'definition') {
+    try {
+      parts = takeApart(doc, shown(file));
+    } catch (error) {
+      if (error instanceof InputError) {
+        ctx.err(`oad: ${inline(error.message)}\n`);
+        return EXIT_PROBLEM;
+      }
+      throw error;
+    }
+  }
   const registry = found.kind === 'history' ? undefined : await registries(ctx, parsed).for(path);
-  const result = upgradeDocument(doc, registry);
-  const diagnostics = registry === undefined ? await historyDiagnostics(result.document) : checkDocument(result.document, path, registry).diagnostics;
+  const result = upgradeDocument(parts?.definition ?? doc, registry);
+  // A history is written without picture data in any entry; the digests it records do not cover that data.
+  if (found.kind === 'history') result.document = historyWithoutData(result.document as History).history;
+  // The document written: a definition with the pictures it carried put back.
+  const written = parts === undefined ? result.document : (await putTogether(result.document, parts.bytes)).definition;
+  const diagnostics = registry === undefined ? await historyDiagnostics(result.document) : checkDocument(written, path, registry).diagnostics;
   const decisions = [...result.decisions, ...decisionsFromDiagnostics(diagnostics)];
   const notes = [...result.notes];
   const passes = counts(diagnostics).errors === 0;
@@ -139,7 +163,11 @@ export async function upgradeCommand(argv: readonly string[], ctx: Context): Pro
   }
 
   if (target === undefined) {
-    if (!dryRun) outcome.document = result.document;
+    if (!dryRun) {
+      outcome.document = result.document;
+      const leftOut = namesWithData(written);
+      if (leftOut.length > 0) outcome.picturesLeftOut = leftOut;
+    }
     return finish(ctx, parsed, outcome);
   }
   const replacing = target === path;
@@ -154,11 +182,13 @@ export async function upgradeCommand(argv: readonly string[], ctx: Context): Pro
     if (by === undefined) throw new UsageError(`a history is beside the file (${ctx.display(sidecar)}); give --by person:<id> or --by agent:<id> to record the upgrade in it`);
     let history = (await readJsonFile(sidecar, ctx.display(sidecar), MAX_DOCUMENT_DEPTH + 8)) as History;
     if (history !== null && typeof history === 'object' && (history as { oadHistory?: unknown }).oadHistory === '0.1') history = upgradeDocument(history).document as History;
-    const verified = await verifyHistory(history, doc, ctx.display(sidecar));
+    const { history: clean, cleaned } = historyWithoutData(history);
+    const before = parts?.definition ?? doc;
+    const verified = await verifyHistory(clean, before, ctx.display(sidecar));
     if ('problem' in verified) return finish(ctx, parsed, { ...outcome, message: `${verified.problem}; it cannot record the upgrade` });
-    history = await appendHistory(verified.history, doc, result.document, { by, intent: UPGRADE_INTENT, ...(consent.approvedBy !== undefined ? { approvedBy: consent.approvedBy } : {}) });
+    history = await appendHistory(verified.history, before, result.document, { by, intent: UPGRADE_INTENT, ...(consent.approvedBy !== undefined ? { approvedBy: consent.approvedBy } : {}) });
     historyText = serializeHistory(history);
-    outcome.history = { path: ctx.display(sidecar), entries: history.entries.length };
+    outcome.history = { path: ctx.display(sidecar), entries: history.entries.length, ...(cleaned > 0 ? { cleaned } : {}) };
   } else if (by !== undefined) {
     throw new UsageError('--by is used only when a history is beside the definition upgraded in place');
   }
@@ -166,7 +196,7 @@ export async function upgradeCommand(argv: readonly string[], ctx: Context): Pro
     notes.push({ code: 'signature', pointer: '', message: 'a signature is beside the file, and it no longer matches the upgraded content: sign the file again' });
   }
   if (dryRun) return finish(ctx, parsed, outcome);
-  await writeAtomic(target, `${JSON.stringify(result.document, null, 2)}\n`, targetLabel);
+  await writeAtomic(target, parts === undefined ? `${JSON.stringify(result.document, null, 2)}\n` : definitionFileText(written), targetLabel);
   if (historyText !== undefined) await writeAtomic(sidecar, historyText, sidecar, target);
   return finish(ctx, parsed, { ...outcome, written: true });
 }
@@ -223,11 +253,13 @@ function finish(ctx: Context, parsed: Parsed, outcome: Outcome): number {
   if (outcome.written) {
     lines.push(`${paint('green', 'Wrote')} ${shown(outcome.out ?? outcome.file)}.`);
     if (outcome.history !== undefined) lines.push(`Recorded the upgrade in the history ${inline(outcome.history.path)} (${outcome.history.entries} entries).`);
+    if (outcome.history?.cleaned !== undefined) lines.push(cleanedLine(outcome.history.cleaned));
   } else if (outcome.message !== undefined) {
     lines.push(`Nothing was written: ${inline(outcome.message)}.`);
   } else if (!printed) {
     lines.push('Dry run: nothing was written.');
   }
+  if (outcome.picturesLeftOut !== undefined) lines.push(leftOutNote(outcome.picturesLeftOut));
   write(`${lines.join('\n')}\n`);
   if (printed) ctx.out(json(outcome.document));
   return status;

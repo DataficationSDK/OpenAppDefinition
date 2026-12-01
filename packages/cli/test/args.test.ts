@@ -62,14 +62,14 @@ test('oad --version prints the package version', async () => {
 test('oad --help lists every command and the exit statuses', async () => {
   const r = await run(['--help']);
   assert.equal(r.code, 0);
-  for (const command of ['validate', 'explain', 'diff', 'manifest', 'digest', 'patch', 'undo', 'run', 'serve-mcp', 'approve']) {
+  for (const command of ['validate', 'explain', 'diff', 'manifest', 'digest', 'patch', 'undo', 'asset', 'run', 'serve-mcp', 'approve']) {
     assert.match(r.stdout, new RegExp(`^  ${command}\\b`, 'm'), command);
   }
   for (const code of ['0', '1', '2', '3']) assert.match(r.stdout, new RegExp(`^  ${code}  `, 'm'));
   assert.doesNotMatch(r.stdout, EM_DASH, 'no em dashes');
 });
 
-const COMMANDS = ['validate', 'explain', 'diff', 'manifest', 'digest', 'patch', 'undo', 'run', 'serve-mcp', 'approve'];
+const COMMANDS = ['validate', 'explain', 'diff', 'manifest', 'digest', 'patch', 'undo', 'asset', 'run', 'serve-mcp', 'approve'];
 
 for (const command of COMMANDS) {
   test(`oad ${command} --help, -h and oad help ${command} print the same help`, async () => {
@@ -91,6 +91,7 @@ test('the help of each command documents every option it accepts', async () => {
   const inspect = await import('../src/commands/inspect.ts');
   const patch = await import('../src/commands/patch.ts');
   const host = await import('../src/commands/host.ts');
+  const asset = await import('../src/commands/asset.ts');
   const all: Record<string, Record<string, unknown>> = {
     ...specs,
     explain: inspect.EXPLAIN_OPTIONS,
@@ -102,6 +103,7 @@ test('the help of each command documents every option it accepts', async () => {
     run: host.RUN_OPTIONS,
     'serve-mcp': host.SERVE_MCP_OPTIONS,
     approve: host.APPROVE_OPTIONS,
+    asset: asset.ASSET_OPTIONS,
   };
   for (const [command, options] of Object.entries(all)) {
     const help = (await run([command, '--help'])).stdout;

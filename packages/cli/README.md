@@ -109,6 +109,19 @@ oad diff --patch app.oad.json app-edited.oad.json > edit.json
 | `--json` | the structured change explanation |
 | `--registry <dir>` | also search `<dir>` (repeatable) |
 
+A picture the app carries is described by its type, pixels and size, and
+never shown. When one file carries a picture that the other only names, by
+the same digest, the two hold the same picture, and a line after the summary
+says where its bytes are kept (with `--json`, a `pictureData` member lists
+those assets; with `--patch`, the line goes to standard error and the patch
+leaves picture data out):
+
+```console
+$ oad diff app.oad.json app-small.oad.json
+...
+The picture hero is carried in app.oad.json and left out of app-small.oad.json; it is the same picture in both (the same digest), so only where its bytes are kept differs.
+```
+
 ### `oad manifest <file>`
 
 The agent discovery manifest as JSON: the tools, resources and events the
@@ -129,7 +142,9 @@ oad digest app.oad.json --verify sha256-0Kww2dABHeGdyVIPBidFzO-3dWsFFBAgSCXf8_jC
 ```
 
 `--verify <digest>` exits 1 when the digest differs; `--json` prints the
-result as JSON.
+result as JSON. The digest of a definition leaves out the data of the
+pictures it carries, so a file with its pictures and the same file without
+them have one digest.
 
 ### `oad patch <file> --patch <patch.json>`
 
@@ -198,6 +213,26 @@ who made the change, the intent, the patch and the digest of the result.
 - If the patch leaves `version` unchanged, the command says the version
   should be raised and refuses, unless `--keep-version` is given.
 
+#### Pictures
+
+A file that carries pictures (its `assets` member, see
+[`oad asset`](#oad-asset-action-file)) is taken apart as it is read: the
+patch applies to the definition without the data of its pictures, and the
+result is written with the picture of every asset still there, matched by
+digest, so a picture follows an asset that a `move` renames. Nothing printed
+and no history entry holds picture data: a printed definition leaves it out,
+with a note on standard error, and a history that holds some (written by an
+earlier tool) has it taken out of its entries when it is extended, which
+leaves every digest it records as it was. A file whose picture data breaks
+the rules is refused, with the name of the asset and what is wrong.
+
+A patch that carries picture data, or reads or writes the `data` of an
+asset, is refused with exit 1: `oad asset add` puts a picture in, after
+reading its header and measuring it against what every host accepts. A
+patch may add, change or remove an asset entry without `data`; when a
+change leaves an asset without its picture in the file (a new digest, for
+example), a note says so and how to put it in.
+
 ### `oad undo <file>`
 
 Reverts the last entry of the history beside `<file>` and prints the summary
@@ -220,6 +255,17 @@ the change back, the intent "Took back the change recorded for version
 A reversal that widens nothing drops the last entry, and the shortened
 history is written beside the output; `--by` and `--approved-by` are then
 not recorded.
+
+Pictures are kept as `patch` keeps them. Undoing a change that removed a
+picture brings its entry back, but the history holds no picture data, so the
+picture itself is back only when the file still carries the same bytes under
+another name. Otherwise a note says so:
+
+```console
+$ oad undo app.oad.json --in-place
+...
+note: the asset hero is in app.oad.json without its picture; put it in with oad asset add app.oad.json hero <picture file> --replace, or from a folder of pictures with oad asset pack app.oad.json --from <folder>
+```
 
 ### `oad upgrade <file>`
 
@@ -358,6 +404,10 @@ approver from `--approved-by`, so the history still reproduces the file.
 A history that does not reproduce the file is not extended, and the file is
 not written.
 
+A definition that carries pictures is upgraded without their data and
+written with them, as `patch` does; a printed result and the history leave
+the data out.
+
 ### `oad catalog <file> [<contract>]`
 
 A readable summary of a catalog: its name, id and version and the catalogs
@@ -397,6 +447,104 @@ Operations:
     Output: GeoPoint
 Events: none
 ```
+
+### `oad asset <action> <file>`
+
+An app can carry its own pictures inside its one file, in its `assets`
+member: a PNG, JPEG, WebP or GIF of at most 4096 pixels on each side, under
+a name. The app refers to a picture as `asset:<name>`, for example as the
+`source` of an image control. `oad asset` puts pictures in, takes them out
+and lists them. Nothing in it reaches the network, and no output shows
+picture data.
+
+The whole way, from a picture on this computer to an app that shows it:
+
+```console
+$ oad asset add app.oad.json hero photo.jpg --credit "Photo by Ada Example, CC BY 4.0"
+Added the picture hero to app.oad.json: a JPEG picture of 640 by 480 pixels, 1,340 bytes (1.4 KB).
+The app refers to it as "source": "asset:hero", in the props of an image control.
+```
+
+Then, in a view of `app.oad.json`:
+
+```json
+{ "control": "core:image", "props": { "source": "asset:hero", "alt": "The harbor at dawn" } }
+```
+
+```console
+$ oad validate app.oad.json
+app.oad.json: definition passes (0 errors, 0 warnings)
+```
+
+| Action | What it does |
+| --- | --- |
+| `add <file> <name> <picture file>` | Reads the picture (a regular file, or a symbolic link to one; at most 786,432 bytes are read) and puts it into `<file>` under `<name>`, with its type, digest, width and height read from its header. Says the name, type, pixels and size, and how the app refers to it. The path of the picture file is never written into the app. |
+| `remove <file> <name>` | Takes the picture out. As with `oad patch`, nothing is written when the result fails its checks, for example when a control still refers to `asset:<name>`; the diagnostics say where. |
+| `list <file>` | Each picture: name, type, pixels, size (or that its picture is not in this file), credit and source; then the number of pictures, the size of their data together, the largest picture and the size of the definition without picture data, each against what every host accepts. |
+| `unpack <file>` | Writes the definition without picture data. With `--to <folder>`, each picture is first written into the folder as `<name>.png`, `.jpg`, `.webp` or `.gif` (the folder is made when missing). The digest of the definition does not change. |
+| `pack <file> --from <folder>` | Puts back the picture of every asset that has none in the file, from the regular files of the folder (not below it, no symbolic links, at most 1,000 files, each at most 786,432 bytes), matched by digest whatever the files are called. Says which were put in and which are still missing. |
+
+`add` refuses, with exit 1 unless the arguments themselves are wrong (exit
+2), and writes nothing:
+
+- a name that is not an asset name (a lowercase letter, then letters and
+  digits, at most 64 characters, not `true`, `false`, `null` or `in`);
+- a name already in use, unless `--replace` is given (the new picture then
+  takes the old one's place, with its own credit and source);
+- bytes that are not a PNG, JPEG, WebP or GIF picture, whatever the file is
+  called;
+- a picture beyond what every host accepts: more than 786,432 bytes (whose
+  base64 is 1,048,576 characters) or more than 4096 pixels on a side;
+- a picture that would take the file beyond what every host accepts: more
+  than 64 pictures, or more than 2,621,440 characters of base64 for all of
+  them together. A file already beyond a size is not refused for staying
+  there, only for going further.
+
+```console
+$ oad asset add app.oad.json big huge.png
+oad: huge.png: the picture is 786,433 bytes (768.1 KB), 1 more than the 786,432 bytes (768 KB) every host accepts for one picture, whose base64 is 1,048,576 characters; nothing was written
+```
+
+`unpack` without `--out` rewrites `<file>` itself, and the pictures would be
+thrown away, so it is refused unless `--to <folder>` keeps them or
+`--discard` says to throw them away. A picture already in the folder is
+replaced only with `--force`. `unpack --to` followed by `pack --from` gives
+back the same file, byte for byte when `oad` wrote it (the data goes back as
+the last member of each entry, and `assets` stays the last member of the
+file), and otherwise the same digest and pictures in the form `oad` writes.
+
+```sh
+oad asset unpack app.oad.json --to pictures   # edit with small files and short diffs
+oad asset pack app.oad.json --from pictures   # put the pictures back before sharing
+```
+
+`pack` exits 0 when every asset then has its picture in the file, and 1 when
+some are still without one, as `validate` exits 1 when the input has a
+problem; it writes what it found either way, and nothing when it found
+nothing.
+
+A file is rewritten as `patch` writes one: atomically, indented by two
+spaces, with `assets` as its last member, so the long text of the pictures
+comes after everything a person reads. `add` and `remove` change the
+definition, so when a history is beside the file they record the change in
+it (`--by` is then required, and the history holds no picture data);
+`unpack` and `pack` change only where the bytes are kept, which leaves the
+digest of the definition, and so the history, as it is.
+
+| Option | Meaning |
+| --- | --- |
+| `--credit <text>` | `add`: one line of at most 300 characters that credits the author and the license |
+| `--source <address>` | `add`: the `http` or `https` address the picture came from, recorded for people and never loaded |
+| `--replace` | `add`: put the picture in place of the one of that name |
+| `--by person:<id>` or `--by agent:<id>` | `add`, `remove`: who made the change, for the history beside the file (required when there is one) |
+| `--intent <text>` | `add`, `remove`: the request that led to the change (default: what was done) |
+| `--to <folder>` | `unpack`: write the pictures into `<folder>` |
+| `--force` | `unpack`: replace pictures already in the folder |
+| `--discard` | `unpack`: rewrite `<file>` without its pictures and keep them nowhere |
+| `--from <folder>` | `pack`: the folder that holds the pictures |
+| `--out <file>` | `unpack`, `pack`: write the result to `<file>` instead of rewriting `<file>` |
+| `--registry <dir>` | `remove`: also search `<dir>` (repeatable) |
+| `--json` | `list`: the list as one JSON document |
 
 ### `oad run <file>`
 
@@ -808,6 +956,12 @@ visible escape such as `\u001b` or `\u{e0041}`, so a file cannot repaint
 the terminal, hide a diagnostic or forge a prompt. JSON output keeps the exact
 text, with those characters escaped in the JSON.
 
+No command prints the data of a picture an app carries, in any format,
+diagnostics and errors included: a picture is described by its name, type,
+pixels and size. A definition printed in full (by `patch`, `undo` or
+`upgrade` without `--out`) leaves picture data out and says so on standard
+error.
+
 Files are read with a limit of 16 MiB, only when they are regular files, and
 documents nested more than 256 levels deep are refused (1000 for `digest`).
 Writes go to a temporary file in the same folder, which is then renamed over
@@ -855,6 +1009,9 @@ or `look` needs it.
   when that definition is upgraded, since the catalogs it uses are its own.
 - `run` keeps the tokens out of log lines by removing the ones the host
   returns; the host is expected not to log them in any other form.
+- `oad asset` prints JSON for `list` only; the other actions print text.
+- `oad asset pack` looks through at most 1,000 files of its folder and reads
+  only those that start like a picture of a type it still needs.
 - `--watch` watches the definition and the sample document only: a change
   to a catalog, a design system or an included definition is read at the
   next change of one of those two files, or the next run.

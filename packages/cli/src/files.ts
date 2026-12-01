@@ -63,6 +63,17 @@ function describeFsError(error: unknown): string {
  * (exit 1).
  */
 export async function readCapped(path: string, label = path): Promise<Uint8Array> {
+  return readBounded(path, label, MAX_FILE_BYTES, (size) => tooLarge(label, size));
+}
+
+/**
+ * Reads a regular file of at most `limit` bytes, following a symbolic link
+ * to the file it names. A missing or unreadable file, a folder and anything
+ * that is not a regular file are usage errors (exit 2); a file over the limit
+ * is refused with the error `over` makes, given its size when it is known
+ * before reading.
+ */
+export async function readBounded(path: string, label: string, limit: number, over: (size?: number) => Error): Promise<Uint8Array> {
   let handle;
   try {
     // Opening without blocking and then checking the open file, rather than
@@ -75,7 +86,7 @@ export async function readCapped(path: string, label = path): Promise<Uint8Array
     const info = await handle.stat();
     if (info.isDirectory()) throw new UsageError(`${label}: is a directory, not a file`);
     if (!info.isFile()) throw new UsageError(`${label}: not a regular file`);
-    if (info.size > MAX_FILE_BYTES) throw tooLarge(label, info.size);
+    if (info.size > limit) throw over(info.size);
   } catch (error) {
     await handle.close();
     if (error instanceof InputError || error instanceof UsageError) throw error;
@@ -84,12 +95,12 @@ export async function readCapped(path: string, label = path): Promise<Uint8Array
   try {
     const chunks: Uint8Array[] = [];
     let total = 0;
-    const buffer = new Uint8Array(1024 * 1024);
+    const buffer = new Uint8Array(Math.min(1024 * 1024, limit + 1));
     for (;;) {
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
       if (bytesRead === 0) break;
       total += bytesRead;
-      if (total > MAX_FILE_BYTES) throw tooLarge(label);
+      if (total > limit) throw over();
       chunks.push(buffer.slice(0, bytesRead));
     }
     return concat(chunks, total);
@@ -188,7 +199,7 @@ export async function exists(path: string): Promise<boolean> {
 }
 
 /**
- * Writes `text` to `path` atomically: a new file is created beside it with a
+ * Writes `text` (or bytes) to `path` atomically: a new file is created beside it with a
  * random name (never one that already exists), filled, flushed to disk and
  * renamed over `path`. A symbolic link at `path` is replaced, not followed,
  * so the write lands at the path named and nowhere else. The original file's
@@ -196,7 +207,7 @@ export async function exists(path: string): Promise<boolean> {
  * `modeFrom` when that is given and exists, so a sidecar created beside a
  * file can be read by no more people than that file.
  */
-export async function writeAtomic(path: string, text: string, label = path, modeFrom?: string): Promise<void> {
+export async function writeAtomic(path: string, text: string | Uint8Array, label = path, modeFrom?: string): Promise<void> {
   let mode = 0o666;
   let found = false;
   try {
@@ -223,7 +234,8 @@ export async function writeAtomic(path: string, text: string, label = path, mode
     throw new UsageError(`cannot write ${label}: ${describeFsError(error)}`);
   }
   try {
-    await handle.writeFile(text, 'utf8');
+    if (typeof text === 'string') await handle.writeFile(text, 'utf8');
+    else await handle.writeFile(text);
     await handle.sync();
     await handle.close();
     handle = undefined;

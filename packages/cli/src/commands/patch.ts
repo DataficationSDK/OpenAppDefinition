@@ -11,6 +11,13 @@
  * also records the person who agreed (`--approved-by`). An undo that widens
  * is recorded as a new entry that takes the change back, not erased, so
  * the history keeps who agreed to it.
+ *
+ * A file that carries pictures is taken apart as it is read: the patch and
+ * the history work on the definition without picture data, and the file is
+ * written with the pictures it had for every asset that is still there.
+ * A patch never carries picture data itself; `oad asset add` puts a picture
+ * in, after reading its header and measuring it against what every host
+ * accepts.
  */
 import {
   HistoryError,
@@ -32,6 +39,8 @@ import { EXIT_CONSENT, EXIT_OK, EXIT_PROBLEM, registries, shown } from '../conte
 import type { Context } from '../context.ts';
 import { checkDocument, formatDiagnostic, counts, missingHint, plural, unsupportedVersion } from '../document.ts';
 import { InputError, exists, historyPath, parseJson, readCapped, readJsonFile, readStreamCapped, writeAtomic } from '../files.ts';
+import { definitionFileText, historyWithoutData, missingPictures, namesWithData, patchDataPointer, putTogether, takeApart } from '../pictures.ts';
+import type { TakenApart } from '../pictures.ts';
 import type { Registries } from '../registry.ts';
 import { block, inline, json } from '../text.ts';
 
@@ -91,7 +100,15 @@ interface Outcome {
     undo?: 'dropped' | 'recorded';
     /** The person who agreed, when the entry records one. */
     approvedBy?: HistoryApprover;
+    /** The number of earlier entries whose picture data was taken out, when there were any. */
+    cleaned?: number;
   };
+  /** The assets of the result that are without their picture in the file written, and had it before or came in without it. */
+  missingPictures?: string[];
+  /** The assets whose picture data the printed definition leaves out. */
+  picturesLeftOut?: string[];
+  /** Lines for people about the pictures; left out of the JSON output. */
+  notes?: string[];
   /** The resulting definition, when it is printed rather than written. */
   definition?: unknown;
   /** A line for people when something the result uses was not found; left out of the JSON output. */
@@ -126,11 +143,7 @@ function target(ctx: Context, parsed: Parsed, input: string): Target {
   return { dryRun };
 }
 
-function definitionText(doc: unknown): string {
-  return `${JSON.stringify(doc, null, 2)}\n`;
-}
-
-function parseAuthor(value: string): HistoryAuthor {
+export function parseAuthor(value: string): HistoryAuthor {
   const m = /^(person|agent):(.+)$/s.exec(value);
   if (m === null) throw new UsageError('--by must be person:<id> or agent:<id>');
   const id = m[2]!;
@@ -195,11 +208,47 @@ async function startHistory(definition: { id: string; version: string }, by: His
   return history;
 }
 
-/** Loads the history beside a definition and checks that replaying it reproduces `current`. */
-async function loadHistory(definitionPath: string, current: unknown, display: (path: string) => string): Promise<{ history: History } | { problem: string }> {
+/**
+ * Loads the history beside a definition, takes any picture data out of its
+ * entries, and checks that replaying it reproduces `current`. `cleaned`
+ * counts the entries that held picture data.
+ */
+async function loadHistory(definitionPath: string, current: unknown, display: (path: string) => string): Promise<{ history: History; cleaned: number } | { problem: string }> {
   const path = historyPath(definitionPath);
-  const history = (await readJsonFile(path, display(path), MAX_DOCUMENT_DEPTH + 8)) as History;
-  return verifyHistory(history, current, display(path));
+  const read = (await readJsonFile(path, display(path), MAX_DOCUMENT_DEPTH + 8)) as History;
+  const { history, cleaned } = historyWithoutData(read);
+  const verified = await verifyHistory(history, current, display(path));
+  return 'problem' in verified ? verified : { history: verified.history, cleaned };
+}
+
+/** Takes a file apart, or prints why it cannot be and gives undefined. */
+function takeApartOrSay(ctx: Context, doc: unknown, file: string): TakenApart | undefined {
+  try {
+    return takeApart(doc, shown(file));
+  } catch (error) {
+    if (error instanceof InputError) {
+      ctx.err(`oad: ${inline(error.message)}\n`);
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/** The pictures of a result: the file text to write, and what to tell about pictures that are not in it. */
+async function pictures(parts: TakenApart, after: unknown, file: string): Promise<{ joined: unknown; missing: string[]; notes: string[] }> {
+  const together = await putTogether(after, parts.bytes);
+  const { names, lines } = missingPictures(parts, together.missing, shown(file));
+  return { joined: together.definition, missing: names, notes: lines };
+}
+
+/** The outcome of a result that is printed: the definition without picture data, and the assets whose data it leaves out. */
+function printedOutcome(outcome: Outcome, definition: unknown, joined: unknown): Outcome {
+  const leftOut = namesWithData(joined);
+  const printed: Outcome = { ...outcome, status: 'printed', definition };
+  delete printed.notes;
+  delete printed.missingPictures;
+  if (leftOut.length > 0) printed.picturesLeftOut = leftOut;
+  return printed;
 }
 
 /** Checks that a history replays on its own and reproduces `current`. `label` names the history in messages. */
@@ -255,10 +304,10 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
 
   const regs = registries(ctx, parsed);
   const inputPath = ctx.path(file);
-  let before: unknown;
+  let original: unknown;
   let ops: unknown;
   try {
-    before = await readInput(ctx, file);
+    original = await readInput(ctx, file);
     const bytes = patchFile === '-' ? await readStreamCapped(ctx.io.stdin, 'standard input') : await readCapped(ctx.path(patchFile), patchFile);
     ops = parseJson(bytes, patchFile === '-' ? 'the patch on standard input' : patchFile, MAX_DOCUMENT_DEPTH + 2);
   } catch (error) {
@@ -271,9 +320,14 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
 
   const base: Outcome = { command: 'patch', status: 'refused', file, diagnostics: [], consent: { needed: false, given: parsed.flags.has('allow-wider'), changes: [] } };
   if (where.label !== undefined) base.out = where.label;
-  const version = unsupportedVersion(before);
+  const version = unsupportedVersion(original);
   if (version !== undefined) return finish(ctx, parsed, { ...base, message: version });
+  const parts = takeApartOrSay(ctx, original, file);
+  if (parts === undefined) return EXIT_PROBLEM;
+  const before = parts.definition;
 
+  const dataAt = patchDataPointer(ops);
+  if (dataAt !== undefined) return finish(ctx, parsed, { ...base, message: refuseData(dataAt, file) });
   let after: unknown;
   try {
     after = applyPatch(before, ops as PatchOperation[]);
@@ -281,9 +335,16 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
     const message = error instanceof PatchError ? `${error.message} (${error.code})` : error instanceof Error ? error.message : String(error);
     return finish(ctx, parsed, { ...base, status: 'refused', message: `the patch does not apply: ${message}` });
   }
+  const carriedAt = patchDataPointer(undefined, after);
+  if (carriedAt !== undefined) return finish(ctx, parsed, { ...base, message: refuseData(carriedAt, file) });
 
-  const outcome = await evaluate(ctx, regs, base, inputPath, before, after);
+  const { joined, missing, notes } = await pictures(parts, after, file);
+  const outcome = await evaluate(ctx, regs, base, inputPath, original, joined);
   if (outcome.status !== 'written') return finish(ctx, parsed, outcome);
+  if (missing.length > 0) {
+    outcome.missingPictures = missing;
+    outcome.notes = notes;
+  }
 
   // The result passes its checks and consent is settled; now the history.
   let historyText: string | undefined;
@@ -301,11 +362,13 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
     }
     let history: History;
     let created = false;
+    let cleaned = 0;
     try {
       if (await exists(historyFile)) {
         const loaded = await loadHistory(beside, before, ctx.display);
         if ('problem' in loaded) return finish(ctx, parsed, { ...outcome, status: 'refused', message: `${loaded.problem}; it was not extended` });
         history = loaded.history;
+        cleaned = loaded.cleaned;
       } else {
         const id = (before as { id?: unknown }).id;
         if (typeof id !== 'string' || typeof bv !== 'string') {
@@ -323,14 +386,14 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
       throw error;
     }
     historyText = serializeHistory(history);
-    outcome.history = { path: historyFile, created, entries: history.entries.length };
+    outcome.history = { path: historyFile, created, entries: history.entries.length, ...(cleaned > 0 ? { cleaned } : {}) };
   }
 
   if (where.dryRun) return finish(ctx, parsed, { ...outcome, status: 'dry-run' });
-  if (where.path === undefined) return finish(ctx, parsed, { ...outcome, status: 'printed', definition: after });
+  if (where.path === undefined) return finish(ctx, parsed, printedOutcome(outcome, after, joined));
 
   // The history is written last: if writing the definition fails, the history still matches the file as it is.
-  await writeAtomic(where.path, definitionText(after), where.label);
+  await writeAtomic(where.path, definitionFileText(joined), where.label);
   if (historyText !== undefined) await writeAtomic(historyFile!, historyText, historyFile!, where.path);
   return finish(ctx, parsed, outcome);
 }
@@ -373,15 +436,18 @@ export async function undoCommand(argv: readonly string[], ctx: Context): Promis
   const base: Outcome = { command: 'undo', status: 'refused', file, diagnostics: [], consent: { needed: false, given: parsed.flags.has('allow-wider'), changes: [] } };
   if (where.label !== undefined) base.out = where.label;
 
-  let current: unknown;
+  let original: unknown;
+  let parts: TakenApart | undefined;
   let loaded: Awaited<ReturnType<typeof loadHistory>>;
   try {
-    current = await readInput(ctx, file);
-    const version = unsupportedVersion(current);
+    original = await readInput(ctx, file);
+    const version = unsupportedVersion(original);
     if (version !== undefined) return finish(ctx, parsed, { ...base, message: version });
+    parts = takeApartOrSay(ctx, original, file);
+    if (parts === undefined) return EXIT_PROBLEM;
     const sidecar = historyPath(inputPath);
     if (!(await exists(sidecar))) return finish(ctx, parsed, { ...base, message: `there is no history beside ${shown(file)} (expected ${ctx.display(sidecar)}), so there is nothing to undo` });
-    loaded = await loadHistory(inputPath, current, ctx.display);
+    loaded = await loadHistory(inputPath, parts.definition, ctx.display);
   } catch (error) {
     if (error instanceof InputError) {
       ctx.err(`oad: ${inline(error.message)}\n`);
@@ -390,6 +456,8 @@ export async function undoCommand(argv: readonly string[], ctx: Context): Promis
     throw error;
   }
   if ('problem' in loaded) return finish(ctx, parsed, { ...base, message: loaded.problem });
+  const taken = parts!;
+  const current = taken.definition;
 
   let undone: Awaited<ReturnType<typeof undoLast>>;
   try {
@@ -402,8 +470,13 @@ export async function undoCommand(argv: readonly string[], ctx: Context): Promis
     throw error;
   }
 
-  const outcome = await evaluate(ctx, regs, base, inputPath, current, undone.document);
+  const { joined, missing, notes } = await pictures(taken, undone.document, file);
+  const outcome = await evaluate(ctx, regs, base, inputPath, original, joined);
   if (outcome.status !== 'written') return finish(ctx, parsed, outcome);
+  if (missing.length > 0) {
+    outcome.missingPictures = missing;
+    outcome.notes = notes;
+  }
 
   // A reversal that widens is a change a person agreed to: it is appended to the history with the approver, not erased from it.
   let history = undone.history;
@@ -425,18 +498,18 @@ export async function undoCommand(argv: readonly string[], ctx: Context): Promis
     }
     undo = 'recorded';
   }
-  outcome.history = { path: historyPath(where.path ?? inputPath), created: false, entries: history.entries.length, undo, ...(undo === 'recorded' ? { approvedBy: approver! } : {}) };
+  outcome.history = { path: historyPath(where.path ?? inputPath), created: false, entries: history.entries.length, undo, ...(undo === 'recorded' ? { approvedBy: approver! } : {}), ...(loaded.cleaned > 0 ? { cleaned: loaded.cleaned } : {}) };
   if (where.dryRun) return finish(ctx, parsed, { ...outcome, status: 'dry-run' });
   if (where.path === undefined) {
     delete outcome.history;
-    return finish(ctx, parsed, { ...outcome, status: 'printed', definition: undone.document });
+    return finish(ctx, parsed, printedOutcome(outcome, undone.document, joined));
   }
 
   const elsewhere = where.path !== inputPath;
   if (elsewhere && (await exists(historyPath(where.path)))) {
     return finish(ctx, parsed, { ...outcome, status: 'refused', message: `${ctx.display(historyPath(where.path))} already exists; it is not replaced` });
   }
-  await writeAtomic(where.path, definitionText(undone.document), where.label);
+  await writeAtomic(where.path, definitionFileText(joined), where.label);
   await writeAtomic(historyPath(where.path), serializeHistory(history), historyPath(where.path), where.path);
   return finish(ctx, parsed, outcome);
 }
@@ -444,7 +517,7 @@ export async function undoCommand(argv: readonly string[], ctx: Context): Promis
 /** Prints an outcome and returns its exit status. */
 function finish(ctx: Context, parsed: Parsed, outcome: Outcome): number {
   if (parsed.flags.has('json')) {
-    ctx.out(json({ ...outcome, hint: undefined }));
+    ctx.out(json({ ...outcome, hint: undefined, notes: undefined }));
     return EXIT_FOR[outcome.status];
   }
   const pe = ctx.paintErr;
@@ -485,9 +558,11 @@ function finish(ctx: Context, parsed: Parsed, outcome: Outcome): number {
   }
 
   if (outcome.consent.needed) ctx.err(`note: written with --allow-wider, although the ${verb} needs consent:\n${consentLines().join('\n')}\n`);
+  if (outcome.notes !== undefined && outcome.notes.length > 0) ctx.err(`${outcome.notes.join('\n')}\n`);
   if (outcome.status === 'dry-run') {
     summaryTo(`\nDry run: nothing was written.\n`);
   } else if (outcome.status === 'printed') {
+    if (outcome.picturesLeftOut !== undefined) ctx.err(`${leftOutNote(outcome.picturesLeftOut)}\n`);
     ctx.out(json(outcome.definition));
   } else {
     summaryTo(`\n${ps('green', 'Wrote')} ${shown(outcome.out ?? outcome.file)}.\n`);
@@ -496,9 +571,26 @@ function finish(ctx: Context, parsed: Parsed, outcome: Outcome): number {
         ? `: the reversal is recorded as a new entry, approved by person:${inline(outcome.history.approvedBy?.id ?? '')}`
         : outcome.history.undo === 'dropped' ? ': its last entry was removed' : '';
       summaryTo(`${outcome.history.created ? 'Started' : 'Updated'} the history ${ctx.display(outcome.history.path)} (${outcome.history.entries} ${outcome.history.entries === 1 ? 'entry' : 'entries'})${how}.\n`);
+      if (outcome.history.cleaned !== undefined) summaryTo(`${cleanedLine(outcome.history.cleaned)}\n`);
     }
   }
   return EXIT_FOR[outcome.status];
+}
+
+/** Why a patch that carries or reaches picture data is refused. */
+function refuseData(pointer: string, file: string): string {
+  return `the patch carries picture data (at ${inline(pointer, 200)}); a patch works on the definition without the data of its pictures, so that neither it nor a history holds them: put a picture in with oad asset add ${shown(file)} <name> <picture file>`;
+}
+
+/** The note printed with a definition whose picture data is left out of standard output. */
+export function leftOutNote(names: readonly string[]): string {
+  const list = names.map((n) => inline(n, 80)).join(', ');
+  return `note: the printed definition leaves out the picture data of ${names.length === 1 ? 'the asset' : `${names.length} assets:`} ${list}, which output never shows; write the result with --out or --in-place to keep the pictures`;
+}
+
+/** The line that says picture data was taken out of earlier entries of a history. */
+export function cleanedLine(cleaned: number): string {
+  return `Took the picture data out of ${cleaned === 1 ? 'one earlier entry' : `${cleaned} earlier entries`} of the history; the digests it records are unchanged.`;
 }
 
 /** A history as written to its sidecar, with its keys in the order the specification lists them. */

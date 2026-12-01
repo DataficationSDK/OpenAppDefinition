@@ -1,8 +1,11 @@
 /**
  * The commands that describe a definition without changing it: `explain`,
- * `diff`, `manifest` and `digest`.
+ * `diff`, `manifest` and `digest`. None of them prints the data of a
+ * picture a definition carries: the explanations describe a picture by its
+ * type, size and credit, `diff --patch` compares the definitions without
+ * picture data, and the digest of a definition never covers that data.
  */
-import { MAX_CANONICAL_DEPTH, CanonicalizationError, diff, digest, verifyDigest } from '@openappdefinition/core';
+import { MAX_CANONICAL_DEPTH, CanonicalizationError, diff, digest, verifyDigest, withoutAssetData } from '@openappdefinition/core';
 import type { Diagnostic, Linked } from '@openappdefinition/core';
 import { agentManifest, explain, explainChange, renderChange, renderExplanation } from '@openappdefinition/inspect';
 import type { RenderFormat } from '@openappdefinition/inspect';
@@ -10,8 +13,9 @@ import { UsageError, expectPositionals, one, parseArgs } from '../args.ts';
 import type { OptionSpecs, Parsed } from '../args.ts';
 import { EXIT_OK, EXIT_PROBLEM, registries, shown } from '../context.ts';
 import type { Context } from '../context.ts';
-import { checkDocument, inputDiagnostic, reportFailure, unsupportedVersion } from '../document.ts';
+import { checkDocument, inputDiagnostic, kindOf, reportFailure, unsupportedVersion } from '../document.ts';
 import { InputError, readJsonFile } from '../files.ts';
+import { namesWithData } from '../pictures.ts';
 import type { Registries } from '../registry.ts';
 import { block, inline, json } from '../text.ts';
 
@@ -113,7 +117,11 @@ export async function diffCommand(argv: readonly string[], ctx: Context): Promis
       }
       throw error;
     }
-    ctx.out(json(diff(before, after)));
+    // A definition is compared without the data of its pictures; whether a picture is carried is said apart.
+    const bare = (doc: unknown, file: string): unknown => (kindOf(doc, ctx.path(file)) === 'definition' ? withoutAssetData(doc) : doc);
+    ctx.out(json(diff(bare(before, beforeFile), bare(after, afterFile))));
+    const lines = pictureDataLines(before, after, beforeFile, afterFile);
+    if (lines.length > 0) ctx.err(`${lines.map((l) => `note: ${l}`).join('\n')}\n`);
     return EXIT_OK;
   }
   const regs = registries(ctx, parsed);
@@ -124,9 +132,53 @@ export async function diffCommand(argv: readonly string[], ctx: Context): Promis
     return failed(ctx, parsed, [before, after].flatMap((l) => ('problem' in l ? [l.problem] : [])));
   }
   const change = explainChange(before.linked, after.linked);
-  if (parsed.flags.has('json')) ctx.out(json(change));
-  else ctx.out(block(renderChange(change, format, { pointers: parsed.flags.has('pointers') })));
+  const carried = pictureData(before.doc, after.doc);
+  if (parsed.flags.has('json')) {
+    ctx.out(json(carried === undefined ? change : { ...change, pictureData: carried }));
+    return EXIT_OK;
+  }
+  const lines = pictureDataLines(before.doc, after.doc, beforeFile, afterFile);
+  const extra = lines.length === 0 ? '' : format === 'markdown' ? `\n${lines.join('\n\n')}\n` : `\n${lines.join('\n')}\n`;
+  ctx.out(block(renderChange(change, format, { pointers: parsed.flags.has('pointers') })) + block(extra));
   return EXIT_OK;
+}
+
+/** Pictures that one file carries and the other leaves out under the same name and digest: the same pictures, kept in one file only. */
+interface PictureData {
+  /** Carried in the first file only. */
+  onlyBefore: string[];
+  /** Carried in the second file only. */
+  onlyAfter: string[];
+}
+
+function digestOf(doc: unknown, name: string): unknown {
+  const assets = (doc as { assets?: unknown } | null)?.assets;
+  const entry = assets !== null && typeof assets === 'object' && Object.hasOwn(assets, name) ? (assets as Record<string, unknown>)[name] : undefined;
+  return entry !== null && typeof entry === 'object' && Object.hasOwn(entry, 'digest') ? (entry as { digest: unknown }).digest : undefined;
+}
+
+/** The pictures the two files hold under one name and one digest, carried in one of them only; undefined when there are none. */
+function pictureData(before: unknown, after: unknown): PictureData | undefined {
+  const a = namesWithData(before);
+  const b = namesWithData(after);
+  const same = (name: string): boolean => digestOf(before, name) !== undefined && digestOf(before, name) === digestOf(after, name);
+  const onlyBefore = a.filter((n) => !b.includes(n) && same(n));
+  const onlyAfter = b.filter((n) => !a.includes(n) && same(n));
+  return onlyBefore.length + onlyAfter.length === 0 ? undefined : { onlyBefore, onlyAfter };
+}
+
+/** Lines for people about pictures carried in one file only. */
+function pictureDataLines(before: unknown, after: unknown, beforeFile: string, afterFile: string): string[] {
+  const found = pictureData(before, after);
+  if (found === undefined) return [];
+  const list = (names: string[]): string => names.map((n) => inline(n, 80)).join(', ');
+  const lines: string[] = [];
+  const say = (names: string[], from: string, to: string): string => names.length === 1
+    ? `The picture ${list(names)} is carried in ${shown(from)} and left out of ${shown(to)}; it is the same picture in both (the same digest), so only where its bytes are kept differs.`
+    : `The pictures ${list(names)} are carried in ${shown(from)} and left out of ${shown(to)}; they are the same pictures in both (the same digests), so only where their bytes are kept differs.`;
+  if (found.onlyBefore.length > 0) lines.push(say(found.onlyBefore, beforeFile, afterFile));
+  if (found.onlyAfter.length > 0) lines.push(say(found.onlyAfter, afterFile, beforeFile));
+  return lines;
 }
 
 export const MANIFEST_OPTIONS: OptionSpecs = { help: {}, json: {}, ...REGISTRY };

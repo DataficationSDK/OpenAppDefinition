@@ -49,6 +49,8 @@ Commands:
                           needs a decision
   catalog <file> [<contract>]
                           summarize a catalog, or one contract in full
+  asset <action> <file>   add, remove, list, unpack or pack the pictures an
+                          app carries in its file
   run <file>              start the app and print the address to open
   serve-mcp <file>        serve the app's agent surface over standard input
                           and output
@@ -120,6 +122,11 @@ Says what changed between two versions of a definition. Changes that widen
 what the app may do, and new or changed actions outside the app, are listed
 first. The exit status is 0 whether or not anything changed.
 
+A picture the app carries is described by its type, pixels and size, never
+shown. A picture that one file carries and the other names by the same
+digest without carrying it is the same picture; a line says where its bytes
+are kept, and --patch leaves picture data out of the patch.
+
 Options:
   --format text|markdown  output format (default: text)
   --pointers              show the JSON Pointer of each change
@@ -155,7 +162,9 @@ ${EXIT_CODES}
   digest: `Usage: oad digest <file> [options]
 
 Prints the digest of a JSON document: "sha256-" and the base64url SHA-256 of
-its canonical form (RFC 8785).
+its canonical form (RFC 8785). The digest of a definition leaves out the data
+of the pictures it carries, so a file with its pictures and the same file
+without them have one digest.
 
 Options:
   --verify <digest>       exit 1 unless the document has this digest
@@ -219,6 +228,12 @@ standard output and the summary goes to standard error. With --history, the
 existing history is replayed first, and a history that does not reproduce
 the current file is not extended.
 
+A patch works on the definition without the data of the pictures it
+carries, and the result is written with the pictures of every asset still
+there. Neither the printed definition nor the history holds picture data.
+A patch that carries picture data, or reaches into an asset's "data", is
+refused: oad asset add puts a picture in.
+
 Example:
   oad patch app.oad.json --patch edit.json --in-place --history \\
     --by agent:editor --intent "Add a weekly reminder"
@@ -270,10 +285,90 @@ With neither --out nor --in-place, the upgraded document is printed on
 standard output and the summary goes to standard error. The exit status is 3
 when something is wider than before and no person approved; otherwise 0
 when the result passes its checks with no decision open, and 1 otherwise.
+A definition that carries pictures is written with them; the printed
+document and the history leave picture data out.
 
 Example:
   oad upgrade app.oad.json --dry-run
   oad upgrade app.oad.json --in-place
+
+${EXIT_CODES}
+`,
+
+  asset: `Usage: oad asset add <file> <name> <picture file> [options]
+       oad asset remove <file> <name> [options]
+       oad asset list <file> [--json]
+       oad asset unpack <file> [--to <folder>] [--out <file>] [options]
+       oad asset pack <file> --from <folder> [--out <file>]
+
+Works with the pictures an app carries in its own file, in its "assets"
+member. A picture is a PNG, JPEG, WebP or GIF of at most 4096 pixels on
+each side; the app refers to it by name, as "asset:<name>" in the props of
+an image control. Nothing here reaches the network, and no output shows
+picture data. A file is rewritten atomically, indented by two spaces, with
+"assets" as its last member.
+
+  add       reads a picture from a file on this computer and puts it into
+            <file> under <name>, refusing a name already in use (unless
+            --replace), anything but a picture, and a picture or a file
+            beyond what every host accepts: 786,432 bytes for one picture,
+            64 pictures, and 2,621,440 characters of base64 for all of them
+            together. The path of the picture file is never written into
+            the app.
+  remove    takes the picture <name> out. As with oad patch, nothing is
+            written when the result fails its checks, for example when a
+            control still refers to the picture.
+  list      lists each picture: its type, pixels and size, or that the
+            picture is not in this file, its credit and its source; then the
+            totals against what every host accepts.
+  unpack    writes the definition without picture data. With --to, each
+            picture is first written into the folder as <name>.<ending>
+            (png, jpg, webp or gif). The digest of the definition does not
+            change.
+  pack      puts back the picture of every asset that has none in the file,
+            looking among the regular files of the folder (not below it, at
+            most 1,000 files) for bytes with the asset's digest, whatever the
+            files are called. Exits 0 when every asset then has its picture,
+            and 1 when some are still without one.
+
+Options:
+  --credit <text>         add: one line of at most 300 characters that
+                          credits the author and the license
+  --source <address>      add: the http or https address the picture came
+                          from, recorded for people and never loaded
+  --replace               add: put the picture in place of the one of that
+                          name
+  --by person:<id>|agent:<id>
+                          add, remove: who made the change, recorded in the
+                          history beside the file (required when there is one)
+  --intent <text>         add, remove: the request that led to the change,
+                          for the history (default: what was done)
+  --to <folder>           unpack: write the pictures into <folder>, which is
+                          made when missing
+  --force                 unpack: replace pictures already in the folder
+  --discard               unpack: rewrite <file> without its pictures and
+                          keep them nowhere
+  --from <folder>         pack: the folder that holds the pictures
+  --out <file>            unpack, pack: write the result to <file> instead of
+                          rewriting <file>
+  --registry <dir>        remove: also search <dir> for catalogs, design
+                          systems and included definitions (repeatable)
+  --json                  list: print the list as one JSON document
+  -h, --help              show this help
+
+unpack without --out rewrites <file> itself, which is refused without --to
+unless --discard is given, since the pictures would be thrown away.
+
+Example: put a picture in, show it, and check the app
+  oad asset add app.oad.json hero photo.jpg --credit "Photo by Ada, CC BY 4.0"
+  # in a view of app.oad.json:
+  #   { "control": "core:image",
+  #     "props": { "source": "asset:hero", "alt": "The harbor at dawn" } }
+  oad validate app.oad.json
+
+Example: keep the pictures beside the file while editing, then put them back
+  oad asset unpack app.oad.json --to pictures
+  oad asset pack app.oad.json --from pictures
 
 ${EXIT_CODES}
 `,
@@ -334,7 +429,9 @@ ${SOURCE_OPTIONS}
   -h, --help              show this help
 
 With neither --out nor --in-place, the reverted definition is printed on
-standard output and the summary goes to standard error.
+standard output and the summary goes to standard error, without picture
+data. A reversal that brings back a picture whose bytes are no longer in
+the file says so, and how to put them in again.
 
 Example:
   oad undo app.oad.json --in-place
