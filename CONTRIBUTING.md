@@ -35,7 +35,7 @@ There is no build step. Both checks pass on a fresh clone; `npm test` takes seve
 
 - `npm test` at the root runs every package's tests, one package after another, then the tests of `examples/`. `npm test` in a package's folder runs that package's tests alone, and `node --test test/<file>.test.ts` there runs one file.
 - On a machine that is busy with other work, `OAD_TEST_CONCURRENCY=<n>` sets how many test files the suites that start browsers and servers run at once.
-- Tests that drive a real browser are skipped unless `OAD_CHROME` holds the path of a Chrome or Chromium binary. Each starts its own browser with a profile of its own in the system's temporary folder, and ends it when the test ends.
+- Tests that drive a real browser are skipped unless `OAD_CHROME` holds the path of a Chrome or Chromium binary. Each starts its own browser with a profile of its own in the system's temporary folder, and ends it when the test ends. Whatever a page downloads is saved inside that profile, never in the Downloads folder of whoever runs the tests, because every test, helper and script starts its browser through `startChrome` in `packages/host/test/start-chrome.ts`, and `test/start-chrome-sources.test.ts` in that package fails for any file that starts one another way.
 - Tests write only to the system's temporary folder (`TMPDIR` where it is set), never into the checkout.
 
 ## A good change

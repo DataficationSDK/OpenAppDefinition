@@ -100,7 +100,7 @@ npm test
 npm run typecheck
 ```
 
-`npm test` runs every package's tests, one package after another, then those of the examples; the whole run takes about eight to ten minutes on an eight-core machine. Tests that drive a real browser are skipped unless `OAD_CHROME` holds the path of a Chrome binary, such as `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` on macOS. [CONTRIBUTING.md](CONTRIBUTING.md#running-the-tests) says how to run one package's tests or one file.
+`npm test` runs every package's tests, one package after another, then those of the examples; the whole run takes about eight to ten minutes on an eight-core machine. Tests that drive a real browser are skipped unless `OAD_CHROME` holds the path of a Chrome binary, such as `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` on macOS. Each browser a test starts has a profile of its own in the system's temporary folder and saves whatever a page downloads inside it, never in your Downloads folder, and the profile is removed when the test ends. [CONTRIBUTING.md](CONTRIBUTING.md#running-the-tests) says how to run one package's tests or one file.
 
 ## Status
 
