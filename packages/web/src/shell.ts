@@ -19,7 +19,9 @@ import type { FileRef, FileStore, InteractionHost, InteractionRequest, Interacti
 import type { App, ApprovalContext, ApprovalRequest, Approver, Decision, DeclinedAtLoad, Host, LoadOptions, LoadResult } from '@openappdefinition/runtime';
 import { connectSession, createSession, surfaceForm } from '@openappdefinition/view';
 import type { LocalSession, NavigationSectionItem, Question, ResolvedNavigation, ResolvedSurface, Section, SessionOptions, ViewSession, ViewTransport } from '@openappdefinition/view';
-import type { Registry } from '@openappdefinition/core';
+import { link, looksLikeAssetRef } from '@openappdefinition/core';
+import type { AssetSource, Definition, Linked, Registry } from '@openappdefinition/core';
+import { AssetBytes, assetEntryAt, takeApartAssets } from './assets.ts';
 import { clean, elements, setAttr, uniqueId } from './dom.ts';
 import { applyAppDesign } from './theme.ts';
 import { createApprover } from './approver.ts';
@@ -1196,15 +1198,33 @@ export function appInfoFromApp(app: App, host: Host, options: LocalInfoOptions =
 export interface LocalAppOptions extends ShellOptions {
   /** The runtime host. Its approver and interaction host should be `router`'s, so the sheet and the person's steps reach this shell. */
   host: Host;
-  /** The definition to load. */
+  /**
+   * The definition to load. It may carry the bytes of its pictures (`data` in
+   * its `assets`): they are taken out and kept for the life of the mount, and
+   * the app is loaded from the definition without them. A definition whose
+   * pictures are more than every host accepts (core section 18.1), or whose
+   * `data` breaks a rule, does not open, and the shell says why.
+   */
   definition: unknown;
+  /**
+   * Bytes of pictures held elsewhere, for assets that came without `data`.
+   * The bytes the mount took from its definitions are looked at first. An
+   * answer is checked against the entry (digest and type) before it is used,
+   * once for each digest.
+   */
+  assetSource?: AssetSource;
   /** Who loads it, on which instance and device. */
   load: LoadOptions;
   /** Routes what the host asks this person to this shell. */
   router?: ShellRouter;
   /** The providers' file store, for images the app shows and files the person chooses. */
   files?: FileStore;
-  /** The registry, for the presenter's default design system. */
+  /**
+   * The registry, for the presenter's default design system and for the
+   * included definitions of the app's parts. It should be the registry the
+   * runtime host reads: the included definitions found in it are taken apart
+   * like the definition, so a part shows its own pictures.
+   */
   registry?: Registry;
   /** Further options of the presenter's session (control models, limits). */
   session?: Omit<SessionOptions, 'controls' | 'registry' | 'acceptFiles'>;
@@ -1235,37 +1255,97 @@ function base64(bytes: Uint8Array): string | undefined {
 /** The largest file a person's choice adds to the store, as the interaction host's own bound. */
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
+/** Options of `fileAccessFor`. */
+export interface FileAccessOptions {
+  /** The largest file a person's choice adds, in bytes. Default and most 25 MiB. */
+  maxFileBytes?: number;
+  /** `data` for `data:` addresses, for a page whose policy refuses `blob:`. Default `blob`. */
+  addresses?: 'blob' | 'data';
+  /** Bytes of pictures the caller holds, by digest, such as those `splitAssets` took from the definition. */
+  assetBytes?: ReadonlyMap<string, Uint8Array>;
+  /** Bytes of pictures held elsewhere, asked after `assetBytes`. Every answer is checked against the entry before it is used. */
+  assetSource?: AssetSource;
+}
+
 /**
- * File access for one app instance from the providers' file store: blob
- * addresses for images (or `data:` addresses, with `addresses: 'data'`, for
- * a page whose policy refuses `blob:`; the same files are shown as images
- * either way), and chosen files added as handed over by the person. A file
- * larger than `maxFileBytes` (default 25 MiB, the interaction host's bound)
- * is refused, and nothing of that choice is added.
+ * File access for one app instance: addresses for the pictures the app
+ * carries and for images in the providers' file store, and chosen files added
+ * as handed over by the person.
+ *
+ * An asset reference (`asset:<name>`) is resolved in the definition of the
+ * part that draws it (`from.part`, the app itself when absent): the entry of
+ * that name, its digest, the bytes for it (from `assetBytes`, then from
+ * `assetSource`, checked against the entry's digest and type), and an address
+ * typed by the entry's `type`. An asset with no bytes that fit gives no
+ * address. Any other value is a reference the file store issued to this app.
+ *
+ * Addresses are `blob:` addresses (or `data:` addresses, with
+ * `addresses: 'data'`), kept by the part and the value and released by
+ * `dispose`. Without a store, only pictures the app carries are shown and no
+ * file can be added. A file larger than `maxFileBytes` (default 25 MiB, the
+ * interaction host's bound) is refused, and nothing of that choice is added.
  */
-export function fileAccessFor(store: FileStore, app: App, options: { maxFileBytes?: number; addresses?: 'blob' | 'data' } = {}): FileAccess & { dispose(): void } {
+export function fileAccessFor(store: FileStore | undefined, app: App, options: FileAccessOptions = {}): FileAccess & { dispose(): void } {
   const urls = new Map<string, string>();
+  const pending = new Map<string, Promise<string | undefined>>();
   const doc = globalThis as { URL?: typeof URL; Blob?: typeof Blob };
   const dataAddresses = options.addresses === 'data';
   const maxBytes = typeof options.maxFileBytes === 'number' && Number.isFinite(options.maxFileBytes) && options.maxFileBytes > 0 ? Math.min(options.maxFileBytes, MAX_FILE_BYTES) : MAX_FILE_BYTES;
-  return {
-    url(uri) {
-      const known = urls.get(uri);
+  const pictures = new AssetBytes(new Map(options.assetBytes ?? []), options.assetSource);
+  let disposed = false;
+  const address = (bytes: Uint8Array, mediaType: string): string | undefined => {
+    if (dataAddresses) {
+      const text = base64(bytes);
+      return text === undefined ? undefined : `data:${mediaType};base64,${text}`;
+    }
+    if (doc.URL?.createObjectURL !== undefined && doc.Blob !== undefined) return doc.URL.createObjectURL(new doc.Blob([bytes as BlobPart], { type: mediaType }));
+    return undefined;
+  };
+  const keep = (key: string, url: string | undefined): string | undefined => {
+    if (url === undefined) return undefined;
+    if (disposed) {
+      if (!dataAddresses) doc.URL?.revokeObjectURL?.(url);
+      return undefined;
+    }
+    urls.set(key, url);
+    return url;
+  };
+  const access: FileAccess & { dispose(): void } = {
+    url(uri, from) {
+      if (disposed || typeof uri !== 'string') return undefined;
+      const part = Array.isArray(from?.part) ? from.part.filter((p): p is string => typeof p === 'string') : [];
+      const key = JSON.stringify([part, uri]);
+      const known = urls.get(key);
       if (known !== undefined) return known;
+      if (looksLikeAssetRef(uri)) {
+        let found: ReturnType<typeof assetEntryAt>;
+        try {
+          found = assetEntryAt(app.linked, part, uri);
+        } catch {
+          found = undefined;
+        }
+        if (found === undefined) return undefined;
+        const entry = found.entry;
+        const waiting = pending.get(key);
+        if (waiting !== undefined) return waiting;
+        const made = pictures.get(entry).then((bytes) => (bytes === undefined || disposed ? undefined : keep(key, address(bytes, entry.type))));
+        pending.set(key, made);
+        void made.finally(() => pending.delete(key));
+        return made;
+      }
+      if (store === undefined) return undefined;
       const f = store.resolve(uri, app.ref);
       if (f === undefined || !IMAGE_TYPES.has(f.mediaType)) return undefined;
-      let url: string | undefined;
-      if (dataAddresses) {
-        const text = base64(f.bytes);
-        url = text === undefined ? undefined : `data:${f.mediaType};base64,${text}`;
-      } else if (doc.URL?.createObjectURL !== undefined && doc.Blob !== undefined) {
-        url = doc.URL.createObjectURL(new doc.Blob([f.bytes as BlobPart], { type: f.mediaType }));
-      }
-      if (url === undefined) return undefined;
-      urls.set(uri, url);
-      return url;
+      return keep(key, address(f.bytes, f.mediaType));
     },
-    async add(chosen) {
+    dispose() {
+      disposed = true;
+      if (!dataAddresses) for (const u of urls.values()) doc.URL?.revokeObjectURL?.(u);
+      urls.clear();
+    },
+  };
+  if (store !== undefined) {
+    access.add = async (chosen) => {
       const picked = chosen.slice(0, 20);
       // Sizes are checked before anything is read.
       if (picked.some((file) => typeof file.size !== 'number' || !(file.size <= maxBytes))) throw new Error('A chosen file is larger than this host takes.');
@@ -1279,12 +1359,43 @@ export function fileAccessFor(store: FileStore, app: App, options: { maxFileByte
         out.push(ref);
       }
       return out;
-    },
-    dispose() {
-      if (!dataAddresses) for (const u of urls.values()) doc.URL?.revokeObjectURL?.(u);
-      urls.clear();
-    },
+    };
+  }
+  return access;
+}
+
+/**
+ * The definition of an app and of every part it includes from `registry`,
+ * each taken apart (`takeApartAssets`): the definition without picture bytes
+ * and the bytes of them all by digest, or why one of them is refused.
+ */
+function takeApartWithParts(definition: unknown, registry: Registry | undefined): { ok: true; definition: unknown; bytes: Map<string, Uint8Array> } | { ok: false; message: string } {
+  const root = takeApartAssets(definition, 'The app');
+  if (!root.ok) return root;
+  const bytes = new Map(root.bytes);
+  if (registry === undefined || root.definition === null || typeof root.definition !== 'object') return { ok: true, definition: root.definition, bytes };
+  let linked: Linked | undefined;
+  try {
+    linked = link(root.definition as Definition, registry).linked;
+  } catch {
+    linked = undefined;
+  }
+  const seen = new Set<unknown>();
+  const visit = (l: Linked): string | undefined => {
+    for (const part of Object.values(l.parts)) {
+      if (seen.has(part.definition)) continue;
+      seen.add(part.definition);
+      const id = (part.definition as { id?: unknown }).id;
+      const taken = takeApartAssets(part.definition, `The included app ${JSON.stringify(typeof id === 'string' ? id.slice(0, 200) : 'without an id')}`);
+      if (!taken.ok) return taken.message;
+      for (const [d, b] of taken.bytes) if (!bytes.has(d)) bytes.set(d, b);
+      const deeper = visit(part);
+      if (deeper !== undefined) return deeper;
+    }
+    return undefined;
   };
+  const refused = linked === undefined ? undefined : visit(linked);
+  return refused === undefined ? { ok: true, definition: root.definition, bytes } : { ok: false, message: refused };
 }
 
 /**
@@ -1327,6 +1438,8 @@ function leftUnanswered(loaded: LoadResult): boolean {
  * and `loaded` then follow the new load.
  */
 export async function mountLocalApp(container: Element, options: LocalAppOptions): Promise<LocalApp> {
+  // The door: the definition and the included ones are taken apart before anything else reads them.
+  const taken = takeApartWithParts(options.definition, options.registry);
   const meta = (options.definition as { meta?: { name?: unknown; icon?: unknown } } | null)?.meta;
   const shell = createShell(container, {
     ...options,
@@ -1344,9 +1457,14 @@ export async function mountLocalApp(container: Element, options: LocalAppOptions
   let gone = false;
 
   const open = async (allow: readonly string[] | undefined): Promise<void> => {
+    if (!taken.ok) {
+      loaded = { ok: false, report: { ok: false, items: [] }, diagnostics: [], error: { code: 'document.invalid', message: taken.message } } as unknown as LoadResult;
+      shell.showClosed(`${quotedName(shell.identity.name)} did not open: ${clean(taken.message, 600)}`);
+      return;
+    }
     let result: LoadResult;
     try {
-      result = await options.host.load(options.definition, allow === undefined ? options.load : { ...options.load, allow: [...(options.load.allow ?? []), ...allow] });
+      result = await options.host.load(taken.definition, allow === undefined ? options.load : { ...options.load, allow: [...(options.load.allow ?? []), ...allow] });
     } catch (err) {
       result = { ok: false, report: { ok: false, items: [] }, diagnostics: [], error: { code: 'action.failed', message: err instanceof Error ? err.message : String(err) } } as LoadResult;
     }
@@ -1378,9 +1496,10 @@ export async function mountLocalApp(container: Element, options: LocalAppOptions
     });
     app = opened;
     session = made;
-    access = files === undefined ? undefined : fileAccessFor(files, opened);
+    access?.dispose();
+    access = fileAccessFor(files, opened, { assetBytes: taken.bytes, ...(options.assetSource === undefined ? {} : { assetSource: options.assetSource }) });
     // The presenter's surface says when, and why, the session ended; the shell shows it from there.
-    shell.connect(made, appInfoFromApp(opened, options.host, { ...(options.nameOf === undefined ? {} : { nameOf: options.nameOf }), developer: options.developer === true }), access === undefined ? {} : { files: access });
+    shell.connect(made, appInfoFromApp(opened, options.host, { ...(options.nameOf === undefined ? {} : { nameOf: options.nameOf }), developer: options.developer === true }), { files: access });
   };
   await open(undefined);
 

@@ -14,8 +14,13 @@ export type { FileRefLike } from '@openappdefinition/view';
 
 /** How host-issued file references become something the page can show, and how chosen files become references. */
 export interface FileAccess {
-  /** An address the page may load for a host-issued reference, or undefined when there is none. */
-  url(uri: string): string | undefined | Promise<string | undefined>;
+  /**
+   * An address the page may load for a host-issued reference or an asset reference (`asset:<name>`), or undefined when
+   * there is none. `from.part` is the part path of the node that draws the value (`[]` for the app itself): an asset
+   * reference names an asset of that part's own definition, so `asset:logo` in an app and in one of its parts are two
+   * pictures. The painter passes it for every value it shows; a host that issues only file references may ignore it.
+   */
+  url(uri: string, from?: { part: readonly string[] }): string | undefined | Promise<string | undefined>;
   /**
    * Stores files a person chose and returns host-issued references for them. Without it a file input can only remove files.
    * When it rejects with an error that carries `words` (a string for the person, such as a host's reason for refusing a file),

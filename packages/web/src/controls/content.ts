@@ -319,7 +319,7 @@ export const image: ControlRenderer = (ctx) => {
       const mine = token;
       let pending: Promise<string | undefined>;
       try {
-        pending = Promise.resolve(files.url(s));
+        pending = Promise.resolve(files.url(s, { part: [...node.part] }));
       } catch {
         pending = Promise.resolve(undefined);
       }

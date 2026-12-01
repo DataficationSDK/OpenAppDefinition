@@ -967,11 +967,18 @@ export const canvas: ControlRenderer = (ctx) => {
     }
   };
 
+  /** The part path of the node drawn: an asset reference names an asset of that part's own definition. */
+  const partOf = (): string[] => [...(ctx.node().part ?? [])];
+  /** Images are kept by the part that draws them and the source, so the same `asset:<name>` in two parts never shares a picture. */
+  const imageKey = (part: readonly string[], source: string): string => JSON.stringify([part, source]);
+
   const imageFor = (source: string): HTMLImageElement | undefined => {
-    const found = images.get(source);
+    const part = partOf();
+    const key = imageKey(part, source);
+    const found = images.get(key);
     if (found !== undefined) return found.state === 'ready' ? found.img : undefined;
     const entry: { img: HTMLImageElement | undefined; state: 'loading' | 'ready' | 'failed' } = { img: undefined, state: 'loading' };
-    images.set(source, entry);
+    images.set(key, entry);
     const load = (address: string | undefined, schemes: readonly ('https' | 'http' | 'blob' | 'data')[]): void => {
       const href = address === undefined ? undefined : safeUrl(address, schemes);
       if (href === undefined || disposed) {
@@ -998,7 +1005,7 @@ export const canvas: ControlRenderer = (ctx) => {
     else if (ctx.files !== undefined) {
       let p: Promise<string | undefined>;
       try {
-        p = Promise.resolve(ctx.files.url(source));
+        p = Promise.resolve(ctx.files.url(source, { part }));
       } catch {
         p = Promise.resolve(undefined);
       }
@@ -2184,7 +2191,8 @@ export const canvas: ControlRenderer = (ctx) => {
       setAttr(board, 'aria-describedby', sum === '' ? null : summaryId);
       setAttr(element, 'data-disabled', node.disabled);
       // Forget images no longer in the scene, so a scene that changes its pictures does not keep them all.
-      const live = sourcesOf(shapes, new Set());
+      const part = partOf();
+      const live = new Set([...sourcesOf(shapes, new Set())].map((source) => imageKey(part, source)));
       for (const k of [...images.keys()]) if (!live.has(k)) images.delete(k);
       requestDraw();
     },
