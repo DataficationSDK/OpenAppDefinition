@@ -362,6 +362,8 @@ test('picking a bar of the chart lists the open tickets of that priority', async
   assert.equal(high.length, CHART_ITEMS[1]!.waitingOnUs + CHART_ITEMS[1]!.waitingOnCustomer, 'as many as the bar counts');
   await page.chooseSection('Overview');
   await page.waitForView('overview');
+  // Back on Overview, the bar pressed before is not left marked: the list it opened shows the filters instead.
+  assert.equal((page.get('byPriority').display as { selected?: unknown }).selected ?? null, null);
 
   assert.deepEqual(await page.event('byPriority', 'select', { index: 3, series: 'waitingOnUs' }), { ok: true });
   await readOnceMore(app, n++, listQuery([{ field: 'priority', op: 'eq', value: 'low' }, ACTIVE]));

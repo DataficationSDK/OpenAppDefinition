@@ -2469,6 +2469,14 @@
             "picked": {
               "type": "string?",
               "description": "What was picked last in a chart, in words."
+            },
+            "chosen": {
+              "type": "string?",
+              "description": "Which chart holds the point picked: bar, stacked, line, area, pie, scatter or ranking; null when none does."
+            },
+            "point": {
+              "type": "core:ChartValue?",
+              "description": "The point picked, in the chart chosen names."
             }
           },
           "body": {
@@ -2520,13 +2528,24 @@
                               "field": "online",
                               "label": "Online"
                             }
-                          ]
+                          ],
+                          "selected": "=view.chosen == 'bar' ? view.point : null"
                         },
                         "on": {
-                          "select": {
-                            "set": "view.picked",
-                            "to": "=`You picked ${event.item.quarter}, ${event.series}: ${formatNumber(event.item[event.series], {style: 'currency', currency: 'USD', digits: 0})}.`"
-                          }
+                          "select": [
+                            {
+                              "set": "view.chosen",
+                              "to": "=event.selected == null ? null : 'bar'"
+                            },
+                            {
+                              "set": "view.point",
+                              "to": "=event.selected"
+                            },
+                            {
+                              "set": "view.picked",
+                              "to": "=event.selected == null ? null : `You picked ${event.item.quarter}, ${event.series}: ${formatNumber(event.item[event.series], {style: 'currency', currency: 'USD', digits: 0})}.`"
+                            }
+                          ]
                         },
                         "slots": {
                           "actions": {
@@ -2538,10 +2557,16 @@
                               "emphasis": "low"
                             },
                             "on": {
-                              "press": {
-                                "set": "view.picked",
-                                "to": "=null"
-                              }
+                              "press": [
+                                {
+                                  "set": "view.picked",
+                                  "to": "=null"
+                                },
+                                {
+                                  "set": "view.chosen",
+                                  "to": "=null"
+                                }
+                              ]
                             }
                           }
                         }
@@ -2578,13 +2603,24 @@
                               "field": "online",
                               "label": "Online"
                             }
-                          ]
+                          ],
+                          "selected": "=view.chosen == 'stacked' ? view.point : null"
                         },
                         "on": {
-                          "select": {
-                            "set": "view.picked",
-                            "to": "=`You picked ${event.item.quarter}, ${event.series}.`"
-                          }
+                          "select": [
+                            {
+                              "set": "view.chosen",
+                              "to": "=event.selected == null ? null : 'stacked'"
+                            },
+                            {
+                              "set": "view.point",
+                              "to": "=event.selected"
+                            },
+                            {
+                              "set": "view.picked",
+                              "to": "=event.selected == null ? null : `You picked ${event.item.quarter}, ${event.series}.`"
+                            }
+                          ]
                         }
                       }
                     ]
@@ -2616,13 +2652,24 @@
                               "field": "mobile",
                               "label": "Mobile"
                             }
-                          ]
+                          ],
+                          "selected": "=view.chosen == 'line' ? view.point : null"
                         },
                         "on": {
-                          "select": {
-                            "set": "view.picked",
-                            "to": "=`You picked ${event.item.month}, ${event.series}: ${event.item[event.series]} visits.`"
-                          }
+                          "select": [
+                            {
+                              "set": "view.chosen",
+                              "to": "=event.selected == null ? null : 'line'"
+                            },
+                            {
+                              "set": "view.point",
+                              "to": "=event.selected"
+                            },
+                            {
+                              "set": "view.picked",
+                              "to": "=event.selected == null ? null : `You picked ${event.item.month}, ${event.series}: ${event.item[event.series]} visits.`"
+                            }
+                          ]
                         }
                       }
                     ]
@@ -2651,13 +2698,24 @@
                               "field": "mobile",
                               "label": "Mobile"
                             }
-                          ]
+                          ],
+                          "selected": "=view.chosen == 'area' ? view.point : null"
                         },
                         "on": {
-                          "select": {
-                            "set": "view.picked",
-                            "to": "=`You picked ${event.item.month}, ${event.series}.`"
-                          }
+                          "select": [
+                            {
+                              "set": "view.chosen",
+                              "to": "=event.selected == null ? null : 'area'"
+                            },
+                            {
+                              "set": "view.point",
+                              "to": "=event.selected"
+                            },
+                            {
+                              "set": "view.picked",
+                              "to": "=event.selected == null ? null : `You picked ${event.item.month}, ${event.series}.`"
+                            }
+                          ]
                         }
                       }
                     ]
@@ -2683,13 +2741,24 @@
                               "field": "total",
                               "label": "Sales"
                             }
-                          ]
+                          ],
+                          "selected": "=view.chosen == 'pie' ? view.point : null"
                         },
                         "on": {
-                          "select": {
-                            "set": "view.picked",
-                            "to": "=`You picked ${event.item.region}: ${formatNumber(event.item.total, {style: 'currency', currency: 'USD', digits: 0})} for the year.`"
-                          }
+                          "select": [
+                            {
+                              "set": "view.chosen",
+                              "to": "=event.selected == null ? null : 'pie'"
+                            },
+                            {
+                              "set": "view.point",
+                              "to": "=event.selected"
+                            },
+                            {
+                              "set": "view.picked",
+                              "to": "=event.selected == null ? null : `You picked ${event.item.region}: ${formatNumber(event.item.total, {style: 'currency', currency: 'USD', digits: 0})} for the year.`"
+                            }
+                          ]
                         }
                       }
                     ]
@@ -2713,13 +2782,24 @@
                               "field": "score",
                               "label": "Score"
                             }
-                          ]
+                          ],
+                          "selected": "=view.chosen == 'scatter' ? view.point : null"
                         },
                         "on": {
-                          "select": {
-                            "set": "view.picked",
-                            "to": "=`You picked ${event.item.hours} hours of practice: a score of ${event.item.score}.`"
-                          }
+                          "select": [
+                            {
+                              "set": "view.chosen",
+                              "to": "=event.selected == null ? null : 'scatter'"
+                            },
+                            {
+                              "set": "view.point",
+                              "to": "=event.selected"
+                            },
+                            {
+                              "set": "view.picked",
+                              "to": "=event.selected == null ? null : `You picked ${event.item.hours} hours of practice: a score of ${event.item.score}.`"
+                            }
+                          ]
                         }
                       }
                     ]
@@ -2768,13 +2848,24 @@
                               "field": "hours",
                               "label": "Hours"
                             }
-                          ]
+                          ],
+                          "selected": "=view.chosen == 'ranking' ? view.point : null"
                         },
                         "on": {
-                          "select": {
-                            "set": "view.picked",
-                            "to": "=`You picked ${event.item.team}: ${event.item.hours} hours.`"
-                          }
+                          "select": [
+                            {
+                              "set": "view.chosen",
+                              "to": "=event.selected == null ? null : 'ranking'"
+                            },
+                            {
+                              "set": "view.point",
+                              "to": "=event.selected"
+                            },
+                            {
+                              "set": "view.picked",
+                              "to": "=event.selected == null ? null : `You picked ${event.item.team}: ${event.item.hours} hours.`"
+                            }
+                          ]
                         }
                       }
                     ]

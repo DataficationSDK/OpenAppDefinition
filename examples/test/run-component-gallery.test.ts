@@ -2,7 +2,8 @@
  * Component gallery, driven end to end through the reference host: it opens
  * without asking for anything, its nine sections each show their page, every
  * control of the core catalog is drawn on one page or another, the charts
- * say what their numbers are, the formatted text on Words and figures is read
+ * say what their numbers are and mark one point picked on the page at a
+ * time, cleared with its words, the formatted text on Words and figures is read
  * into every construct of its subset, the sketch offers the settings of the
  * chosen tool and draws new marks at the size set, its pen draws one path
  * through the points the pointer is dragged through, its rectangle spans a
@@ -16,6 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hitTest } from '@openappdefinition/web';
 import { start, visibleNodes } from './drive.ts';
+import type { ViewNode } from './drive.ts';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -59,6 +61,43 @@ test('the charts page ranks teams on bars laid on their side, with a unit and na
   assert.deepEqual(line.props['goal'], { value: 6000, label: 'Monthly target' });
   await app.page.event({ control: 'chart', where: (n) => n.props['orientation'] === 'horizontal' }, 'select', { index: 0, series: 'hours' });
   await app.page.waitFor((p) => p.shows('You picked Customer onboarding and training: 164 hours.'), 'what was picked');
+});
+
+test('the charts page marks the one point picked on the whole page, and forgetting it, pressing it again or Escape clears both the words and the mark', async (t) => {
+  const app = await start(t, { example: EXAMPLE, approve: 'none' });
+  await app.page.chooseSection('Charts');
+  const INTRO = /core:chart draws all seven of these/;
+  const bar = { control: 'chart', where: (n: ViewNode) => n.props['kind'] === 'bar' && n.props['stacked'] !== true && n.props['orientation'] !== 'horizontal' };
+  const pie = { control: 'chart', where: (n: ViewNode) => n.props['kind'] === 'pie' };
+  // Which charts mark a point, and which: the presenter's own words for each chart's selection.
+  const marked = (): string[] => app.page.findAll({ control: 'chart' }).flatMap((n) => {
+    const sel = (n.display as { selected?: { items: number[]; series: string } | null } | null)?.selected;
+    return sel === null || sel === undefined ? [] : [`${String(n.props['label'])}: ${sel.items.join(',')} ${sel.series}`];
+  });
+  assert.deepEqual(marked(), []);
+  await app.page.event(bar, 'select', { index: 1, series: 'south' });
+  await app.page.waitFor((p) => p.shows(/^You picked Q2, south: /m), 'the words of the pick');
+  assert.deepEqual(marked(), ['Sales by quarter and region: 1 south']);
+  assert.deepEqual(app.page.get(bar).props['selected'], { item: 'Q2', series: 'south' });
+  // The button at the end of the first chart's title forgets the words and the mark.
+  await app.page.press({ control: 'button', where: (n) => n.props['label'] === 'Forget what was picked' });
+  await app.page.waitFor((p) => p.shows(INTRO), 'the introduction again');
+  assert.deepEqual(marked(), []);
+  // A press in another chart takes the mark there: one point of the page at a time.
+  await app.page.event(bar, 'select', { index: 0, series: 'north' });
+  await app.page.event(pie, 'select', { index: 2, series: 'total' });
+  await app.page.waitFor((p) => p.shows(/^You picked Online: /m), 'the pie slice picked');
+  assert.deepEqual(marked(), ["The year's sales by region: 2 total"]);
+  // Pressing the marked slice again clears both.
+  await app.page.event(pie, 'select', { index: 2, series: 'total' });
+  await app.page.waitFor((p) => p.shows(INTRO), 'the introduction after a second press');
+  assert.deepEqual(marked(), []);
+  // Escape sends no record and clears the selection; the words go with it.
+  await app.page.event(pie, 'select', { index: 0, series: 'total' });
+  await app.page.waitFor((p) => p.shows(/^You picked North: /m), 'the first slice picked');
+  await app.page.event(pie, 'select', { index: null, series: null });
+  await app.page.waitFor((p) => p.shows(INTRO), 'the introduction after Escape');
+  assert.deepEqual(marked(), []);
 });
 
 test('the formatted text on Words and figures shows every construct of its subset', async (t) => {
