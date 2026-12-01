@@ -150,7 +150,7 @@ Bind to view state for a form whose result goes through an action. Bind to the p
 
 ## Navigation
 
-`{ "navigate": "book", "with": { "id": "=event.item.id" } }` opens a view with its input; `{ "navigate": "back" }` closes the current one.
+`{ "navigate": "book", "with": { "id": "=event.item.id" } }` opens a view with its input; `{ "navigate": "back" }` closes the current one. A `navigate` or `core:link` to a main section, with the section's input, goes to that section as choosing it in the navigation does; any other view opens on top of the current one, with a way back.
 
 ## Showing what can be done
 
