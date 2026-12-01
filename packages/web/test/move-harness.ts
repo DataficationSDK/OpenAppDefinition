@@ -320,9 +320,21 @@ export class MovePage {
     await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, this.page);
   }
 
-  async screenshot(): Promise<Buffer> {
-    const r = await this.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' }, this.page);
+  /** A picture of the page, or of the rectangle `clip` of the board's page in its own coordinates. */
+  async screenshot(clip?: { x: number; y: number; width: number; height: number }): Promise<Buffer> {
+    const c = clip === undefined ? undefined : { ...this.abs(clip), width: clip.width, height: clip.height, scale: 1 };
+    const r = await this.cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', ...(c === undefined ? {} : { clip: c }) }, this.page);
     return Buffer.from(r.data, 'base64');
+  }
+
+  /** Runs `source` in every page and frame loaded from now on, before the page's own scripts, until `forget` is called with what this returns. */
+  async beforeLoad(source: string): Promise<string> {
+    const r = await this.cdp.send<{ identifier: string }>('Page.addScriptToEvaluateOnNewDocument', { source }, this.page);
+    return r.identifier;
+  }
+
+  async forget(identifier: string): Promise<void> {
+    await this.cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }, this.page);
   }
 
   /** The app's frames to settle: two animation frames and a moment. */

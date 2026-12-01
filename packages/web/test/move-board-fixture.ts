@@ -75,6 +75,7 @@ export const BOARD: Record<string, unknown> = JSON.parse(
     removeCard: { description: 'Take a card off the board.', input: { id: which }, steps: [{ set: 'state.cards', to: '=state.cards.filter(c, c.id != input.id)' }] },
     removeColumn: { description: 'Take a list off the board.', input: { id: { description: 'Which list.', type: 'string' } }, steps: [{ set: 'state.columns', to: '=state.columns.filter(c, c.id != input.id)' }] },
     redraw: { description: 'Draw the board again.', input: {}, steps: [{ set: 'state.round', to: '=state.round + 1' }] },
+    lastColumn: { description: 'Put a list at the end of the board.', input: { id: { description: 'Which list.', type: 'string' } }, steps: [{ set: 'state.columns', to: '=state.columns.filter(c, c.id != input.id) + state.columns.filter(c, c.id == input.id)' }] },
   },
   surfaces: {
     visual: {

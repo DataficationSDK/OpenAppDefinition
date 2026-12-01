@@ -63,16 +63,20 @@ test('the source holds no invisible or direction-changing characters', () => {
   }
 });
 
-test('the painter and the control renderers exist, are scanned, and never open top-layer elements', () => {
+test('the painter and the control renderers exist, are scanned, and open no top-layer element but the raised copy of a moved item', () => {
   const drawing = [...files(join(pkg, 'src/paint')), ...files(join(pkg, 'src/controls'))];
   assert.ok(drawing.some((f) => f.endsWith('mount.ts')));
   assert.ok(drawing.filter((f) => f.includes('controls')).length >= 9);
+  // The raised copy of a moved item and the faint trace over it are shown in the top layer as popovers, by lift.ts alone, which cuts them by hand to the app's region there.
+  const lifting = join(pkg, 'src/paint/lift.ts');
+  assert.ok(drawing.includes(lifting));
   const found: string[] = [];
   for (const file of drawing) {
     readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
-      if (/\bshowModal\b|\bshowPopover\b|\bpopover\b|requestFullscreen|webkitRequestFullscreen|createElement\s*\(|createElementNS\s*\(/.test(line)) found.push(`${relative(pkg, file)}:${i + 1}`);
+      const topLayer = file === lifting ? /\bshowModal\b|requestFullscreen|webkitRequestFullscreen/ : /\bshowModal\b|\bshowPopover\b|\bpopover\b|requestFullscreen|webkitRequestFullscreen/;
+      if (topLayer.test(line) || /createElement\s*\(|createElementNS\s*\(/.test(line)) found.push(`${relative(pkg, file)}:${i + 1}`);
     });
   }
-  // Only the element helper creates elements, and drawing code never reaches the top layer.
+  // Only the element helper creates elements, and no other drawing code reaches the top layer.
   assert.deepEqual(found, []);
 });

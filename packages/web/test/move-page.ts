@@ -62,6 +62,9 @@ interface Call {
 declare global {
   interface Window {
     __start(config: PageConfig): Promise<boolean>;
+    __dispose(): boolean;
+    __hostDialog(): boolean;
+    __closeHostDialog(): boolean;
     __calls: { item: string; to: string; from: string; index?: number; card: string; answered: boolean }[];
     __answer(index: number, how: { ok: boolean; apply: 'before' | 'after' | 'none'; delayMs?: number }): Promise<boolean>;
     __run(action: string, input: Record<string, unknown>): Promise<boolean>;
@@ -217,6 +220,39 @@ window.__start = async (cfg) => {
   return true;
 };
 
+/** Opens a dialog of the host's own, as a host does to ask the person something; the app's region is inert while it is open. */
+let hostDialog: { dismiss(): void } | undefined;
+window.__hostDialog = () => {
+  const root = local?.shell.root;
+  if (root === undefined) return false;
+  hostDialog = root.openDialog({
+    dismissValue: false,
+    build: (c) => {
+      const title = document.createElement('h2');
+      title.id = 'test-host-question';
+      title.textContent = 'A question of the host';
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.textContent = 'Close';
+      close.addEventListener('click', () => c.done(true));
+      const content = document.createElement('div');
+      content.append(title, close);
+      return { content, labelledBy: title.id, initialFocus: close };
+    },
+  });
+  return true;
+};
+window.__closeHostDialog = () => {
+  hostDialog?.dismiss();
+  hostDialog = undefined;
+  return true;
+};
+
+/** Lets go of the moves, as a host does when it stops drawing the app. */
+window.__dispose = () => {
+  moves?.dispose();
+  return true;
+};
 window.__q = (selector) => shadow().querySelector(selector);
 window.__qa = (selector) => Array.from(shadow().querySelectorAll(selector));
 window.__list = (column) => {

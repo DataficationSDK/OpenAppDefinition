@@ -5,10 +5,17 @@
  *
  * The app region and the dialog layer are siblings. The app region is its
  * own stacking context and containing block (`contain: layout paint`), so
- * nothing drawn in it can paint outside it or above the layer, and it is
- * made `inert` while a host dialog is open, so it can neither take focus
- * nor answer input. Modal dialogs are opened with `showModal`, which puts
- * them in the browser's top layer above everything in the page.
+ * nothing drawn in it can paint outside it or above the layer, but for one
+ * exception: the raised copy of an item the person is holding, and the
+ * faint trace over it, are shown in the browser's top layer while the
+ * pointer is down and for the moment the copy glides into place, cut there
+ * to the app region, and while held they may cover the host's own messages
+ * drawn over the region (the said line, a banner, a notice, a toast). The
+ * app region is made `inert` while a host dialog is open, so it can neither
+ * take focus nor answer input, and a drag ends as soon as the region is made
+ * inert, so a host dialog is never drawn under a held copy for longer than
+ * that glide. Modal dialogs are opened with `showModal`, which puts them in
+ * the browser's top layer above everything in the page.
  */
 import { DEFAULT_DESIGN } from './default-design.ts';
 import { elements } from './dom.ts';

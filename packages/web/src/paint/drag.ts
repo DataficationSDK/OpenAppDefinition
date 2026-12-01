@@ -16,7 +16,10 @@
  *   gap nearest the pointer, where the item will stand; nothing else moves.
  *   The line lies under the raised copy; a faint trace of it, in the same
  *   place, lies over the copy, so that where the copy covers the line the
- *   person still sees where the item will stand.
+ *   person still sees where the item will stand. Where the raised copy is
+ *   shown in the browser's top layer (see `lift.ts`), the trace is shown
+ *   there too, after the copy, so that it lies over it, and is cut to what
+ *   its place's region shows as the copy is.
  *   The item's own place is such a place too when it has `reorder`: there
  *   only the line shows, and the gaps right before and after the item show
  *   none, since letting go there leaves it where it stands. Near the edge of
@@ -28,6 +31,13 @@
  *   letting go anywhere else puts the item back, gliding unless the person
  *   asks for less motion.
  *   The click that follows a drag is swallowed, and no text is selected.
+ * - When the item, or anything it is drawn in, becomes inert (the host or
+ *   the app asks the person something first), the drag ends at once,
+ *   without waiting for the pointer: nothing is sent, the item shows again
+ *   where it stands, and the raised copy, the line and its trace go without
+ *   gliding. The attribute is watched for the length of the drag only, and
+ *   looked at again when the pointer is let go. A press on an item that is
+ *   inert starts no drag.
  *
  * A pointer move costs one stored point and at most one animation frame;
  * each frame reads cached rectangles and writes one transform. Rectangles
@@ -36,7 +46,7 @@
 import { fromInteractive } from '../controls/common.ts';
 import { elements, setAttr } from '../dom.ts';
 import type { Board, PlaceEntry, Where } from './move.ts';
-import { glide, lift, liftedCopy, putAt } from './lift.ts';
+import { cutTo, glide, keepGliding, keepLifted, keepRaised, lift, liftedCopy, putAt, raise, raised, readAgain } from './lift.ts';
 
 /** How far, in CSS pixels, a press moves before it is a drag rather than a click. */
 export const DRAG_THRESHOLD = 5;
@@ -121,10 +131,14 @@ interface Session {
   /** The line's faint trace over the raised copy: always where the line is, shown and hidden with it. */
   trace: HTMLElement | null;
   origin: { x: number; y: number } | null;
+  /** The point of the window the trace's box is placed against (null when to be read again): the line's, or the window's corner where the trace is in the top layer. */
+  traceOrigin: { x: number; y: number } | null;
   /** The ancestors that clip each region, and the boxes that scroll; null when to be found again. */
   chains: Map<Element, Element[]> | null;
   scrollers: Scroller[] | null;
   frame: number | null;
+  /** Watches the `inert` attribute in the trees the item is drawn in, while the drag lasts. */
+  watch: MutationObserver | null;
 }
 
 export function dragging(board: Board): Drag {
@@ -155,6 +169,17 @@ export function dragging(board: Board): Drag {
 
   const regionOf = (p: PlaceEntry): HTMLElement | null => p.region ?? p.element;
 
+  /** Whether an element, or anything it is drawn in, is inert. */
+  const inertAt = (el: Element): boolean => {
+    for (let a: Element | null = el; a !== null; a = parentOf(a)) if (a.hasAttribute('inert')) return true;
+    return false;
+  };
+  /** Whether the dragged item is drawn in something inert now. The raised copy is inert by its own attribute and is not looked at. */
+  const inertNow = (s: Session): boolean => {
+    const el = board.item(s.from, s.key)?.element;
+    return el !== undefined && inertAt(el);
+  };
+
   const measure = (s: Session): void => {
     const item = board.item(s.from, s.key);
     // The item's own place first: over it, nothing else is under the pointer.
@@ -164,6 +189,9 @@ export function dragging(board: Board): Drag {
     s.chains = chains;
     s.slots.clear();
     s.origin = null;
+    s.traceOrigin = null;
+    readAgain(s.copy);
+    if (s.trace !== null) readAgain(s.trace);
     const rects: { place: PlaceEntry | null; rect: Rect }[] = [];
     const vp = view();
     // Boxes that may scroll: the places' own boxes and every ancestor that clips them.
@@ -344,10 +372,12 @@ export function dragging(board: Board): Drag {
     }
     line.hidden = false;
     trace.hidden = false;
-    // The two share one parent, so the point their boxes are placed against is the same.
     if (line.parentElement !== p.element || trace.parentElement !== p.element) {
       p.element.append(line, trace);
       s.origin = null;
+      s.traceOrigin = null;
+      // Taken out of the document, the trace left the top layer: it is shown there again, after the copy, so that it lies over it.
+      if (raised(s.copy)) raise(trace);
     }
     if (s.origin === null) {
       // A fixed box inside an element that contains its layout is placed against that element: the offset is taken back.
@@ -355,12 +385,21 @@ export function dragging(board: Board): Drag {
       const o = line.getBoundingClientRect();
       s.origin = { x: o.left, y: o.top };
     }
-    const width = `${Math.round(gap.right - gap.left)}px`;
-    const transform = `translate(${Math.round(gap.left - s.origin.x)}px, ${Math.round(gap.y - LINE / 2 - s.origin.y)}px)`;
-    for (const el of [line, trace]) {
-      el.style.width = width;
-      el.style.transform = transform;
+    if (s.traceOrigin === null) {
+      // In the top layer the trace is placed against the window; otherwise it shares the line's parent and is placed as the line is.
+      trace.style.transform = 'none';
+      const o = trace.getBoundingClientRect();
+      s.traceOrigin = { x: o.left, y: o.top };
     }
+    const width = Math.round(gap.right - gap.left);
+    const dx = Math.round(gap.left - s.origin.x);
+    const dy = Math.round(gap.y - LINE / 2 - s.origin.y);
+    line.style.width = `${width}px`;
+    line.style.transform = `translate(${dx}px, ${dy}px)`;
+    // The trace takes the line's box, whatever point its own box is placed against.
+    trace.style.width = `${width}px`;
+    trace.style.transform = `translate(${s.origin.x - s.traceOrigin.x + dx}px, ${s.origin.y - s.traceOrigin.y + dy}px)`;
+    cutTo(trace, s.origin.x + dx, s.origin.y + dy, width, LINE);
   };
 
   const setTarget = (s: Session, p: PlaceEntry | null): void => {
@@ -406,7 +445,7 @@ export function dragging(board: Board): Drag {
     const t = pe.target as Element | null;
     if (t === null || typeof t.closest !== 'function') return;
     const item = board.itemOf(t);
-    if (item === undefined || board.busy(item) || (board.targets(item).length === 0 && board.standing(item) === null)) return;
+    if (item === undefined || board.busy(item) || (board.targets(item).length === 0 && board.standing(item) === null) || inertAt(item.element)) return;
     const control = board.menus.controlOf(item.element);
     const onControl = control !== null && control.contains(t);
     if (!onControl) {
@@ -452,7 +491,7 @@ export function dragging(board: Board): Drag {
   const begin = (e: PointerEvent): void => {
     const t = track as Track;
     const item = board.item(t.from, t.key);
-    if (item === undefined || board.busy(item)) {
+    if (item === undefined || board.busy(item) || inertAt(item.element)) {
       stopTracking();
       return;
     }
@@ -481,7 +520,7 @@ export function dragging(board: Board): Drag {
       return;
     }
     t.element.removeEventListener('dragstart', preventNative);
-    const s: Session = { id: t.id, key: t.key, from: t.from, type: t.type, copy, dx: t.x - at.left, dy: t.y - at.top, width: at.width, x: e.clientX, y: e.clientY, target: null, marked: null, rects: null, slots: new Map(), line: null, trace: null, origin: null, chains: null, scrollers: null, frame: null };
+    const s: Session = { id: t.id, key: t.key, from: t.from, type: t.type, copy, dx: t.x - at.left, dy: t.y - at.top, width: at.width, x: e.clientX, y: e.clientY, target: null, marked: null, rects: null, slots: new Map(), line: null, trace: null, origin: null, traceOrigin: null, chains: null, scrollers: null, frame: null, watch: null };
     session = s;
     track = null;
     try {
@@ -502,7 +541,53 @@ export function dragging(board: Board): Drag {
     win?.addEventListener('resize', onLayout);
     doc.addEventListener('scroll', onLayout, { capture: true, passive: true });
     doc.addEventListener('visibilitychange', onVisibility);
+    s.watch = watchInert(s, el);
     soon(s);
+  };
+
+  /** Watches, in every tree the item is drawn in, for an element made inert; the drag ends at once when the item is in one. */
+  const watchInert = (s: Session, el: Element): MutationObserver | null => {
+    const Observer = (win as (Window & { MutationObserver?: typeof MutationObserver }) | null)?.MutationObserver;
+    if (typeof Observer !== 'function') return null;
+    const o = new Observer(() => {
+      if (session === s && inertNow(s)) abandon();
+    });
+    for (let n: Node | undefined = el.getRootNode(); n !== undefined; n = (n as ShadowRoot).host?.getRootNode()) {
+      o.observe(n, { subtree: true, attributes: true, attributeFilter: ['inert'] });
+    }
+    return o;
+  };
+
+  /** Ends the drag at once, sending nothing and gliding nothing; the click that follows the release still reaches nothing. */
+  const abandon = (): void => {
+    const s = session;
+    if (s === null) return;
+    end('quiet');
+    afterRelease(s.id);
+  };
+
+  let released: (() => void) | null = null;
+  /** Swallows the click that follows the release of the pointer `id`, whenever it is let go. */
+  const afterRelease = (id: number): void => {
+    if (win === null) return;
+    const w = win;
+    released?.();
+    const up = (e: PointerEvent): void => {
+      if (e.pointerId !== id) return;
+      stop();
+      swallowClick();
+    };
+    const cancel = (e: PointerEvent): void => {
+      if (e.pointerId === id) stop();
+    };
+    const stop = (): void => {
+      w.removeEventListener('pointerup', up, true);
+      w.removeEventListener('pointercancel', cancel, true);
+      released = null;
+    };
+    w.addEventListener('pointerup', up, true);
+    w.addEventListener('pointercancel', cancel, true);
+    released = stop;
   };
 
   const onUp = (e: PointerEvent): void => {
@@ -512,6 +597,12 @@ export function dragging(board: Board): Drag {
     }
     if (e.pointerId !== session.id) return;
     const s = session;
+    // Made inert since the last look: nothing is sent.
+    if (inertNow(s)) {
+      end('quiet');
+      swallowClick();
+      return;
+    }
     s.x = e.clientX;
     s.y = e.clientY;
     s.rects = null;
@@ -594,6 +685,8 @@ export function dragging(board: Board): Drag {
     const s = session;
     if (s === null) return;
     session = null;
+    s.watch?.disconnect();
+    s.watch = null;
     if (s.frame !== null) win?.cancelAnimationFrame(s.frame);
     board.rootElement.removeEventListener('lostpointercapture', onLost);
     try {
@@ -657,6 +750,8 @@ export function dragging(board: Board): Drag {
       return session === null ? null : { key: session.key, from: session.from };
     },
     redrawn() {
+      // A copy on its way into place that the draw took out of the document and put back is shown in the top layer again.
+      keepGliding();
       if (track !== null && (track.from.disposed || board.item(track.from, track.key) === undefined)) stopTracking();
       const s = session;
       if (s === null) return;
@@ -668,6 +763,13 @@ export function dragging(board: Board): Drag {
       s.rects = null;
       s.chains = null;
       s.scrollers = null;
+      // A draw that took the copy or the trace out of the document and put it back took it out of the top layer: it is shown there again, the trace after the copy.
+      const copyAgain = keepLifted(s.copy);
+      if (s.trace !== null && s.trace.isConnected && raised(s.trace)) {
+        if (copyAgain) raise(s.trace, true);
+        else keepRaised(s.trace);
+        s.traceOrigin = null;
+      }
       if (s.target !== null) {
         const item = board.item(s.from, s.key);
         if (item === undefined || !(board.targets(item).some((t) => t.place === s.target) || (s.target === s.from && board.standing(item) !== null))) setTarget(s, null);
@@ -681,6 +783,7 @@ export function dragging(board: Board): Drag {
     dispose() {
       disposed = true;
       if (session !== null) end('quiet');
+      released?.();
       stopTracking();
       root.removeEventListener('pointerdown', onDown);
     },

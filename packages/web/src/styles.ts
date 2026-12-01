@@ -803,13 +803,15 @@ const RULES = `
 .oad-root [data-oad-gliding] { opacity: 0 !important; }
 .oad-root [data-oad-away] { position: absolute !important; width: 1px !important; height: 1px !important; min-height: 0 !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important; white-space: nowrap !important; border: 0 !important; }
 .oad-root[data-oad-dragging], .oad-root[data-oad-dragging] * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+/* A raised copy may be shown in the top layer as a popover. The browser's own rule for popovers gives it a padding where nothing else does; this rule, which every rule of the page outweighs, takes that back. */
+:where(.oad-root .oad-move-lift) { padding: 0; }
 .oad-root .oad-move-lift { position: fixed; inset: auto; margin: 0; z-index: 2147483000; pointer-events: none; overflow: hidden; color: inherit; background: var(--oad-ui-surface); border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-box); box-shadow: var(--oad-ui-shadow-high); }
 .oad-root [data-oad-target] { border-radius: var(--oad-ui-r-box); background-color: var(--oad-ui-tint); box-shadow: 0 0 0 6px var(--oad-ui-tint); outline: 2px solid var(--oad-ui-accent); outline-offset: 6px; }
 /* Where a dragged item will stand: a line in the gap, out of the flow so that nothing shifts, above the list's items and the place's outline, and under the raised copy and the menu. */
 .oad-root .oad-move-line { position: fixed; left: 0; top: 0; height: 2px; margin: 0; padding: 0; border-radius: 1px; background: var(--oad-ui-accent); pointer-events: none; z-index: 2147482999; }
 .oad-root .oad-move-line[hidden] { display: none; }
-/* The line's faint trace, in the same place, over the raised copy: where the copy covers the line it still shows where the item will stand, and the copy's text stays whole. */
-.oad-root .oad-move-trace { position: fixed; left: 0; top: 0; height: 2px; margin: 0; padding: 0; border-radius: 1px; background: var(--oad-ui-accent); opacity: 0.25; box-shadow: none; pointer-events: none; z-index: 2147483001; }
+/* The line's faint trace, in the same place, over the raised copy: where the copy covers the line it still shows where the item will stand, and the copy's text stays whole. It may be shown in the top layer as a popover, whose own rule its insets, border and overflow answer. */
+.oad-root .oad-move-trace { position: fixed; inset: 0 auto auto 0; height: 2px; margin: 0; padding: 0; border: 0; overflow: visible; border-radius: 1px; background: var(--oad-ui-accent); opacity: 0.25; box-shadow: none; pointer-events: none; z-index: 2147483001; }
 .oad-root .oad-move-trace[hidden] { display: none; }
 .oad-root [data-oad-landing][hidden] { display: block !important; }
 .oad-root .oad-c-list-items[data-oad-landing][hidden] { display: flex !important; }
