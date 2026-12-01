@@ -251,7 +251,7 @@ const CONTROL_TYPES = ['Spacing', 'Emphasis', 'Tone', 'NumberFormat', 'ChoiceVal
 
 function renderControls(): string {
   const out: string[] = [];
-  out.push('Every control also takes `variant`, `hidden` and `disabled`. "Required" props must be set in `props` or bound in `bind`. A bindable prop can be bound; a remote prop can make the host fetch from the network.');
+  out.push('Every control also takes `variant`, `hidden` and `disabled`. "Required" props must be set in `props` or bound in `bind`. A bindable prop can be bound; a remote prop can make the host fetch from the network, unless it is `"asset:<name>"`.');
   out.push('');
   out.push('Types the props use:');
   out.push('');

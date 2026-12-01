@@ -4,6 +4,9 @@
  * a large app written by hand would have them. Each view says "View n" in
  * its title, and its first button reads "Add from n.0".
  */
+import { digestBytesSync, encodeBase64 } from '@openappdefinition/core';
+import { pngOfLength } from '../../core/test/pictures.ts';
+
 const WORDS = 'river stone garden lantern harbor meadow orchard summit valley willow beacon cedar delta ember fjord grove'.split(' ');
 
 /** A text of `n` characters made of words, the same for the same seed. */
@@ -64,23 +67,18 @@ export function sizedApp(bytes: number): Record<string, unknown> {
   return app;
 }
 
-/** Picture text of `chars` characters: valid base64, as the `assets` member of an app carries it. */
-export function pictureText(chars: number): string {
-  const whole = Math.floor(chars / 4) * 4;
-  return Buffer.alloc((whole / 4) * 3, 7).toString('base64');
-}
-
 /**
  * The text of a file of `app` written with two-space indentation, carrying
- * `chars` characters of picture text in an `assets` member of entries of at
- * most 1048576 characters each.
+ * pictures of `chars` characters of base64 in all in an `assets` member, in
+ * entries of at most 1048576 characters each: real PNG pictures, made here.
  */
 export function fileWithPictures(app: Record<string, unknown>, chars: number): string {
   const assets: Record<string, unknown> = {};
   let left = chars;
   for (let i = 0; left > 0; i++) {
     const n = Math.min(left, 1_048_576);
-    assets[`picture${i}`] = { mediaType: 'image/png', data: pictureText(n) };
+    const bytes = pngOfLength((Math.floor(n / 4) * 3), 2, 2 + i);
+    assets[`picture${i}`] = { type: 'image/png', digest: digestBytesSync(bytes), data: encodeBase64(bytes), width: 2, height: 2 + i };
     left -= n;
   }
   return `${JSON.stringify({ ...app, assets }, null, 2)}\n`;

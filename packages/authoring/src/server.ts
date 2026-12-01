@@ -19,18 +19,22 @@ import { readFileSync } from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { CallToolRequest, CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
-import { parsePointer } from '@openappdefinition/core';
+import { parsePointer, pictureTypeName } from '@openappdefinition/core';
 import type { HistoryAuthor } from '@openappdefinition/core';
-import { terminalText } from '@openappdefinition/host';
+import { sizeWords, terminalText } from '@openappdefinition/host';
 import type { RunOptions } from '@openappdefinition/host';
 import { MAX_DRAFT_NAME, MAX_INTENT, OUTSIDE_INTENT, TOOLS_AUTHOR, draftNameProblem, majorAbove, openDrafts, raiseMajor, raiseVersion } from './drafts.ts';
 import { nameFromFile, readImportFile } from './drafts-import.ts';
 import type { ImportRefusalCode } from './drafts-import.ts';
-import type { DraftRefusal, Drafts, RefusalCode } from './drafts.ts';
+import type { ChangeResult, DraftRefusal, Drafts, RefusalCode } from './drafts.ts';
+import { DEFAULT_FETCH_HOSTS, askedPicture, fetchHostsProblem, fetchUserAgentProblem } from './add-asset.ts';
+import type { PictureFetch } from './add-asset.ts';
+import type { FetchBytesOptions } from './fetch-bytes.ts';
+import type { BytesRefusalCode } from './bytes-result.ts';
 import { guideExamples, guideTopics, readGuide } from './guide.ts';
 import { lookText } from './look.ts';
 import type { LookResult } from './look.ts';
-import { INPUT_SCHEMAS, fieldsOf, lookOptionsOf, textField } from './server-input.ts';
+import { INPUT_SCHEMAS, addAssetSchema, fieldsOf, lookOptionsOf, textField } from './server-input.ts';
 import type { ToolName } from './server-input.ts';
 import { createAppRoad } from './app-road.ts';
 import { PageHandles } from './page-handle.ts';
@@ -113,6 +117,18 @@ export interface AuthoringServerOptions {
   screenBuilder?: ScreenBuilder;
   /** How long a request waits for the screen's page to be built, in milliseconds; for a test. Default 15000. */
   screenWaitMs?: number;
+  /** Whether add_asset may fetch a picture from the web. Default true. */
+  fetch?: boolean;
+  /**
+   * The hosts add_asset fetches from: a list of host names, where one that
+   * starts with a dot takes every host under it, or `'any'`. Default
+   * `DEFAULT_FETCH_HOSTS`, libraries of pictures that are free to reuse.
+   */
+  fetchHosts?: 'any' | readonly string[];
+  /** The `User-Agent` of a fetch in place of the tools' own: 1 to 200 characters from space to tilde. */
+  fetchUserAgent?: string;
+  /** Only for tests, to lead a fetch to a server of the test's own: see `FetchBytesOptions.testOnly`. Nothing else sets it. */
+  testOnlyFetch?: FetchBytesOptions['testOnly'];
 }
 
 export interface AuthoringServer {
@@ -139,7 +155,7 @@ function text(lines: readonly string[]): CallToolResult {
 }
 
 /** Why a call of the tools themselves was refused, beside the refusals of the drafts store. */
-type ToolRefusalCode = 'unknown-tool' | 'stopping' | 'busy' | 'bad-input' | 'unknown-topic' | 'unknown-example' | 'no-value' | 'failed';
+type ToolRefusalCode = 'unknown-tool' | 'stopping' | 'busy' | 'bad-input' | 'unknown-topic' | 'unknown-example' | 'no-value' | 'failed' | BytesRefusalCode;
 
 /** The refusal behind each refused result, for the record of calls: its code, and the diagnostics of a draft that failed its checks. */
 const refusals = new WeakMap<CallToolResult, Refusal>();
@@ -199,6 +215,21 @@ function indented(screen: string): string[] {
 
 /** Creates the authoring tool server over a drafts folder, which is made (readable by its owner only) when it does not exist. */
 export async function createAuthoringServer(options: AuthoringServerOptions): Promise<AuthoringServer> {
+  if (options.fetch !== undefined && typeof options.fetch !== 'boolean') throw new Error('fetch must be true or false.');
+  if (options.fetchHosts !== undefined) {
+    const problem = fetchHostsProblem(options.fetchHosts);
+    if (problem !== undefined) throw new Error(problem);
+  }
+  if (options.fetchUserAgent !== undefined) {
+    const problem = fetchUserAgentProblem(options.fetchUserAgent);
+    if (problem !== undefined) throw new Error(problem);
+  }
+  const fetching: PictureFetch = {
+    allowed: options.fetch !== false,
+    hosts: options.fetchHosts === undefined ? DEFAULT_FETCH_HOSTS : options.fetchHosts === 'any' ? 'any' : [...options.fetchHosts],
+    ...(options.fetchUserAgent === undefined ? {} : { userAgent: options.fetchUserAgent }),
+    ...(options.testOnlyFetch === undefined ? {} : { testOnly: options.testOnlyFetch }),
+  };
   const drafts = await openDrafts({
     folder: options.drafts,
     ...(options.maxDefinitionBytes === undefined ? {} : { maxDefinitionBytes: options.maxDefinitionBytes }),
@@ -277,7 +308,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     return { kind: 'agent', id: id === TOOLS_AUTHOR.id || id === DEFAULT_AUTHOR_ID ? `client-${id}` : id };
   };
 
-  const tools: Tool[] = (Object.keys(INPUT_SCHEMAS) as ToolName[]).map((name) => ({ name, description: DESCRIPTIONS[name], inputSchema: INPUT_SCHEMAS[name] as unknown as Tool['inputSchema'] }));
+  const tools: Tool[] = (Object.keys(INPUT_SCHEMAS) as ToolName[]).map((name) => ({ name, description: DESCRIPTIONS[name], inputSchema: (name === 'add_asset' ? addAssetSchema(fetching) : INPUT_SCHEMAS[name]) as unknown as Tool['inputSchema'] }));
   // A client that is shown apps in the chat reads of the chat where the others read of an address.
   const shownTools: Tool[] = tools.map((t) => ({ ...t, description: SHOWN_DESCRIPTIONS[t.name as ToolName] ?? t.description }));
   server.setRequestHandler(ListToolsRequestSchema, async () => (screen?.draws() === true ? { tools: await screen.tools(shownTools, pageToolList()) } : { tools }));
@@ -338,7 +369,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const look = created.look;
       const head = fromFile === undefined ? `Created "${name}": ${created.app.name}, version ${created.app.version}.` : `Created "${name}" from the file: ${created.app.name}, version ${created.app.version}. ${IMPORTED_SENTENCE}`;
       const rest = (shown: boolean): string[] => {
-        const lines = ['', ...askedLines(look, shown), ''];
+        const lines = [...withoutPictureLine(created.withoutPicture, 'imported'), '', ...askedLines(look, shown), ''];
         const first = look.screens[0];
         if (first !== undefined) lines.push('First screen:', ...indented(first.text));
         const tail = [...warningLines(look), ...problemLines(look), ...noteLines(look)];
@@ -369,6 +400,15 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       lines.push(...rest(false));
       return text(lines);
     });
+  };
+
+  /** The line of a result that names the assets that came without their picture, when there are any. */
+  const withoutPictureLine = (names: readonly string[] | undefined, how: 'imported' | 'undone'): string[] => {
+    if (names === undefined || names.length === 0) return [];
+    const list = names.slice(0, 20).map((n) => `"${terminalText(n, 64)}"`).join(', ') + (names.length > 20 ? ` and ${names.length - 20} more` : '');
+    return how === 'imported'
+      ? [`These assets came without their picture, so they will not show until one is added with add_asset: ${list}.`]
+      : [`These assets came back without their picture, which these tools no longer keep, so they will not show until it is added again with add_asset: ${list}.`];
   };
 
   /** Why a created app was not started, from the timing of its checks. */
@@ -429,35 +469,73 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     return drafts.exclusive(name, async () => {
       const changed = await drafts.changeDraft({ name, patch: args['patch'], intent: args['intent'] as string, by: author(), ...(args['sample'] === undefined ? {} : { sample: args['sample'] }) });
       if (!changed.ok) return fromRefusal(changed);
-      const replaced = await afterChange(name);
-      const lines: string[] = [];
-      if (changed.definitionChanged) {
-        const v = terminalText(changed.version, 40);
-        const from = terminalText(changed.previousVersion, 40);
-        if (changed.majorRaised === true) {
-          lines.push(`Changed "${name}" to version ${v}, a new major version raised by itself from ${from}: the change removes or renames ${RELIED_ON}, and the standard asks for a new major version when a change does.`);
-        } else if (changed.versionRaised) {
-          const skipped = raiseVersion(changed.previousVersion) !== changed.version ? ', above every version its history holds,' : '';
-          lines.push(`Changed "${name}" to version ${v}, raised by itself from ${from}${skipped} since the patch left the version as it was.`);
-        } else lines.push(`Changed "${name}" to version ${v}.`);
-        if (changed.breaking === true) {
-          const next = raiseMajor(changed.previousVersion);
-          lines.push(`The change removes or renames ${RELIED_ON}, and the standard asks for a new major version when a change does, but version ${v} does not raise the major number of ${from}.${next === undefined ? '' : ` Raise it with change_app: { "op": "replace", "path": "/version", "value": "${next}" }.`}`);
-        }
-        // What the change does could not be worked out, so neither could whether it asks for a new major version; a change that raised the major number itself needs no more.
-        if (changed.toldUnknown !== undefined && !majorAbove(changed.version, changed.previousVersion)) {
-          const major = raiseMajor(changed.previousVersion);
-          lines.push(`If this change removed or renamed an action, an input of an action, an export or a value agents can read, raise the major number of the version yourself, since the tools could not work that out${major === undefined ? '' : `: change_app with { "op": "replace", "path": "/version", "value": "${major}" }`}.`);
-        }
-      } else lines.push(`Changed the sample document of "${name}"; the definition stays at version ${terminalText(changed.version, 40)}.`);
-      if (changed.sample !== 'kept') lines.push(`The sample document was ${changed.sample}.`);
-      if (changed.recordedOutside) lines.push('The file differed from the end of its history: it was changed outside these tools, or an earlier change was not finished. The difference is recorded in the history before this change, so that the history is whole.');
-      if (changed.historyStarted?.why === 'rolled-over') lines.push('The history had reached its bounds, so it was kept aside and a new one started from the app as it was before this change.');
-      if (changed.historyStarted?.why === 'unreadable') lines.push(`The history could not be read (${terminalText(changed.historyStarted.detail ?? '', 200)}); it is kept aside, and a new one started from the app as it was before this change.`);
-      if (changed.historyStarted?.why === 'missing') lines.push('The app had no history; one was started from the app as it was before this change.');
-      if (changed.explanation !== undefined) lines.push('', 'The change in plain words:', changed.explanation);
-      const body = (shown: boolean): string[] => (changed.definitionChanged ? [...lines, '', ...toldLines(changed.told, changed.toldUnknown, shown)] : lines);
-      return changedResult(name, replaced, changed.version, body, [...warningLines(changed.look), ...problemLines(changed.look)]);
+      return changeAnswer(name, changed, []);
+    });
+  };
+
+  /** The result of a change, after `head`: its version, what happened to its history, and what it does in plain words. */
+  const changeAnswer = async (name: string, changed: ChangeResult, head: readonly string[]): Promise<CallToolResult> => {
+    const replaced = await afterChange(name);
+    const lines: string[] = [...head];
+    if (changed.definitionChanged) {
+      const v = terminalText(changed.version, 40);
+      const from = terminalText(changed.previousVersion, 40);
+      if (changed.majorRaised === true) {
+        lines.push(`Changed "${name}" to version ${v}, a new major version raised by itself from ${from}: the change removes or renames ${RELIED_ON}, and the standard asks for a new major version when a change does.`);
+      } else if (changed.versionRaised) {
+        const skipped = raiseVersion(changed.previousVersion) !== changed.version ? ', above every version its history holds,' : '';
+        lines.push(`Changed "${name}" to version ${v}, raised by itself from ${from}${skipped} since the patch left the version as it was.`);
+      } else lines.push(`Changed "${name}" to version ${v}.`);
+      if (changed.breaking === true) {
+        const next = raiseMajor(changed.previousVersion);
+        lines.push(`The change removes or renames ${RELIED_ON}, and the standard asks for a new major version when a change does, but version ${v} does not raise the major number of ${from}.${next === undefined ? '' : ` Raise it with change_app: { "op": "replace", "path": "/version", "value": "${next}" }.`}`);
+      }
+      // What the change does could not be worked out, so neither could whether it asks for a new major version; a change that raised the major number itself needs no more.
+      if (changed.toldUnknown !== undefined && !majorAbove(changed.version, changed.previousVersion)) {
+        const major = raiseMajor(changed.previousVersion);
+        lines.push(`If this change removed or renamed an action, an input of an action, an export or a value agents can read, raise the major number of the version yourself, since the tools could not work that out${major === undefined ? '' : `: change_app with { "op": "replace", "path": "/version", "value": "${major}" }`}.`);
+      }
+    } else lines.push(`Changed the sample document of "${name}"; the definition stays at version ${terminalText(changed.version, 40)}.`);
+    if (changed.sample !== 'kept') lines.push(`The sample document was ${changed.sample}.`);
+    if (changed.recordedOutside) lines.push('The file differed from the end of its history: it was changed outside these tools, or an earlier change was not finished. The difference is recorded in the history before this change, so that the history is whole.');
+    if (changed.historyStarted?.why === 'rolled-over') lines.push('The history had reached its bounds, so it was kept aside and a new one started from the app as it was before this change.');
+    if (changed.historyStarted?.why === 'unreadable') lines.push(`The history could not be read (${terminalText(changed.historyStarted.detail ?? '', 200)}); it is kept aside, and a new one started from the app as it was before this change.`);
+    if (changed.historyStarted?.why === 'missing') lines.push('The app had no history; one was started from the app as it was before this change.');
+    if (changed.explanation !== undefined) lines.push('', 'The change in plain words:', changed.explanation);
+    const body = (shown: boolean): string[] => (changed.definitionChanged ? [...lines, '', ...toldLines(changed.told, changed.toldUnknown, shown)] : lines);
+    return changedResult(name, replaced, changed.version, body, [...warningLines(changed.look), ...problemLines(changed.look)]);
+  };
+
+  const addAsset = async (args: Record<string, unknown>): Promise<CallToolResult> => {
+    const named = nameOf('add_asset', args);
+    if (!named.ok) return named.result;
+    const name = named.name;
+    // The draft is checked before anything is read or fetched for it.
+    const at = await drafts.check(name);
+    if (!at.ok) return fromRefusal(at);
+    const asked = await askedPicture(args, fetching);
+    if (!asked.ok) return refuse(asked.code, asked.message);
+    return drafts.exclusive(name, async () => {
+      const added = await drafts.addAsset({
+        name,
+        asset: asked.asset,
+        bytes: asked.bytes,
+        ...(asked.source === undefined ? {} : { source: asked.source }),
+        ...(asked.credit === undefined ? {} : { credit: asked.credit }),
+        replace: asked.replace,
+        ...(asked.intent === undefined ? {} : { intent: asked.intent }),
+        by: author(),
+      });
+      if (!added.ok) return fromRefusal(added);
+      const e = added.entry;
+      const what = `a ${pictureTypeName(e.type)} picture of ${e.width} by ${e.height} pixels, ${added.bytes} bytes (${sizeWords(added.bytes)})`;
+      const head = [
+        added.replaced ? `Replaced the asset "${asked.asset}" of "${name}" with ${what}.` : `Added the asset "${asked.asset}" to "${name}": ${what}.`,
+        `Show it with "source": "asset:${asked.asset}" in a core:image control, or as the source of an image shape in a core:canvas scene or symbol.`,
+        ...(asked.credit === undefined ? [`If the picture's license asks for a credit, give it one: change_app with { "op": "add", "path": "/assets/${asked.asset}/credit", "value": "<author>, <license>" }.`] : []),
+        '',
+      ];
+      return changeAnswer(name, added.change, head);
     });
   };
 
@@ -473,6 +551,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const recordedByTools = undone.undone.by.kind === TOOLS_AUTHOR.kind && undone.undone.by.id === TOOLS_AUTHOR.id && undone.undone.intent === OUTSIDE_INTENT;
       const by = recordedByTools ? 'recorded by these tools; who made it is not known' : `by ${undone.undone.by.kind} ${undone.undone.by.id}`;
       const lines = [`Took back "${undone.undone.intent}" (version ${undone.undone.version}, ${by}). "${name}" is now at version ${terminalText(undone.version, 40)}.`];
+      lines.push(...withoutPictureLine(undone.withoutPicture, 'undone'));
       if (undone.recordedOutside) lines.push('That was the difference between the file and the end of its history (a change made outside these tools, or an earlier change that was not finished), recorded so that the history is whole.');
       if (undone.recordedWhy === 'widens') lines.push('Taking it back widens what the app may do, so it is recorded in the history as a change of its own; taking back again would bring back what was just taken back.');
       else if (undone.recorded) lines.push('Whether taking it back widens what the app may do could not be worked out, so it is recorded in the history as a change of its own; taking back again would bring back what was just taken back. Tell the person to look over the app before they use it.');
@@ -615,6 +694,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     create_app: createApp,
     import_app: importApp,
     change_app: changeApp,
+    add_asset: addAsset,
     look_at_app: lookAtApp,
     read_app: readApp,
     open_app: openApp,

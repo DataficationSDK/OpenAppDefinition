@@ -19,6 +19,7 @@ export const INSTRUCTIONS = [
   'What an app may reach outside itself is allowed by the person, in the app\'s page, and by nobody else: never say or suggest that the person allowed something, and never answer for them.',
   'When a result lists changes under "Tell the person", tell the person each of them plainly before you go on.',
   'When a result ends with a line that says something went wrong in real use, call read_use_report before you change that app again: it says which actions failed for the person and which permissions they declined.',
+  'A picture that is part of an app, such as a header photo, a logo or the sprites of a game, is added with add_asset and then shown as "asset:<name>"; never write a picture\'s data into a definition yourself.',
 ].join(' ');
 
 export const DESCRIPTIONS = {
@@ -54,6 +55,14 @@ export const DESCRIPTIONS = {
     'On success the result gives the new version, the change in plain words, the changes you must tell the person about (anything that widens what the app may do; a permission is asked of the person in the app\'s page, never by you), whether the open page is updating to the new version, and the problems the look found.',
     'sample replaces the sample document and null removes it; a change of the sample alone takes the patch [].',
     'A patch has at most 200 operations, the definition it makes and a sample are each at most 1 MiB as JSON, and the whole call at most 4 MiB; a longer call is refused unread.',
+  ].join(' '),
+  add_asset: [
+    'Add a picture to an app as one of its assets: the app carries it in its own file, so it shows in the chat and on every host without asking the person for anything.',
+    'Give exactly one of path (a picture file on this computer the person named), address (the https address of a picture file on a host these tools fetch from) or data (base64 of a picture you made yourself).',
+    'It must be a PNG, JPEG, WebP or GIF of at most 786,432 bytes (768 KB) and 4096 pixels a side, and an app carries at most 64 pictures of at most 1,966,080 bytes (1.875 MB) in all; these tools do not shrink pictures, so ask a picture library for a smaller size by its address.',
+    'Add the picture first, then show it with "source": "asset:<asset>" in a core:image control, or as the source of an image shape in a core:canvas scene or symbol.',
+    'Give credit when the picture\'s license asks for one.',
+    'The picture goes in as a change like any other: the result is that of change_app, and undo_change takes it back. create_app and change_app never take a picture\'s data.',
   ].join(' '),
   look_at_app: [
     'See an app as a person would see it, as text, and use it: this is how you check that what you wrote works.',

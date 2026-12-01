@@ -8,6 +8,15 @@
  *     <drafts>/<name>/app.oad.history.json   the history of its changes
  *     <drafts>/<name>/app.oad.base.json      the document a history starts from, after a roll-over
  *     <drafts>/<name>/.oad/                  the host's data directory for it
+ *     <drafts>/.pictures/<hex>               the pictures the tools keep, by digest (pictures.ts)
+ *
+ * A draft's definition file is the whole app: it carries the bytes of each
+ * of its pictures as the `data` of its asset, with `assets` written last, so
+ * that the one file can be handed to someone else. Everything else works on
+ * the definition without that `data`: it is taken apart as it is read, and
+ * every check, patch, history entry, digest and result has none, so that no
+ * result ever holds a picture. The file is put together again as it is
+ * written, from the pictures the draft carried and the ones the tools keep.
  *
  * The drafts folder is the trusted root of every read: every look is given
  * it as `within`, and nothing a caller passes is joined into a path before
@@ -22,8 +31,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, opendir, readdir, realpath, rename, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, parse, resolve, sep } from 'node:path';
-import { PatchError, appendHistory, applyPatch, createHistory, deepEqualJson, digest, parsePointer } from '@openappdefinition/core';
-import type { History, HistoryAuthor, HistoryEntry, PatchOperation } from '@openappdefinition/core';
+import { FLOOR_ASSET_COUNT, FLOOR_ASSETS_DATA_CHARS, PatchError, appendHistory, applyPatch, createHistory, deepEqualJson, digest, isAssetName, makeAssetEntry, parsePointer, splitAssets, withoutAssetData } from '@openappdefinition/core';
+import type { AssetEntry, History, HistoryAuthor, HistoryEntry, PatchOperation } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
 import { lockPath, takeLock } from './drafts-lock.ts';
 import { checkInThread, explainInThread, threads, timeKey, undoInThread } from './drafts-explain.ts';
@@ -55,6 +64,9 @@ import { DEFAULT_TIMEOUT_MS, look } from './look.ts';
 import type { LookOptions, LookResult } from './look.ts';
 import { DEFAULT_DEFINITION_BYTES, DEFAULT_SIZES, DIFF_POINTERS, SAMPLE_BYTES, definitionLimitProblem, limitWords, sizeBounds, sizeWords } from './sizes.ts';
 import type { SizeBounds } from './sizes.ts';
+import { PictureStore } from './pictures.ts';
+import type { PictureStoreOptions } from './pictures.ts';
+import { assetEntries, assetWords, base64Chars, bytesOfChars, carriedDataProblem, entryDigest, pictureBoundsProblem, unheldProblem, withPictures } from './drafts-assets.ts';
 
 export { EXPLAIN_HEAP_MB, MAX_EXPLAINING, cleanIndented, cleanLines, threads, timeKey } from './drafts-explain.ts';
 export type { Explained, Timed, ToldChange } from './drafts-explain.ts';
@@ -119,6 +131,7 @@ export function draftNameProblem(name: unknown): string | undefined {
  * not open for another reason.
  */
 export type RefusalCode =
+  | 'asset'
   | 'bad-input'
   | 'bad-name'
   | 'busy'
@@ -186,6 +199,8 @@ export interface CreateResult {
   name: string;
   app: { id: string; name: string; version: string };
   look: LookResult;
+  /** The assets whose picture the definition did not carry and the tools do not hold: they will not show. */
+  withoutPicture?: string[];
 }
 
 export interface ChangeResult {
@@ -231,6 +246,36 @@ export interface UndoResult {
   toldUnknown?: string;
   recordedOutside: boolean;
   look: LookResult;
+  /** The assets that came back without their picture, since the tools no longer keep it: they will not show. */
+  withoutPicture?: string[];
+}
+
+/** What `addAsset` takes: the draft, the asset's name, the picture's bytes, and what the entry records of it. */
+export interface AddAssetInput {
+  name: string;
+  asset: string;
+  bytes: Uint8Array;
+  /** The absolute http or https address the picture came from, for people. */
+  source?: string;
+  /** One line that credits the author and the license. */
+  credit?: string;
+  /** Take the place of an asset of that name. */
+  replace?: boolean;
+  /** The request that led to the change; default a sentence of the tools' own that names the asset. */
+  intent?: string;
+  by: HistoryAuthor;
+}
+
+export interface AddAssetResult {
+  ok: true;
+  /** The change that put the entry in, as `changeDraft` gives it. */
+  change: ChangeResult;
+  /** The entry as the definition holds it, without its data. */
+  entry: AssetEntry;
+  /** An asset of that name was there before, and this one took its place. */
+  replaced: boolean;
+  /** The picture's size, in bytes. */
+  bytes: number;
 }
 
 export interface DraftSummary {
@@ -283,6 +328,8 @@ export interface DraftsOptions {
    * 2000, the server's own bound.
    */
   maxStartCheckMs?: number;
+  /** The bounds and the clock of the kept pictures; for a test. Default: those of pictures.ts. */
+  pictures?: PictureStoreOptions;
 }
 
 /** The bound a start's checks are held to by default, in milliseconds. */
@@ -828,8 +875,10 @@ interface Current {
   value: Record<string, unknown>;
   digest: string;
   version: string;
-  /** The file's text as it was read. */
+  /** The file's text as it was read, with the pictures it carries. */
   text: string;
+  /** The bytes of the pictures the file carries, by digest. */
+  bytes: ReadonlyMap<string, Uint8Array>;
 }
 
 /** The drafts in one folder. Open it with `openDrafts`. */
@@ -861,6 +910,8 @@ export class Drafts {
   private readonly ending = new AbortController();
   /** The id of each draft's definition, for finding the drafts an app includes. */
   private readonly index: DraftIndex;
+  /** The pictures kept for the whole drafts folder. */
+  readonly pictures: PictureStore;
 
   constructor(folder: string, options: DraftsOptions) {
     this.folder = folder;
@@ -873,6 +924,34 @@ export class Drafts {
     this.threadWaitMs = options.threadWaitMs;
     this.maxStartCheckMs = options.maxStartCheckMs ?? DEFAULT_START_CHECK_MS;
     this.index = new DraftIndex(folder, this.sizes);
+    this.pictures = new PictureStore(folder, options.pictures);
+  }
+
+  /**
+   * The text of a draft's file for `definition`: put together with the
+   * pictures of `own` and of the kept pictures, `assets` last. `missing`
+   * names the entries left without their picture.
+   */
+  private async fileOf(definition: Record<string, unknown>, own: ReadonlyMap<string, Uint8Array> = new Map()): Promise<{ text: string; missing: string[] }> {
+    const joined = await withPictures(definition, [(d) => own.get(d), (d) => this.pictures.get(d)]);
+    return { text: documentText(joined.definition, this.sizes.fileBytes), missing: joined.missing };
+  }
+
+  /** Whether the bytes of the picture with `digest` are in `own` or kept. */
+  private heldIn(own: ReadonlyMap<string, Uint8Array>): (digest: string) => Promise<boolean> {
+    return async (d) => own.has(d) || (await this.pictures.has(d));
+  }
+
+  /** The bytes of each picture `definition` names that `own` or the kept pictures hold, by digest. */
+  private async picturesOf(definition: unknown, own: ReadonlyMap<string, Uint8Array> = new Map()): Promise<Map<string, Uint8Array>> {
+    const out = new Map<string, Uint8Array>();
+    for (const entry of Object.values(assetEntries(definition))) {
+      const d = entryDigest(entry);
+      if (d === undefined || out.has(d)) continue;
+      const bytes = own.get(d) ?? (await this.pictures.get(d));
+      if (bytes !== undefined) out.set(d, bytes);
+    }
+    return out;
   }
 
   /**
@@ -1101,11 +1180,16 @@ export class Drafts {
       return refusal('not-an-app', `The app "${name}" has no ${DEFINITION_FILE}. The person may have removed it; create the app again under another name.`);
     }
     if (!isObj(read.value)) return refusal('unreadable', `${DEFINITION_FILE} of "${name}" does not hold a JSON object. The person can fix the file by hand.`);
-    const m = measureJson(read.value, this.sizes.definitionBytes, MAX_JSON_DEPTH);
-    if (m.fit === 'large') return refusal('too-large', `${DEFINITION_FILE} of "${name}" is ${jsonSizeWords(read.value, this.sizes.fileBytes)} as compact JSON, more than the ${limitWords(this.sizes.definitionBytes)} a draft holds.`);
+    // The pictures the file carries are taken apart from the definition, and one that breaks the rules of an asset is refused, by name.
+    const split = splitAssets(read.value);
+    const bad = split.problems[0];
+    if (bad !== undefined) return refusal('unreadable', `${DEFINITION_FILE} of "${name}" carries a picture that cannot be used: the asset ${assetWords(bad.name)} (${bad.code}): ${bad.message}. The person can fix the file by hand.`);
+    const value = split.definition;
+    // A definition is measured without the data of its assets, as every host measures it.
+    const m = measureJson(value, this.sizes.definitionBytes, MAX_JSON_DEPTH);
+    if (m.fit === 'large') return refusal('too-large', `${DEFINITION_FILE} of "${name}" is ${jsonSizeWords(value, this.sizes.fileBytes)} as compact JSON, more than the ${limitWords(this.sizes.definitionBytes)} a draft holds.`);
     if (m.fit !== 'ok') return refusal('too-large', `${DEFINITION_FILE} of "${name}" is nested more than ${MAX_JSON_DEPTH} levels deep, or holds a value that is not JSON data, more than a draft holds.`);
-    const value = read.value;
-    return { ok: true, current: { value, digest: withDigest ? await digest(value) : '', version: typeof value['version'] === 'string' ? value['version'] : '', text: read.text } };
+    return { ok: true, current: { value, digest: withDigest ? await digest(value) : '', version: typeof value['version'] === 'string' ? value['version'] : '', text: read.text, bytes: split.bytes } };
   }
 
   private async hasSample(files: DraftFiles): Promise<boolean> {
@@ -1232,8 +1316,28 @@ export class Drafts {
     if ('ok' in by) return by;
     const intentProblem = checkIntent(input.intent);
     if (intentProblem !== undefined) return intentProblem;
-    const def = checkObject(input.definition, 'definition', this.sizes.definitionBytes);
+    // A file someone else wrote may carry its pictures: they are checked and taken apart from it. A definition an agent writes carries none.
+    let given = input.definition;
+    let own: ReadonlyMap<string, Uint8Array> = new Map();
+    if (input.fromFile !== undefined) {
+      const split = splitAssets(input.definition);
+      const bad = split.problems[0];
+      if (bad !== undefined) return refusal('asset', `The file carries a picture that cannot be used, so nothing was made: the asset ${assetWords(bad.name)} (${bad.code}): ${bad.message}. Ask the person for a file whose pictures are whole.`);
+      given = split.definition;
+      own = split.bytes;
+    } else {
+      const carried = carriedDataProblem(input.definition, 'nothing was made');
+      if (carried !== undefined) return refusal('asset', carried);
+    }
+    const def = checkObject(given, 'definition', this.sizes.definitionBytes);
     if (!def.ok) return def;
+    if (input.fromFile === undefined) {
+      const unheld = await unheldProblem(given, {}, this.heldIn(own), 'nothing was made');
+      if (unheld !== undefined) return refusal('asset', unheld);
+    }
+    const pictures = await this.picturesOf(given, own);
+    const beyond = pictureBoundsProblem(given, (d) => pictures.get(d)?.length, 'nothing was made');
+    if (beyond !== undefined) return refusal('asset', beyond);
     let sampleText: string | undefined;
     if (input.sample !== undefined) {
       const s = checkObject(input.sample, 'sample', this.sizes.sampleBytes);
@@ -1252,7 +1356,7 @@ export class Drafts {
     for (const other of await this.names()) if (other !== name && !(await emptyFolder(join(this.folder, other)))) count++;
     if (count >= MAX_DRAFTS) return refusal('full', `The drafts folder holds ${count} apps, the most it keeps. The person can remove apps they no longer want from ${terminalText(this.folder, 300)}.`);
 
-    const found = await this.partsOf(input.definition, name);
+    const found = await this.partsOf(given, name);
     if (!found.ok) return found;
     const parts = found.parts;
     const staging = join(this.folder, `.new-${randomBytes(8).toString('hex')}`);
@@ -1262,8 +1366,10 @@ export class Drafts {
       return unwritable(this.folder, true);
     }
     try {
-      const definition = input.definition as Record<string, unknown>;
-      if (!(await written(() => writeAtomic(join(staging, DEFINITION_FILE), documentText(definition, this.sizes.fileBytes))))) return unwritable(this.folder, true);
+      const definition = given as Record<string, unknown>;
+      // The file is the whole app, with its pictures; everything else is without them.
+      const file = await this.fileOf(definition, pictures);
+      if (!(await written(() => writeAtomic(join(staging, DEFINITION_FILE), file.text)))) return unwritable(this.folder, true);
       if (sampleText !== undefined && !(await written(() => writeAtomic(join(staging, SAMPLE_FILE), sampleText)))) return unwritable(this.folder, true);
       const result = await this.lookAt(join(staging, DEFINITION_FILE), sampleText === undefined ? false : join(staging, SAMPLE_FILE), undefined, undefined, parts);
       if (!result.ok) return lookRefusal(result, { name, what: 'The definition', work: 'create' }, parts);
@@ -1274,6 +1380,11 @@ export class Drafts {
       if (!(await written(() => writeAtomic(join(staging, HISTORY_FILE), historyFile)))) return unwritable(this.folder, true);
       const appeared = refusal('changed-meanwhile', `An app named "${name}" appeared while this one was checked. Choose another name.`);
       if ((await entryKind(files.folder)) !== 'missing' && !(await emptyFolder(files.folder))) return appeared;
+      // Every picture that comes in is kept, so that a change that removes it can be taken back.
+      for (const bytes of own.values()) {
+        const kept = await this.pictures.put(bytes);
+        if (!kept.ok) return refusal(kept.code === 'unwritable' ? 'unwritable' : 'full', kept.message);
+      }
       // A folder that is still empty is replaced by the new one in the same step; one that has filled meanwhile is not.
       try {
         await rename(staging, files.folder);
@@ -1287,6 +1398,7 @@ export class Drafts {
         name,
         app: { id: terminalText(result.app?.id ?? definition['id'], 120), name: terminalText(result.app?.name ?? '', 120), version: terminalText(result.app?.version ?? definition['version'], 40) },
         look: result,
+        ...(file.missing.length === 0 ? {} : { withoutPicture: file.missing }),
       };
     } finally {
       await removeFolder(staging).catch(() => {});
@@ -1521,6 +1633,16 @@ export class Drafts {
     const hadSample = await this.hasSample(files);
     const definitionChanged = !deepEqualJson(before.value, after);
     if (!definitionChanged && (input.sample === undefined || (input.sample === null && !hadSample))) return refusal('no-change', 'The patch changes nothing in the definition, and the sample is left as it is, so there is nothing to change. Read the app with read_app to see it as it is.');
+    // A picture's bytes come in only through add_asset; an entry written by hand names a picture the tools hold.
+    const carried = carriedDataProblem(after, 'nothing was written');
+    if (carried !== undefined) return refusal('asset', carried);
+    const unheld = await unheldProblem(after, before.value, this.heldIn(before.bytes), 'nothing was written');
+    if (unheld !== undefined) return refusal('asset', unheld);
+    const pictures = await this.picturesOf(after, before.bytes);
+    const beyond = pictureBoundsProblem(after, (d) => pictures.get(d)?.length, 'nothing was written');
+    if (beyond !== undefined) return refusal('asset', beyond);
+    // The pictures the file carries now are kept, so that taking this change back can bring back one it removes.
+    if (definitionChanged) for (const bytes of before.bytes.values()) await this.pictures.put(bytes);
     // The history is read first: a version the tools raise is above every version it holds.
     const base = await this.historyFor(files, before);
     let versionRaised = false;
@@ -1545,7 +1667,8 @@ export class Drafts {
     const candidateSample = join(files.folder, `.candidate-${suffix}.sample.json`);
     try {
       // The candidate is a private copy even when the definition is not changed: what is timed is what was read.
-      if (!(await written(() => writeAtomic(candidate, definitionChanged ? documentText(definition, this.sizes.fileBytes) : before.text)))) return unwritable(files.folder);
+      const candidateText = definitionChanged ? (await this.fileOf(definition, pictures)).text : before.text;
+      if (!(await written(() => writeAtomic(candidate, candidateText)))) return unwritable(files.folder);
       if (sampleText !== undefined && !(await written(() => writeAtomic(candidateSample, sampleText)))) return unwritable(files.folder);
       // The sample the candidate is started with: the new one, none, or a private copy of the one kept.
       let sampleForLook: string | false = sampleText !== undefined ? candidateSample : false;
@@ -1586,7 +1709,8 @@ export class Drafts {
       if (explained.breaking === true && major !== undefined) {
         // The change removes what others may rely on: the major number goes up instead, and that version is looked at as every version is.
         definition = { ...definition, version: major };
-        if (!(await written(() => writeAtomic(candidate, documentText(definition, this.sizes.fileBytes))))) return unwritable(files.folder);
+        const raisedText = (await this.fileOf(definition, pictures)).text;
+        if (!(await written(() => writeAtomic(candidate, raisedText)))) return unwritable(files.folder);
         result = await this.lookAt(candidate, sampleForLook, undefined, files, parts);
         if (!result.ok) return lookRefusal(result, { name, what: 'The changed definition', work: 'change' }, parts);
         afterDigest = await digest(definition);
@@ -1682,7 +1806,9 @@ export class Drafts {
     let baseDoc: unknown;
     if (history.base !== undefined) {
       try {
-        baseDoc = (await readJsonBounded(files.base, this.sizes.fileBytes, BASE_FILE))?.value;
+        // The tools write the base document without pictures; one written by hand is read the same way.
+        const read = (await readJsonBounded(files.base, this.sizes.fileBytes, BASE_FILE))?.value;
+        baseDoc = read === undefined ? undefined : withoutAssetData(read);
       } catch {
         baseDoc = undefined;
       }
@@ -1707,7 +1833,9 @@ export class Drafts {
     const candidate = join(files.folder, `.candidate-${suffix}.oad.json`);
     const candidateSample = join(files.folder, `.candidate-${suffix}.sample.json`);
     try {
-      if (!(await written(() => writeAtomic(candidate, documentText(document, this.sizes.fileBytes))))) return unwritable(files.folder);
+      // A picture the change removed comes back from the kept pictures; one no longer kept comes back without it.
+      const file = await this.fileOf(document, current.bytes);
+      if (!(await written(() => writeAtomic(candidate, file.text)))) return unwritable(files.folder);
       // The sample is looked at, timed and compared with as a private copy, so that the time is kept for the sample it was timed with.
       const sampleNow = await this.candidateSample(files, name, candidateSample);
       if (!sampleNow.ok) return sampleNow;
@@ -1759,11 +1887,77 @@ export class Drafts {
       };
       if (explained.explanation !== undefined) out.explanation = explained.explanation;
       if (explained.toldUnknown !== undefined) out.toldUnknown = explained.toldUnknown;
+      // An asset that was without its picture before the reversal too is not one that came back without it.
+      const nowEntries = assetEntries(current.value);
+      const cameBackWithout = file.missing.filter((n) => !(Object.hasOwn(nowEntries, n) && entryDigest(nowEntries[n]) === entryDigest(assetEntries(document)[n])));
+      if (cameBackWithout.length > 0) out.withoutPicture = cameBackWithout;
       return out;
     } finally {
       await removeFile(candidate).catch(() => {});
       await removeFile(candidateSample).catch(() => {});
     }
+  }
+
+  /**
+   * Adds a picture to a draft as an asset: the bytes are judged by what they
+   * are, held to the bounds every host accepts, kept, and the entry is put in
+   * by a change like any other, with its history, look and explanation.
+   */
+  async addAsset(input: AddAssetInput): Promise<AddAssetResult | DraftRefusal> {
+    const problem = draftNameProblem(input?.name);
+    if (problem !== undefined) return refusal('bad-name', problem);
+    const asset = input.asset;
+    if (!isAssetName(asset)) {
+      return refusal('asset', 'The asset name cannot be used, so nothing was added: an asset name is a lower-case letter followed by letters and digits, at most 64 characters, such as "headerPhoto", and not true, false, null or in.');
+    }
+    const bytes = input.bytes;
+    const made = makeAssetEntry(bytes);
+    if (!made.ok) {
+      if (made.code === 'asset.unrecognized') return refusal('asset', 'The bytes are not a PNG, JPEG, WebP or GIF picture whose header can be read, so nothing was added: give a picture of one of those four types.');
+      if (made.code === 'asset.tooLarge') return refusal('asset', `${made.message.replace(/^the/, 'The')}, so nothing was added: these tools do not shrink pictures, so use a smaller version of it.`);
+      return refusal('asset', `The picture is ${bytes.length} bytes, more than the ${bytesOfChars(1_048_576)} bytes (1048576 characters of base64) every host accepts for one picture, so nothing was added: these tools do not shrink pictures, so use a smaller version of it.`);
+    }
+    const entry: AssetEntry = { ...made.entry, ...(input.source === undefined ? {} : { source: input.source }), ...(input.credit === undefined ? {} : { credit: input.credit }) };
+    const intent = input.intent ?? `Add the picture ${assetWords(asset)}`;
+    return this.exclusive(input.name, () =>
+      this.withLock(input.name, async () => {
+        const at = await this.existing(input.name);
+        if (!at.ok) return at;
+        const cur = await this.current(at.files, at.name);
+        if (!cur.ok) return cur;
+        const entries = assetEntries(cur.current.value);
+        const had = Object.hasOwn(entries, asset);
+        if (had && input.replace !== true) {
+          return refusal('asset', `The app already has an asset named ${assetWords(asset)}, so nothing was added: give replace: true to put this picture in its place, or choose another name.`);
+        }
+        const count = Object.keys(entries).length + (had ? 0 : 1);
+        if (count > FLOOR_ASSET_COUNT) {
+          return refusal('asset', `The app has ${count - 1} assets, the most every host accepts, so nothing was added: remove one it does not use with change_app, or replace one.`);
+        }
+        const pictures = await this.picturesOf(cur.current.value, cur.current.bytes);
+        let total = base64Chars(bytes.length);
+        for (const [other, e] of Object.entries(entries)) {
+          const d = other === asset ? undefined : entryDigest(e);
+          const held = d === undefined ? undefined : pictures.get(d);
+          if (held !== undefined) total += base64Chars(held.length);
+        }
+        if (total > FLOOR_ASSETS_DATA_CHARS) {
+          return refusal('asset', `With this picture the pictures of the app would come to ${total} characters of base64, more than the ${FLOOR_ASSETS_DATA_CHARS} (${bytesOfChars(FLOOR_ASSETS_DATA_CHARS)} bytes of pictures) every host accepts for all of them together, so nothing was added: use a smaller version of it, or remove a picture the app does not use.`);
+        }
+        const kept = await this.pictures.put(bytes);
+        if (!kept.ok) return refusal(kept.code === 'unwritable' ? 'unwritable' : 'full', kept.message);
+        const value = cur.current.value;
+        const patch: PatchOperation[] = isObj(value['assets'])
+          ? [{ op: had ? 'replace' : 'add', path: `/assets/${asset}`, value: entry }]
+          : [{ op: Object.hasOwn(value, 'assets') ? 'replace' : 'add', path: '/assets', value: { [asset]: entry } }];
+        const changed = await this.change({ name: at.name, patch, intent, by: input.by });
+        if (!changed.ok) {
+          if (changed.code === 'no-change') return refusal('no-change', `The app already has this picture as ${assetWords(asset)}, with the same source and credit, so nothing changed.`);
+          return changed;
+        }
+        return { ok: true, change: changed, entry, replaced: had, bytes: bytes.length };
+      }),
+    );
   }
 
   /** Looks at a draft as it is now. */
@@ -1787,8 +1981,10 @@ export class Drafts {
   }
 
   /**
-   * The definition file of a draft exactly as it is stored: its text, the
-   * SHA-256 of its bytes, and the version it names. A file larger than
+   * The definition file of a draft as it is stored: its text, the SHA-256 of
+   * its bytes, and the version it names. A file that carries pictures is
+   * given without the `data` of its assets, written as the tools write a
+   * definition, and the digest is of that text. A file larger than
    * `sizes.fileBytes`, or one that is not UTF-8 text, is refused.
    */
   async documentFile(name: string): Promise<{ ok: true; text: string; digest: string; version: string } | DraftRefusal> {
@@ -1812,11 +2008,17 @@ export class Drafts {
         return refusal('unreadable', `${DEFINITION_FILE} of "${name}" is not UTF-8 text.`);
       }
       let version = '';
+      let value: unknown;
       try {
-        const value = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) as unknown;
+        value = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) as unknown;
         if (isObj(value) && typeof value['version'] === 'string') version = terminalText(value['version'], 40);
       } catch {
         // A file that is not JSON is still the file: it is given as it is, with no version.
+      }
+      // The pictures are not given out with the text: it is the definition without them.
+      if (Object.values(assetEntries(value)).some((e) => isObj(e) && Object.hasOwn(e, 'data'))) {
+        const without = documentText(withoutAssetData(value), this.sizes.fileBytes);
+        return { ok: true, text: without, digest: createHash('sha256').update(without, 'utf8').digest('hex'), version };
       }
       return { ok: true, text, digest: createHash('sha256').update(bytes).digest('hex'), version };
     });

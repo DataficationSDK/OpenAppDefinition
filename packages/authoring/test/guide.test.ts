@@ -29,10 +29,10 @@ const KB = 1024;
 /** The first topic, as a reader gets it, in characters. */
 const START_LIMIT = 18040;
 /** Every topic's source together, in characters: what is written by hand, without the generated parts. */
-const GUIDE_LIMIT = 155182;
+const GUIDE_LIMIT = 155834;
 const TOPIC_LIMIT = 16 * KB;
-/** The controls and capabilities topics hold references generated from the catalog, and may be longer. */
-const CONTROLS_LIMIT = 24 * KB + 2154;
+/** The controls and capabilities topics hold references generated from the catalog, and may be longer; controls also says how an app carries its pictures. */
+const CONTROLS_LIMIT = 24 * KB + 2713;
 const CAPABILITIES_LIMIT = 20 * KB;
 /** The mistakes topic holds an entry for each thing that is often written wrongly, and grows with what the catalog offers. */
 const MISTAKES_LIMIT = 21 * KB + 180;
@@ -315,4 +315,20 @@ test('the reference parts are generated from the catalog and name every core con
   for (const [name, c] of Object.entries(catalog.contracts)) {
     if (c.kind === 'capability') assert.ok(index.includes(`| \`core:${name}\` |`), `the index of capabilities lacks core:${name}`);
   }
+});
+
+test('the guide, the catalog and its README say that a picture the app carries is named asset:<name> and added with add_asset', () => {
+  const catalog = JSON.parse(readFileSync(`${CORE_CATALOG_DIRECTORY}/core.oadcatalog.json`, 'utf8')) as { contracts: Record<string, { interface: { props: Record<string, { description: string }> } }> };
+  const image = catalog.contracts['image']!.interface.props;
+  const canvas = catalog.contracts['canvas']!.interface.props;
+  for (const [where, text] of [['core:image source', image['source']!.description], ['core:canvas scene', canvas['scene']!.description], ['core:canvas symbols', canvas['symbols']!.description]] as const) {
+    assert.match(text, /asset: (followed by|and) the name of a picture the app carries/, where);
+  }
+  const readme = readFileSync(`${CORE_CATALOG_DIRECTORY}/README.md`, 'utf8');
+  for (const text of [image['source']!.description, canvas['scene']!.description, canvas['symbols']!.description]) assert.ok(readme.includes(text), 'the README says what the catalog says');
+  const controls = readGuide('controls');
+  assert.match(controls, /is added first with the tool add_asset, then named as `"asset:<name>"` \(an asset nothing names yet is only a warning\)/);
+  assert.match(controls, /A picture that differs for each record stays a web address, which needs a grant/);
+  assert.match(controls, /a remote prop can make the host fetch from the network, unless it is `"asset:<name>"`\./);
+  assert.match(readGuide('capabilities'), /a picture the app carries, `"asset:<name>"`/);
 });

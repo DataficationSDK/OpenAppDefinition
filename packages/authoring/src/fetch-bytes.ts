@@ -172,7 +172,7 @@ function notListed(hosts: readonly string[], redirected: boolean): BytesRefused 
 }
 
 /** A list entry in the form an address gives a host: lower case, ASCII, without a trailing dot, an IPv6 literal in brackets; undefined when it names no host. */
-function listEntry(entry: unknown): string | undefined {
+export function fetchHostEntry(entry: unknown): string | undefined {
   if (typeof entry !== 'string' || entry.length === 0 || entry.length > 300) return undefined;
   const suffix = entry.startsWith('.');
   const body = suffix ? entry.slice(1) : entry;
@@ -199,7 +199,7 @@ function readHosts(hosts: unknown): 'any' | string[] {
   if (!Array.isArray(hosts)) return [];
   const out: string[] = [];
   for (const h of hosts.slice(0, 10_000)) {
-    const e = listEntry(h);
+    const e = fetchHostEntry(h);
     if (e !== undefined && !out.includes(e)) out.push(e);
   }
   return out;

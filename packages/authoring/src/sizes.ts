@@ -8,10 +8,12 @@
  * says, so that a change to a draft at the limit completes or is refused in
  * plain words, and no call keeps a processor busy without bound.
  */
+import { FLOOR_DEFINITION_BYTES } from '@openappdefinition/core';
+
 export { limitWords, sizeWords } from '@openappdefinition/host';
 
 /** The largest definition every host accepts, in bytes as compact JSON in UTF-8 (2.5 MiB), not counting the pictures it may carry: the default limit of these tools. */
-export const DEFAULT_DEFINITION_BYTES = 2_621_440;
+export const DEFAULT_DEFINITION_BYTES = FLOOR_DEFINITION_BYTES;
 
 /** The largest sample document, as compact JSON, in bytes. It does not follow the definition's limit. */
 export const SAMPLE_BYTES = 1024 * 1024;

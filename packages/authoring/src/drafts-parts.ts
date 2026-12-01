@@ -25,7 +25,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { MAX_PART_DEPTH, compareVersions, digest, isValidRange, satisfies } from '@openappdefinition/core';
+import { MAX_PART_DEPTH, compareVersions, digest, isValidRange, satisfies, withoutAssetData } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
 import { DraftFileError, measureJson, readJsonBounded } from './drafts-files.ts';
 import { DEFAULT_SIZES, limitWords, sizeWords } from './sizes.ts';
@@ -200,7 +200,8 @@ export async function findParts(index: DraftIndex, definition: unknown, owner?: 
     let out: Read = { ok: false };
     try {
       const r = await readJsonBounded(join(index.folder, name, DEFINITION), index.sizes.fileBytes, DEFINITION);
-      const value = r?.value;
+      // A part is measured, compared and passed on without the data of its assets, as every definition the tools pass around is.
+      const value = r === undefined ? undefined : withoutAssetData(r.value);
       if (isObj(value) && typeof value['id'] === 'string' && typeof value['version'] === 'string') {
         const m = measureJson(value, index.sizes.definitionBytes, MAX_DEPTH);
         if (m.fit === 'ok') out = { ok: true, draft: { name, id: value['id'], version: value['version'], digest: await digest(value), definition: value, bytes: m.text.length } };

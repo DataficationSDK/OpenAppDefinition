@@ -52,7 +52,7 @@ Every operation the app uses must be covered by a request for its scope (`grant.
 
 A `core:http` capability reaches exactly one `origin`, an https address such as `https://weather.example.com`, and paths under it. Narrow the request with `where` on `input.path`. A response is a `core:HttpResponse`: a read that the service answers with an error status still succeeds, so test `status`.
 
-A web address in a remote prop, such as an image's `source`, makes the host fetch it. That needs an `http.read` grant on a capability whose `origin` is that address's origin: the check reports `egress.ungranted` for a literal address with no such grant, and `egress.originMismatch` for one on another origin. A file a person gave the app needs none.
+A web address in a remote prop, such as an image's `source`, makes the host fetch it. That needs an `http.read` grant on a capability whose `origin` is that address's origin: the check reports `egress.ungranted` for a literal address with no such grant, and `egress.originMismatch` for one on another origin. A file a person gave the app needs none, and so does a picture the app carries, `"asset:<name>"` (see `controls`).
 
 ## When the person is asked
 

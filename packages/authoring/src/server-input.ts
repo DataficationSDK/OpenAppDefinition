@@ -9,6 +9,10 @@ import { MAX_IMPORT_PATH } from './drafts-import.ts';
 import { MAX_PAINT_CELLS, MAX_PAINT_GRID, MAX_SELECT_ROW, moveProblem, paintPlan, selectProblem } from './look.ts';
 import type { LookAct, LookOptions } from './look.ts';
 import { terminalText } from '@openappdefinition/host';
+import { FLOOR_ASSET_DATA_CHARS } from '@openappdefinition/core';
+import { MAX_CREDIT_CHARS, MAX_SOURCE_CHARS } from './add-asset.ts';
+import type { PictureFetch } from './add-asset.ts';
+import { FETCH_MAX_ADDRESS } from './fetch-bytes.ts';
 
 /** Bounds of a look's options, as the look itself holds them. */
 export const LOOK_BOUNDS = {
@@ -147,6 +151,22 @@ export const INPUT_SCHEMAS = {
     required: ['name', 'patch', 'intent'],
     additionalProperties: false,
   },
+  add_asset: {
+    type: 'object',
+    properties: {
+      name: NAME_SCHEMA,
+      asset: { type: 'string', pattern: '^[a-z][a-zA-Z0-9]{0,63}$', description: 'The name the app shows the picture by, as "asset:<asset>": a lower-case letter followed by letters and digits, at most 64 characters, such as "headerPhoto".' },
+      path: { type: 'string', minLength: 1, maxLength: MAX_IMPORT_PATH, description: 'A picture file on this computer that the person named: a full path, or one that starts with "~/" for their home folder, whose name ends in .png, .jpg, .jpeg, .webp or .gif. The path is never written into the app.' },
+      address: { type: 'string', minLength: 1, maxLength: FETCH_MAX_ADDRESS, description: 'The https address of the picture file itself, on a host these tools fetch from.' },
+      data: { type: 'string', minLength: 4, maxLength: FLOOR_ASSET_DATA_CHARS, description: 'The picture\'s bytes as base64, for a picture you made yourself: the standard alphabet with padding, without "data:" and without line breaks.' },
+      credit: { type: 'string', minLength: 1, maxLength: MAX_CREDIT_CHARS, description: 'One line that credits the author and the license, when the license asks for one, such as "Photo by Ada Example, CC BY 4.0".' },
+      source: { type: 'string', minLength: 1, maxLength: MAX_SOURCE_CHARS, description: 'The http or https address of the page the picture comes from, for people; never loaded. Left out for a picture fetched, it is the address the bytes came from.' },
+      replace: { type: 'boolean', description: 'true to put this picture in the place of the asset of the same name.' },
+      intent: { ...INTENT_SCHEMA, description: 'What the person asked for, in a sentence of their words. It is recorded in the app\'s history; left out, the history names the asset added.' },
+    },
+    required: ['name', 'asset'],
+    additionalProperties: false,
+  },
   look_at_app: {
     type: 'object',
     properties: {
@@ -188,6 +208,16 @@ export const INPUT_SCHEMAS = {
 } as const;
 
 export type ToolName = keyof typeof INPUT_SCHEMAS;
+
+/** The schema of add_asset for a server's settings of fetching: its address names the hosts fetched from. */
+export function addAssetSchema(fetching: Pick<PictureFetch, 'allowed' | 'hosts'>): Record<string, unknown> {
+  const schema = INPUT_SCHEMAS.add_asset;
+  const hosts = fetching.hosts === 'any' ? 'any public host' : fetching.hosts.length === 0 ? 'no host' : fetching.hosts.slice(0, 20).join(', ') + (fetching.hosts.length > 20 ? ` and ${fetching.hosts.length - 20} more` : '');
+  const said = fetching.allowed
+    ? `The https address of the picture file itself, on a host these tools fetch from: ${hosts}.`
+    : 'Fetching from the web is switched off for these tools, so an address is refused: give path or data instead.';
+  return { ...schema, properties: { ...schema.properties, address: { ...schema.properties.address, description: said } } };
+}
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
