@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
-import { assetsWithLocation, check, definitionDigestSync, digestBytesSync, decodeBase64, pictureHasLocation, readPictureHeader, removePictureLocation, withoutAssetData } from '@openappdefinition/core';
+import { assetsWithLocation, check, definitionDigestSync, digestBytesSync, decodeBase64, makeAssetEntry, pictureHasLocation, pictureShownSize, readPictureHeader, removePictureLocation, withoutAssetData } from '@openappdefinition/core';
 import { main } from '@openappdefinition/cli';
 import { loadRegistryFromDirectory } from '@openappdefinition/core/node';
 import { exampleDefinition, start } from './drive.ts';
@@ -60,6 +60,16 @@ test('the photo travels inside the file: a JPEG of 1280 by 720 pixels, with its 
   assert.deepEqual([hero['type'], hero['width'], hero['height']], ['image/jpeg', 1280, 720]);
   assert.equal(hero['credit'], 'Photo: Mattes Boch, public domain, via Wikimedia Commons');
   assert.equal(hero['source'], 'https://commons.wikimedia.org/wiki/File:Spaghetti_alla_Carbonara.jpg');
+});
+
+test('the photo is not turned by an orientation, so the entry made of it today is the entry it carries: the same digest and the same sizes', () => {
+  const hero = DEFINITION.assets['hero']!;
+  const bytes = decodeBase64(hero['data'])!;
+  assert.deepEqual(pictureShownSize(bytes), readPictureHeader(bytes));
+  const made = makeAssetEntry(bytes);
+  assert.ok(made.ok);
+  assert.deepEqual(made.entry, { type: hero['type'], digest: hero['digest'], width: hero['width'], height: hero['height'] });
+  assert.equal(hero['digest'], 'sha256-kSUfnWoEwY8aV1nGDNT--SXHWP_YXb2KNavY6dqo6ZQ');
 });
 
 test('the photo says nothing of where it was taken, so oad validate and oad asset list pass it with no warning', async () => {
