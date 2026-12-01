@@ -1007,6 +1007,13 @@ function prepareCanvas(ctx: PrepareContext): Prepared {
 
 const canvas: ControlModel = {
   prepare: prepareCanvas,
+  // A key's press (and each repeat of it) holds the key until its release.
+  holds(event, payload) {
+    if (event !== 'key' || !isObject(payload) || typeof payload['key'] !== 'string') return undefined;
+    if (payload['phase'] === 'down') return { holds: payload['key'], release: { key: payload['key'], phase: 'up', repeat: false } };
+    if (payload['phase'] === 'up') return { letsGo: payload['key'] };
+    return undefined;
+  },
   addresses(prop, value) {
     if ((prop !== 'scene' || !Array.isArray(value)) && (prop !== 'symbols' || !isObject(value))) return [];
     const out: string[] = [];

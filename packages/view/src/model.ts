@@ -152,6 +152,12 @@ export interface ControlModel {
    * changes): a painter cannot write them through `input`, and they are not listed in the node's `writable`.
    */
   eventOnly?: readonly string[];
+  /**
+   * What an accepted event holds or lets go, by an id of the control's own: a press holds what it pressed until its
+   * release. For a hold, `release` is the payload of the event that lets it go, which the session sends itself when
+   * the node stops taking events while it holds something. `undefined` for an event that does neither.
+   */
+  holds?(event: string, payload: Json): { holds: string; release: Json } | { letsGo: string } | undefined;
   /** Refuses a value a painter sent for a prop, with a message, beyond its type. */
   check?(node: EventNode, prop: string, value: Json, services: ModelServices): string | undefined;
   /** Problems with the current value. A model with `problems` makes its control a form input. */

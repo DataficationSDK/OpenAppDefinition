@@ -40,6 +40,9 @@ const MAX_NAME = 128;
 /** Longest section key: a view's name, or the place of a section and an element's key text. */
 const MAX_SECTION_KEY = 512;
 const MAX_NOTES = 10;
+/** How many things one node may hold at once (keys held down on a canvas), and how many nodes may hold something. */
+export const MAX_HELD_PER_NODE = 32;
+export const MAX_HOLDING_NODES = 16;
 
 /** The refusals the session makes in its own words, never the app's, told apart by `LocalSession.refusedHere`. */
 const OWN_REFUSALS = new WeakSet<ViewError>();
@@ -128,6 +131,11 @@ export class LocalSession implements ViewSession {
   private mode: string | null;
   private shown: number;
   private records = new Map<string, NodeRecord>();
+  /**
+   * What nodes hold, by node key: the event that lets each go, its release payload by the model's id, and the node's
+   * record as last resolved while it took events, which a release runs against once the node takes none.
+   */
+  private readonly holding = new Map<string, { rec: NodeRecord; event: string; held: Map<string, Json> }>();
   private tree: ResolvedSurface;
   private text = '';
   private revision = 0;
@@ -387,6 +395,7 @@ export class LocalSession implements ViewSession {
     this.release();
     this.listeners.clear();
     this.records.clear();
+    this.holding.clear();
     this.stack.clear();
   }
 
@@ -448,6 +457,7 @@ export class LocalSession implements ViewSession {
     this.ended = true;
     this.release();
     this.records.clear();
+    this.holding.clear();
     this.stack.clear();
     this.errors.clear();
     this.notes = [{ code: 'view.ended', message: 'the session has ended' }];
@@ -637,6 +647,22 @@ export class LocalSession implements ViewSession {
       event = final.value;
     }
     const handler = outcome.handler === false ? undefined : rec.handlers.get(name);
+    let holds: ReturnType<NonNullable<ControlModel['holds']>>;
+    try {
+      holds = handler === undefined ? undefined : rec.model?.holds?.(name, event);
+    } catch {
+      holds = undefined;
+    }
+    if (isObject(holds) && 'letsGo' in holds && typeof holds.letsGo === 'string') {
+      // A release of what the node does not hold (never pressed here, or released already when the node stopped
+      // taking events) is not heard again: every release the app hears follows a press it heard.
+      const h = this.holding.get(rec.key);
+      if (h === undefined || h.event !== name || !h.held.delete(holds.letsGo)) {
+        this.resolveNow();
+        return { ok: true };
+      }
+      if (h.held.size === 0) this.holding.delete(rec.key);
+    }
     const steps: { target: string; input: unknown }[] = [];
     let done: DoneMessage | undefined;
     if (handler !== undefined) {
@@ -658,6 +684,7 @@ export class LocalSession implements ViewSession {
       if (r.viewState !== undefined) rec.holder.state = r.viewState;
       this.dirty = true;
       done = doneOf(r);
+      if (isObject(holds) && 'holds' in holds && typeof holds.holds === 'string') this.hold(rec, name, holds.holds, toJson(holds.release));
       const requested = Array.isArray(r.navigations) ? r.navigations : [];
       // The runtime lists the navigate steps of an embedded part view's handler, which it ignored, apart.
       const ignored = Array.isArray(r.ignoredNavigations) ? r.ignoredNavigations : [];
@@ -932,6 +959,7 @@ export class LocalSession implements ViewSession {
     this.evaluator.meter = null;
     views.push(...resolved.reverse());
     this.records = records;
+    this.releaseUnavailable(records);
     for (const k of [...this.errors.keys()]) if (!records.has(k)) this.errors.delete(k);
     let nav: NavigationResult | null = null;
     try {
@@ -956,6 +984,64 @@ export class LocalSession implements ViewSession {
       }
     }
     for (const w of writes) this.writeOutput(w);
+  }
+
+  /** Records that a node holds `id` until an event with `release` lets it go; within the bounds, or not at all. */
+  private hold(rec: NodeRecord, event: string, id: string, release: Json): void {
+    let h = this.holding.get(rec.key);
+    if (h === undefined) {
+      if (this.holding.size >= MAX_HOLDING_NODES) return;
+      h = { rec, event, held: new Map() };
+      this.holding.set(rec.key, h);
+    }
+    if (h.event !== event) return;
+    h.rec = rec;
+    if (h.held.has(id) || h.held.size < MAX_HELD_PER_NODE) h.held.set(id, release);
+  }
+
+  /**
+   * A node that holds something and takes no events any more (it left the view, or is hidden, disabled, behind a
+   * dialog, or no longer handles the event) is sent the release of each thing it holds, once, by the session itself:
+   * after the request under way, in the session's order, against the app the node belonged to and with the bindings
+   * it had. A confirmation is answered no without asking, a navigation is ignored, and a failure is shown nowhere.
+   */
+  private releaseUnavailable(records: Map<string, NodeRecord>): void {
+    for (const [key, h] of [...this.holding]) {
+      const now = records.get(key);
+      if (now !== undefined && !now.hidden && !now.disabled && !now.inert && now.handlers.has(h.event)) {
+        h.rec = now;
+        continue;
+      }
+      this.holding.delete(key);
+      const releases = [...h.held.values()];
+      const p: Promise<void> = this.chain
+        .then(async () => {
+          for (const release of releases) {
+            if (this.disposed || this.ended) return;
+            await this.runRelease(h.rec, h.event, release);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          this.writing.delete(p);
+        });
+      this.chain = p;
+      this.writing.add(p);
+    }
+  }
+
+  private async runRelease(rec: NodeRecord, event: string, release: Json): Promise<void> {
+    const handler = rec.handlers.get(event);
+    if (handler === undefined) return;
+    let r: Awaited<ReturnType<App['dispatch']>>;
+    try {
+      r = await rec.app.dispatch(handler, { ...bindingContext(rec.holder, rec.locals), event: release, confirm: () => Promise.resolve(false) });
+    } catch (e) {
+      r = { ok: false, error: { code: 'action.failed', message: messageOf(e), by: 'host' }, record: '' };
+    }
+    if (!r.ok) this.note('view.release', 'a release the session sent for a node that takes no events failed', errorText(r));
+    else if (r.viewState !== undefined) rec.holder.state = r.viewState;
+    this.invalidate();
   }
 
   /** Writes an output through its binding after the requests before it, so it never races a handler for the view state. */
