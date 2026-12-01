@@ -98,6 +98,12 @@
       "description": "Projections of the kernel for kinds of user. A surface exists only if its key is present.",
       "$ref": "#/$defs/surfaces"
     },
+    "assets": {
+      "description": "Pictures that are part of the app, keyed by asset name. A prop that a contract marks remote refers to one as asset: followed by its name.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/assetName" },
+      "additionalProperties": { "$ref": "#/$defs/asset" }
+    },
     "extensions": {
       "description": "Vendor extensions keyed by reverse-DNS namespace. Hosts ignore namespaces they do not understand.",
       "$ref": "common.schema.json#/$defs/extensions"
@@ -105,6 +111,62 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "assetName": {
+      "title": "asset name",
+      "description": "The name of an asset: a name, at most 64 characters.",
+      "type": "string",
+      "$ref": "common.schema.json#/$defs/name",
+      "maxLength": 64
+    },
+    "asset": {
+      "title": "asset",
+      "description": "A picture that is part of the app. digest says which bytes it is; data, when present, carries those bytes. An entry without data is valid: a host that holds bytes with that digest shows the asset.",
+      "type": "object",
+      "required": ["type", "digest"],
+      "properties": {
+        "type": {
+          "description": "The media type of the picture.",
+          "enum": ["image/png", "image/jpeg", "image/webp", "image/gif"]
+        },
+        "digest": {
+          "description": "The digest of the picture's bytes.",
+          "$ref": "common.schema.json#/$defs/digest"
+        },
+        "data": {
+          "title": "base64 text",
+          "description": "The picture's bytes as base64 (RFC 4648 section 4): the standard alphabet, with padding, no line breaks and no other characters, and zero bits where padding leaves bits unused, so that the same bytes always give the same text.",
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$"
+        },
+        "width": {
+          "description": "The picture's width in pixels, as its own header gives it.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "height": {
+          "description": "The picture's height in pixels, as its own header gives it.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "source": {
+          "title": "http or https address",
+          "description": "The absolute http or https address the bytes came from, for people. A host never loads it.",
+          "type": "string",
+          "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^\\s/?#]+(?:[/?#][^\\s]*)?$"
+        },
+        "credit": {
+          "title": "one line of text",
+          "description": "One line that credits the author and the license, for a host to show where it tells about the app.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "^[^\\n\\r\\u2028\\u2029]*$"
+        }
+      },
+      "additionalProperties": false
+    },
     "meta": {
       "title": "meta",
       "description": "Descriptive information about the app.",

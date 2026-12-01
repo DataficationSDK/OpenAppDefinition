@@ -291,6 +291,27 @@ In these cases `goal` is a state entry of type `number`, `deposits` of type `fin
 | `view.headingRepeatsTitle` | warning | The first node a view's `body` draws SHOULD NOT be a `core:heading` whose `value` says what the view's `title` says: two literal texts equal after trimming and without regard to case, or the same expression. A host draws the title as the heading of the page, or of the card an app of one view is drawn as (`core.md` section 12.2), so the words would show twice. The first node drawn is the `body`, or, while that is a `core:stack`, its first child, followed through first children that are stacks. Reported at the heading. |
 | `view.tabUnnamed` | warning | Every child of a `core:tabs` SHOULD name its tab: a control whose contract's `labelProp` is set by the node to an expression or a text that is not blank (or has such a default), such as a `core:group` with a `title`, or a part view whose `title` is set. A tab with nothing to name it is captioned by its position alone. Reported at the child. |
 
+### 9.1 Assets
+
+These checks apply to the `assets` of a definition (`core.md`, section 12.5). The rules on the bytes apply only to an entry that carries `data`; an entry without it is checked by the schema alone. An **asset reference** is a literal string that starts with `asset:`, the whole value of a prop that the contract marks `remote` or a string anywhere inside such a value. A string in such a prop that is an expression could name any asset.
+
+| Code | Severity | Rule |
+| --- | --- | --- |
+| `asset.dataInvalid` | error | An asset's `data` MUST be base64 in its one form: the standard alphabet, with padding, no line break and no other character, and zero in the bits that padding leaves unused. *schema* |
+| `asset.digestMismatch` | error | The digest of the bytes of an asset's `data` MUST equal its `digest`. Reported at `digest`. |
+| `asset.unrecognized` | error | The bytes of an asset's `data` MUST be a PNG, JPEG, WebP or GIF picture whose header can be read as `core.md` section 12.5 sets out. Reported at `data`. |
+| `asset.typeMismatch` | error | The bytes of an asset's `data` MUST be a picture of the type its `type` gives. Reported at `type`. |
+| `asset.tooLarge` | error | The picture an asset's `data` holds MUST be at most 4096 pixels wide and at most 4096 pixels high, as its header gives them. Reported at `data`. |
+| `asset.sizeMismatch` | error | An asset's `width` and `height`, where given, MUST be those its picture's header gives. Reported at the member that differs. |
+| `asset.unknown` | error | An asset reference MUST be `asset:` followed by the name of an entry of the definition's own `assets`. Reported at the string. |
+| `asset.unused` | warning | Every asset SHOULD be named by an asset reference. It is not reported when any `remote` prop of the definition holds an expression, which could name it. |
+| `document.beyondFloor` | warning | A definition, as JSON without insignificant white space and without the `data` of its assets, SHOULD be at most 2,621,440 bytes in UTF-8, which every host accepts (`core.md`, section 18.1). Reported at the document. |
+| `asset.countBeyondFloor` | warning | A definition SHOULD have at most 64 assets, which every host accepts. Reported at `assets`. |
+| `asset.dataBeyondFloor` | warning | The `data` of an asset SHOULD be at most 1,048,576 characters, which every host accepts. Reported at the `data`. |
+| `asset.totalBeyondFloor` | warning | The `data` of all assets together SHOULD be at most 2,621,440 characters, which every host accepts. Reported at `assets`. |
+
+A message about an asset never repeats a value of the document, such as any part of a `data` text or of a reference: it names the asset by its key, or the place by its pointer.
+
 ## 10. Flows, exports and surfaces
 
 | Code | Severity | Rule |
@@ -339,4 +360,4 @@ The type, value and name rules of sections 4 and 6 also apply to catalogs: a typ
 - `invalid/` holds definitions (`*.oad.json`), catalogs (`*.oadcatalog.json`) and design systems (`*.oaddesign.json`) that each validate against their schema and break exactly one rule. `invalid/manifest.json` lists `{ "file", "code", "pointer", "violates" }` for each, where `violates` is a sentence that says what the file breaks (informative, like a message); a conforming validator reports exactly one diagnostic for the file, with that code and pointer.
 - `registry/` holds the catalogs, included definitions and design systems the fixtures resolve against, beside the core catalog, which every validator has.
 
-Every code in this chapter has at least one invalid fixture, except `document.invalid`, `schema.invalid` and the rules marked *schema*, which no schema-valid file can break. `document.version` is tested with a file whose version marker is `0.1`. The static type rules of section 7.1 have invalid fixtures for each kind of place in its last table, and valid fixtures for the cases that section 7.2 shows are not reported.
+Every code in this chapter has at least one invalid fixture, except `document.invalid`, `schema.invalid` and the rules marked *schema*, which no schema-valid file can break, and `document.beyondFloor`, `asset.dataBeyondFloor` and `asset.totalBeyondFloor`, whose fixtures would each be megabytes long. `document.version` is tested with a file whose version marker is `0.1`. The static type rules of section 7.1 have invalid fixtures for each kind of place in its last table, and valid fixtures for the cases that section 7.2 shows are not reported.

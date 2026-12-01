@@ -46,7 +46,7 @@ Two consequences follow, and both are deliberate:
 - A definition is a JSON document (RFC 8259), UTF-8, conventionally named `*.oad.json`.
 - JSON is the only canonical form. Tools MAY offer other authoring views, but interchange is JSON.
 - Named things live in **objects keyed by name**, not arrays, wherever order carries no meaning. This gives every element a stable JSON Pointer (`/rules/warnOverBudget`), which is what makes small, reviewable AI edits (RFC 6902 patches) reliable.
-- **Names** MUST match `^[a-z][a-zA-Z0-9]*$` and MUST NOT be one of the reserved words `true`, `false`, `null` and `in`. This applies to every key that names something: entries of `state`, `actions`, `rules`, `flows`, `code`, `capabilities`, `grants`, `parts` and `roles`, views and their `state` entries, flow states, events, intents, field-map keys, local names bound by `as`, `let` and `indexAs`, and catalog or definition aliases. Type names in `types` MUST match `^[A-Z][a-zA-Z0-9]*$`.
+- **Names** MUST match `^[a-z][a-zA-Z0-9]*$` and MUST NOT be one of the reserved words `true`, `false`, `null` and `in`. This applies to every key that names something: entries of `state`, `actions`, `rules`, `flows`, `code`, `capabilities`, `grants`, `parts`, `roles` and `assets`, views and their `state` entries, flow states, events, intents, field-map keys, local names bound by `as`, `let` and `indexAs`, and catalog or definition aliases. Type names in `types` MUST match `^[A-Z][a-zA-Z0-9]*$`.
 - Capability aliases and part names share one namespace and MUST be distinct, because both appear before a dot in references such as `bank.listTransactions` and `budget.logDeposit`.
 - Unknown keys are an error at every level of the document. The one extension point is the top-level `extensions` object, keyed by a reverse-DNS namespace (`"com.vendor.feature": {...}`) whose values are objects. Hosts MUST ignore extension namespaces they do not understand. A top-level `$schema` key holding a schema URI or relative reference is permitted so editors can validate files.
 - `description` fields are part of the contract with users. They are the source of the plain-language explanation of the app (section 15). They are REQUIRED on actions, rules, flows, code modules and capabilities, and `reason` is REQUIRED on grants.
@@ -72,6 +72,7 @@ Two consequences follow, and both are deliberate:
   "parts": {},
   "exports": {},
   "surfaces": {},
+  "assets": {},
   "extensions": {}
 }
 ```
@@ -328,8 +329,11 @@ A network request made in order to present or run the app is an outside effect e
 - The grant's `where` and `rate` apply to such a request as they would to a read operation, with `input` being `{ "path", "query" }` of the requested address.
 - A grant request that carries `operations` (section 6) permits egress only if its list names an operation whose `effect` is `read`. Without `operations`, the rule above applies unchanged.
 - Control contracts mark props that can cause requests with `remote: true` (see `contracts.md`). Hosts and validators use the mark to find every place egress can occur.
-- A value in such a prop is a remote address when it is an absolute `http` or `https` URL. Every other value MUST be a reference the host itself issued, such as the `uri` of a file reference returned by a capability or the name of an asset bundled with the host. Loading content the host already holds is not egress and needs no grant. A reference is good only for the app instance the host issued it to. A value that is neither MUST NOT be loaded.
-- The rule is enforced when content is loaded, whatever a validator reported, so an app that holds no egress grant can never cause a request. An app that shows only content the host holds requests no egress grant.
+- A value in such a prop is a **remote address** when it is an absolute `http` or `https` URL. Loading it is egress, under the rules above.
+- A value is an **asset reference** when it is the string `asset:` followed by an asset name, such as `asset:logo`. It refers to the asset of that name in the definition the control belongs to: for a view of a part, the part's own definition (section 12.5). Loading an asset is not egress and needs no grant. An asset reference that names no entry of that definition's `assets` MUST NOT be loaded.
+- Every other value MUST be a **reference the host itself issued**, such as the `uri` of a file reference returned by a capability or the name of a resource bundled with the host. Loading content the host already holds is not egress and needs no grant. A reference is good only for the app instance the host issued it to.
+- A value of none of these three kinds MUST NOT be loaded.
+- The rule is enforced when content is loaded, whatever a validator reported, so an app that holds no egress grant can never cause a request. An app that shows only its own assets and content the host holds requests no egress grant.
 - Following a link is a user action, not egress, provided a person activates it and the host shows the destination before leaving the app.
 - Fetching a resource the definition or a catalog pins by digest, such as a control's implementation module or a code module's `module.uri`, is the host's own act when it installs the app, checked against the digest (section 16). It is not egress and needs no grant.
 - A refused request fails with `egress.denied`, and the control shows its fallback or its accessible label.
@@ -901,6 +905,67 @@ Intent fields:
 
 A design system is a separately versioned document referenced from `uses.design`. It supplies **tokens** (named colors, type styles, spacing, motion), **variants** (named prop presets for controls), and MAY reference a catalog of custom controls. For agent surfaces it MAY supply naming and error-message conventions. Definitions refer to tokens and variants by name only (`"variant": "primary"`, `"gap": "medium"`), so swapping the design system restyles every app that references it. A design system MAY restyle any control but MUST NOT change a control's contract (props, events, accessibility role). The design system document format is specified in `contracts.md`.
 
+### 12.5 Assets
+
+A definition MAY carry the pictures it shows, such as a header photo, a logo or the sprites of a game, in its top-level `assets` member: an object from asset name to entry. An asset name is a name (section 3) of at most 64 characters. A prop that a contract marks `remote` refers to an asset as `asset:` followed by its name (section 6.3).
+
+```json
+"assets": {
+  "logo": {
+    "type": "image/png",
+    "digest": "sha256-rtVn_O8tnRRoQYWK0VMl6WNaojSAA9tc5TN8320NCy8",
+    "data": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAw…",
+    "width": 64,
+    "height": 64,
+    "credit": "Logo by Ada Example, CC BY 4.0."
+  }
+},
+"surfaces": {
+  "visual": {
+    "start": "home",
+    "views": {
+      "home": { "title": "Home", "body": { "control": "core:image", "props": { "source": "asset:logo", "alt": "The Trip Savings logo" } } }
+    }
+  }
+}
+```
+
+The `data` above is shortened with an ellipsis to fit the page: a real entry carries the whole base64 text of the picture, here 16,560 characters.
+
+| Member | Meaning |
+| --- | --- |
+| `type` | Required. The picture's media type: `image/png`, `image/jpeg`, `image/webp` or `image/gif`. No other type is an asset in 0.2; in particular an SVG drawing is not. |
+| `digest` | Required. The digest of the picture's bytes (section 16). It says which picture the asset is. |
+| `data` | Optional. The picture's bytes as base64 (RFC 4648, section 4): the standard alphabet, with padding, with no line break and no other character, and with zero in the bits that padding leaves unused, so that the same bytes always give the same text. |
+| `width`, `height` | Optional. The picture's size in pixels, each from 1 to 4096. When given, they MUST be the size its header gives. |
+| `source` | Optional. The absolute `http` or `https` address the bytes came from, for people. A host MUST NOT load it. |
+| `credit` | Optional. One line of at most 300 characters that credits the author and the license. A host SHOULD show it where it tells about the app, as its explanation does (section 15). |
+
+An entry has no other member.
+
+**What an asset is.** An asset is the picture whose bytes have its `digest`. `data` is one way those bytes travel with the definition, and an entry without `data` is valid. A host that holds bytes with that digest, from the entry's `data` or from anywhere else, shows the asset. A host that holds none has no asset to show, and the control shows what it shows for a picture that cannot be loaded. A host or a tool MAY therefore keep the bytes apart from the document it works on and put them back as `data` when it hands the definition on: the digest of a definition leaves `data` out (section 16), so the definition stays the same.
+
+**Showing an asset.** An asset reference (section 6.3) is the whole string `asset:` and a name, either the value of a `remote` prop or a string inside it, such as the `source` of an image shape on a canvas. A host shows the asset of that name in the definition the control belongs to, which for a view of a part is the part's own definition, never its parent's. Loading an asset is not egress and needs no grant. A host MUST NOT show bytes whose digest is not the entry's `digest`.
+
+**Bytes that are carried.** Where `data` is present, all of these hold, and a definition that breaks any of them is not valid (`validation.md`, section 9.1):
+
+- `data` is base64 in the one form the table above gives;
+- the digest of its bytes is `digest`;
+- its bytes are a picture of the type `type` says, recognized from the bytes as the table below sets out;
+- the picture is at most 4096 pixels wide and at most 4096 pixels high, as its header gives them;
+- `width` and `height`, where given, are those its header gives.
+
+A picture is recognized from its header alone, read without decoding the picture. Offsets count from the first byte, at 0. A header that gives a width or a height of 0 is not a picture.
+
+| Type | The bytes are | Width and height |
+| --- | --- | --- |
+| `image/png` | the eight bytes `89 50 4E 47 0D 0A 1A 0A`, then a chunk whose 32-bit big-endian length is 13 and whose type is `IHDR`, complete with its CRC (33 bytes in all). | The 32-bit big-endian integers at offsets 16 and 20. |
+| `image/jpeg` | `FF D8`, then segments. A segment starts with `FF`, after any number of further `FF` bytes, and a marker byte. Markers `01` and `D0` to `D7` stand alone; every other marker is followed by a 16-bit big-endian length, at least 2, that counts itself, and its segment lies within the bytes. A start-of-frame segment (markers `C0` to `CF` except `C4`, `C8` and `CC`), of length at least 8, comes before any marker `00`, `D8`, `D9` or `DA`. | In the first start-of-frame segment, after its length and one byte of sample precision: the 16-bit big-endian height, then the width. |
+| `image/webp` | `RIFF`, four bytes, `WEBP`, then a first chunk whose 32-bit little-endian size (offset 16) is at least 10 for `VP8 ` and `VP8X` and at least 5 for `VP8L`, and whose header lies within the bytes: for `VP8 `, a key frame (bit 0 of the byte at offset 20 is 0) with the start code `9D 01 2A` at offset 23; for `VP8L`, the byte `2F` at offset 20 and 0 in the top three bits of the 32-bit little-endian integer at offset 21; for `VP8X`, 30 bytes in all. | `VP8 `: the low 14 bits of the 16-bit little-endian integers at offsets 26 and 28. `VP8L`: bits 0 to 13 and bits 14 to 27 of the integer at offset 21, each plus one. `VP8X`: the 24-bit little-endian integers at offsets 24 and 27, each plus one. |
+| `image/gif` | `GIF87a` or `GIF89a`, at least 13 bytes. | The 16-bit little-endian integers at offsets 6 and 8. |
+
+The sizes of a definition and of its assets that every host accepts are given in section 18.1.
+
 ## 13. Parts: building apps from apps
 
 ```json
@@ -955,7 +1020,7 @@ Before running a definition, a host **resolves** it and produces a **resolution 
 
 ## 15. Inspection, explanation and audit
 
-- **Explain.** A host MUST be able to render any definition as plain language without running it: what the app holds, its main sections where it lists them, each action with who may run it, what it requires, whether it asks for confirmation and what it says once done, each rule as "When ..., then ...", each flow's stages and moves, each capability and each grant request with its reason and limits, who answers it, and whether it is asked, given by use, or given without asking (section 6). The rendering is derived from structure plus `description`, `reason`, and `require` and `done` message text. It is deterministic, so two people looking at the same definition see the same explanation. An explanation is meant to be shown and passed on, so it MUST NOT print a value written in the definition for an entry that is sensitive (section 7.3). It describes the whole definition, so a host SHOULD give it only to principals that hold full access to the app or hold the definition itself.
+- **Explain.** A host MUST be able to render any definition as plain language without running it: what the app holds, its main sections where it lists them, each action with who may run it, what it requires, whether it asks for confirmation and what it says once done, each rule as "When ..., then ...", each flow's stages and moves, each capability and each grant request with its reason and limits, who answers it, and whether it is asked, given by use, or given without asking (section 6), and the `credit` of each picture it carries that has one, with its `source` where given (section 12.5). The rendering is derived from structure plus `description`, `reason`, and `require` and `done` message text. It is deterministic, so two people looking at the same definition see the same explanation. An explanation is meant to be shown and passed on, so it MUST NOT print a value written in the definition for an entry that is sensitive (section 7.3). It describes the whole definition, so a host SHOULD give it only to principals that hold full access to the app or hold the definition itself.
 - **Audit.** A host MUST record, per app instance: every action invocation (principal, surface, input, outcome), every capability operation (grant used, outcome; a call repeated under `once` is marked as repeated), every capability event delivered, every code run, every rule firing, timer and flow transition (with a reference to the record that caused it), every update of the instance (section 6.4.1), every grant issue, delegation, denial and revocation, and every load that failed because a required request was declined. A denial is either a declined request (which request, who declined, when) or a refused operation. Each record has a `kind`: `action`, `operation`, `event` (a capability event delivered), `egress`, `code`, `rule`, `flow`, `handler` (a visual handler's invocation), `timer` (an `every` trigger, a flow `after` timer or a timed source refresh firing), `state` (a write from a binding), `lifecycle`, `update`, `access` (access given to a principal), `grant.issue`, `grant.delegate`, `grant.deny` or `grant.revoke`. A record's id is what `env.invocation` gives (section 3.5). Routine refreshes of the environment, such as the minute tick of `env.now`, are not recorded. `every` firings at intervals under one minute are recorded as one `timer` record per minute, with a count. Writes to view state are not recorded, and successive writes from one binding while the person types form one record.
 - **Redaction.** A recorded input, output or error message is redacted when it was computed from a sensitive value (section 7.3). A value that was not is recorded in full, even when the same invocation also read sensitive values, so the log can still show, for example, the fixed text of a notification.
 - **Causes.** The record of a state change names as its cause the record of the action whose step made the write, also when that action was run by another action or belongs to a part. The record of a flow `after` transition names as its cause the record of the transition that put the flow instance in that state. A timed source read names its timer.
@@ -969,6 +1034,7 @@ Before running a definition, a host **resolves** it and produces a **resolution 
 - **Definition version.** Semver. Removing or renaming an export, action, action input field or agent-exposed state entry is a breaking change and requires a major bump.
 - **Instance identity.** An instance runs one definition at a time, identified by `id`; running it with another digest is an update (section 6.4.1).
 - **Digest.** The digest of a JSON document (a definition, catalog, design system or history) is `sha256-` followed by the base64url (no padding) SHA-256 of its canonical JSON form (RFC 8785, JCS). The digest of any other resource, such as a code module or a control implementation module, is `sha256-` followed by the base64url (no padding) SHA-256 of its bytes. Digests pin exact content in `uses.definitions`, `meta.derivedFrom`, code `module`, catalog `implementations` and history.
+- **The digest of a definition never covers `data`.** The digest of a definition is taken of the definition without the `data` member of each entry of its `assets` (section 12.5): those members, and nothing else, are left out before the canonical form is made. A definition that carries its pictures and the same definition without them are one definition with one digest, so everything that rests on the digest, such as a pin in `uses.definitions` or `meta.derivedFrom`, a signature, a grant issued for a definition, the definition an instance runs (section 6.4.1) and the digests of a history, holds whichever of the two a host or tool has. Each picture is still covered, through the `digest` member of its entry.
 - **History.** A definition does not carry its own change log. History is a sidecar document (`*.oad.history.json`) of the form `{ "oadHistory": "0.2", "id", "base", "entries" }`, where `id` is the definition's id and `entries` is an ordered list of `{ "version", "at", "by": { "kind": "person" | "agent", "id" }, "approvedBy", "intent", "patch", "digest" }`. `at` is a UTC `datetime` written with `Z`, `patch` is an RFC 6902 JSON Patch from the previous entry's document, `intent` is the request that led to the change, in the requester's words, and `digest` is the digest of the document after the patch. `approvedBy` is optional: `{ "kind": "person", "id" }`, the person who agreed to the change. A tool that applies a change which widens what the app may do (a new or broader grant request, a new capability, code module or network origin) SHOULD record who agreed. `base` is optional: `{ "version", "digest" }` of the document the first patch applies to. Without `base`, the first patch applies to the empty object, so the history rebuilds the definition from nothing. A history with a `base` can be replayed only by someone who also holds that base document, which the sidecar does not carry; a tool that starts a history for an existing definition SHOULD therefore omit `base` and record the whole definition as the first entry. Edits are undone one at a time by replaying the history up to the entry before; a JSON Patch alone does not carry the values it removed. Keeping it beside the file keeps the definition small and lets a definition be shared without its past.
 - **Signatures.** Detached signatures over the digest are carried in a sidecar and are specified in `contracts.md` together with catalog signing.
 
@@ -1025,3 +1091,13 @@ Elsewhere a failing expression has these effects:
 A **conforming definition** validates against the 0.2 JSON Schema and passes the semantic checks of `validation.md` (references resolve, names are unique and well-formed, expressions parse and agree with the types that can be known, derived state and the action call graph are acyclic, every capability operation used has a scope covered by some grant request, every code module has a grant request).
 
 A **conforming host** loads conforming definitions, produces resolution reports, enforces grants as in section 6, implements execution semantics as in sections 7 to 11, and provides explanation and audit as in section 15. A host declares which surfaces and code runtimes it supports. Conformance fixtures live in `conformance/0.2/`.
+
+### 18.1 Sizes
+
+A host MUST accept a definition that is within all of these sizes:
+
+- the definition, as JSON without insignificant white space and without the `data` of its assets, is at most 2,621,440 bytes in UTF-8;
+- it has at most 64 assets;
+- the `data` of each asset is at most 1,048,576 characters, and the `data` of all its assets together at most 2,621,440 characters.
+
+A host MAY accept more. A host that refuses a document for its size SHOULD say which of these sizes the document passed and by how much. A definition beyond these sizes is still valid; a validator warns that not every host accepts it (`validation.md`, section 9.1). Section 13 gives the deepest include graph every host supports.

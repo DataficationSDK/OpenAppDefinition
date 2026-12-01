@@ -34,8 +34,29 @@ function extractJsonBlocks(file: string): Example[] {
 
 const definitionKeys = new Set([
   'uses', 'types', 'roles', 'capabilities', 'grants', 'state', 'actions', 'rules',
-  'flows', 'code', 'parts', 'exports', 'surfaces', 'extensions',
+  'flows', 'code', 'parts', 'exports', 'surfaces', 'assets', 'extensions',
 ]);
+
+/**
+ * An example may shorten an asset's data with an ellipsis to fit the page.
+ * Such an entry is checked as the same entry without its data, which the
+ * specification makes valid.
+ */
+function withoutShortenedData(value: Record<string, unknown>): Record<string, unknown> {
+  const assets = value['assets'];
+  if (assets === null || typeof assets !== 'object' || Array.isArray(assets)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [name, entry] of Object.entries(assets as Record<string, unknown>)) {
+    const data = entry !== null && typeof entry === 'object' ? (entry as Record<string, unknown>)['data'] : undefined;
+    if (typeof data === 'string' && data.endsWith('…')) {
+      const { data: _shortened, ...rest } = entry as Record<string, unknown>;
+      out[name] = rest;
+    } else {
+      out[name] = entry;
+    }
+  }
+  return { ...value, assets: out };
+}
 
 function minimalDefinition(): Record<string, unknown> {
   return {
@@ -70,7 +91,7 @@ function isFieldMap(value: Record<string, unknown>): boolean {
 export function wrap(text: string): { kind: DocumentKind; doc: unknown; anchor: string } {
   const trimmed = text.trim();
   const fragment = trimmed.startsWith('"');
-  const value = JSON.parse(fragment ? `{${trimmed}}` : trimmed) as Record<string, unknown>;
+  const value = withoutShortenedData(JSON.parse(fragment ? `{${trimmed}}` : trimmed) as Record<string, unknown>);
   if (!fragment) {
     if ('oad' in value) return { kind: 'definition', doc: value, anchor: '' };
     if ('oadCatalog' in value) return { kind: 'catalog', doc: value, anchor: '' };
