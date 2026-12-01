@@ -18,5 +18,9 @@ export type { ScreenResource, ScreenResourceEntry, ScreenResourceRead, ScreenCon
 export type { ScreenData, ScreenLine } from './screen/types.ts';
 export { screenPage } from './screen-page.ts';
 export type { ScreenPage, ScreenPageOptions } from './screen-page.ts';
+export { FETCH_ACCEPT, FETCH_IDLE_MS, FETCH_MAX_ADDRESS, FETCH_MAX_ATTEMPTS, FETCH_MAX_REDIRECTS, FETCH_TOTAL_MS, FETCH_USER_AGENT, fetchBytes, isPublicAddress } from './fetch-bytes.ts';
+export type { FetchBytesOptions, FetchConnect, FetchResolve } from './fetch-bytes.ts';
+export { readFileBytes } from './read-bytes.ts';
+export type { BytesRefusalCode, BytesRefused, BytesResult, BytesTaken } from './bytes-result.ts';
 export { memoryHost } from './memory-host.ts';
 export type { MemoryHost, MemoryHostOptions, MemoryPerson, MemorySource, AskedRequest, Decided, SentNotification } from './memory-host.ts';
