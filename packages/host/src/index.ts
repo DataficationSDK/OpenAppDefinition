@@ -14,7 +14,7 @@ export { HostError } from './errors.ts';
 export type { HostErrorCode } from './errors.ts';
 
 // Building blocks for other hosts.
-export { DEFAULT_PERSON, MAX_DEVICES, MAX_PEOPLE, buildRegistry, loadSource, peopleOf, personOf } from './source.ts';
+export { DEFAULT_PERSON, MAX_DEVICES, MAX_INCLUDED_DEFINITIONS, MAX_PEOPLE, buildRegistry, loadSource, peopleOf, personOf } from './source.ts';
 export type { AppSource, LoadedSource, Person, PersonSpec } from './source.ts';
 export { AppData, ObservedAuditLog, openAppData } from './data.ts';
 export type { AppDataOptions } from './data.ts';

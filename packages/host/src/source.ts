@@ -8,7 +8,8 @@
  * a `catalogs` folder beside the
  * definition's folder when there is one, the directories in `registry`, and
  * the local files named by a relative `source` hint of a `uses.definitions`
- * entry. The definition's own folder is not searched below its top level,
+ * entry, or, when the caller gives them (`AppSource.included`), the included
+ * definitions it found itself in place of the hints. The definition's own folder is not searched below its top level,
  * so running a definition kept in a large folder (a home directory) does
  * not read everything under it.
  *
@@ -100,7 +101,21 @@ export interface AppSource {
    * characters.
    */
   within?: string;
+  /**
+   * The definitions the definition includes, at every depth, as the caller
+   * found them: for a caller that keeps its apps in a store of its own and
+   * finds each included definition there by its id and version. They are
+   * added to the registry last, so that each replaces a document of the same
+   * id and version found on disk, and with them no `source` hint is
+   * followed. Each must be a definition with an id and a version; at most
+   * `MAX_INCLUDED_DEFINITIONS`. A confined load takes them as given: the
+   * caller vouches for where it read them.
+   */
+  included?: readonly unknown[];
 }
+
+/** The most definitions `AppSource.included` gives. */
+export const MAX_INCLUDED_DEFINITIONS = 64;
 
 /** An app read from disk and checked, ready to be loaded on a host. */
 export interface LoadedSource {
@@ -369,7 +384,7 @@ async function addSourceHints(registry: MemoryRegistry, definition: unknown, bas
 }
 
 /** Builds the registry for a definition at `path`. Throws `host.registry` for a listed directory that cannot be read. */
-export async function buildRegistry(path: string, definition: unknown, extra: readonly string[], warnings: string[]): Promise<MemoryRegistry> {
+export async function buildRegistry(path: string, definition: unknown, extra: readonly string[], warnings: string[], hints = true): Promise<MemoryRegistry> {
   const listed = extra.map((d) => resolve(d));
   for (const dir of listed) {
     try {
@@ -399,7 +414,7 @@ export async function buildRegistry(path: string, definition: unknown, extra: re
   if (existsSync(catalogs) && statSync(catalogs).isDirectory() && resolve(catalogs) !== resolve(folder)) after.push(catalogs);
   after.push(...listed);
   if (after.length > 0) copy(await loadRegistryFromDirectories(after, { onError: (file, e) => warnings.push(`${q(file)} could not be read: ${messageOf(e)}`) }));
-  await addSourceHints(registry, definition, folder, warnings);
+  if (hints) await addSourceHints(registry, definition, folder, warnings);
   return registry;
 }
 
@@ -750,7 +765,7 @@ interface Listed {
 }
 
 /** The registry of a confined load, in the order `buildRegistry` uses. With `kept`, the real path of `within`, the catalogs folder beside the app is searched only when it lies inside it. */
-async function confinedRegistry(folder: string, definition: unknown, listed: readonly Listed[], warnings: string[], kept?: string): Promise<MemoryRegistry> {
+async function confinedRegistry(folder: string, definition: unknown, listed: readonly Listed[], warnings: string[], kept: string | undefined, hints: boolean): Promise<MemoryRegistry> {
   try {
     await realpath(CORE_CATALOG_DIRECTORY);
   } catch {
@@ -769,7 +784,7 @@ async function confinedRegistry(folder: string, definition: unknown, listed: rea
   if (catalogs !== folder && (kept === undefined || within(catalogs, kept)) && (await isRealDirectory(catalogs))) await addWalked(after, catalogs, 'the catalogs folder beside the app', (inside) => basename(inside), warnings);
   for (const dir of listed) await addWalked(after, dir.real, `the registry directory ${dir.written}`, (inside) => join(dir.written, inside), warnings);
   copy(after);
-  await addConfinedHints(registry, definition, folder, warnings);
+  if (hints) await addConfinedHints(registry, definition, folder, warnings);
   return registry;
 }
 
@@ -814,7 +829,7 @@ async function readOpen(source: AppSource, path: string): Promise<Read> {
   const definition = await readJsonFile(path, 'definition file', 'host.definition');
   if (definition === null || typeof definition !== 'object' || Array.isArray(definition)) throw new HostError('host.definition', `The definition file ${path} does not hold a definition object.`);
   const warnings: string[] = [];
-  const registry = await buildRegistry(path, definition, source.registry ?? [], warnings);
+  const registry = await buildRegistry(path, definition, source.registry ?? [], warnings, source.included === undefined);
 
   let sample: SampleDocument | undefined;
   let samplePath: string | undefined;
@@ -887,7 +902,7 @@ async function readConfined(source: AppSource, path: string): Promise<Read> {
   // The checks of a document that is not a definition would repeat what it holds.
   if ((definition as { oad?: unknown }).oad !== OAD_VERSION) throw new HostError('host.definition', `The definition file ${name} is not an OAD ${OAD_VERSION} definition: its oad field is not "${OAD_VERSION}".`);
   const warnings: string[] = [];
-  const registry = await confinedRegistry(folder, definition, listed, warnings, kept?.real);
+  const registry = await confinedRegistry(folder, definition, listed, warnings, kept?.real, source.included === undefined);
 
   let sample: SampleDocument | undefined;
   let samplePath: string | undefined;
@@ -938,6 +953,16 @@ export async function loadSource(source: AppSource): Promise<LoadedSource> {
       throw new HostError('host.options', `within must be the absolute path of a folder, at most ${MAX_WITHIN_LENGTH} characters.`);
     }
   }
+  const included = source.included;
+  if (included !== undefined) {
+    if (!Array.isArray(included) || included.length > MAX_INCLUDED_DEFINITIONS) throw new HostError('host.options', `included must be a list of at most ${MAX_INCLUDED_DEFINITIONS} definitions.`);
+    for (const doc of included) {
+      const d = doc as { oad?: unknown; id?: unknown; version?: unknown } | null;
+      if (d === null || typeof d !== 'object' || Array.isArray(d) || d.oad !== OAD_VERSION || typeof d.id !== 'string' || typeof d.version !== 'string') {
+        throw new HostError('host.options', `Each of included must be an OAD ${OAD_VERSION} definition with an id and a version.`);
+      }
+    }
+  }
   const without = readWithout(source.without);
   const people = peopleOf(source);
   const person = people[0]!.principal;
@@ -945,6 +970,9 @@ export async function loadSource(source: AppSource): Promise<LoadedSource> {
   const path = resolve(source.definition);
   const confined = source.confined === true;
   const { definition, registry, warnings, sample, samplePath, name: named } = confined ? await readConfined(source, path) : await readOpen(source, path);
+  for (const doc of included ?? []) {
+    if (!registry.tryAdd(doc)) throw withWarnings(new HostError('host.options', `An included definition, ${q(String((doc as { id: string }).id))}, has no semantic version.`), warnings);
+  }
 
   try {
     let checked: ReturnType<typeof check>;
