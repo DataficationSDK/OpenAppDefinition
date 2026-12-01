@@ -427,6 +427,8 @@ Screens, agents and voice all use the same actions, with the same checks. None o
     - Its title is “Charts”.
     - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
         - Picked: text, or nothing (it starts empty). Described as: “What was picked last in a chart, in words.”
+        - Chosen: text, or nothing (it starts empty). Described as: “Which chart holds the point picked: bar, stacked, line, area, pie, scatter or ranking; null when none does.”
+        - Point: a chart value, or nothing (it starts empty). Described as: “The point picked, in the chart chosen names.”
 
 * The screen diagrams
     - Its title is “Diagrams”.
