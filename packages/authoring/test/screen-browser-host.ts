@@ -5,14 +5,14 @@
  * its head; answers the handshake; sends a tool result; records every message
  * the frame sends; and looks inside the frame through the DevTools protocol.
  */
-import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { startChrome } from '../../host/test/start-chrome.ts';
 import { TEST_KEY } from './screen-frame-fakes.ts';
 
 /** The policy the extension gives a page that declares none. */
@@ -314,9 +314,9 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('the host page has no port');
     const url = `http://127.0.0.1:${address.port}/`;
-    chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars', '--disable-extensions', '--disable-background-networking', '--disable-renderer-backgrounding', 'about:blank'], { stdio: 'ignore' });
-    const portFile = join(profile, 'DevToolsActivePort');
-    const cdpPort = await until('Chrome to start', () => (existsSync(portFile) ? readFileSync(portFile, 'utf8').split('\n')[0] || null : null), 60_000);
+    const started = await startChrome(chromePath, { profile, transport: 'port', removeOnExit: profile, args: ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars', '--disable-extensions', '--disable-background-networking', '--disable-renderer-backgrounding', 'about:blank'] });
+    chrome = started.process;
+    const cdpPort = started.port;
     let mainTarget = '';
     const tab = await until('a tab', async () => {
       try {

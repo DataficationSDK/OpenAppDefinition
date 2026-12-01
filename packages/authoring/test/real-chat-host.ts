@@ -9,14 +9,17 @@
  * `tools/list` did not mark the tool for the page, and U's answer goes back
  * to the frame. Every message a frame sends, and every request any frame's
  * document makes, is recorded. Presses are the browser's own input events.
+ * A frame's `ui/download-file` is answered as a chat product does: the
+ * file is saved from the chat's own page, into the browser's download
+ * folder inside its temporary profile.
  */
-import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { startChrome } from '../../host/test/start-chrome.ts';
 import { HOST_CAPABILITIES, framedDocument, hostContext, until } from './screen-browser-host.ts';
 import type { FrameState } from './screen-browser-host.ts';
 import type { ListedTool, Served, ToolResult } from './real-chat-server.ts';
@@ -153,6 +156,8 @@ export interface Chat {
   backToChat(): Promise<void>;
   /** The chat page as it is drawn now, as a PNG. */
   screenshot(): Promise<Buffer>;
+  /** The folder every download of this browser is saved in, inside its temporary profile: a file the chat saves for a frame lands here. */
+  readonly downloads: string;
 }
 
 interface CdpMessage {
@@ -211,6 +216,24 @@ window.addEventListener('message', function (e) {
   } else if (m.method === 'ui/open-link') {
     rec.opened.push(m.params && m.params.url);
     post(rec, { jsonrpc: '2.0', id: m.id, result: {} });
+  } else if (m.method === 'ui/download-file') {
+    // As a chat product does: each resource is saved from the chat's own page, under the last part of its address.
+    var saved = 0;
+    var contents = (m.params && Array.isArray(m.params.contents)) ? m.params.contents : [];
+    contents.forEach(function (c) {
+      var r = c && c.resource;
+      if (!r || typeof r.uri !== 'string') return;
+      var name = decodeURIComponent(r.uri.split('/').pop() || '') || 'file';
+      var body = typeof r.text === 'string' ? r.text : Uint8Array.from(atob(r.blob || ''), function (ch) { return ch.charCodeAt(0); });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([body], { type: r.mimeType || 'application/octet-stream' }));
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      saved++;
+    });
+    post(rec, { jsonrpc: '2.0', id: m.id, result: saved > 0 ? {} : { isError: true } });
   } else if (m.id !== undefined && m.method !== undefined) {
     post(rec, { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } });
   }
@@ -294,9 +317,9 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('the chat page has no port');
     const url = `http://127.0.0.1:${address.port}/`;
-    chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars', '--window-size=1000,1000', '--disable-extensions', '--disable-background-networking', '--disable-renderer-backgrounding', 'about:blank'], { stdio: 'ignore' });
-    const portFile = join(profile, 'DevToolsActivePort');
-    cdpPort = await until('Chrome to start', () => (existsSync(portFile) ? readFileSync(portFile, 'utf8').split('\n')[0] || null : null), 60_000);
+    const started = await startChrome(chromePath, { profile, transport: 'port', removeOnExit: profile, args: ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars', '--window-size=1000,1000', '--disable-extensions', '--disable-background-networking', '--disable-renderer-backgrounding', 'about:blank'] });
+    chrome = started.process;
+    cdpPort = started.port;
     const newTab = (address: string) =>
       until('a tab', async () => {
         try {
@@ -393,6 +416,7 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
     };
 
     await fn({
+      downloads: started.downloads,
       async screenshot() {
         const r = await send('Page.captureScreenshot', { format: 'png' });
         return Buffer.from(String(r['data']), 'base64');
