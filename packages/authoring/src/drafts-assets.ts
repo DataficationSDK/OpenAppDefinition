@@ -94,7 +94,7 @@ export function pictureBoundsProblem(definition: unknown, sizeOf: (digest: strin
     if (bytes === undefined) continue;
     const chars = base64Chars(bytes);
     if (chars > FLOOR_ASSET_DATA_CHARS) {
-      return `The picture of the asset ${assetWords(name)} is ${bytes} bytes, more than the ${bytesOfChars(FLOOR_ASSET_DATA_CHARS)} bytes (${FLOOR_ASSET_DATA_CHARS} characters of base64) every host accepts for one picture, so ${outcome}: these tools do not shrink pictures, so use a smaller version of it.`;
+      return `The picture of the asset ${assetWords(name)} is ${bytes} bytes, more than the ${bytesOfChars(FLOOR_ASSET_DATA_CHARS)} bytes (${FLOOR_ASSET_DATA_CHARS} characters of base64) every host accepts for one picture, so ${outcome}: use a smaller version of it.`;
     }
     total += chars;
   }

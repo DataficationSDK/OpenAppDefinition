@@ -5,11 +5,13 @@
  * every host accepts, and judged by what they are only afterwards, by the
  * drafts store. A path on this computer is never written into the app.
  */
-import { FLOOR_ASSET_BYTES, FLOOR_ASSET_DATA_CHARS, decodeBase64, isAssetName } from '@openappdefinition/core';
+import { FLOOR_ASSET_BYTES, FLOOR_ASSET_DATA_CHARS, decodeBase64, isAssetName, locationRemovalSentence, removePictureLocation } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
 import { fetchBytes, fetchHostEntry } from './fetch-bytes.ts';
 import type { FetchBytesOptions } from './fetch-bytes.ts';
 import { readFileBytes } from './read-bytes.ts';
+import { MAX_FIT_INPUT_BYTES, SUGGESTED_SIDE, fitAvailable, fitPicture, fitRefusal, fitRefusalSentence, needsFitting, unfitRefusal } from './fit-picture.ts';
+import type { FitSettings } from './fit-picture.ts';
 import type { BytesRefusalCode, BytesResult } from './bytes-result.ts';
 import { MAX_INTENT } from './drafts.ts';
 
@@ -19,8 +21,8 @@ import { MAX_INTENT } from './drafts.ts';
  * smaller renditions from `thumb.wikimedia.org`.
  */
 export const DEFAULT_FETCH_HOSTS: readonly string[] = Object.freeze(['upload.wikimedia.org', 'thumb.wikimedia.org', 'images.unsplash.com', 'images.pexels.com', 'cdn.pixabay.com']);
-/** The endings of a picture file read by path. */
-export const PICTURE_ENDINGS: readonly string[] = Object.freeze(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+/** The endings of a picture file read by path: the four types an app carries, and HEIC and HEIF, which are made into a JPEG on a Mac. */
+export const PICTURE_ENDINGS: readonly string[] = Object.freeze(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.heic', '.heif']);
 /** The longest `source`, in characters. */
 export const MAX_SOURCE_CHARS = 2000;
 /** The longest `credit`, in characters. */
@@ -59,7 +61,20 @@ export const ASSET_NAME_RULE = 'an asset name is a lower-case letter followed by
 
 /** What `add_asset` asked for, its picture brought in; or why it was refused. */
 export type PictureAsked =
-  | { ok: true; asset: string; bytes: Uint8Array; source?: string; credit?: string; replace: boolean; intent?: string; from: 'path' | 'address' | 'data' }
+  | {
+    ok: true;
+    asset: string;
+    bytes: Uint8Array;
+    source?: string;
+    credit?: string;
+    replace: boolean;
+    intent?: string;
+    from: 'path' | 'address' | 'data';
+    /** The sentence that says what was removed from the picture's hidden data, when something was. */
+    removed?: string;
+    /** The sentence that says how the picture was made smaller to fit, when it was. */
+    fitted?: string;
+  }
   | { ok: false; code: 'bad-input' | 'asset' | BytesRefusalCode; message: string };
 
 function refused(code: 'bad-input' | 'asset' | BytesRefusalCode, message: string): PictureAsked {
@@ -72,12 +87,13 @@ function joined(sentence: string, more: string): string {
 }
 
 const SAVE_INSTEAD = 'the person can instead save the picture on this computer and give its path';
-const NO_SHRINKING = 'these tools do not shrink pictures, so use a smaller version of it';
+const SMALLER_FETCHED = `a picture from the web is not made smaller, so choose a smaller version of it, such as one of ${SUGGESTED_SIDE} pixels on its longer side`;
+const SMALLER_DATA = `a picture given as data is not made smaller, so make it smaller and give its data again, such as ${SUGGESTED_SIDE} pixels on its longer side as a JPEG`;
 
 /** A refusal of `readFileBytes` or `fetchBytes`, with what to do instead where its own sentence does not say it. */
 function bytesRefusal(result: Exclude<BytesResult, { ok: true }>): PictureAsked {
   const { code, message } = result;
-  if (code === 'too-large') return refused(code, joined(message, NO_SHRINKING));
+  if (code === 'too-large') return refused(code, joined(message, SMALLER_FETCHED));
   if (code === 'not-listed' || code === 'off') return refused(code, joined(message, SAVE_INSTEAD));
   return refused(code, message);
 }
@@ -104,7 +120,7 @@ function webAddress(value: unknown): string | undefined {
  * Everything but the bytes is checked first, so that nothing is read or
  * fetched for a call that would be refused.
  */
-export async function askedPicture(args: Record<string, unknown>, fetching: PictureFetch): Promise<PictureAsked> {
+export async function askedPicture(args: Record<string, unknown>, fetching: PictureFetch, fitting: FitSettings = { enabled: true }): Promise<PictureAsked> {
   const asset = args['asset'];
   if (typeof asset !== 'string' || !isAssetName(asset)) return refused('asset', `The asset name cannot be used, so nothing was added: ${ASSET_NAME_RULE}.`);
   const given = (['path', 'address', 'data'] as const).filter((k) => args[k] !== undefined);
@@ -127,13 +143,22 @@ export async function askedPicture(args: Record<string, unknown>, fetching: Pict
   const kind = given[0]!;
   let bytes: Uint8Array;
   let source = sourceGiven as string | undefined;
+  let fitted: string | undefined;
   if (kind === 'path') {
     const path = args['path'];
     if (typeof path !== 'string') return refused('bad-input', 'path is the full place of the picture file on this computer, as text, so nothing was added.');
-    const read = await readFileBytes(path, FLOOR_ASSET_BYTES, PICTURE_ENDINGS);
-    if (!read.ok) return bytesRefusal(read);
+    // A person's own picture that does not fit is made to fit on a Mac, so a larger file is read there.
+    const available = await fitAvailable(fitting);
+    const read = await readFileBytes(path, available === 'ok' ? MAX_FIT_INPUT_BYTES : FLOOR_ASSET_BYTES, PICTURE_ENDINGS);
+    if (!read.ok) {
+      if (read.code === 'too-large' && read.size !== undefined) return refused('too-large', fitRefusalSentence(fitRefusal(read.size, { heif: false }, available === 'ok' ? 'input-too-large' : available)));
+      return bytesRefusal(read);
+    }
+    const fit = await fitPicture(read.bytes, fitting);
+    if (fit.kind === 'refused') return refused(fit.code === 'not-carried' ? 'asset' : 'too-large', fitRefusalSentence(fit));
     // A path on this computer is never written into the app.
-    bytes = read.bytes;
+    bytes = fit.kind === 'fitted' ? fit.bytes : read.bytes;
+    if (fit.kind === 'fitted') fitted = fit.sentence;
   } else if (kind === 'address') {
     const address = args['address'];
     if (typeof address !== 'string') return refused('bad-input', 'address is the https address of the picture, as text, so nothing was added.');
@@ -145,6 +170,8 @@ export async function askedPicture(args: Record<string, unknown>, fetching: Pict
       ...(fetching.testOnly === undefined ? {} : { testOnly: fetching.testOnly }),
     });
     if (!fetched.ok) return bytesRefusal(fetched);
+    // Bytes from the web are never handed to a decoder of the system.
+    if (needsFitting(fetched.bytes)) return refused('too-large', fitRefusalSentence(unfitRefusal(fetched.bytes, 'address')));
     bytes = fetched.bytes;
     // Where the bytes finally came from, for people, unless the caller named the page they belong to.
     source ??= webAddress(fetched.from);
@@ -153,16 +180,22 @@ export async function askedPicture(args: Record<string, unknown>, fetching: Pict
     if (typeof data !== 'string') return refused('bad-input', 'data is the base64 of the picture, as text, so nothing was added.');
     if (/^data:/i.test(data)) return refused('bad-input', 'data is the base64 of the picture alone, and this one starts with "data:", so nothing was added: give only the text after the comma.');
     if (data.length > FLOOR_ASSET_DATA_CHARS) {
-      return refused('too-large', `data is ${data.length} characters, more than the ${FLOOR_ASSET_DATA_CHARS} characters (${FLOOR_ASSET_BYTES} bytes) one picture may have, so nothing was added: ${NO_SHRINKING}.`);
+      return refused('too-large', `data is ${data.length} characters, more than the ${FLOOR_ASSET_DATA_CHARS} characters (${FLOOR_ASSET_BYTES} bytes) one picture may have, so nothing was added: ${SMALLER_DATA}.`);
     }
     const decoded = decodeBase64(data);
     if (decoded === undefined) return refused('bad-input', 'data is not base64 in its one form (the standard alphabet with padding, no line breaks or other characters), so nothing was added: encode the bytes of the picture again.');
+    if (needsFitting(decoded)) return refused('too-large', fitRefusalSentence(unfitRefusal(decoded, 'data')));
     bytes = decoded;
   }
+  // The place where the picture was taken does not go into the app: it is removed before the digest is taken, whichever way the picture came.
+  const cleaned = removePictureLocation(bytes);
+  const removed = locationRemovalSentence(cleaned);
   return {
     ok: true,
     asset,
-    bytes,
+    bytes: cleaned.bytes,
+    ...(removed === undefined ? {} : { removed }),
+    ...(fitted === undefined ? {} : { fitted }),
     ...(source === undefined ? {} : { source }),
     ...(credit === undefined ? {} : { credit: credit as string }),
     replace: replace === true,

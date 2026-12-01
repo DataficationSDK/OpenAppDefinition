@@ -171,7 +171,7 @@ export class PictureStore {
 
   private async putNow(bytes: Uint8Array): Promise<Kept> {
     if (bytes.length > MAX_KEPT_PICTURE_BYTES) {
-      return { ok: false, code: 'too-large', message: `The picture is ${bytes.length} bytes, more than the ${MAX_KEPT_PICTURE_BYTES} bytes one picture may have, so it was not kept and nothing was written: these tools do not shrink pictures, so use a smaller version of it.` };
+      return { ok: false, code: 'too-large', message: `The picture is ${bytes.length} bytes, more than the ${MAX_KEPT_PICTURE_BYTES} bytes one picture may have, so it was not kept and nothing was written: use a smaller version of it.` };
     }
     const digest = digestBytesSync(bytes);
     const path = this.pathOf(digest)!;

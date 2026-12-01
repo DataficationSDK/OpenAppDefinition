@@ -53,7 +53,7 @@ test('a kept file whose bytes were altered is not used, and is removed', async (
 
 test('the kept pictures hold to their bounds: one picture, their count and their bytes in all', async (t) => {
   const { drafts } = tempRoot(t);
-  assert.deepEqual(await new PictureStore(drafts).put(pngOfLength(MAX_KEPT_PICTURE_BYTES + 1)), { ok: false, code: 'too-large', message: `The picture is ${MAX_KEPT_PICTURE_BYTES + 1} bytes, more than the ${MAX_KEPT_PICTURE_BYTES} bytes one picture may have, so it was not kept and nothing was written: these tools do not shrink pictures, so use a smaller version of it.` });
+  assert.deepEqual(await new PictureStore(drafts).put(pngOfLength(MAX_KEPT_PICTURE_BYTES + 1)), { ok: false, code: 'too-large', message: `The picture is ${MAX_KEPT_PICTURE_BYTES + 1} bytes, more than the ${MAX_KEPT_PICTURE_BYTES} bytes one picture may have, so it was not kept and nothing was written: use a smaller version of it.` });
   assert.equal((await new PictureStore(drafts).put(pngOfLength(MAX_KEPT_PICTURE_BYTES))).ok, true);
   const counted = new PictureStore(join(drafts, 'second'), { maxPictures: 2 });
   assert.equal((await counted.put(png(1, 1))).ok, true);

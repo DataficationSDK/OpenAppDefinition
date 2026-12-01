@@ -138,7 +138,8 @@ test('fetching is refused when it is off, for a host that is not listed, and for
 });
 
 test('each refusal of add_asset at its edge, in its own words', async (t) => {
-  const c = await withApp(t);
+  // Making a picture fit is off here, so a file one byte over is refused on any system.
+  const c = await withApp(t, { shrink: false });
   const say = async (args: Record<string, unknown>) => c.call('add_asset', { name: 'board', ...args });
   const at = encodeBase64(pngOfLength(FLOOR_ASSET_BYTES));
   const over = encodeBase64(pngOfLength(FLOOR_ASSET_BYTES + 1));
@@ -150,7 +151,7 @@ test('each refusal of add_asset at its edge, in its own words', async (t) => {
   assert.deepEqual(await say({ asset: 'photo', data: `data:image/png;base64,${at}` }), { isError: true, text: 'data is the base64 of the picture alone, and this one starts with "data:", so nothing was added: give only the text after the comma.' });
   assert.deepEqual(await say({ asset: 'photo', data: `${at.slice(0, -4)}AAA` }), { isError: true, text: 'data is not base64 in its one form (the standard alphabet with padding, no line breaks or other characters), so nothing was added: encode the bytes of the picture again.' });
   assert.deepEqual(await say({ asset: 'photo', data: encodeBase64(new TextEncoder().encode('not a picture at all')) }), { isError: true, text: 'The bytes are not a PNG, JPEG, WebP or GIF picture whose header can be read, so nothing was added: give a picture of one of those four types.' });
-  assert.deepEqual(await say({ asset: 'photo', data: encodeBase64(png(4097, 1)) }), { isError: true, text: 'The picture is 4097 by 1 pixels; neither side may be more than 4096, so nothing was added: these tools do not shrink pictures, so use a smaller version of it.' });
+  assert.deepEqual(await say({ asset: 'photo', data: encodeBase64(png(4097, 1)) }), { isError: true, text: `The picture is ${(Math.ceil((png(4097, 1).length / 1024) * 10) / 10).toString()} KB and 4097 by 1 pixels, more than the 4096 pixels a side one picture may have; a picture given as data is not made smaller, so nothing was added: make the picture smaller and give its data again, such as 2048 pixels on its longer side as a JPEG.` });
   assert.deepEqual(await say({ asset: 'photo', credit: 'two\nlines', data: at }), { isError: true, text: 'credit is one line of at most 300 characters that credits the author and the license, such as "Photo by Ada Example, CC BY 4.0", and this one is not, so nothing was added.' });
   assert.deepEqual(await say({ asset: 'photo', source: 'ftp://example.com/x.png', data: at }), { isError: true, text: 'source is the absolute http or https address the picture came from, for people, at most 2000 characters, and this one is not, so nothing was added.' });
   // One byte over the largest picture, by its data and by its file; the schema's own bound on data is the same.
@@ -158,10 +159,10 @@ test('each refusal of add_asset at its edge, in its own words', async (t) => {
   assert.equal(tooLong.isError, true);
   const big = join(c.root, 'big.png');
   writeFileSync(big, pngOfLength(FLOOR_ASSET_BYTES + 1));
-  assert.deepEqual(await say({ asset: 'photo', path: big }), { isError: true, text: `The file is ${FLOOR_ASSET_BYTES + 1} bytes, more than the ${FLOOR_ASSET_BYTES} bytes allowed, so it was not read; these tools do not shrink pictures, so use a smaller version of it.` });
+  assert.deepEqual(await say({ asset: 'photo', path: big }), { isError: true, text: 'The picture is 768.1 KB, more than the 768 KB (786432 bytes) one picture may have; making pictures smaller is turned off for these tools, so nothing was added: ask the person to make it smaller first, such as 2048 pixels on its longer side as a JPEG, which fits.' });
   const notPicture = join(c.root, 'notes.txt');
   writeFileSync(notPicture, 'hello');
-  assert.deepEqual(await say({ asset: 'photo', path: notPicture }), { isError: true, text: 'Only a file whose name ends in .png, .jpg, .jpeg, .webp, .gif is read, so nothing was read.' });
+  assert.deepEqual(await say({ asset: 'photo', path: notPicture }), { isError: true, text: 'Only a file whose name ends in .png, .jpg, .jpeg, .webp, .gif, .heic, .heif is read, so nothing was read.' });
   // At the edges: the largest picture and the largest side are taken.
   const largest = await say({ asset: 'photo', data: at });
   assert.equal(largest.isError, false, largest.text);

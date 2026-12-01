@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { CallToolRequest, CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
-import { parsePointer, pictureTypeName } from '@openappdefinition/core';
+import { assetLocationWarning, assetsWithLocation, parsePointer, pictureTypeName } from '@openappdefinition/core';
 import type { HistoryAuthor } from '@openappdefinition/core';
 import { sizeWords, terminalText } from '@openappdefinition/host';
 import type { RunOptions } from '@openappdefinition/host';
@@ -28,6 +28,7 @@ import { nameFromFile, readImportFile } from './drafts-import.ts';
 import type { ImportRefusalCode } from './drafts-import.ts';
 import type { ChangeResult, DraftRefusal, Drafts, RefusalCode } from './drafts.ts';
 import { DEFAULT_FETCH_HOSTS, askedPicture, fetchHostsProblem, fetchUserAgentProblem } from './add-asset.ts';
+import type { FitSettings } from './fit-picture.ts';
 import type { PictureFetch } from './add-asset.ts';
 import type { FetchBytesOptions } from './fetch-bytes.ts';
 import type { BytesRefusalCode } from './bytes-result.ts';
@@ -136,6 +137,14 @@ export interface AuthoringServerOptions {
   fetchUserAgent?: string;
   /** Only for tests, to lead a fetch to a server of the test's own: see `FetchBytesOptions.testOnly`. Nothing else sets it. */
   testOnlyFetch?: FetchBytesOptions['testOnly'];
+  /**
+   * Whether add_asset makes a person's own picture fit, given by its path,
+   * when it is larger than one picture may be or a HEIC: on a Mac, with the
+   * picture tool every Mac has (see `fit-picture.ts`). Default true.
+   */
+  shrink?: boolean;
+  /** Only for tests, a stand-in for the picture tool and the system: see `FitSettings.testOnly`. Nothing else sets it. */
+  testOnlyFit?: FitSettings['testOnly'];
 }
 
 export interface AuthoringServer {
@@ -223,6 +232,8 @@ function indented(screen: string): string[] {
 /** Creates the authoring tool server over a drafts folder, which is made (readable by its owner only) when it does not exist. */
 export async function createAuthoringServer(options: AuthoringServerOptions): Promise<AuthoringServer> {
   if (options.fetch !== undefined && typeof options.fetch !== 'boolean') throw new Error('fetch must be true or false.');
+  if (options.shrink !== undefined && typeof options.shrink !== 'boolean') throw new Error('shrink must be true or false.');
+  const fitting: FitSettings = { enabled: options.shrink !== false, ...(options.testOnlyFit === undefined ? {} : { testOnly: options.testOnlyFit }) };
   if (options.fetchHosts !== undefined) {
     const problem = fetchHostsProblem(options.fetchHosts);
     if (problem !== undefined) throw new Error(problem);
@@ -368,9 +379,9 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
    * made from a file (`fromFile`) is recorded as the tools' own, is never put
    * in the place of another, and its result says that its text is data.
    */
-  const made = async (name: string, input: { definition: unknown; sample?: unknown; intent: string }, fromFile?: { digest: string }): Promise<CallToolResult> => {
+  const made = async (name: string, input: { definition: unknown; sample?: unknown; intent: string }, fromFile?: { digest: string; located: readonly string[] }): Promise<CallToolResult> => {
     return drafts.exclusive(name, async () => {
-      const created = await drafts.createDraft({ name, ...input, by: author(), ...(fromFile === undefined ? {} : { fromFile }) });
+      const created = await drafts.createDraft({ name, ...input, by: author(), ...(fromFile === undefined ? {} : { fromFile: { digest: fromFile.digest } }) });
       if (!created.ok) {
         if (fromFile !== undefined && created.code === 'exists') return refuse('exists', `Something named "${name}" is in the drafts folder already, and import_app never replaces it. Call import_app again with another name.`);
         return fromRefusal(created);
@@ -378,7 +389,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const look = created.look;
       const head = fromFile === undefined ? `Created "${name}": ${created.app.name}, version ${created.app.version}.` : `Created "${name}" from the file: ${created.app.name}, version ${created.app.version}. ${IMPORTED_SENTENCE}`;
       const rest = (shown: boolean): string[] => {
-        const lines = [...withoutPictureLine(created.withoutPicture, 'imported'), '', ...askedLines(look, shown), ''];
+        const lines = [...withoutPictureLine(created.withoutPicture, 'imported'), ...locatedLines(fromFile?.located), '', ...askedLines(look, shown), ''];
         const first = look.screens[0];
         if (first !== undefined) lines.push('First screen:', ...indented(first.text));
         const tail = [...warningLines(look), ...problemLines(look), ...noteLines(look)];
@@ -420,6 +431,17 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       : [`These assets came back without their picture, which these tools no longer keep, so they will not show until it is added again with add_asset: ${list}.`];
   };
 
+  /**
+   * The warnings of a result that names the pictures of an imported file that tell where they were taken. The
+   * pictures are the document's own and are kept as they are; the warning is for the person who passes the file on.
+   */
+  const locatedLines = (names: readonly string[] | undefined): string[] => {
+    if (names === undefined || names.length === 0) return [];
+    const lines = names.slice(0, 20).map((n) => `Warning: ${assetLocationWarning(`"${terminalText(n, 64)}"`)}.`);
+    if (names.length > 20) lines.push(`Warning: ${names.length - 20} more pictures of the app tell where they were taken.`);
+    return lines;
+  };
+
   /** Why a created app was not started, from the timing of its checks. */
   const whyNotStarted = (name: string, ready: Awaited<ReturnType<DraftRuns['timeForStart']>>): string[] => {
     if (!ready.ok) return [`It could not be started: ${ready.message}`, 'Its files are kept.'];
@@ -444,7 +466,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (name === undefined) return refuse('bad-name', 'import_app: no name could be made from the file\'s name. Give the app a name with name.');
     const problem = draftNameProblem(name);
     if (problem !== undefined) return refuse('bad-name', `import_app: the name made from the file's name cannot be used. Give the app a name with name: ${problem}`);
-    return made(name, { definition: read.value, intent: intent.value! }, { digest: read.digest });
+    return made(name, { definition: read.value, intent: intent.value! }, { digest: read.digest, located: assetsWithLocation(read.value) });
   };
 
   const afterChange = async (name: string): Promise<Replaced> => runs.replace(name);
@@ -522,7 +544,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     // The draft is checked before anything is read or fetched for it.
     const at = await drafts.check(name);
     if (!at.ok) return fromRefusal(at);
-    const asked = await askedPicture(args, fetching);
+    const asked = await askedPicture(args, fetching, fitting);
     if (!asked.ok) return refuse(asked.code, asked.message);
     return drafts.exclusive(name, async () => {
       const added = await drafts.addAsset({
@@ -539,7 +561,9 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const e = added.entry;
       const what = `a ${pictureTypeName(e.type)} picture of ${e.width} by ${e.height} pixels, ${added.bytes} bytes (${sizeWords(added.bytes)})`;
       const head = [
+        ...(asked.fitted === undefined ? [] : [asked.fitted]),
         added.replaced ? `Replaced the asset "${asked.asset}" of "${name}" with ${what}.` : `Added the asset "${asked.asset}" to "${name}": ${what}.`,
+        ...(asked.removed === undefined ? [] : [asked.removed]),
         `Show it with "source": "asset:${asked.asset}" in a core:image control, or as the source of an image shape in a core:canvas scene or symbol.`,
         ...(asked.credit === undefined ? [`If the picture's license asks for a credit, give it one: change_app with { "op": "add", "path": "/assets/${asked.asset}/credit", "value": "<author>, <license>" }.`] : []),
         '',

@@ -1939,8 +1939,8 @@ export class Drafts {
     const made = makeAssetEntry(bytes);
     if (!made.ok) {
       if (made.code === 'asset.unrecognized') return refusal('asset', 'The bytes are not a PNG, JPEG, WebP or GIF picture whose header can be read, so nothing was added: give a picture of one of those four types.');
-      if (made.code === 'asset.tooLarge') return refusal('asset', `${made.message.replace(/^the/, 'The')}, so nothing was added: these tools do not shrink pictures, so use a smaller version of it.`);
-      return refusal('asset', `The picture is ${bytes.length} bytes, more than the ${bytesOfChars(1_048_576)} bytes (1048576 characters of base64) every host accepts for one picture, so nothing was added: these tools do not shrink pictures, so use a smaller version of it.`);
+      if (made.code === 'asset.tooLarge') return refusal('asset', `${made.message.replace(/^the/, 'The')}, so nothing was added: use a smaller version of it.`);
+      return refusal('asset', `The picture is ${bytes.length} bytes, more than the ${bytesOfChars(1_048_576)} bytes (1048576 characters of base64) every host accepts for one picture, so nothing was added: use a smaller version of it.`);
     }
     const entry: AssetEntry = { ...made.entry, ...(input.source === undefined ? {} : { source: input.source }), ...(input.credit === undefined ? {} : { credit: input.credit }) };
     const intent = input.intent ?? `Add the picture ${assetWords(asset)}`;

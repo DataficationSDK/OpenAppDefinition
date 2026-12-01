@@ -20,6 +20,7 @@ export const INSTRUCTIONS = [
   'When a result lists changes under "Tell the person", tell the person each of them plainly before you go on.',
   'When a result ends with a line that says something went wrong in real use, call read_use_report before you change that app again: it says which actions failed for the person and which permissions they declined.',
   'A picture that is part of an app, such as a header photo, a logo or the sprites of a game, is added with add_asset and then shown as "asset:<name>"; never write a picture\'s data into a definition yourself.',
+  'A person\'s own photo that is too large is made to fit by add_asset on a Mac; elsewhere, tell the person to save it at 2048 pixels on its longer side first.',
 ].join(' ');
 
 export const DESCRIPTIONS = {
@@ -59,7 +60,9 @@ export const DESCRIPTIONS = {
   add_asset: [
     'Add a picture to an app as one of its assets: the app carries it in its own file, so it shows in the chat and on every host without asking the person for anything.',
     'Give exactly one of path (a picture file on this computer the person named), address (the https address of a picture file on a host these tools fetch from) or data (base64 of a picture you made yourself).',
-    'It must be a PNG, JPEG, WebP or GIF of at most 786,432 bytes (768 KB) and 4096 pixels a side, and an app carries at most 64 pictures of at most 1,966,080 bytes (1.875 MB) in all; these tools do not shrink pictures, so ask a picture library for a smaller size by its address.',
+    'It must be a PNG, JPEG, WebP or GIF of at most 786,432 bytes (768 KB) and 4096 pixels a side, and an app carries at most 64 pictures of at most 1,966,080 bytes (1.875 MB) in all; a picture from an address or data is never made smaller, so ask a picture library for a smaller size by its address.',
+    'On a Mac a person\'s own photo given by path that is larger, or a HEIC, is made smaller to fit, as a JPEG, and the result says so; elsewhere it is refused, so ask the person to save it at 2048 pixels on its longer side first.',
+    'The place where a photo was taken is removed from it before it goes in, and the result says so.',
     'Add the picture first, then show it with "source": "asset:<asset>" in a core:image control, or as the source of an image shape in a core:canvas scene or symbol.',
     'Give credit when the picture\'s license asks for one.',
     'The picture goes in as a change like any other: the result is that of change_app, and undo_change takes it back. create_app and change_app never take a picture\'s data.',

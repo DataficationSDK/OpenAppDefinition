@@ -16,7 +16,8 @@
     "node": ">=24.3"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./fit-picture": "./src/fit-picture.ts"
   },
   "scripts": {
     "test": "node ../../scripts/test.ts --test-timeout=300000 \"test/*.test.ts\"",

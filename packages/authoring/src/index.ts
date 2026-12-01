@@ -25,6 +25,8 @@ export type { FetchBytesOptions, FetchConnect, FetchResolve } from './fetch-byte
 export { readFileBytes } from './read-bytes.ts';
 export { DEFAULT_FETCH_HOSTS, MAX_CREDIT_CHARS, MAX_SOURCE_CHARS, PICTURE_ENDINGS } from './add-asset.ts';
 export type { PictureFetch } from './add-asset.ts';
+export { FIT_JPEG_QUALITY, FIT_RUN_MS, FIT_SIDES, FIT_TOTAL_MS, MAX_FIT_INPUT_BYTES, MAX_FIT_PIXELS, PICTURE_TOOL, PNG_SMALLEST_SIDE, SUGGESTED_SIDE, fitAvailable, fitPicture, fitRefusal, fitRefusalSentence, isHeif, needsFitting, unfitRefusal } from './fit-picture.ts';
+export type { FitOutcome, FitRefusal, FitSettings, FitWhyNot } from './fit-picture.ts';
 export { MAX_KEPT_BYTES, MAX_KEPT_PICTURES, MAX_KEPT_PICTURE_BYTES, PICTURE_GRACE_MS, PICTURES_FOLDER, PictureStore, pictureFileName } from './pictures.ts';
 export type { Kept, PictureStoreOptions } from './pictures.ts';
 export type { BytesRefusalCode, BytesRefused, BytesResult, BytesTaken } from './bytes-result.ts';
