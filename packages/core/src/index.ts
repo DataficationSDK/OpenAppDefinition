@@ -38,6 +38,8 @@ export {
   beyondFloor,
   assetByteLength,
 } from './assets.ts';
+export { pictureHasLocation, removePictureLocation, assetsWithLocation, assetLocationWarning, locationRemovalSentence, pictureOrientation } from './picture-location.ts';
+export type { PictureLocationRemoval } from './picture-location.ts';
 export type { PictureHeader, AssetDataCode, AssetDataProblem, AssetProblem, AssetBytes, AssetEntryProblemCode, SplitAssets, FloorExcess, AssetSource } from './assets.ts';
 export { signatureSidecarName, historySidecarName } from './sidecars.ts';
 export { escapePointerToken, unescapePointerToken, formatPointer, joinPointer, parsePointer, pointerWithin } from './pointer.ts';
