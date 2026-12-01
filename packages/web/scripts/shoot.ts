@@ -38,7 +38,6 @@
  * Usage, from packages/web after `node scripts/build.ts`:
  *   node scripts/shoot.ts --out <dir> --profile <dir> [--chrome <path>] [--only <name part>]
  */
-import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -46,6 +45,7 @@ import type { AddressInfo } from 'node:net';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { startChrome } from '../../host/test/start-chrome.ts';
 import { SCENES } from '../look/scenes.ts';
 
 const pkg = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -823,28 +823,20 @@ async function main(): Promise<number> {
   mkdirSync(profile, { recursive: true });
   const server = await serve();
   let chrome: ChildProcess | undefined;
+  // Whatever a page downloads is kept inside the profile, and removed when the browser has ended.
+  let downloads: string[] = [];
   const failures: string[] = [];
   const log: string[] = [];
   try {
-    chrome = spawn(
-      chromePath,
-      [
-        '--headless=new',
-        '--remote-debugging-pipe',
-        `--user-data-dir=${profile}`,
-        '--no-first-run',
-        '--no-default-browser-check',
-        '--disable-extensions',
-        '--disable-background-networking',
-        '--disable-component-update',
-        '--disable-sync',
-        '--hide-scrollbars',
-        '--mute-audio',
-        '--window-size=1280,900',
-        'about:blank',
-      ],
-      { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] },
-    );
+    const started = await startChrome(chromePath, {
+      profile,
+      transport: 'pipe',
+      stderr: 'pipe',
+      removeOnExit: join(profile, 'downloads'),
+      args: ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--hide-scrollbars', '--mute-audio', '--window-size=1280,900', 'about:blank'],
+    });
+    chrome = started.process;
+    downloads = [started.downloads, started.downloadsDefault];
     chrome.stderr?.resume();
     const cdp = new Protocol(chrome.stdio[3] as Writable, chrome.stdio[4] as Readable);
     const exited = new Promise<void>((done) => chrome?.once('exit', () => done()));
@@ -998,7 +990,12 @@ async function main(): Promise<number> {
     await cdp.send('Browser.close').catch(() => undefined);
     await Promise.race([exited, wait(10000)]);
   } finally {
-    if (chrome !== undefined && chrome.exitCode === null && chrome.signalCode === null) chrome.kill('SIGKILL');
+    if (chrome !== undefined && chrome.exitCode === null && chrome.signalCode === null) {
+      const gone = new Promise<void>((done) => chrome?.once('exit', () => done()));
+      chrome.kill('SIGKILL');
+      await gone;
+    }
+    for (const folder of downloads) rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     await server.close();
   }
   process.stdout.write(`${log.join('\n')}\n`);

@@ -4,7 +4,6 @@
  * and sends pointer, touch and key input as a person sends it, through the
  * browser's own input pipeline.
  */
-import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -15,6 +14,7 @@ import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { build } from 'esbuild';
 import { pkg } from './helpers.ts';
+import { startChrome } from '../../host/test/start-chrome.ts';
 import { endChrome } from './playground-browser.ts';
 
 
@@ -106,6 +106,14 @@ export class MovePage {
   /** Starts Chrome and serves the page `entry` (a module of the package, bundled for the browser). */
   static async start(entry = 'test/move-page.ts'): Promise<MovePage> {
     const p = new MovePage();
+    // A start that fails part way ends what it started and removes its folder before the error goes on.
+    return MovePage.begin(p, entry).catch(async (e: unknown) => {
+      await p.stop();
+      throw e;
+    });
+  }
+
+  private static async begin(p: MovePage, entry: string): Promise<MovePage> {
     p.dir = mkdtempSync(join(tmpdir(), 'oad-move-browser-'));
     await build({ entryPoints: [join(pkg, entry)], bundle: true, format: 'esm', platform: 'browser', outfile: join(p.dir, 'page.js'), logLevel: 'silent', absWorkingDir: pkg });
     const script = readFileSync(join(p.dir, 'page.js'));
@@ -123,7 +131,7 @@ export class MovePage {
     });
     await new Promise<void>((r) => p.server!.listen(0, '127.0.0.1', () => r()));
     p.port = (p.server.address() as AddressInfo).port;
-    p.chrome = spawn(CHROME!, ['--headless=new', '--remote-debugging-pipe', `--user-data-dir=${join(p.dir, 'profile')}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--hide-scrollbars', '--mute-audio', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+    p.chrome = (await startChrome(CHROME!, { profile: join(p.dir, 'profile'), transport: 'pipe', removeOnExit: p.dir, args: ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--hide-scrollbars', '--mute-audio', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'] })).process;
     p.cdp = new Protocol(p.chrome.stdio[3] as Writable, p.chrome.stdio[4] as Readable);
     const { targetId } = await p.cdp.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank' });
     p.page = (await p.cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true })).sessionId;

@@ -8,7 +8,6 @@
  */
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -20,6 +19,7 @@ import type { Readable, Writable } from 'node:stream';
 import { build } from 'esbuild';
 import type { Json, ViewNode } from '@openappdefinition/view';
 import { pkg } from './helpers.ts';
+import { startChrome } from '../../host/test/start-chrome.ts';
 import { endChrome } from './playground-browser.ts';
 import { node } from './paint-helpers.ts';
 
@@ -97,7 +97,7 @@ before(async () => {
   });
   await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
   const { port } = server.address() as AddressInfo;
-  chrome = spawn(CHROME!, ['--headless=new', '--remote-debugging-pipe', `--user-data-dir=${join(dir, 'profile')}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--hide-scrollbars', '--mute-audio', 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+  chrome = (await startChrome(CHROME!, { profile: join(dir, 'profile'), transport: 'pipe', removeOnExit: dir, args: ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--hide-scrollbars', '--mute-audio', 'about:blank'] })).process;
   cdp = new Protocol(chrome.stdio[3] as Writable, chrome.stdio[4] as Readable);
   const { targetId } = await cdp.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank' });
   session = (await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true })).sessionId;
