@@ -219,5 +219,5 @@ export interface AuthoringModule {
   guideTopics(): { id: string; title: string; summary: string }[];
   readGuide(id: string): string;
   guideExamples(): { name: string; title: string; summary: string; definition: string; sample?: string }[];
-  serveAuthoringStdio(options: { drafts: string; stdin?: NodeJS.ReadableStream; stdout?: NodeJS.WritableStream; log?: (line: string) => void; screen?: boolean; maxDefinitionBytes?: number }): Promise<{ close(): Promise<void>; closed: Promise<void> }>;
+  serveAuthoringStdio(options: { drafts: string; stdin?: NodeJS.ReadableStream; stdout?: NodeJS.WritableStream; log?: (line: string) => void; screen?: boolean; maxDefinitionBytes?: number; fetch?: boolean; fetchHosts?: 'any' | readonly string[]; fetchUserAgent?: string }): Promise<{ close(): Promise<void>; closed: Promise<void> }>;
 }

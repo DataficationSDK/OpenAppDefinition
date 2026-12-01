@@ -775,8 +775,9 @@ source options of `run`, `--approve-all` (for testing only) and `--json`.
 Serves the tools a model uses to write apps for a person and run them, over
 standard input and output, for an MCP client that starts the command itself,
 such as the Claude desktop app. The tools are those of the authoring
-package (`guide`, `create_app`, `change_app`, `look_at_app`, `read_app`,
-`open_app`, `list_apps`, `undo_change` and `read_use_report`). Each app is a folder in the drafts
+package (`guide`, `create_app`, `change_app`, `add_asset`, `look_at_app`,
+`read_app`, `open_app`, `list_apps`, `undo_change` and `read_use_report`).
+Each app is a folder in the drafts
 folder (`--drafts <dir>`; by default `oad-drafts` in your home folder, made
 readable by you only when it does not exist), and nothing outside that folder
 is read but the core catalog. Standard output carries only the protocol;
@@ -802,6 +803,20 @@ client that draws nothing.
 in bytes as compact JSON: by default 2621440 (2.5 MB), the size every host
 accepts. A lower number refuses more; a higher one takes more, and the bounds
 of patches, files and histories follow it.
+
+`add_asset` adds a picture to an app, which then carries it in its own file:
+from a file on this computer, from base64 the model made, or from an https
+address. `--no-fetch` switches fetching from the web off, so a picture is
+added from a file or as data only. `--fetch-hosts <a,b,...|any>` sets the
+hosts it fetches from, separated by commas, where a name that starts with a
+dot takes every host under it, or `any` for every public host; by default
+`upload.wikimedia.org`, `thumb.wikimedia.org`, `images.unsplash.com`,
+`images.pexels.com` and `cdn.pixabay.com`, libraries of pictures that are free
+to reuse. `--fetch-user-agent <text>` sets the `User-Agent` a fetch sends in
+place of the tools' own, 1 to 200 characters from space to tilde. A fetch only
+ever goes to a public `https` address on a listed host, redirects included,
+and sends nothing of yours. `--print-config` keeps each of these flags in the
+entry it prints.
 
 `oad author --print-config [--drafts <dir>]` prints, instead of serving, the
 entry for an MCP client's configuration, with the absolute paths of this

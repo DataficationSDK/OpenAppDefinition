@@ -39,7 +39,31 @@ async function authoring(ctx: Context): Promise<AuthoringModule | undefined> {
   }
 }
 
-export const AUTHOR_OPTIONS: OptionSpecs = { help: {}, drafts: { value: true }, 'max-definition-bytes': { value: true }, 'print-config': {}, 'no-screen': {} };
+export const AUTHOR_OPTIONS: OptionSpecs = {
+  help: {},
+  drafts: { value: true },
+  'max-definition-bytes': { value: true },
+  'print-config': {},
+  'no-screen': {},
+  'no-fetch': {},
+  'fetch-hosts': { value: true },
+  'fetch-user-agent': { value: true },
+};
+
+/** A host name as `--fetch-hosts` takes it: letters, digits, hyphens and dots, or a name that starts with a dot for every host under it, or an IP address. */
+const FETCH_HOST = /^(?:\.?[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?|\[?[0-9A-Fa-f:.]+\]?)$/;
+/** The most hosts `--fetch-hosts` takes. */
+const MAX_FETCH_HOSTS = 1000;
+
+/** The hosts `--fetch-hosts` names: `any`, or a list separated by commas. */
+function fetchHostsOf(value: string): 'any' | string[] {
+  if (value === 'any') return 'any';
+  const hosts = value.split(',').map((h) => h.trim());
+  if (hosts.length > MAX_FETCH_HOSTS || hosts.some((h) => h === '' || h.length > 253 || !FETCH_HOST.test(h))) {
+    throw new UsageError(`--fetch-hosts must be any, or host names separated by commas, such as upload.wikimedia.org,images.example.org (a name that starts with a dot takes every host under it), at most ${MAX_FETCH_HOSTS}`);
+  }
+  return hosts;
+}
 
 /** The range `--max-definition-bytes` takes, in bytes: 1 KB to 1024 MB. */
 const MIN_DEFINITION_BYTES = 1024;
@@ -138,8 +162,22 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
   if (limit !== undefined && (!/^[0-9]{1,10}$/.test(limit) || Number(limit) < MIN_DEFINITION_BYTES || Number(limit) > MAX_DEFINITION_BYTES)) {
     throw new UsageError(`--max-definition-bytes must be a whole number of bytes from ${MIN_DEFINITION_BYTES} to ${MAX_DEFINITION_BYTES}`);
   }
+  const noFetch = parsed.flags.has('no-fetch');
+  const hostsGiven = one(parsed, 'fetch-hosts');
+  const hosts = hostsGiven === undefined ? undefined : fetchHostsOf(hostsGiven);
+  const userAgent = one(parsed, 'fetch-user-agent');
+  if (userAgent !== undefined && !/^[\x20-\x7e]{1,200}$/.test(userAgent)) throw new UsageError('--fetch-user-agent must be 1 to 200 characters from space to tilde');
   if (parsed.flags.has('print-config')) {
-    const args = [entryFile(), 'author', ...(given === undefined ? [] : ['--drafts', drafts]), ...(limit === undefined ? [] : ['--max-definition-bytes', limit]), ...(noScreen ? ['--no-screen'] : [])];
+    const args = [
+      entryFile(),
+      'author',
+      ...(given === undefined ? [] : ['--drafts', drafts]),
+      ...(limit === undefined ? [] : ['--max-definition-bytes', limit]),
+      ...(noScreen ? ['--no-screen'] : []),
+      ...(noFetch ? ['--no-fetch'] : []),
+      ...(hosts === undefined ? [] : ['--fetch-hosts', hosts === 'any' ? 'any' : hosts.join(',')]),
+      ...(userAgent === undefined ? [] : ['--fetch-user-agent', userAgent]),
+    ];
     ctx.out(json({ mcpServers: { 'oad-author': { command: process.execPath, args } } }));
     ctx.err(`The Claude desktop app keeps this in ${desktopConfigPath(process.platform, homeOf(ctx), ctx.io.env['APPDATA'])}: add the "oad-author" entry to its "mcpServers", then restart the app.\n`);
     return EXIT_OK;
@@ -156,6 +194,9 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
       log: (line) => ctx.err(`${inline(String(line), 4000)}\n`),
       ...(noScreen ? { screen: false } : {}),
       ...(limit === undefined ? {} : { maxDefinitionBytes: Number(limit) }),
+      ...(noFetch ? { fetch: false } : {}),
+      ...(hosts === undefined ? {} : { fetchHosts: hosts }),
+      ...(userAgent === undefined ? {} : { fetchUserAgent: userAgent }),
     });
   } catch (error) {
     ctx.err(`oad: the authoring tools could not start: ${inline(error instanceof Error ? error.message : String(error), 2000)}\n`);

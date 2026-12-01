@@ -572,13 +572,13 @@ Shows help for oad or for one command.
   author: `Usage: oad author [options]
 
 Serves the tools a model uses to write apps for a person and run them (the
-guide, create_app, change_app, look_at_app, read_app, open_app, list_apps,
-undo_change and read_use_report) over standard input and output, for an MCP
-client that starts the command itself, such as a desktop chat app. Each app is
-a folder in the drafts folder, and nothing outside that folder is read but the
-core catalog. Standard output carries only the protocol; everything the
-command says goes to standard error. It stops when its input ends or on an
-interruption, and closes every app it runs.
+guide, create_app, change_app, add_asset, look_at_app, read_app, open_app,
+list_apps, undo_change and read_use_report) over standard input and output,
+for an MCP client that starts the command itself, such as a desktop chat app.
+Each app is a folder in the drafts folder, and nothing outside that folder is
+read but the core catalog. Standard output carries only the protocol;
+everything the command says goes to standard error. It stops when its input
+ends or on an interruption, and closes every app it runs.
 
 What an app may reach outside itself is allowed by the person, in the app's
 page, and by nobody else: no tool answers a permission.
@@ -603,6 +603,19 @@ Options:
                           instead of serving
   --no-screen             do not show the app's screen in the chat, for any
                           client; the tools answer in text only
+  --no-fetch              add_asset fetches no picture from the web; a
+                          picture is added from a file or as data only
+  --fetch-hosts <a,b,...|any>
+                          the hosts add_asset fetches pictures from, separated
+                          by commas, a name that starts with a dot taking
+                          every host under it, or any (default:
+                          upload.wikimedia.org, thumb.wikimedia.org,
+                          images.unsplash.com, images.pexels.com and
+                          cdn.pixabay.com, libraries of pictures that are
+                          free to reuse)
+  --fetch-user-agent <text>
+                          the User-Agent a fetch sends in place of the tools'
+                          own
 `,
   guide: `Usage: oad guide [<topic>] [options]
 
