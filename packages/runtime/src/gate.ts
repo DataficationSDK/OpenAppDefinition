@@ -6,7 +6,7 @@
  * past the gate: every failure becomes a `RuntimeError` with a code from the
  * core error list.
  */
-import { catalogContext, definitionTypeContext, originOf } from '@openappdefinition/core';
+import { catalogContext, definitionTypeContext, looksLikeAssetRef, originOf, parseAssetRef } from '@openappdefinition/core';
 import type { CapabilityEvent, CodeModule, Operation, PatternBudget, TypeContext } from '@openappdefinition/core';
 import type { AppRef, AuthorizationResult, GrantStore, OperationCheck, Principal } from '@openappdefinition/grants';
 import type { Auditor } from './audit.ts';
@@ -682,11 +682,17 @@ export class Gate {
 
   /**
    * Core section 6.3: may the host load this value of a `remote` prop? An
-   * absolute http or https URL is a remote address and needs a grant on an
-   * egress capability whose origin matches. Any other value must be a
-   * reference the host itself issued to this app (`isHostReference`, told
-   * the app and the part path whose view loads the value); loading that is
-   * not egress. Everything else is refused with `egress.denied`.
+   * asset reference (`asset:<name>`) is decided here alone: it is allowed
+   * when the definition of the node that draws it (a part's own definition,
+   * never its parent's) has an asset of that name, and refused otherwise.
+   * Loading an asset is not egress: no grant is asked or looked up, and the
+   * value is never passed to `isHostReference`. The decision is recorded with
+   * `asset: true`. An absolute http or https URL is a remote address and
+   * needs a grant on an egress capability whose origin matches. Any other
+   * value must be a reference the host itself issued to this app
+   * (`isHostReference`, told the app and the part path whose view loads the
+   * value); loading that is not egress. Everything else is refused with
+   * `egress.denied`.
    */
   egress(
     node: AppNode,
@@ -701,6 +707,18 @@ export class Gate {
       return { allowed: false, code: 'egress.denied', record };
     };
     if (typeof url !== 'string') return refuse('the value is not a string');
+    const assetName = parseAssetRef(url);
+    if (assetName !== undefined) {
+      const assets = node.model.definition.assets;
+      if (isObject(assets) && Object.hasOwn(assets, assetName) && isObject(assets[assetName])) {
+        const record = this.host.auditor.record({ kind: 'egress', principal, data: { ...data, asset: true } });
+        return { allowed: true, record };
+      }
+      const record = this.host.auditor.record({ kind: 'egress', principal, data: { ...data, asset: true }, error: { code: 'egress.denied', message: `the app carries no picture named ${assetName}` } });
+      return { allowed: false, code: 'egress.denied', record };
+    }
+    // `asset:` followed by something that is not an asset name refers to no asset and is never a host reference.
+    if (looksLikeAssetRef(url)) return refuse('the value starts with asset: but what follows is not an asset name');
     const origin = /^https?:\/\//i.test(url) ? originOf(url) : undefined;
     if (origin === undefined) {
       let issued = false;

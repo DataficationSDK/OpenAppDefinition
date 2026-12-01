@@ -167,6 +167,16 @@ The runtime never stores view state. The presenter holds it for as long as its v
 
 The handler rules hold at run time as at validation: a `call`, `code`, `send`, `emit` or `return` step never runs from a handler at any depth (`action.failed`), and neither a handler nor a binding writes `shared` state (`state.readonly`). Actions never see `view`. `env.invocation` is the id of the audit record of the outermost invocation (the action invoked from a surface, the visual handler, the rule firing, the flow timer) and `null` in derived values; `env.surface` is the surface the invocation came from, `null` for rules and timers.
 
+## What a remote prop may hold
+
+`App.egress(value)` is how a presenter asks whether the host may load a value of a prop a contract marks `remote` (core section 6.3), for the node of this session's part; every decision is an `egress` audit record with the value (cut to 2048 characters) and the part.
+
+- **A picture the app carries** (`asset:<name>`, as `parseAssetRef` from the core package reads it) is decided by the gate alone: allowed when the definition of the node that draws it, the part's own definition for a control in a part and never its parent's, has an asset of that name, and refused with `egress.denied` and the words "the app carries no picture named <name>" otherwise. It is not egress: no grant is asked or looked up, and the value never reaches `isHostReference`. The record carries `asset: true`. A value an expression computes is decided as the same literal is. Text after `asset:` that is not an asset name refers to no asset and is refused the same way, without asking the host.
+- **An `http` or `https` address** needs a grant on a capability with the `egress` trait whose origin matches, under its `where` and `rate`; the record names the grant.
+- **Anything else** must be a reference the host issued to this instance (`HostConfig.isHostReference(value, { app, part })`); the record carries `hostReference: true`. Everything else is refused with `egress.denied`.
+
+**The pictures' bytes.** `load` and `resume` take a definition with or without the `data` of its assets. The checks read the bytes, and refuse a definition whose `data` breaks a rule; from then on the app holds every definition, its own and each part's, without them (`withoutAssetData`): `App.linked`, each part's linked definition, and everything read from them, such as the agent manifest, the explanation and what the agent server gives out, carry no `data`. The runtime never needs the bytes; a host keeps them, by digest, where it shows pictures. A definition's digest leaves `data` out (core section 16), so an app loaded with its pictures inside and the same app loaded without them is one definition: the instance is not updated.
+
 ## Modules
 
 | Module | Responsibility |

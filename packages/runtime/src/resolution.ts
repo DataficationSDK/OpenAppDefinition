@@ -23,7 +23,7 @@
  * `requests.ts`). Anything required that cannot be satisfied fails the load
  * with `resolution.failed` and leaves nothing running.
  */
-import { capabilityContract, catalogContext, check, controlContract, digestSync, joinPointer, originOf, satisfies, verifyDerivedFrom } from '@openappdefinition/core';
+import { capabilityContract, catalogContext, check, controlContract, digestSync, joinPointer, originOf, satisfies, verifyDerivedFrom, withoutAssetData } from '@openappdefinition/core';
 import type { CodeModule, Definition, Diagnostic, Linked, Part, TypeRef } from '@openappdefinition/core';
 import type { AppRef, AuditLog, Decision, GrantStore, IssuedGrant, Principal, PrincipalRef } from '@openappdefinition/grants';
 import { Auditor } from './audit.ts';
@@ -609,6 +609,22 @@ function loadable(checked: ReturnType<typeof check>): boolean {
   return checked.ok || checked.diagnostics.every((d) => d.severity !== 'error' || d.code === 'uses.catalogNotFound');
 }
 
+/**
+ * A linked tree whose definitions, the root's and every part's, carry no
+ * `data` in their assets. The runtime never needs the bytes of a picture:
+ * what an app keeps and gives out is the definition without them, which has
+ * the same digest (core section 16). A part linked at several places stays
+ * one object.
+ */
+export function withoutLinkedAssetData(linked: Linked, done = new Map<Linked, Linked>()): Linked {
+  const seen = done.get(linked);
+  if (seen !== undefined) return seen;
+  const out: Linked = { ...linked, definition: withoutAssetData(linked.definition), parts: {} };
+  done.set(linked, out);
+  for (const [name, part] of Object.entries(linked.parts)) out.parts[name] = withoutLinkedAssetData(part, done);
+  return out;
+}
+
 /** Loads a definition: finds or creates the instance and opens a session on it. */
 export async function loadApp(h: HostServices, definition: unknown, options: LoadOptions): Promise<LoadResult> {
   const p0 = normalizePrincipal(options?.principal);
@@ -628,7 +644,8 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
     return failure([], `the definition could not be checked: ${messageOf(e)}`);
   }
   if (!loadable(checked)) return failure([], 'the definition does not pass its checks', checked.diagnostics);
-  const linked = checked.linked!;
+  // The checks have read the pictures' bytes; from here on the app holds its definitions without them.
+  const linked = withoutLinkedAssetData(checked.linked!);
   const name = typeof options.instance === 'string' && options.instance !== '' ? options.instance : h.random.uuid();
   const key = JSON.stringify([linked.definition.id, name]);
   const previous = h.locks.get(key) ?? Promise.resolve();
@@ -691,7 +708,7 @@ export async function resumeApp(h: HostServices, definition: unknown, name: unkn
     return refuse('resolution.failed', `the definition could not be checked: ${messageOf(e)}`);
   }
   if (!loadable(checked)) return refuse('resolution.failed', 'the definition does not pass its checks');
-  const linked = checked.linked!;
+  const linked = withoutLinkedAssetData(checked.linked!);
   const app: AppRef = { id: linked.definition.id, instance: name };
   const key = JSON.stringify([app.id, name]);
   return locked(h, key, async () => {

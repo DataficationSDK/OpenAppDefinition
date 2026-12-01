@@ -49,10 +49,10 @@ test('isHostReference is told the app and part whose view loads the value; one-a
     { app: app.ref, part: [] },
     { app: app.ref, part: ['budget'] },
   ]);
-  const legacy = makeHost({ isHostReference: (value: string) => value === 'asset:logo' });
+  const legacy = makeHost({ isHostReference: (value: string) => value === 'bundled:logo' });
   const other = await loadOk(legacy.host, def({}));
-  assert.equal(other.egress('asset:logo').allowed, true);
-  assert.equal(other.egress('asset:other').allowed, false);
+  assert.equal(other.egress('bundled:logo').allowed, true);
+  assert.equal(other.egress('bundled:other').allowed, false);
 });
 
 test('an approver learns what the app calls itself', async () => {
