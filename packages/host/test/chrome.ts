@@ -3,11 +3,12 @@
  * debugging interface, for the tests that run the host's page in a real
  * browser. Runs only when OAD_CHROME holds the path of a Chrome binary.
  */
-import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { startChrome } from './start-chrome.ts';
+import type { StartedChrome } from './start-chrome.ts';
 
 export const CHROME = process.env['OAD_CHROME'];
 export const SKIP = CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the page in a real browser' : false;
@@ -39,24 +40,27 @@ export class Browser {
 
   private readonly chrome: ChildProcess;
   private readonly profile: string;
+  /** The folder every download of this browser is saved in, removed with its profile. */
+  readonly downloads: string;
 
-  private constructor(chrome: ChildProcess, profile: string) {
+  private constructor(chrome: ChildProcess, profile: string, downloads: string) {
     this.chrome = chrome;
     this.profile = profile;
+    this.downloads = downloads;
   }
 
   static async start(path: string): Promise<Browser> {
     const profile = mkdtempSync(join(tmpdir(), 'oad-device-chrome-'));
-    const chrome = spawn(path, ['--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'], { stdio: 'ignore' });
-    const browser = new Browser(chrome, profile);
+    let started: StartedChrome;
     try {
-      const portFile = join(profile, 'DevToolsActivePort');
-      const port = await until('Chrome to start', () => (existsSync(portFile) ? readFileSync(portFile, 'utf8').split('\n')[0] || null : null));
-      const version = await until('the debugging interface', async () => {
-        const r = await fetch(`http://127.0.0.1:${port}/json/version`);
-        return r.ok ? ((await r.json()) as { webSocketDebuggerUrl: string }) : null;
-      });
-      const ws = new WebSocket(version.webSocketDebuggerUrl);
+      started = await startChrome(path, { profile, transport: 'port', removeOnExit: profile, args: ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'] });
+    } catch (e) {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      throw e;
+    }
+    const browser = new Browser(started.process, profile, started.downloads);
+    try {
+      const ws = new WebSocket(started.browserSocket);
       browser.ws = ws;
       await new Promise<void>((resolve, reject) => {
         ws.onopen = () => resolve();
