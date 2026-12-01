@@ -7,7 +7,8 @@
  * then the rest. Where it cannot be told whether a change widens or
  * narrows (a rewritten condition, for example), it is treated as widening.
  */
-import { capabilityContract, contract, declaredSections, deepEqualJson, operation, originOf, parseDuration, parseVersion, stepKind, walkDefinition } from '@openappdefinition/core';
+import { assetByteLength, capabilityContract, contract, declaredSections, deepEqualJson, looksLikeAssetRef, operation, originOf, parseDuration, parseVersion, pictureTypeName, stepKind, walkDefinition, withoutAssetData } from '@openappdefinition/core';
+import type { AssetType } from '@openappdefinition/core';
 import { parse, references, valueExpressions } from '@openappdefinition/expr';
 import type { Linked } from '@openappdefinition/core';
 import { explain, mergedAdjustment, partGrants } from './explain.ts';
@@ -43,6 +44,7 @@ const RANK = {
   state: 50,
   partOther: 55,
   surface: 60,
+  asset: 62,
   capabilityOther: 65,
   codeOther: 66,
   role: 70,
@@ -248,6 +250,7 @@ class ChangeWriter {
     this.uses();
     this.meta();
     this.extensions();
+    this.assets();
     if (this.depth === 0) this.outside(this.before, this.after, [], undefined, 0);
     this.remote();
     return this.out;
@@ -671,6 +674,8 @@ class ChangeWriter {
     const before = sites(this.before);
     for (const [key, site] of sites(this.after)) {
       if (could && before.has(key)) continue;
+      // A value that names only pictures the app carries loads nothing from the web.
+      if (namesOnlyAssets(site.value)) continue;
       const origin = staticOrigin(site.value);
       const reads = this.readsWithheld(site.value);
       this.add('added', 'surfaces', site.pointer, RANK.outside, cat(
@@ -1381,6 +1386,25 @@ class ChangeWriter {
     if (!same(rest(b), rest(a))) this.add('changed', 'summary', '/meta', RANK.meta, [t('Other details about the app (such as its authors, license or tags) changed.')]);
   }
 
+  /**
+   * The pictures the app carries: one line for each picture added, removed
+   * or replaced, naming it with its type and size, and one for a picture
+   * whose other details changed. Carrying or leaving out a picture's bytes
+   * changes nothing, and the bytes are never shown.
+   */
+  private assets(): void {
+    const b = own(this.b, 'assets');
+    const a = own(this.a, 'assets');
+    for (const [name, entry] of entriesOf(a)) {
+      const old = own(b, name);
+      const p = ptr('assets', name);
+      if (old === undefined) this.add('added', 'surfaces', p, RANK.asset, cat('New picture: ', nm(name), ', ', pictureWords(entry), '.'));
+      else if (own(old, 'digest') !== own(entry, 'digest') || own(old, 'type') !== own(entry, 'type')) this.add('changed', 'surfaces', p, RANK.asset, cat('The picture ', nm(name), ' was replaced: it is now ', pictureWords(entry), '.'));
+      else if (!same(detailsOf(old), detailsOf(entry))) this.add('changed', 'surfaces', p, RANK.asset, cat('The details of the picture ', nm(name), ' (its size, source or credit) changed.'));
+    }
+    for (const [name, entry] of entriesOf(b)) if (own(a, name) === undefined) this.add('removed', 'surfaces', ptr('assets', name), RANK.asset, cat('The picture ', nm(name), ' (', pictureWords(entry), ') was removed.'));
+  }
+
   private extensions(): void {
     const b = own(this.b, 'extensions');
     const a = own(this.a, 'extensions');
@@ -1389,6 +1413,42 @@ class ChangeWriter {
     }
     for (const [ns] of entriesOf(b)) if (own(a, ns) === undefined) this.add('removed', 'summary', ptr('extensions', ns), RANK.extension, cat('Extension data for ', lit(ns), ' was removed.'));
   }
+}
+
+const PICTURE_TYPES: ReadonlySet<unknown> = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+/** An asset entry in words: its type, its pixel size where given, and the size of its bytes where it carries them. */
+function pictureWords(entry: unknown): string {
+  const type = own(entry, 'type');
+  const kind = PICTURE_TYPES.has(type) ? `${pictureTypeName(type as AssetType)} picture` : 'picture';
+  const width = own(entry, 'width');
+  const height = own(entry, 'height');
+  const pixels = typeof width === 'number' && typeof height === 'number' ? ` of ${num(width)} by ${num(height)} pixels` : '';
+  const bytes = assetByteLength(entry);
+  const size = bytes !== undefined ? `, ${bytes === 1 ? 'one byte' : `${num(bytes)} bytes`}` : '';
+  return `${kind === 'picture' ? 'a picture' : `a ${kind}`}${pixels}${size}`;
+}
+
+/** An asset entry without its bytes, to compare what else it says. */
+function detailsOf(entry: unknown): unknown {
+  return isObject(entry) ? (withoutAssetData({ assets: { x: entry } }) as { assets: { x: unknown } }).assets.x : entry;
+}
+
+/** Whether a remote prop's value is literal and names pictures the app carries but no web address. */
+function namesOnlyAssets(value: unknown, depth = 0): boolean {
+  let asset = false;
+  const walk = (v: unknown, d: number): boolean => {
+    if (d > 64) return false;
+    if (typeof v === 'string') {
+      if (v.startsWith('=') && !v.startsWith('==')) return false;
+      if (looksLikeAssetRef(v)) asset = true;
+      return originOf(v.startsWith('==') ? v.slice(1) : v) === undefined;
+    }
+    if (Array.isArray(v)) return v.every((x) => walk(x, d + 1));
+    if (isObject(v)) return Object.keys(v).every((k) => walk(v[k], d + 1));
+    return true;
+  };
+  return walk(value, depth) && asset;
 }
 
 /** A sentence made to continue another: its first generated letter in lower case, unless it starts a name. */

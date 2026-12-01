@@ -4,7 +4,7 @@
  * carrying the JSON Pointer it describes; `renderExplanation` turns it into
  * text or Markdown.
  */
-import { capabilityContract, capabilityEvent, contract, declaredSections, isRequiredField, operation, scopeDeclaration, splitContractRef, stepKind, walkDefinition } from '@openappdefinition/core';
+import { capabilityContract, capabilityEvent, contract, declaredSections, isRequiredField, operation, parseAssetRef, scopeDeclaration, splitContractRef, stepKind, walkDefinition } from '@openappdefinition/core';
 import type { Linked } from '@openappdefinition/core';
 import { parse, references, valueExpressions } from '@openappdefinition/expr';
 import { callSites } from './outside.ts';
@@ -49,6 +49,7 @@ const SECTION_TITLES: Record<SectionId, string> = {
   parts: 'What it includes',
   network: 'Where it can reach on the network',
   roles: 'Roles',
+  credits: 'Credits',
 };
 
 function esc(token: string): string {
@@ -301,6 +302,9 @@ class Explainer {
       this.section('network', '', this.networkIntro(), this.networkEntries()),
       this.section('roles', '/roles', this.rolesIntro(), entriesOf(own(this.def, 'roles')).map(([n, r]) => this.safe('role', n, ptr('roles', n), () => this.roleEntry(n, r)))),
     ];
+    // Credits come last, and only when a picture the app carries has one.
+    const credits = this.creditLines();
+    if (credits.length > 0) sections.push(this.section('credits', '/assets', credits, []));
     for (const section of sections) section.intro = this.fixLines(section.intro);
     return {
       id: asString(own(this.def, 'id')) ?? '',
@@ -1445,6 +1449,11 @@ class Explainer {
     }
     const reach = egressOrigins(this.linked).length > 0;
     for (const r of facts.remote) {
+      const asset = parseAssetRef(r.value);
+      if (asset !== undefined) {
+        lines.push(line(cat('It shows ', nm(asset), ', a picture the app carries (for ', controlWords(r.control), '). Showing it reaches nothing outside the app.'), r.pointer, 'asset'));
+        continue;
+      }
       const v = describeValue(r.value, ctx, r.pointer);
       lines.push(line(reach
         ? cat('It can load content from the web: ', v.text, ' (for ', controlWords(r.control), '), but only from the web origins listed under network.')
@@ -1611,6 +1620,7 @@ class Explainer {
       const remote: Line[] = [];
       for (const [view, facts] of this.views) {
         for (const r of facts.remote) {
+          if (parseAssetRef(r.value) !== undefined) continue;
           remote.push(line(cat('the screen ', nm(view), ' loads ', describeValue(r.value, { linked: this.linked }, r.pointer).text, ' (for ', controlWords(r.control), ')'), r.pointer, 'egress'));
         }
       }
@@ -1680,6 +1690,23 @@ class Explainer {
   private rolesIntro(): Line[] {
     if (keysOf(own(this.def, 'roles')).length === 0) return [line([t('It names no roles.')])];
     return [line([t('The app never says who holds a role: the host decides. The app’s owner holds every role unless the host assigns them otherwise; anyone else holds only the roles the host gives them, and none by default. An agent holds only the roles delegated to it.')])];
+  }
+
+  /**
+   * One line for each picture the app carries that has a credit: the credit
+   * in the author's words, and the address it came from where given. The
+   * picture's bytes are never shown.
+   */
+  private creditLines(): Line[] {
+    const out: Line[] = [];
+    for (const [name, entry] of entriesOf(own(this.def, 'assets'))) {
+      const credit = asString(own(entry, 'credit'));
+      if (credit === undefined || credit.trim() === '') continue;
+      const p = ptr('assets', name);
+      const source = asString(own(entry, 'source'));
+      out.push(line(cat('Credit for a picture: ', author(credit, `${p}/credit`), source !== undefined ? cat(' (from ', lit(source), ')') : []), `${p}/credit`, 'credit'));
+    }
+    return out;
   }
 
   private roleEntry(name: string, role: unknown): Entry {

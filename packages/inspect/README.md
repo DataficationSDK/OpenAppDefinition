@@ -108,10 +108,13 @@ Every function takes a `Linked` (the result of `link` in `@openappdefinition/cor
 - Prose is `Text`, a list of `Segment`s, so a viewer can tell generated wording from the author's: `text` (wording this package generates, never containing author strings), `author` (a description, reason or name the author wrote, with its `pointer`), `name` (a key from the definition in words: `cashDeposits` reads `cash deposits`), `literal` (a value written in the definition) and `formula` (an expression shown as written where no faithful phrase exists).
 - `partGrants(linked): PartGrant[]` lists every grant request of every included definition, depth first in document order, each as `{ path, holder, name, grant, adjustments, pointer }`: the part names down to it, the definition that holds it, and how each including definition adjusted or declined it.
 
+- When a picture the app carries has a `credit`, the explanation ends with a `credits` section whose intro lines give each credit, with the picture's `source` beside it. A picture without a credit is not listed, and an app none of whose pictures has a credit is explained exactly as if it had no assets. The bytes of a picture are never shown.
+
 ### Change
 
 - `explainChange(before: Linked, after: Linked): ChangeExplanation` says what an edit did. `ChangeExplanation` is `{ before, after, summary, permissions, changes }`, with `before` and `after` each `{ id, version, name }`.
 - `permissions` holds every change that affects what the app may touch or who may make it act, and every new or altered outside effect within permissions the app already asks for (a capability call in any steps, a value fetched from a capability): widening changes first, then outside effects, then the rest. `changes` holds everything else, most important first.
+- A picture the app carries that is added, removed or replaced is one change that names it with its type, its size in pixels where given and in bytes where it carries them. Carrying or leaving out a picture's bytes is no change, and no output ever shows them.
 - A `Change` is `{ kind, section, pointer, permission, widens, outside, rank, text, details }`. `ChangeKind` is `added`, `removed` or `changed`. `widens` is true when the change widens what the app may touch or loosens a check; `outside` when it adds or alters an outside effect.
 
 ### Agent manifest

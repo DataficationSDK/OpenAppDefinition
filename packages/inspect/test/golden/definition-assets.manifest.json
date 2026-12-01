@@ -1,0 +1,14 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.assets",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Pictures of every kind",
+    "description": "Shows one picture of each type the format carries."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

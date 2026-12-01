@@ -58,7 +58,8 @@ export type SectionId =
   | 'surfaces'
   | 'parts'
   | 'network'
-  | 'roles';
+  | 'roles'
+  | 'credits';
 
 /** One described thing: a state entry, an action, a rule, a grant request and so on. */
 export interface Entry {
