@@ -260,7 +260,7 @@ test('a file whose photo tells where it was taken: a warning among the findings,
   await own(b);
   const photo = jpegWith({ exif: { gps: 'full' }, xmp: true });
   const located = JSON.parse(SAMPLE_TEXT) as typeof SAMPLE;
-  located.assets.hero = { ...located.assets.hero, data: encodeBase64(photo), digest: digestBytesSync(photo), type: 'image/jpeg', width: 9, height: 7 } as typeof HERO;
+  located.assets.hero = { ...located.assets.hero, data: encodeBase64(photo), digest: digestBytesSync(photo), type: 'image/jpeg', width: 7, height: 9 } as typeof HERO;
   const path = join(files, 'located.oad.json');
   writeFileSync(path, JSON.stringify(located, null, 2));
   await openFile(b, path);
@@ -272,7 +272,7 @@ test('a file whose photo tells where it was taken: a warning among the findings,
   await runsWithoutAsking(b);
   await b.waitFor('the photo', `${PHOTO} !== null`, 20_000);
   const shown = (await b.value(PHOTO)) as { width: number; height: number };
-  // The photo is 9 by 7 pixels and says it is turned a quarter (EXIF orientation 6), which the browser follows.
+  // The photo is stored 9 by 7 pixels and says it is turned a quarter (EXIF orientation 6), which the browser follows, as its entry does.
   assert.deepEqual([shown.width, shown.height], [7, 9], 'the photo is shown as it is, turned as it says');
   // The sample's own photo tells nothing: no such warning.
   await paste(b, SAMPLE_TEXT);

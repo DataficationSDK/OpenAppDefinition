@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { FLOOR_ASSET_DATA_CHARS, FLOOR_ASSETS_DATA_CHARS, definitionDigestSync, digestBytesSync, encodeBase64, makeAssetEntry } from '@openappdefinition/core';
 import { carriesWords, hasPictureData, pastedWords, pictureFindings, sizeWords, withoutDataText } from '../playground/pictures.ts';
 import { beyondHosts, locatedPictures, pictureSource, takePictures, withPictures } from '../playground/picture-bytes.ts';
-import { jpegWith } from '../../core/test/located-pictures.ts';
+import { iptcData, jpegWith, photoshopResource, photoshopSegment, placeXmpPacket, xmpSegment } from '../../core/test/located-pictures.ts';
 import { png } from '../../core/test/pictures.ts';
 import { repo } from './helpers.ts';
 
@@ -154,4 +154,16 @@ test('a held picture that tells where it was taken is a warning among the findin
   assert.deepEqual(pictureFindings(taken.definition, new Map(), new Map(), located), [], 'a picture that is not held is not read');
   const sample = takePictures(SAMPLE);
   assert.deepEqual([...locatedPictures(sample.bytes)], [], 'the sample photo tells nothing of where it was taken');
+});
+
+test('a held picture that names its place only in words, in XMP or in IPTC data, is the same warning', () => {
+  const inXmp = jpegWith({ exif: { gps: false } }, [xmpSegment(placeXmpPacket({ places: ['photoshop:City'] }))]);
+  const inIptc = jpegWith({ exif: { gps: false } }, [photoshopSegment([photoshopResource(0x0404, iptcData([90]))])]);
+  const taken = takePictures(doc({ xmp: entry(inXmp), iptc: entry(inIptc) }));
+  assert.deepEqual(taken.problems, []);
+  const located = locatedPictures(taken.bytes);
+  assert.deepEqual([...located].sort(), [digestBytesSync(inXmp), digestBytesSync(inIptc)].sort());
+  const findings = pictureFindings(taken.definition, taken.bytes, new Map(), located);
+  assert.deepEqual(findings.map((f) => [f.code, f.severity, f.pointer]), [['asset.location', 'warning', '/assets/xmp'], ['asset.location', 'warning', '/assets/iptc']]);
+  assert.match(findings[1]!.message, /^The picture "iptc" tells where it was taken: .*oad asset clean removes it\.$/);
 });

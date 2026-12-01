@@ -82,7 +82,8 @@ const locationByDigest = new Map<string, boolean>();
 
 /**
  * The digests of the held pictures that tell where they were taken: their
- * EXIF or XMP data holds a location. The pictures are the document's own and
+ * EXIF, XMP or IPTC data holds a location, as coordinates or as a place named
+ * in words. The pictures are the document's own and
  * are kept as they are; the playground warns about them.
  */
 export function locatedPictures(held: ReadonlyMap<string, Uint8Array>): Set<string> {
