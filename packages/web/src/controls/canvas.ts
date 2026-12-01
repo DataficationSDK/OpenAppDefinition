@@ -17,7 +17,9 @@
  * repeat of a key held down is sent only while fewer than
  * `KEY_REPEAT_ROOM` of the canvas's key events are unanswered, so that a
  * key held down never piles up repeats the app works through after it was
- * let go. After a pointer's press on a button of the canvas's own card (in
+ * let go. A key reported pressed is reported released when the surface
+ * loses the focus while it is down, and its real release after that is not
+ * reported again. After a pointer's press on a button of the canvas's own card (in
  * its actions or its tools), or a pick with the pointer in a palette of its
  * tools, a canvas that takes keys gives the keyboard focus back to its
  * surface, so the keys that follow reach the app instead of pressing that
@@ -866,6 +868,24 @@ export const NARROW_WIDTH = 600;
  */
 export const KEY_REPEAT_ROOM = 2;
 
+/** How many keys held down at once a canvas remembers, to report their release when its surface loses the focus. */
+export const KEYS_HELD_MAX = 32;
+
+// The surface of each canvas drawn, with whether it takes keys at this moment.
+const keyTakers = new WeakMap<Element, () => boolean>();
+
+/**
+ * Whether an element is the surface of a canvas that takes keys now: the
+ * canvas lists `keys`, the app may hear its `key` event and handles it, and
+ * the surface can take the focus. The painter hands the keyboard from one
+ * such surface to the next when the one that had it leaves the drawing.
+ */
+export function takesKeys(element: Element | null | undefined): boolean {
+  if (element === null || element === undefined) return false;
+  const takes = keyTakers.get(element);
+  return takes !== undefined && takes();
+}
+
 /** The nodes of a canvas's `tools` slot, as the presenter filled it. */
 export function toolSlot(node: ViewNode): ViewNode[] {
   return slot(node, 'tools').flatMap((i) => (Array.isArray(i.nodes) ? i.nodes : []));
@@ -933,6 +953,7 @@ export const canvas: ControlRenderer = (ctx) => {
   let background: string | undefined;
   const images = new Map<string, { img: HTMLImageElement | undefined; state: 'loading' | 'ready' | 'failed' }>();
   let disposed = false;
+  keyTakers.set(board, () => !disposed && list(ctx.node().props, 'keys').length > 0 && ctx.can('key') && ctx.handles('key') && board.getAttribute('tabindex') === '0');
   let pressed: number | undefined;
   let movesOnTheWay = 0;
   let moveWaiting: Record<string, Json> | undefined;
@@ -1884,25 +1905,47 @@ export const canvas: ControlRenderer = (ctx) => {
   const takes = (name: string): boolean => name !== 'Tab' && list(ctx.node().props, 'keys').includes(name) && ctx.can('key') && ctx.handles('key');
   // The key events sent from this canvas that have no answer yet.
   let keysUnanswered = 0;
-  const sendKey = (payload: { key: string; phase: 'down' | 'up'; repeat: boolean }): void => {
+  const sendKey = (payload: { key: string; phase: 'down' | 'up'; repeat: boolean }, options?: { report: false }): void => {
     keysUnanswered++;
-    void Promise.resolve(ctx.event('key', payload)).finally(() => {
+    void Promise.resolve(ctx.event('key', payload, options)).finally(() => {
       keysUnanswered--;
     });
   };
+  // The keys this canvas reported pressed and not yet released, and the keys it reported released when its surface
+  // lost the focus whose real release has not arrived. Both hold only keys the canvas lists, at most KEYS_HELD_MAX.
+  const keysDown = new Set<string>();
+  const letGo = new Set<string>();
   board.addEventListener('keydown', (event) => {
     const name = keyName(event);
     if (event.ctrlKey || event.metaKey || event.altKey || !takes(name)) return;
     event.preventDefault();
     const repeat = event.repeat === true;
     if (repeat && keysUnanswered >= KEY_REPEAT_ROOM) return;
+    letGo.delete(name);
+    if (keysDown.size < KEYS_HELD_MAX) keysDown.add(name);
     sendKey({ key: name, phase: 'down', repeat });
   });
   board.addEventListener('keyup', (event) => {
     const name = keyName(event);
     if (event.ctrlKey || event.metaKey || event.altKey || !takes(name)) return;
     event.preventDefault();
+    // A key already reported released when the surface lost the focus is not reported again.
+    if (!keysDown.delete(name) && letGo.delete(name)) return;
     sendKey({ key: name, phase: 'up', repeat: false });
+  });
+  // A surface that loses the focus (another control, the page around, another window) never hears the release of a
+  // key held down on it: each key it reported pressed is reported released then, as a release from the keyboard is.
+  board.addEventListener('blur', () => {
+    if (keysDown.size === 0) return;
+    const keys = [...keysDown];
+    keysDown.clear();
+    if (disposed || !board.isConnected || !ctx.can('key') || !ctx.handles('key')) return;
+    // The view may already take no events from the canvas (a dialog of the app opened over it): the presenter then
+    // releases the keys itself, and its refusal of these is no failure the person needs to hear of.
+    for (const name of keys) {
+      if (letGo.size < KEYS_HELD_MAX) letGo.add(name);
+      sendKey({ key: name, phase: 'up', repeat: false }, { report: false });
+    }
   });
   // A canvas that takes keys keeps them after a pointer's press on a button of its own card (a game's Start, a tool):
   // the keyboard goes back to the surface, so the next key plays instead of pressing that button again. A button

@@ -32,6 +32,7 @@ import { createSaid } from '../said.ts';
 import type { Said } from '../said.ts';
 import { coreRenderers } from '../controls/index.ts';
 import { iconElement } from '../controls/icons.ts';
+import { takesKeys } from '../controls/canvas.ts';
 import { onAnsweredNo, valuesBox } from '../confirm.ts';
 import { createFormats } from './format.ts';
 import { MAX_DEPTH, isNode, isPlain } from './tree.ts';
@@ -555,6 +556,56 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   };
   surface.addEventListener('keydown', onKeyDown);
   surface.addEventListener('focusin', onFocusIn);
+
+  // The keyboard of a game: owed to the next canvas that takes keys to arrive, after the surface that had it left the
+  // drawing with none to take it. The focus landing anywhere, or a pointer's press anywhere in the document, settles it.
+  let keysOwed = false;
+  let drawnOnce = false;
+  // What a change of view would have focused while this document did not have the focus, given when the window gets it back.
+  let viewOwed: HTMLElement | null = null;
+  const settleKeys = (): void => {
+    keysOwed = false;
+    viewOwed = null;
+  };
+  doc.addEventListener('focusin', settleKeys, true);
+  doc.addEventListener('pointerdown', settleKeys, true);
+  /** The surfaces of canvases that take keys in `within`, in document order. */
+  const keyBoards = (within: Element): HTMLElement[] => Array.from(within.querySelectorAll<HTMLElement>('canvas')).filter((b) => takesKeys(b) && b.closest('[hidden], [inert]') === null);
+  /**
+   * Whether the painter may hand the keyboard to a canvas now: never at the first draw, never while this document
+   * does not have the focus (a frame in a page whose focus is elsewhere, a tab in the background), and never while
+   * a dialog, a host's sheet or a question is open over the app.
+   */
+  const mayTakeKeys = (): boolean => keysAllowed() && hasFocus();
+  /** The gates of `mayTakeKeys` but the document's own focus. */
+  const keysAllowed = (): boolean => drawnOnce && !disposed && !ended && modals.length === 0 && askEls.size === 0 && questionsAt.size === 0 && !root.layer.hasAttribute('data-active') && root.app.closest('[inert]') === null;
+  const hasFocus = (): boolean => {
+    try {
+      return doc.hasFocus();
+    } catch {
+      return false;
+    }
+  };
+  /** Whether nothing has the focus but the document's body or the app's own root, or the surface that just left (`gone`). */
+  const focusFree = (gone: Element | null): boolean => {
+    const free = (el: Element | null): boolean => el === null || el === gone || el === doc.body || el === doc.documentElement || el === root.element || el === root.app;
+    const outer = doc.activeElement;
+    return free(deepActive(root)) && (free(outer) || outer === root.host);
+  };
+  // Owed while this document did not have the focus (a tab in the background): when the window gets the focus back,
+  // the first canvas that takes keys in the top view takes the keyboard, if nothing else has the focus.
+  const onWindowFocus = (): void => {
+    const owed = viewOwed;
+    viewOwed = null;
+    if (!focusFree(null)) return;
+    const top = lastTop === undefined ? undefined : columns.get(lastTop);
+    const to = keysOwed && mayTakeKeys() && top !== undefined ? keyBoards(top.element)[0] : undefined;
+    if (to !== undefined) {
+      keysOwed = false;
+      to.focus({ preventScroll: true });
+    } else if (owed !== null && owed.isConnected && !disposed) owed.focus({ preventScroll: false });
+  };
+  doc.defaultView?.addEventListener('focus', onWindowFocus);
 
   const placeholderView = (v: NodeView, reason: 'placeholder' | 'missing' | 'failed' | 'malformed'): ControlView => {
     const label = h('span', { class: 'oad-strong' });
@@ -1211,6 +1262,9 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     placed = new Set();
     const active = deepActive(root);
     const selection = active !== null && 'selectionStart' in active ? { start: (active as HTMLInputElement).selectionStart, end: (active as HTMLInputElement).selectionEnd, dir: (active as HTMLInputElement).selectionDirection } : undefined;
+    // The surface of a canvas that takes keys that has the focus now, and the surfaces that take keys drawn before this paint.
+    const hadKeys = active !== null && surface.contains(active) && takesKeys(active) ? (active as HTMLElement) : null;
+    const keyBoardsBefore = hadKeys !== null || keysOwed ? new Set(keyBoards(surface)) : undefined;
 
     // Design tokens of the app's own design system, in this page's mode, applied to the surface only.
     designText = applyAppDesign(surface, s.design, root.mode, designText);
@@ -1366,17 +1420,45 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       const opened = !wasColumns.has(top.visit);
       if (opened && active !== null && surface.contains(active)) openers.set(top.visit, active);
       const opener = opened ? undefined : openers.get(lastTop);
+      viewOwed = null;
       if (focusWasHere) {
-        if (opener !== undefined && opener.isConnected && typeof (opener as HTMLElement).focus === 'function') afterPaint.push(() => (opener as HTMLElement).focus({ preventScroll: false }));
-        else {
-          // The view's title, or the heading of the control that is the app's card.
-          const heading = top.title.hidden ? top.element.querySelector<HTMLElement>('[data-card-heading]') : top.title;
-          if (heading !== null && heading.textContent !== '') afterPaint.push(() => heading.focus({ preventScroll: false }));
+        // A game goes on in the new view: where the keyboard was with a canvas that takes keys, a canvas that takes keys in the new view takes it.
+        const back = opener !== undefined && opener.isConnected && typeof (opener as HTMLElement).focus === 'function' ? (opener as HTMLElement) : undefined;
+        // The view's title, or the heading of the control that is the app's card.
+        const title = top.title.hidden ? top.element.querySelector<HTMLElement>('[data-card-heading]') : top.title;
+        const heading = title !== null && title.textContent !== '' ? title : undefined;
+        if (!hasFocus()) {
+          // A document without the focus takes nothing: what would take it is owed until the window gets the focus back.
+          if (hadKeys !== null || keysOwed) keysOwed = true;
+          viewOwed = back ?? heading ?? null;
+        } else {
+          const game = back === undefined && (hadKeys !== null || keysOwed) && mayTakeKeys() ? keyBoards(top.element)[0] : undefined;
+          if (back !== undefined) afterPaint.push(() => back.focus({ preventScroll: false }));
+          else if (game !== undefined) {
+            keysOwed = false;
+            afterPaint.push(() => game.focus({ preventScroll: true }));
+          } else if (heading !== undefined) afterPaint.push(() => heading.focus({ preventScroll: false }));
         }
+      }
+    } else if (keyBoardsBefore !== undefined && keysAllowed() && focusFree(hadKeys)) {
+      // The keyboard follows a game from one canvas to the next: when the surface that had it left the drawing and
+      // nothing else took the focus, the first surface that takes keys to arrive takes it, or else the first one in
+      // the top view. Where none is drawn, the next one to arrive takes it. While this document does not have the
+      // focus, nothing is taken: the keyboard stays owed until the window gets the focus back.
+      const left = hadKeys !== null && (!hadKeys.isConnected || hadKeys.closest('[hidden]') !== null);
+      if ((left || keysOwed) && !hasFocus()) keysOwed = true;
+      else if (left || keysOwed) {
+        const arrived = keyBoards(surface).find((b) => !keyBoardsBefore.has(b));
+        const to = arrived ?? (left && top !== undefined ? keyBoards(top.element)[0] : undefined);
+        if (to !== undefined) {
+          keysOwed = false;
+          afterPaint.push(() => to.focus({ preventScroll: true }));
+        } else if (left) keysOwed = true;
       }
     }
     for (const visit of [...openers.keys()]) if (!columns.has(visit)) openers.delete(visit);
     lastTop = topVisit;
+    drawnOnce = true;
     const jobs = afterPaint;
     afterPaint = [];
     for (const fn of jobs) {
@@ -1495,6 +1577,11 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       modeListeners.clear();
       surface.removeEventListener('keydown', onKeyDown);
       surface.removeEventListener('focusin', onFocusIn);
+      doc.removeEventListener('focusin', settleKeys, true);
+      doc.removeEventListener('pointerdown', settleKeys, true);
+      doc.defaultView?.removeEventListener('focus', onWindowFocus);
+      viewOwed = null;
+      keysOwed = false;
       win?.removeEventListener('resize', onResize);
       resizer?.disconnect();
       for (const col of columns.values()) disposeColumn(col);
