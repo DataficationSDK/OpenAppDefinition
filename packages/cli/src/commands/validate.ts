@@ -1,4 +1,5 @@
 /** `oad validate <file>...`: check documents and report their diagnostics. */
+import { assetLocationWarning, assetsWithLocation, escapePointerToken } from '@openappdefinition/core';
 import type { Diagnostic } from '@openappdefinition/core';
 import { UsageError, expectPositionals, parseArgs } from '../args.ts';
 import type { OptionSpecs } from '../args.ts';
@@ -24,6 +25,16 @@ interface FileResult {
   diagnostics: Diagnostic[];
   /** Set when the file could not be read at all. */
   unreadable?: string;
+}
+
+/**
+ * A warning for each picture the definition carries that tells where it was
+ * taken. It is a warning of this command, not of the checks of the
+ * specification: the app is valid and runs, and its pictures are shown as
+ * they are.
+ */
+function locationWarnings(doc: unknown): Diagnostic[] {
+  return assetsWithLocation(doc).map((name) => ({ code: 'asset.location', severity: 'warning', pointer: `/assets/${escapePointerToken(name)}/data`, message: assetLocationWarning(name) }));
 }
 
 export async function validateCommand(argv: readonly string[], ctx: Context): Promise<number> {
@@ -57,6 +68,7 @@ export async function validateCommand(argv: readonly string[], ctx: Context): Pr
     // A history or a signature is told by its version marker and checked against its own schema.
     const sidecar = sidecarKind(doc);
     const result = sidecar !== undefined ? { diagnostics: await checkSidecar(doc, sidecar) } : checkDocument(doc, path, await regs.for(path));
+    if (sidecar === undefined && kindOf(doc, path) === 'definition') result.diagnostics = [...result.diagnostics, ...locationWarnings(doc)];
     const { errors, warnings } = counts(result.diagnostics);
     const entry: FileResult = { file, kind: sidecar ?? kindOf(doc, path), ok: errors === 0 && (!strict || warnings === 0), errors, warnings, diagnostics: result.diagnostics };
     results.push(entry);

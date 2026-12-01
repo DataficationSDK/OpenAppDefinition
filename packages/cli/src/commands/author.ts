@@ -46,6 +46,7 @@ export const AUTHOR_OPTIONS: OptionSpecs = {
   'print-config': {},
   'no-screen': {},
   'no-fetch': {},
+  'no-shrink': {},
   'fetch-hosts': { value: true },
   'fetch-user-agent': { value: true },
 };
@@ -163,6 +164,7 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
     throw new UsageError(`--max-definition-bytes must be a whole number of bytes from ${MIN_DEFINITION_BYTES} to ${MAX_DEFINITION_BYTES}`);
   }
   const noFetch = parsed.flags.has('no-fetch');
+  const noShrink = parsed.flags.has('no-shrink');
   const hostsGiven = one(parsed, 'fetch-hosts');
   const hosts = hostsGiven === undefined ? undefined : fetchHostsOf(hostsGiven);
   const userAgent = one(parsed, 'fetch-user-agent');
@@ -175,6 +177,7 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
       ...(limit === undefined ? [] : ['--max-definition-bytes', limit]),
       ...(noScreen ? ['--no-screen'] : []),
       ...(noFetch ? ['--no-fetch'] : []),
+      ...(noShrink ? ['--no-shrink'] : []),
       ...(hosts === undefined ? [] : ['--fetch-hosts', hosts === 'any' ? 'any' : hosts.join(',')]),
       ...(userAgent === undefined ? [] : ['--fetch-user-agent', userAgent]),
     ];
@@ -195,6 +198,7 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
       ...(noScreen ? { screen: false } : {}),
       ...(limit === undefined ? {} : { maxDefinitionBytes: Number(limit) }),
       ...(noFetch ? { fetch: false } : {}),
+      ...(noShrink ? { shrink: false } : {}),
       ...(hosts === undefined ? {} : { fetchHosts: hosts }),
       ...(userAgent === undefined ? {} : { fetchUserAgent: userAgent }),
     });

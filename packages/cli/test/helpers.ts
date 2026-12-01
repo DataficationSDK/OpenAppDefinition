@@ -23,6 +23,8 @@ export interface RunOptions {
   host?: () => Promise<HostModule>;
   onSignal?: Io['onSignal'];
   openUrl?: Io['openUrl'];
+  /** A stand-in for the picture tool and the system, for `oad asset add`. */
+  testOnlyFit?: Io['testOnlyFit'];
   /** Called with the output captured so far whenever something is written. */
   onWrite?: (result: RunResult) => void;
 }
@@ -47,6 +49,7 @@ export async function run(argv: string[], options: RunOptions = {}): Promise<Run
   if (options.host !== undefined) io.host = options.host;
   if (options.onSignal !== undefined) io.onSignal = options.onSignal;
   if (options.openUrl !== undefined) io.openUrl = options.openUrl;
+  if (options.testOnlyFit !== undefined) io.testOnlyFit = options.testOnlyFit;
   result.code = await main(argv, io);
   return result;
 }

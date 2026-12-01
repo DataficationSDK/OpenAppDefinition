@@ -30,6 +30,12 @@ export interface Io {
   onSignal?: (listener: (signal: string) => void) => () => void;
   /** Opens an address in the default browser. Defaults to the platform launcher. */
   openUrl?: (url: string) => Promise<void>;
+  /**
+   * Only for tests: a stand-in for the picture tool and the system that `oad
+   * asset add` makes a picture fit with (`FitSettings.testOnly` of the
+   * authoring package). Nothing else sets it.
+   */
+  testOnlyFit?: { tool?: string; platform?: string; runMs?: number; tempRoot?: string };
   /** Loads the authoring package. Defaults to importing `@openappdefinition/authoring` when `author`, `guide` or `look` first needs it. */
   authoring?: () => Promise<AuthoringModule>;
 }
@@ -219,5 +225,5 @@ export interface AuthoringModule {
   guideTopics(): { id: string; title: string; summary: string }[];
   readGuide(id: string): string;
   guideExamples(): { name: string; title: string; summary: string; definition: string; sample?: string }[];
-  serveAuthoringStdio(options: { drafts: string; stdin?: NodeJS.ReadableStream; stdout?: NodeJS.WritableStream; log?: (line: string) => void; screen?: boolean; maxDefinitionBytes?: number; fetch?: boolean; fetchHosts?: 'any' | readonly string[]; fetchUserAgent?: string }): Promise<{ close(): Promise<void>; closed: Promise<void> }>;
+  serveAuthoringStdio(options: { drafts: string; stdin?: NodeJS.ReadableStream; stdout?: NodeJS.WritableStream; log?: (line: string) => void; screen?: boolean; maxDefinitionBytes?: number; fetch?: boolean; shrink?: boolean; fetchHosts?: 'any' | readonly string[]; fetchUserAgent?: string }): Promise<{ close(): Promise<void>; closed: Promise<void> }>;
 }

@@ -478,10 +478,11 @@ app.oad.json: definition passes (0 errors, 0 warnings)
 
 | Action | What it does |
 | --- | --- |
-| `add <file> <name> <picture file>` | Reads the picture (a regular file, or a symbolic link to one; at most 786,432 bytes are read) and puts it into `<file>` under `<name>`, with its type, digest, width and height read from its header. Says the name, type, pixels and size, and how the app refers to it. The path of the picture file is never written into the app. |
+| `add <file> <name> <picture file>` | Reads the picture (a regular file, or a symbolic link to one; at most 786,432 bytes are read, or on a Mac 50 MB) and puts it into `<file>` under `<name>`, with its type, digest, width and height read from its header. Says the name, type, pixels and size, and how the app refers to it. The path of the picture file is never written into the app, and neither is the place where a photo was taken: the GPS data of its EXIF and XMP metadata is removed before the digest is taken, and a line says so. On a Mac, a picture that does not fit (more bytes or pixels than below, or a HEIC) is first made smaller with `/usr/bin/sips`, and the first line says from what size to what size; `--no-shrink` refuses it instead. |
 | `remove <file> <name>` | Takes the picture out. As with `oad patch`, nothing is written when the result fails its checks, for example when a control still refers to `asset:<name>`; the diagnostics say where. |
 | `list <file>` | Each picture: name, type, pixels, size (or that its picture is not in this file), credit and source; then the number of pictures, the size of their data together, the largest picture and the size of the definition without picture data, each against what every host accepts. |
 | `unpack <file>` | Writes the definition without picture data. With `--to <folder>`, each picture is first written into the folder as `<name>.png`, `.jpg`, `.webp` or `.gif` (the folder is made when missing). The digest of the definition does not change. |
+| `clean <file> [<name>...]` | Removes the place where they were taken from the pictures the file carries (all, or those named): the GPS data of their EXIF and XMP metadata, and nothing else. Each cleaned entry gets the digest of its new bytes, and each picture gets one line that says what was done. With `--out <file>` the result is written there and `<file>` is left as it is; otherwise the change is recorded in the history beside the file, as `add` records one. `validate` and `list` warn about a carried picture that holds such a place, naming this command. |
 | `pack <file> --from <folder>` | Puts back the picture of every asset that has none in the file, from the regular files of the folder (not below it, no symbolic links, at most 1,000 files, each at most 786,432 bytes), matched by digest whatever the files are called. Says which were put in and which are still missing. |
 
 `add` refuses, with exit 1 unless the arguments themselves are wrong (exit
@@ -494,15 +495,20 @@ app.oad.json: definition passes (0 errors, 0 warnings)
 - bytes that are not a PNG, JPEG, WebP or GIF picture, whatever the file is
   called;
 - a picture beyond what every host accepts: more than 786,432 bytes (whose
-  base64 is 1,048,576 characters) or more than 4096 pixels on a side;
+  base64 is 1,048,576 characters) or more than 4096 pixels on a side, or a
+  HEIC, unless it is made to fit on a Mac (a photo becomes a JPEG of at most
+  2048 pixels on its longer side, then smaller steps of 1600, 1280, 1024 and
+  800 until it fits; a PNG stays a PNG while it fits at 1024, and one with
+  an alpha channel that does not is refused rather than flattened; an
+  animated GIF is never changed);
 - a picture that would take the file beyond what every host accepts: more
   than 64 pictures, or more than 2,621,440 characters of base64 for all of
   them together. A file already beyond a size is not refused for staying
   there, only for going further.
 
 ```console
-$ oad asset add app.oad.json big huge.png
-oad: huge.png: the picture is 786,433 bytes (768.1 KB), 1 more than the 786,432 bytes (768 KB) every host accepts for one picture, whose base64 is 1,048,576 characters; nothing was written
+$ oad asset add app.oad.json big huge.png --no-shrink
+oad: huge.png: the picture is 768.1 KB, more than the 768 KB (786432 bytes) one picture may have; making pictures smaller is turned off for these tools; nothing was written: make it smaller first, such as 2048 pixels on its longer side as a JPEG, which fits
 ```
 
 `unpack` without `--out` rewrites `<file>` itself, and the pictures would be

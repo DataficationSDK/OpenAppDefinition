@@ -49,8 +49,8 @@ Commands:
                           needs a decision
   catalog <file> [<contract>]
                           summarize a catalog, or one contract in full
-  asset <action> <file>   add, remove, list, unpack or pack the pictures an
-                          app carries in its file
+  asset <action> <file>   add, remove, list, unpack, pack or clean the
+                          pictures an app carries in its file
   run <file>              start the app and print the address to open
   serve-mcp <file>        serve the app's agent surface over standard input
                           and output
@@ -300,6 +300,7 @@ ${EXIT_CODES}
        oad asset list <file> [--json]
        oad asset unpack <file> [--to <folder>] [--out <file>] [options]
        oad asset pack <file> --from <folder> [--out <file>]
+       oad asset clean <file> [<name>...] [--out <file>] [options]
 
 Works with the pictures an app carries in its own file, in its "assets"
 member. A picture is a PNG, JPEG, WebP or GIF of at most 4096 pixels on
@@ -314,13 +315,19 @@ picture data. A file is rewritten atomically, indented by two spaces, with
             beyond what every host accepts: 786,432 bytes for one picture,
             64 pictures, and 2,621,440 characters of base64 for all of them
             together. The path of the picture file is never written into
-            the app.
+            the app, and neither is the place where a photo was taken: the
+            GPS data of its EXIF and XMP metadata is removed first. On a
+            Mac, a picture with more bytes or pixels than that, or a HEIC,
+            is first made smaller with /usr/bin/sips (a JPEG of at most
+            2048 pixels on its longer side; a PNG stays a PNG while it fits
+            at 1024), and the person's file is left as it is.
   remove    takes the picture <name> out. As with oad patch, nothing is
             written when the result fails its checks, for example when a
             control still refers to the picture.
   list      lists each picture: its type, pixels and size, or that the
-            picture is not in this file, its credit and its source; then the
-            totals against what every host accepts.
+            picture is not in this file, its credit and its source, and a
+            warning when it tells where it was taken; then the totals
+            against what every host accepts.
   unpack    writes the definition without picture data. With --to, each
             picture is first written into the folder as <name>.<ending>
             (png, jpg, webp or gif). The digest of the definition does not
@@ -330,6 +337,12 @@ picture data. A file is rewritten atomically, indented by two spaces, with
             most 1,000 files) for bytes with the asset's digest, whatever the
             files are called. Exits 0 when every asset then has its picture,
             and 1 when some are still without one.
+  clean     removes the place where they were taken from the pictures the
+            file carries (all of them, or those named): the GPS data of
+            their EXIF and XMP metadata, nothing else. Each cleaned entry
+            gets the digest of its new bytes, and the change is recorded in
+            the history beside the file, as add does. oad validate and
+            list warn about a picture that still holds such a place.
 
 Options:
   --credit <text>         add: one line of at most 300 characters that
@@ -338,10 +351,12 @@ Options:
                           from, recorded for people and never loaded
   --replace               add: put the picture in place of the one of that
                           name
+  --no-shrink             add: refuse a picture that does not fit, rather
+                          than make it smaller
   --by person:<id>|agent:<id>
-                          add, remove: who made the change, recorded in the
+                          add, remove, clean: who made the change, recorded in the
                           history beside the file (required when there is one)
-  --intent <text>         add, remove: the request that led to the change,
+  --intent <text>         add, remove, clean: the request that led to the change,
                           for the history (default: what was done)
   --to <folder>           unpack: write the pictures into <folder>, which is
                           made when missing
@@ -349,8 +364,8 @@ Options:
   --discard               unpack: rewrite <file> without its pictures and
                           keep them nowhere
   --from <folder>         pack: the folder that holds the pictures
-  --out <file>            unpack, pack: write the result to <file> instead of
-                          rewriting <file>
+  --out <file>            unpack, pack, clean: write the result to <file>
+                          instead of rewriting <file>
   --registry <dir>        remove: also search <dir> for catalogs, design
                           systems and included definitions (repeatable)
   --json                  list: print the list as one JSON document
@@ -605,6 +620,10 @@ Options:
                           client; the tools answer in text only
   --no-fetch              add_asset fetches no picture from the web; a
                           picture is added from a file or as data only
+  --no-shrink             add_asset does not make a person's own picture
+                          smaller when it does not fit in an app (on a Mac,
+                          a large photo or a HEIC given by its path is made
+                          smaller with /usr/bin/sips by default)
   --fetch-hosts <a,b,...|any>
                           the hosts add_asset fetches pictures from, separated
                           by commas, a name that starts with a dot taking

@@ -7,6 +7,8 @@
  *   unpack <file>                      write the definition without picture data,
  *                                      and the pictures into a folder
  *   pack <file> --from <folder>        put pictures back from a folder, by digest
+ *   clean <file> [<name>...]           remove the place where the pictures
+ *                                      were taken from them
  *
  * Nothing here reaches the network: a picture is read from a regular file on
  * this computer, and `--source` only records, for people, the address the
@@ -14,7 +16,8 @@
  * way `oad patch` writes one: atomically, indented by two spaces, with
  * `assets` as its last member. A command that changes the definition (add,
  * remove) records the change in the history beside the file when there is
- * one, without picture data; unpack and pack change only where the bytes
+ * one, without picture data (clean too, when it rewrites the file itself);
+ * unpack and pack change only where the bytes
  * are kept, which leaves the digest of the definition, and so its history,
  * as it is.
  */
@@ -31,16 +34,22 @@ import {
   FLOOR_DEFINITION_BYTES,
   MAX_DOCUMENT_DEPTH,
   appendHistory,
+  assetLocationWarning,
+  assetsWithLocation,
   beyondFloor,
   definitionSize,
   digestBytesSync,
   isAssetName,
+  locationRemovalSentence,
   makeAssetEntry,
   readPictureHeader,
+  removePictureLocation,
   splitAssets,
   withoutAssetData,
 } from '@openappdefinition/core';
 import type { FloorExcess, History, HistoryAuthor } from '@openappdefinition/core';
+import { MAX_FIT_INPUT_BYTES, fitAvailable, fitPicture, fitRefusal } from '@openappdefinition/authoring/fit-picture';
+import type { FitRefusal, FitSettings } from '@openappdefinition/authoring/fit-picture';
 import { UsageError, expectPositionals, one, parseArgs } from '../args.ts';
 import type { OptionSpecs, Parsed } from '../args.ts';
 import { EXIT_OK, EXIT_PROBLEM, registries, shown } from '../context.ts';
@@ -54,14 +63,15 @@ import { cleanedLine, parseAuthor, serializeHistory, verifyHistory } from './pat
 
 const HISTORY: OptionSpecs = { by: { value: true }, intent: { value: true } };
 
-export const ASSET_ADD_OPTIONS: OptionSpecs = { help: {}, credit: { value: true }, source: { value: true }, replace: {}, ...HISTORY };
+export const ASSET_ADD_OPTIONS: OptionSpecs = { help: {}, credit: { value: true }, source: { value: true }, replace: {}, 'no-shrink': {}, ...HISTORY };
 export const ASSET_REMOVE_OPTIONS: OptionSpecs = { help: {}, ...HISTORY, registry: { value: true, repeat: true } };
 export const ASSET_LIST_OPTIONS: OptionSpecs = { help: {}, json: {} };
 export const ASSET_UNPACK_OPTIONS: OptionSpecs = { help: {}, to: { value: true }, out: { value: true }, force: {}, discard: {} };
 export const ASSET_PACK_OPTIONS: OptionSpecs = { help: {}, from: { value: true }, out: { value: true } };
+export const ASSET_CLEAN_OPTIONS: OptionSpecs = { help: {}, out: { value: true }, ...HISTORY };
 
 /** Every option of every action, for the help. */
-export const ASSET_OPTIONS: OptionSpecs = { ...ASSET_ADD_OPTIONS, ...ASSET_REMOVE_OPTIONS, ...ASSET_LIST_OPTIONS, ...ASSET_UNPACK_OPTIONS, ...ASSET_PACK_OPTIONS };
+export const ASSET_OPTIONS: OptionSpecs = { ...ASSET_ADD_OPTIONS, ...ASSET_REMOVE_OPTIONS, ...ASSET_LIST_OPTIONS, ...ASSET_UNPACK_OPTIONS, ...ASSET_PACK_OPTIONS, ...ASSET_CLEAN_OPTIONS };
 
 /** The most regular files `pack` looks through in its folder. */
 export const MAX_PACK_FILES = 1000;
@@ -69,7 +79,7 @@ export const MAX_PACK_FILES = 1000;
 /** The most entries of any kind `pack` lists in its folder. */
 export const MAX_PACK_ENTRIES = 10 * MAX_PACK_FILES;
 
-const ACTIONS = ['add', 'remove', 'list', 'unpack', 'pack'] as const;
+const ACTIONS = ['add', 'remove', 'list', 'unpack', 'pack', 'clean'] as const;
 
 type Obj = Record<string, unknown>;
 
@@ -79,13 +89,14 @@ function isObj(value: unknown): value is Obj {
 
 export async function assetCommand(argv: readonly string[], ctx: Context): Promise<number> {
   const [action, ...rest] = argv;
-  if (action === undefined) throw new UsageError('missing <action>: add, remove, list, unpack or pack');
+  if (action === undefined) throw new UsageError('missing <action>: add, remove, list, unpack, pack or clean');
   switch (action) {
     case 'add': return addAsset(rest, ctx);
     case 'remove': return removeAsset(rest, ctx);
     case 'list': return listAssets(rest, ctx);
     case 'unpack': return unpackAssets(rest, ctx);
     case 'pack': return packAssets(rest, ctx);
+    case 'clean': return cleanAssets(rest, ctx);
     default: throw new UsageError(`unknown action ${inline(JSON.stringify(action), 200)}; the actions are ${ACTIONS.join(', ')}`);
   }
 }
@@ -221,9 +232,18 @@ async function addAsset(argv: readonly string[], ctx: Context): Promise<number> 
     throw new InputError('asset.exists', `${loaded.label} already has an asset named ${name} (${pictureWords(old, bytesOf(loaded, old))}); give --replace to put the new picture in its place`);
   }
   const pictureLabel = shown(picture);
-  const bytes = await readBounded(ctx.path(picture), pictureLabel, FLOOR_ASSET_BYTES, (size) => new InputError('asset.dataBeyondFloor', size === undefined
+  // A picture that does not fit (too many bytes or pixels, or a HEIC) is made to fit on a Mac, so a larger file is read there.
+  const fitting: FitSettings = { enabled: !parsed.flags.has('no-shrink'), ...(ctx.io.testOnlyFit === undefined ? {} : { testOnly: ctx.io.testOnlyFit }) };
+  const available = await fitAvailable(fitting);
+  const read = await readBounded(ctx.path(picture), pictureLabel, available === 'ok' ? MAX_FIT_INPUT_BYTES : FLOOR_ASSET_BYTES, (size) => new InputError('asset.dataBeyondFloor', size === undefined
     ? `${pictureLabel}: the picture is larger than the ${bytesWords(FLOOR_ASSET_BYTES)} every host accepts for one picture, whose base64 is ${count(FLOOR_ASSET_DATA_CHARS)} characters; nothing was written`
-    : `${pictureLabel}: the picture is ${bytesWords(size)}, ${count(size - FLOOR_ASSET_BYTES)} more than the ${bytesWords(FLOOR_ASSET_BYTES)} every host accepts for one picture, whose base64 is ${count(FLOOR_ASSET_DATA_CHARS)} characters; nothing was written`));
+    : refusalWords(pictureLabel, fitRefusal(size, { heif: false }, available === 'ok' ? 'input-too-large' : available))));
+  const fit = await fitPicture(read, fitting);
+  if (fit.kind === 'refused') throw new InputError(fit.code === 'not-carried' ? 'asset.unrecognized' : read.length > FLOOR_ASSET_BYTES ? 'asset.dataBeyondFloor' : 'asset.tooLarge', refusalWords(pictureLabel, fit));
+  // The place where the picture was taken does not go into the app: it is removed before the digest is taken.
+  const cleaned = removePictureLocation(fit.kind === 'fitted' ? fit.bytes : read);
+  const bytes = cleaned.bytes;
+  const removedSentence = locationRemovalSentence(cleaned);
   const made = makeAssetEntry(bytes);
   if (!made.ok) {
     const header = readPictureHeader(bytes);
@@ -250,10 +270,18 @@ async function addAsset(argv: readonly string[], ctx: Context): Promise<number> 
   const done = old === undefined ? 'Added' : 'Replaced';
   const lines = await writeWithHistory(ctx, loaded, plan, after, joined, `${done} the picture ${name}`);
   const what = pictureWords(entry, bytes.length);
-  ctx.out(`${old === undefined ? `Added the picture ${name} to ${loaded.label}` : `Replaced the picture ${name} in ${loaded.label}`}: ${what}.\n` +
+  ctx.out((fit.kind === 'fitted' ? `${fit.sentence}\n` : '') +
+    `${old === undefined ? `Added the picture ${name} to ${loaded.label}` : `Replaced the picture ${name} in ${loaded.label}`}: ${what}.\n` +
+    (removedSentence !== undefined ? `${removedSentence}\n` : '') +
     `The app refers to it as "source": "asset:${name}", in the props of an image control.\n` +
     (lines.length > 0 ? `${lines.join('\n')}\n` : ''));
   return EXIT_OK;
+}
+
+/** A picture that does not fit and was not made to fit, in the words of this command. */
+function refusalWords(label: string, r: FitRefusal): string {
+  const what = r.what.charAt(0).toLowerCase() + r.what.slice(1);
+  return `${label}: ${what}${r.why === '' ? '' : `; ${r.why}`}; nothing was written: ${r.todo}`;
 }
 
 /** The number of bytes of an entry's picture when the file carries it. */
@@ -313,6 +341,8 @@ interface Listed {
   characters?: number;
   credit?: unknown;
   source?: unknown;
+  /** True when the file carries the picture and the picture says where it was taken. */
+  location?: boolean;
 }
 
 async function listAssets(argv: readonly string[], ctx: Context): Promise<number> {
@@ -320,6 +350,7 @@ async function listAssets(argv: readonly string[], ctx: Context): Promise<number
   expectPositionals(parsed, ['file']);
   const loaded = await readDefinition(ctx, parsed.positionals[0]!);
   const raw = isObj(loaded.doc['assets']) ? (loaded.doc['assets'] as Obj) : {};
+  const located = new Set(assetsWithLocation(loaded.doc));
   const listed: Listed[] = Object.keys(loaded.assets).map((name) => {
     const entry = loaded.assets[name] as Obj;
     const data = isObj(raw[name]) ? (raw[name] as Obj)['data'] : undefined;
@@ -328,6 +359,7 @@ async function listAssets(argv: readonly string[], ctx: Context): Promise<number
     if (typeof data === 'string') {
       out.characters = data.length;
       out.bytes = bytesOf(loaded, entry);
+      out.location = located.has(name);
     }
     return out;
   });
@@ -346,6 +378,7 @@ async function listAssets(argv: readonly string[], ctx: Context): Promise<number
         definition: { bytes: size, floor: FLOOR_DEFINITION_BYTES },
       },
       beyondFloor: beyond,
+      warnings: listed.filter((a) => a.location === true).map((a) => ({ name: a.name, message: assetLocationWarning(a.name) })),
     }));
     return EXIT_OK;
   }
@@ -357,6 +390,7 @@ async function listAssets(argv: readonly string[], ctx: Context): Promise<number
     lines.push(`  ${inline(a.name, 80)}: ${words}${a.inFile ? '' : '; its picture is not in this file'}`);
     if (typeof a.credit === 'string') lines.push(`    credit: ${inline(a.credit, 400)}`);
     if (typeof a.source === 'string') lines.push(`    source: ${inline(a.source, 2000)}`);
+    if (a.location === true) lines.push(`    warning: ${assetLocationWarning(inline(a.name, 80))}`);
   }
   const percent = (n: number, of: number): string => (n > 0 && n * 1000 < of ? 'less than 0.1%' : `${Math.floor((n / of) * 1000) / 10}%`);
   lines.push('Against what every host accepts:');
@@ -451,6 +485,73 @@ async function unpackAssets(argv: readonly string[], ctx: Context): Promise<numb
   lines.push(`Wrote ${targetLabel} without the data of ${carried.length === 0 ? 'any picture' : which}${carried.length === 0 ? '' : `, ${bytesWords(saved)} smaller`}.`);
   if (discard) lines.push(`The pictures were discarded; ${targetLabel} still names them by digest.`);
   else if (to !== undefined && carried.length > 0) lines.push(`oad asset pack ${targetLabel} --from ${shown(to)} puts them back.`);
+  ctx.out(`${lines.join('\n')}\n`);
+  return EXIT_OK;
+}
+
+// clean
+
+async function cleanAssets(argv: readonly string[], ctx: Context): Promise<number> {
+  const parsed = parseArgs(argv, ASSET_CLEAN_OPTIONS);
+  expectPositionals(parsed, ['file'], true);
+  const [file, ...asked] = parsed.positionals as [string, ...string[]];
+  const outArg = one(parsed, 'out');
+  if (outArg === '-') throw new UsageError('--out names a file');
+  const outPath = outArg === undefined ? undefined : ctx.path(outArg);
+  const inPlace = outPath === undefined || outPath === ctx.path(file) || (await sameFile(outPath, ctx.path(file)));
+  // The history beside <file> records the changes of <file>; a copy written elsewhere has none of its own.
+  if (!inPlace && (one(parsed, 'by') !== undefined || one(parsed, 'intent') !== undefined)) {
+    throw new UsageError('--by and --intent record the change in the history beside the file, and with --out the file itself is not changed');
+  }
+  const loaded = await readDefinition(ctx, file);
+  const unknown = asked.find((n) => !Object.hasOwn(loaded.assets, n));
+  if (unknown !== undefined) {
+    const names = Object.keys(loaded.assets);
+    throw new InputError('asset.unknown', `${loaded.label} has no asset named ${inline(JSON.stringify(unknown), 100)}; ${names.length === 0 ? 'it has no assets' : `its assets are ${names.map((n) => inline(n, 80)).join(', ')}`}; nothing was written`);
+  }
+  const names = asked.length > 0 ? [...new Set(asked)] : Object.keys(loaded.assets);
+  const carried = new Set(namesWithData(loaded.doc));
+  const lines: string[] = [];
+  const assets: Obj = { ...loaded.assets };
+  const bytesByDigest = new Map(loaded.parts.bytes);
+  const cleaned: string[] = [];
+  for (const name of names) {
+    const entry = loaded.assets[name] as Obj;
+    const digest = entry['digest'];
+    const bytes = carried.has(name) && typeof digest === 'string' ? loaded.parts.bytes.get(digest) : undefined;
+    if (bytes === undefined) {
+      lines.push(`${inline(name, 80)}: its picture is not in this file, so nothing was done.`);
+      continue;
+    }
+    const removal = removePictureLocation(bytes);
+    const sentence = locationRemovalSentence(removal);
+    if (removal.bytes === bytes) {
+      lines.push(`${inline(name, 80)}: its picture does not say where it was taken; it is as it was.`);
+      continue;
+    }
+    const made = makeAssetEntry(removal.bytes);
+    if (!made.ok) {
+      lines.push(`${inline(name, 80)}: its picture could not be read once its hidden data was removed (${made.message}); it is as it was.`);
+      continue;
+    }
+    assets[name] = { ...entry, digest: made.entry.digest };
+    bytesByDigest.set(made.entry.digest, removal.bytes);
+    cleaned.push(name);
+    const what = sentence ?? 'An empty GPS record was removed from the picture.';
+    lines.push(`${inline(name, 80)}: ${what} Its digest is now ${made.entry.digest}.`);
+  }
+  const after = withAssets(loaded.parts.definition, assets);
+  const { definition: joined } = await putTogether(after, bytesByDigest);
+  if (!inPlace) {
+    await writeAtomic(outPath!, definitionFileText(cleaned.length > 0 ? joined : loaded.doc), shown(outArg!));
+    lines.push(`Wrote ${shown(outArg!)}; ${loaded.label} is as it was.`);
+  } else if (cleaned.length === 0) {
+    lines.push('Nothing was written.');
+  } else {
+    const plan = await planHistory(ctx, parsed, loaded);
+    const historyLines = await writeWithHistory(ctx, loaded, plan, after, joined, `Removed the place where the picture${cleaned.length === 1 ? '' : 's'} ${cleaned.join(', ')} ${cleaned.length === 1 ? 'was' : 'were'} taken`);
+    lines.push(`Wrote ${loaded.label}.`, ...historyLines);
+  }
   ctx.out(`${lines.join('\n')}\n`);
   return EXIT_OK;
 }
