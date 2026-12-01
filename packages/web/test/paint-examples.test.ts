@@ -105,8 +105,8 @@ function fill(window: Window, form: Element): void {
 
 const visual = exampleNames().filter((n) => example(n).definition.surfaces?.visual !== undefined);
 
-test('the examples with a visual surface are the fifteen expected', () => {
-  assert.deepEqual(visual, ['component-gallery', 'expense-agent', 'five-in-a-row', 'grid-sketch', 'orrery', 'purchase-approval', 'rosette', 'site-inspection', 'slide', 'stackfall', 'support-dashboard', 'support-dashboard-premium', 'trip-planner', 'trip-savings', 'word-game']);
+test('the examples with a visual surface are the sixteen expected', () => {
+  assert.deepEqual(visual, ['component-gallery', 'expense-agent', 'five-in-a-row', 'grid-sketch', 'orrery', 'purchase-approval', 'rosette', 'site-inspection', 'slide', 'stackfall', 'support-dashboard', 'support-dashboard-premium', 'table-for-two', 'trip-planner', 'trip-savings', 'word-game']);
 });
 
 for (const name of visual) {

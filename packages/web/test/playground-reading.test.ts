@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAX_DOCUMENT, MAX_FILE, findingsText, hasVisual, kindOf, notADefinition, viewOf } from '../playground/reading.ts';
+import { FLOOR_ASSETS_DATA_CHARS, FLOOR_DEFINITION_BYTES, definitionSize } from '@openappdefinition/core';
+import { INDENTED, MAX_DEFINITION, MAX_FILE, MAX_TEXT, findingsText, hasVisual, kindOf, notADefinition, viewOf } from '../playground/reading.ts';
 import { SPAN_DEPTH, readJson, spanOf } from '../playground/json.ts';
 import { OWN, SAMPLE_ORDER } from '../playground/samples.ts';
 import { repo } from './helpers.ts';
@@ -58,9 +59,19 @@ test('the findings as text: one to a line, each with its line, its kind and its 
   assert.match(findingsText([]), /found nothing to report/);
 });
 
-test('the bounds: a document of two million characters is checked, and a file of up to 2 MB is read', () => {
-  assert.equal(MAX_DOCUMENT, 2_000_000);
-  assert.equal(MAX_FILE, 2_000_000);
+test('the bounds: a definition as large as every host accepts, written with indentation, and a file of it with as many pictures as every host accepts', () => {
+  assert.equal(MAX_DEFINITION, FLOOR_DEFINITION_BYTES);
+  assert.equal(MAX_DEFINITION, 2_621_440);
+  assert.equal(MAX_TEXT, 7_864_320);
+  assert.equal(MAX_FILE, MAX_TEXT + FLOOR_ASSETS_DATA_CHARS + 64 * 32);
+  assert.equal(MAX_FILE, 10_487_808);
+  // Every sample, written with indentation as the playground writes it, is within the allowance for indentation.
+  for (const name of SAMPLE_ORDER) {
+    const definition = read(`examples/${name}/${name}.oad.json`) as { assets?: Record<string, { data?: string }> };
+    for (const entry of Object.values(definition.assets ?? {})) delete entry.data;
+    const ratio = `${JSON.stringify(definition, null, 2)}\n`.length / definitionSize(definition);
+    assert.ok(ratio > 1 && ratio < INDENTED, `${name}: ${ratio.toFixed(2)} times as long with indentation`);
+  }
 });
 
 test('a text nested a hundred thousand deep is read at once, and a finding deep inside it points at the deepest value with a span', () => {

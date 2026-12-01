@@ -315,9 +315,11 @@ const INTERACTIONS: Record<string, Interaction> = {
   'five-in-a-row': { steps: [{ board: [0.5, 0.55] }], expectText: 'White at', codeRuns: 1 },
   'rosette': { steps: [{ press: 'Surprise me' }], expectText: '8 petals in 4 rings' },
   'slide': { steps: [{ press: 'New game' }], expectText: 'A new 3 by 3 game' },
+  // The card with a photo: the defaults asked for as they stand.
+  'table-for-two': { steps: [{ press: 'Ask for the table' }], expectText: 'A table for 2 people' },
 };
 
-const VISUAL_EXAMPLES = ['component-gallery', 'expense-agent', 'five-in-a-row', 'grid-sketch', 'orrery', 'purchase-approval', 'rosette', 'site-inspection', 'slide', 'stackfall', 'support-dashboard', 'support-dashboard-premium', 'support-desk', 'trip-planner', 'trip-savings', 'word-game'];
+const VISUAL_EXAMPLES = ['component-gallery', 'expense-agent', 'five-in-a-row', 'grid-sketch', 'orrery', 'purchase-approval', 'rosette', 'site-inspection', 'slide', 'stackfall', 'support-dashboard', 'support-dashboard-premium', 'support-desk', 'table-for-two', 'trip-planner', 'trip-savings', 'word-game'];
 
 async function waitFor(evaluate: Evaluate, expression: string, ms: number): Promise<boolean> {
   for (let i = 0; i < ms / 100; i++) {

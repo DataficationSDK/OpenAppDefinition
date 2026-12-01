@@ -161,7 +161,11 @@ interface Written {
  * examples/<name>.json holds the definition, its sample data and the files
  * of the registry documents it needs, each written once to
  * examples/documents/, so that a visitor who tries several samples fetches
- * the core catalog and the default design only once.
+ * the core catalog and the default design only once. A definition keeps the
+ * pictures it carries (`data` in its `assets`), as its file in the
+ * repository does: the playground takes them out where a sample comes in,
+ * as it does for a file a person opens, so a sample needs one request and
+ * one way in, and only a sample that carries pictures is the larger for it.
  */
 function writeExamples(): Written[] {
   const all = documents();

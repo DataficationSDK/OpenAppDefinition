@@ -12,7 +12,7 @@
  * are not followed and pictures from the web are not loaded.
  */
 import { MemoryRegistry, check } from '@openappdefinition/core';
-import type { Definition, Diagnostic, Linked } from '@openappdefinition/core';
+import type { AssetSource, Definition, Diagnostic, Linked } from '@openappdefinition/core';
 import { AuditLog, GrantStore } from '@openappdefinition/grants';
 import type { Principal } from '@openappdefinition/grants';
 import { agentManifest } from '@openappdefinition/inspect';
@@ -25,6 +25,8 @@ import type { ResolvedSurface } from '@openappdefinition/view';
 import { createShellRouter, createWorkerCodeRunner, hasIcon, installFontData, mountLocalApp, pagePlace, webControls } from '../src/index.ts';
 import type { LocalApp, WorkerCodeRunner } from '../src/index.ts';
 import { HELD_DOCUMENTS, OWN, fontData } from './common.ts';
+export { beyondHosts, pictureSource, takePictures, withPictures } from './picture-bytes.ts';
+export type { TakenPictures } from './picture-bytes.ts';
 import { samplePlace } from './samples.ts';
 import type { SamplePerson } from './samples.ts';
 
@@ -125,7 +127,10 @@ export interface Frame {
 
 export interface RunOptions {
   frames: Frame[];
+  /** The definition to run, with or without the data of its pictures. */
   definition: unknown;
+  /** The pictures held beside it, for its assets that come without data. */
+  pictures?: AssetSource;
   linked: Linked;
   sample: Sample;
   /** The colour mode the app starts in. */
@@ -310,6 +315,7 @@ export async function run(o: RunOptions): Promise<Running> {
       host,
       router,
       definition: o.definition as Definition,
+      ...(o.pictures === undefined ? {} : { assetSource: o.pictures }),
       load: { principal: principal(frame.person), instance: 'playground', device: `browser-${frame.person.id}` },
       files: set.files,
       registry: o.sample.registry,

@@ -44,6 +44,7 @@ export interface SampleEntry extends SampleWords {
 export const SAMPLE_ORDER: readonly string[] = [
   'component-gallery',
   'stackfall',
+  'table-for-two',
   'purchase-approval',
   'orrery',
   'support-dashboard',
@@ -84,6 +85,7 @@ export const DEFAULT_PEOPLE: readonly [SamplePerson, SamplePerson] = [
 export const SAMPLE_WORDS: Readonly<Record<string, SampleWords>> = {
   'component-gallery': { line: 'Every built-in control, page by page: words and figures, inputs, forms, lists and tables, charts, layout and a canvas.' },
   'stackfall': { line: 'A falling-blocks game on a canvas: symbols, groups, motion paced by one rule, and keys and touch buttons.' },
+  'table-for-two': { line: 'A booking card for a restaurant: a day, a time and a party size, and a photo on top that travels inside the app’s own file.' },
   'orrery': { line: 'The Solar System in motion: groups turned by a rule each second, gradients, and planets picked by pointer or keys.' },
   'five-in-a-row': { line: 'Five in a row against a computer whose move is code in a sandbox: stones as symbols that glide into place.' },
   'rosette': { line: 'A pattern studio: sliders and a palette place one petal, drawn once as a symbol, in turned rings that glide.' },

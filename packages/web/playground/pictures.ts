@@ -1,0 +1,171 @@
+/**
+ * The pictures of the document in the playground's editor. The editor holds
+ * a definition without the bytes of its pictures: each asset is its entry
+ * (type, digest, size, credit, source), and the bytes are kept beside the
+ * editor, by digest, for as long as the document is open. These are the
+ * parts of that which need no runtime: finding `data` in a document, taking
+ * it out of the text as the text was written, the line that says what the
+ * document carries, and the findings for pictures that came in and could
+ * not be kept. Taking the bytes apart and putting them back is the engine's
+ * (`engine.ts`), which holds the core package.
+ */
+import { readJson } from './json.ts';
+import type { Diagnostic } from '@openappdefinition/core';
+
+type Entry = Record<string, unknown>;
+
+function isRecord(value: unknown): value is Entry {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** A picture that came in with a document and was not kept, and why, in words that never repeat its data. */
+export interface PictureProblem {
+  /** The asset's name. */
+  name: string;
+  /** The entry's `digest` as it came, when it was a string. */
+  digest: string | undefined;
+  /** The code a host or a validator gives the problem, such as `asset.digestMismatch`. */
+  code: string;
+  message: string;
+}
+
+/** The entries of a definition's `assets` that are objects, by name, in the order of the document. */
+export function assetEntries(doc: unknown): [string, Entry][] {
+  if (!isRecord(doc) || !Object.hasOwn(doc, 'assets')) return [];
+  const assets = doc['assets'];
+  if (!isRecord(assets)) return [];
+  const out: [string, Entry][] = [];
+  for (const name of Object.keys(assets)) {
+    const entry = assets[name];
+    if (isRecord(entry)) out.push([name, entry]);
+  }
+  return out;
+}
+
+/** Whether an entry of a definition's `assets` holds `data`. */
+export function hasPictureData(doc: unknown): boolean {
+  return assetEntries(doc).some(([, entry]) => Object.hasOwn(entry, 'data'));
+}
+
+/** A name as a token of a JSON Pointer. */
+function pointerToken(name: string): string {
+  return name.replace(/~/g, '~0').replace(/\//g, '~1');
+}
+
+/** The JSON Pointer of an asset's entry. */
+export function assetPointer(name: string): string {
+  return `/assets/${pointerToken(name)}`;
+}
+
+function space(c: string | undefined): boolean {
+  return c === ' ' || c === '\n' || c === '\r' || c === '\t';
+}
+
+/**
+ * The text with the `data` member of every asset entry taken out, with the
+ * comma that went with it, and everything else as it was written: the same
+ * indentation, the same order, the same lines. `doc` is the text read as
+ * JSON. Undefined when a member cannot be placed in the text, or when the
+ * text without them would still hold `data` (a name written twice, say):
+ * the caller then writes the definition anew.
+ */
+export function withoutDataText(text: string, doc: unknown): string | undefined {
+  const names = assetEntries(doc).filter(([, entry]) => Object.hasOwn(entry, 'data')).map(([name]) => name);
+  if (names.length === 0) return text;
+  const reading = readJson(text);
+  if (reading.error !== undefined) return undefined;
+  const cuts: [number, number][] = [];
+  for (const name of names) {
+    const span = reading.spans.get(`${assetPointer(name)}/data`);
+    if (span?.name === undefined) return undefined;
+    let from = span.name;
+    let to = span.end;
+    let after = to;
+    while (space(text[after])) after++;
+    if (text[after] === ',') {
+      // A member follows: the comma after this one goes, and the space up to the next member.
+      to = after + 1;
+      while (space(text[to])) to++;
+    } else {
+      // The last member: the comma before it goes, with the space before it.
+      let before = from - 1;
+      while (before >= 0 && space(text[before])) before--;
+      if (text[before] === ',') from = before;
+    }
+    cuts.push([from, to]);
+  }
+  cuts.sort((a, b) => b[0] - a[0]);
+  let out = text;
+  for (const [from, to] of cuts) out = out.slice(0, from) + out.slice(to);
+  try {
+    return hasPictureData(JSON.parse(out)) ? undefined : out;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A size in bytes as the line under the editor says it: 134 KB, 1.2 MB. */
+export function sizeWords(bytes: number): string {
+  if (bytes < 1_000_000) return `${Math.max(1, Math.round(bytes / 1000))} KB`;
+  return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+/**
+ * What the document carries: the entries of its `assets` whose picture the
+ * playground holds, which a saved file holds too, as "Carries 1 picture,
+ * 134 KB". Empty when it carries none.
+ */
+export function carriesWords(doc: unknown, held: ReadonlyMap<string, Uint8Array>): string {
+  let count = 0;
+  let bytes = 0;
+  for (const [, entry] of assetEntries(doc)) {
+    const digest = entry['digest'];
+    const b = typeof digest === 'string' ? held.get(digest) : undefined;
+    if (b === undefined) continue;
+    count++;
+    bytes += b.length;
+  }
+  if (count === 0) return '';
+  return `Carries ${count} ${count === 1 ? 'picture' : 'pictures'}, ${sizeWords(bytes)}`;
+}
+
+/** A name as it appears in words: quoted, and cut short. */
+function quoted(name: string): string {
+  return JSON.stringify(name.length > 64 ? `${name.slice(0, 64)}…` : name);
+}
+
+/**
+ * The findings for pictures that came in with the document and were not
+ * kept: one error for each entry still in the text under the same name and
+ * digest whose picture the playground does not hold. A host refuses a
+ * document whose `data` breaks a rule, so the playground does not run it
+ * either; taking the entry out, or bringing the document in again with a
+ * picture that can be used, clears it.
+ */
+export function pictureFindings(doc: unknown, held: ReadonlyMap<string, Uint8Array>, refused: ReadonlyMap<string, PictureProblem>): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  for (const [name, entry] of assetEntries(doc)) {
+    const problem = refused.get(name);
+    const digest = entry['digest'];
+    if (problem === undefined || problem.digest !== digest) continue;
+    if (typeof digest === 'string' && held.has(digest)) continue;
+    out.push({
+      code: problem.code,
+      severity: 'error',
+      pointer: assetPointer(name),
+      message: `The picture ${quoted(name)} was taken out of the text and not kept, as a host would not show it: ${problem.message}. Take the entry out, or bring the document in again with a picture that can be used.`,
+    });
+  }
+  return out;
+}
+
+/** The line said when pictures were taken out of a text that was pasted. */
+export function pastedWords(kept: number, refused: number): string {
+  const all = kept + refused;
+  if (all === 0) return '';
+  const were = all === 1 ? 'was' : 'were';
+  const what = all === 1 ? 'The picture in the pasted text' : `The ${all} pictures in the pasted text`;
+  if (refused === 0) return `${what} ${were} taken out of the text and ${all === 1 ? 'is' : 'are'} kept beside it.`;
+  if (kept === 0) return `${what} ${were} taken out of the text and could not be used: see the findings.`;
+  return `${what} were taken out of the text: ${kept} ${kept === 1 ? 'is' : 'are'} kept beside it, and ${refused} could not be used: see the findings.`;
+}

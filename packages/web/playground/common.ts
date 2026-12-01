@@ -14,7 +14,7 @@ import BASE_STYLES from './base.css';
 
 // Everything the two forms and the engine share travels in one chunk: the reader of documents and the samples' people come with it.
 export { DEFAULT_PEOPLE, OWN } from './samples.ts';
-export { MAX_DOCUMENT, MAX_FILE, findingsText, hasVisual, kindOf, notADefinition, viewOf } from './reading.ts';
+export { MAX_DEFINITION, MAX_FILE, MAX_TEXT, findingsText, hasVisual, kindOf, notADefinition, viewOf } from './reading.ts';
 
 export type Mode = 'light' | 'dark';
 

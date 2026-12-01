@@ -5,10 +5,38 @@
  * text a person can paste back to whoever wrote the document.
  */
 
-/** The longest document the playground checks and runs, in characters; a longer one is said to be too long, and is still kept and editable. */
-export const MAX_DOCUMENT = 2_000_000;
-/** The largest file read from this computer, in bytes: a larger one is not read at all. */
-export const MAX_FILE = 2_000_000;
+import { FLOOR_ASSETS_DATA_CHARS, FLOOR_ASSET_COUNT, FLOOR_DEFINITION_BYTES } from '@openappdefinition/core';
+
+/**
+ * The largest definition the playground checks and runs, measured as every
+ * host measures it (core section 18.1): its JSON without insignificant white
+ * space and without the `data` of its pictures, in UTF-8 bytes. It is the
+ * size every host accepts; a larger one is said to be too large, and is
+ * still kept and editable.
+ */
+export const MAX_DEFINITION = FLOOR_DEFINITION_BYTES;
+/**
+ * How much longer a definition grows when it is written with indentation:
+ * the samples grow from one and a half to a little over two and a half
+ * times, and the playground allows three.
+ */
+export const INDENTED = 3;
+/** The longest text of a definition without the data of its pictures, written with indentation: three times `MAX_DEFINITION`. */
+export const MAX_TEXT = MAX_DEFINITION * INDENTED;
+/** The characters each picture's `data` member adds to a file beside the data itself: its name, its quotes, a comma, a line break and indentation, generously. */
+const DATA_MEMBER = 32;
+/**
+ * The largest file read from this computer, in bytes, and the longest text
+ * the editor reads before it checks it, in characters: a definition of
+ * `MAX_TEXT` with the data of as many pictures as every host accepts. A
+ * larger file is not read at all.
+ */
+export const MAX_FILE = MAX_TEXT + FLOOR_ASSETS_DATA_CHARS + FLOOR_ASSET_COUNT * DATA_MEMBER;
+
+/** A count as the playground's sentences write it, with separators: 2,621,440. */
+export function counted(n: number): string {
+  return n.toLocaleString('en-US');
+}
 
 /** What a JSON document is, by the member every kind of OAD document starts with. */
 export type DocumentKind = 'definition' | 'catalog' | 'design' | 'not-an-object' | 'other';
@@ -64,7 +92,7 @@ export interface FindingLine {
   message: string;
 }
 
-function counted(items: readonly FindingLine[]): string {
+function findingsCounted(items: readonly FindingLine[]): string {
   const errors = items.filter((x) => x.severity === 'error').length;
   const warnings = items.length - errors;
   const n = (k: number, one: string, many: string): string => `${k} ${k === 1 ? one : many}`;
@@ -79,5 +107,5 @@ function counted(items: readonly FindingLine[]): string {
 export function findingsText(items: readonly FindingLine[]): string {
   if (items.length === 0) return 'The OAD playground’s check found nothing to report in this app definition.\n';
   const lines = items.map((x) => `- Line ${x.line}${x.column === undefined ? '' : `, column ${x.column}`}, ${x.severity === 'error' ? 'error' : 'warning'} ${x.code}: ${x.message}`);
-  return `The OAD playground’s check found ${counted(items)} in this app definition:\n\n${lines.join('\n')}\n`;
+  return `The OAD playground’s check found ${findingsCounted(items)} in this app definition:\n\n${lines.join('\n')}\n`;
 }

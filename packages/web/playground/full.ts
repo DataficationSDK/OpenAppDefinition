@@ -19,6 +19,12 @@
  * checked, and run with no sample data. The document is kept in this
  * page's memory only, while the page is open, and never put in the address.
  *
+ * The pictures a definition carries never reach the editor: wherever a
+ * document comes in (a sample, a file, a paste), their data is taken out of
+ * its text and the bytes are kept beside the editor, by digest, for as long
+ * as the document is open (`pictures.ts`, `picture-bytes.ts`). The app runs
+ * from the text with the pictures kept, and Save puts them back in.
+ *
  * How a page embeds it: everything is drawn in the shadow root of the
  * first `oad-playground` element of the page without `show="app"`; every file is addressed from this
  * module's own address; the colour mode follows `data-theme` on the page's
@@ -34,7 +40,9 @@ import { lineStarts, outlineOf, placeOf, readJson, spanOf } from './json.ts';
 import type { Span } from './json.ts';
 import { DEFAULT_PEOPLE, OWN } from './samples.ts';
 import { SAMPLES, SAMPLE_NAME, applyRootMode, baseStyles, e, fullHost, heldWords, here, onPageMode, pageMode as modeOfPage, windowDocument, windowStyles } from './common.ts';
-import { MAX_DOCUMENT, MAX_FILE, findingsText, hasVisual, notADefinition } from './reading.ts';
+import { MAX_FILE, MAX_TEXT, counted, findingsText, hasVisual, notADefinition } from './reading.ts';
+import { carriesWords, hasPictureData, pastedWords, pictureFindings, withoutDataText } from './pictures.ts';
+import type { PictureProblem } from './pictures.ts';
 import type { FindingLine } from './reading.ts';
 import type { Mode } from './common.ts';
 import type { SampleEntry, SamplePerson } from './samples.ts';
@@ -328,8 +336,17 @@ const stage = h('section', { class: 'oadpg-stage', attrs: { id: 'oadpg-panel-app
 const helpId = 'oadpg-editor-help';
 const privateLine = h('p', { class: 'oadpg-private', attrs: { id: 'oadpg-private' } }, icon('lock'), h('span', null, 'This document stays in this tab and is sent nowhere.'), h('span', { class: 'oadpg-said', attrs: { role: 'status' } }));
 const said = privateLine.querySelector('.oadpg-said') as HTMLElement;
+/* What the document carries, and what happened to the pictures of a paste: one quiet line, empty when there is nothing to say. */
+const carriesWhat = h('span', { class: 'oadpg-carries-what' });
+const pastedLine = h('span', { class: 'oadpg-pasted', attrs: { role: 'status' } });
+const carriesLine = h('p', { class: 'oadpg-carries', attrs: { hidden: true } }, icon('image'), carriesWhat, pastedLine);
 const help = h('span', { class: 'oadpg-label', attrs: { id: helpId } }, 'JSON. Tab and Shift+Tab indent. Press Escape and then Tab to leave the editor. The check runs after a pause in typing.');
 const editor = new Editor(e, { label: 'The definition', describedBy: `${helpId} oadpg-private`, onChange: () => edited(), onSave: () => save() });
+/** A paste is checked at once, so that the data of a picture in it leaves the text before the page is drawn again. */
+let pasting = false;
+editor.textarea.addEventListener('paste', () => {
+  pasting = true;
+});
 const outline = h('nav', { class: 'oadpg-outline', attrs: { 'aria-label': 'Parts of the document' } });
 const status = h('p', { class: 'oadpg-status', attrs: { role: 'status', 'aria-live': 'polite', 'data-state': 'waiting' } }, 'Loading the sample…');
 const findings = h('div', { class: 'oadpg-findings', attrs: { hidden: true } });
@@ -343,7 +360,7 @@ const saveButton = h('button', { class: ['oadpg-btn', 'oadpg-btn--quiet', 'oadpg
 const docActions = h('div', { class: 'oadpg-doc-actions' }, undoButton, copyButton, saveButton);
 const narrowActions = h('div', { class: 'oadpg-narrow-actions' });
 
-const documentPanel = h('div', { class: 'oadpg-panel', attrs: { id: 'oadpg-panel-document', role: 'tabpanel', 'aria-labelledby': 'oadpg-tab-document' } }, h('div', { class: 'oadpg-docbar' }, outline, narrowActions), editor.element, check, privateLine, help);
+const documentPanel = h('div', { class: 'oadpg-panel', attrs: { id: 'oadpg-panel-document', role: 'tabpanel', 'aria-labelledby': 'oadpg-tab-document' } }, h('div', { class: 'oadpg-docbar' }, outline, narrowActions), editor.element, check, carriesLine, privateLine, help);
 const textScreen = h('pre', { class: 'oadpg-screen', attrs: { 'aria-label': 'The screen as text' } });
 const textPanel = h('div', { class: 'oadpg-panel', attrs: { id: 'oadpg-panel-text', role: 'tabpanel', 'aria-labelledby': 'oadpg-tab-text', hidden: true } },
   h('div', { class: 'oadpg-face' },
@@ -616,6 +633,15 @@ let queue: Promise<void> = Promise.resolve();
 let codeRuns = 0;
 /** How many times an app was started in this page, for a check of the page. */
 let runs = 0;
+/** The pictures of the document in the editor, by digest: kept beside the editor for as long as the document is open. */
+let held = new Map<string, Uint8Array>();
+/** The pictures that came in with the document and were not kept, by asset name. */
+let refused = new Map<string, PictureProblem>();
+/** The engine once it has arrived, for saving at once, within the press that asked for it. */
+let engineNow: typeof EngineModule | undefined;
+void engine.then((m) => {
+  engineNow = m;
+}, () => undefined);
 
 function setState(name: 'loading' | 'ready' | 'failed' | 'invite'): void {
   root.setAttribute('data-state', name);
@@ -648,7 +674,7 @@ function showSample(x: SampleEntry | undefined, title: string): void {
 /** Chooses a sample, or the entry for a document of the visitor's own: loads it, puts its document in the editor and starts it, without reloading the page. */
 async function choose(name: string, push: boolean): Promise<void> {
   // What the visitor wrote or pasted as their own document is kept while the page is open, for when they come back to it.
-  if (state.own) ownText = editor.text();
+  if (state.own) keepOwn();
   const own = name === OWN;
   const listed = own ? undefined : SAMPLES.find((x) => x.name === name);
   state.own = own;
@@ -683,18 +709,25 @@ async function choose(name: string, push: boolean): Promise<void> {
     const loaded = await m.loadSample(name, early);
     if (mine !== generation) return;
     sample = loaded;
-    original = `${JSON.stringify(loaded.definition, null, 2)}\n`;
+    // The sample's pictures are taken out of its definition and kept beside the editor, which shows each as its entry.
+    const taken = m.takePictures(loaded.definition);
+    const definition = taken.definition;
+    held = taken.bytes;
+    refused = new Map(taken.problems.map((p) => [p.name, p]));
+    original = `${JSON.stringify(definition, null, 2)}\n`;
     editor.setText(original);
-    const title = (loaded.definition as { meta?: { name?: unknown } }).meta?.name;
+    setPasted('');
+    const title = (definition as { meta?: { name?: unknown } }).meta?.name;
     if (listed === undefined && typeof title === 'string') showSample(undefined, title);
     memory = m.freshMemory();
     lastGood = undefined;
-    const checked = m.checkDocument(loaded.definition, loaded);
+    const checked = withPictureFindings(m.checkDocument(definition, loaded), definition);
     root.setAttribute('data-check-ms', checked.ms.toFixed(1));
-    showOutline(loaded.definition);
+    showOutline(definition);
+    showCarries(definition);
     showFindings(checked, original, true);
     if (checked.ok && checked.linked !== undefined) {
-      lastGood = { definition: loaded.definition, checked };
+      lastGood = { definition, checked };
       manifest = undefined;
       await startRunning(m, mine, undefined);
     }
@@ -712,7 +745,11 @@ async function chooseOwn(): Promise<void> {
     lastGood = undefined;
     manifest = undefined;
     original = '';
+    held = ownHeld;
+    refused = ownRefused;
     editor.setText(ownText);
+    setPasted('');
+    showCarries(null);
     showOutline(null);
     ownStage(true);
     setState('loading');
@@ -758,6 +795,7 @@ async function startRunning(m: typeof EngineModule, mine: number, start: string 
     started = await m.run({
       frames: docs.map((d, i) => ({ document: d, person: people[i] as SamplePerson })),
       definition: lastGood.definition,
+      pictures: m.pictureSource(held),
       linked: lastGood.checked.linked,
       sample,
       mode: appMode(),
@@ -834,6 +872,12 @@ let pause: ReturnType<typeof setTimeout> | undefined;
 
 function edited(): void {
   if (pause !== undefined) clearTimeout(pause);
+  if (pasting) {
+    pasting = false;
+    pause = undefined;
+    void checkNow();
+    return;
+  }
   pause = setTimeout(() => void checkNow(), PAUSE_MS);
 }
 
@@ -845,10 +889,11 @@ async function checkNow(): Promise<void> {
   if (state.own && text.trim() === '') {
     setFindings('empty', 'Waiting for a document: paste one into the editor, or choose a file.', []);
     editor.setMarks([]);
+    showCarries(null);
     return;
   }
-  if (text.length > MAX_DOCUMENT) {
-    setFindings('too-large', `This document is ${Math.round(text.length / 1000)} KB, longer than the playground checks and runs (${MAX_DOCUMENT / 1_000_000} MB). ${keeps()}`, []);
+  if (text.length > MAX_FILE) {
+    setFindings('too-large', `This text is ${counted(text.length)} characters, longer than the playground reads: ${counted(MAX_FILE)}, a definition of up to ${counted(MAX_TEXT)} characters written with indentation, and the data of its pictures. ${keeps()}`, []);
     editor.setMarks([]);
     return;
   }
@@ -876,7 +921,23 @@ async function checkNow(): Promise<void> {
   }
   const m = await engine;
   if (text !== editor.text()) return;
-  const checked = m.checkDocument(parsed, sample);
+  if (hasPictureData(parsed)) {
+    // A paste brought pictures: their data leaves the text, and they are kept beside it.
+    const brought = bringIn(m, text, parsed, false);
+    editor.setText(brought.text);
+    if (state.own) ownText = brought.text;
+    setPasted(pastedWords(brought.kept, brought.refused));
+    return checkNow();
+  }
+  showCarries(parsed);
+  const over = m.beyondHosts(parsed);
+  if (over !== undefined) {
+    setFindings('too-large', `This definition is more than every host accepts, so the playground does not check or run it. ${over}. ${keeps()}`, []);
+    editor.setMarks([]);
+    showOutline(parsed);
+    return;
+  }
+  const checked = withPictureFindings(m.checkDocument(parsed, sample), parsed);
   root.setAttribute('data-check-ms', checked.ms.toFixed(1));
   showOutline(parsed);
   showFindings(checked, text, false);
@@ -892,6 +953,43 @@ async function checkNow(): Promise<void> {
     }
     await restart({ fresh: false });
   }
+}
+
+/**
+ * Takes the pictures out of a text that came in with their data: the bytes
+ * that keep the rules are kept beside the editor by digest, the others are
+ * remembered by name to be said as findings, and the text is given back
+ * without any `data`, written as it was. `fresh` lets go of the pictures of
+ * the document before, for a file that takes its place.
+ */
+function bringIn(m: typeof EngineModule, text: string, parsed: unknown, fresh: boolean): { text: string; kept: number; refused: number } {
+  const taken = m.takePictures(parsed);
+  if (fresh) {
+    held = new Map();
+    refused = new Map();
+  }
+  for (const [digest, bytes] of taken.bytes) held.set(digest, bytes);
+  for (const p of taken.problems) refused.set(p.name, p);
+  const out = withoutDataText(text, parsed) ?? `${JSON.stringify(taken.definition, null, 2)}\n`;
+  return { text: out, kept: taken.bytes.size, refused: taken.problems.length };
+}
+
+/** The check's findings with those of the pictures that came in and were not kept: a document with such a picture does not run, as no host would run it. */
+function withPictureFindings(checked: Checked, doc: unknown): Checked {
+  const extra = pictureFindings(doc, held, refused);
+  return extra.length === 0 ? checked : { ...checked, ok: false, diagnostics: [...extra, ...checked.diagnostics] };
+}
+
+/** Says what the document carries, under the editor. */
+function showCarries(doc: unknown): void {
+  carriesWhat.textContent = carriesWords(doc, held);
+  carriesLine.hidden = carriesWhat.textContent === '' && pastedLine.textContent === '';
+}
+
+/** Says what happened to the pictures of a paste, or nothing. */
+function setPasted(text: string): void {
+  pastedLine.textContent = text;
+  carriesLine.hidden = carriesWhat.textContent === '' && pastedLine.textContent === '';
 }
 
 /** What goes on running while a document does not pass: the last good app, or, for a document of the visitor's own that never passed, nothing yet. */
@@ -1042,8 +1140,17 @@ async function copyFindings(): Promise<void> {
 /* A document of the visitor's own                                     */
 /* ------------------------------------------------------------------ */
 
-/** What the visitor had in the editor as their own document, kept in this page's memory while it is open. */
+/** What the visitor had in the editor as their own document, kept in this page's memory while it is open, with its pictures. */
 let ownText = '';
+let ownHeld = new Map<string, Uint8Array>();
+let ownRefused = new Map<string, PictureProblem>();
+
+/** Keeps the visitor's own document, and its pictures, for when they come back to it. */
+function keepOwn(): void {
+  ownText = editor.text();
+  ownHeld = held;
+  ownRefused = refused;
+}
 
 /** Shows the invitation in place of the app, with a line of its own when given one, or the app. */
 function ownStage(show: boolean, line?: string): void {
@@ -1058,7 +1165,7 @@ async function readFile(file: File): Promise<void> {
   if (!state.own) await choose(OWN, true);
   const name = file.name.length > 80 ? `${file.name.slice(0, 80)}…` : file.name;
   if (file.size > MAX_FILE) {
-    setFindings('too-large', `The file ${name} is ${(file.size / 1_000_000).toFixed(1)} MB, and the playground reads files up to ${MAX_FILE / 1_000_000} MB, so it was not read. ${keeps()}`, []);
+    setFindings('too-large', `The file ${name} is ${counted(file.size)} bytes, and the playground reads files up to ${counted(MAX_FILE)} bytes, a definition of up to ${counted(MAX_TEXT)} characters written with indentation and the data of its pictures, so it was not read. ${keeps()}`, []);
     editor.setMarks([]);
     return;
   }
@@ -1069,6 +1176,18 @@ async function readFile(file: File): Promise<void> {
     setFindings('failed', `The file ${name} could not be read. ${keeps()}`, []);
     return;
   }
+  // A file is a new document: its pictures are taken out before its text reaches the editor, and those of the one before are let go.
+  const m = await engine;
+  held = new Map();
+  refused = new Map();
+  setPasted('');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = undefined;
+  }
+  if (parsed !== undefined && notADefinition(parsed) === undefined && hasPictureData(parsed)) text = bringIn(m, text, parsed, true).text;
   editor.setText(text);
   if (pause !== undefined) clearTimeout(pause);
   await checkNow();
@@ -1104,9 +1223,26 @@ root.addEventListener('drop', (ev) => {
   if (ev.dataTransfer?.types.includes('Files') === true) ev.preventDefault();
 });
 
+/**
+ * Saves the document as a file. A document that carries pictures is written
+ * with each picture back in its entry (matched by digest), `assets` last,
+ * indented as the playground writes a sample; an entry whose picture is not
+ * held is written as it stands. Any other text is saved as it is.
+ */
 function save(): void {
   const name = state.sample?.name ?? state.unlisted ?? 'app';
-  const url = URL.createObjectURL(new Blob([editor.text()], { type: 'application/json' }));
+  let text = editor.text();
+  if (held.size > 0 && engineNow !== undefined) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = undefined;
+    }
+    const joined = parsed === undefined ? undefined : engineNow.withPictures(parsed, held);
+    if (joined !== undefined && joined.joined > 0) text = `${JSON.stringify(joined.definition, null, 2)}\n`;
+  }
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const a = doc.createElement('a');
   a.setAttribute('href', url);
   a.setAttribute('download', `${name}.oad.json`);

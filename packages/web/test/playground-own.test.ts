@@ -149,11 +149,11 @@ test('not JSON, not a definition, and too large are each said plainly', { skip: 
   await paste(b, '[1, 2, 3]');
   assert.match(await checked(b, 'not-definition'), /^This is JSON, but a list, not an app definition\./);
   const large = join(files, 'large.json');
-  writeFileSync(large, `{"oad":"0.2","pad":"${'x'.repeat(2_100_000)}"}`);
+  writeFileSync(large, `{"oad":"0.2","pad":"${'x'.repeat(10_500_000)}"}`);
   await b.send('DOM.getDocument', { depth: 0 });
   const input = (await b.send('Runtime.evaluate', { expression: "window.__pg.ui().querySelector('.oadpg-file-input')" })) as { result: { objectId: string } };
   await b.send('DOM.setFileInputFiles', { files: [large], objectId: input.result.objectId });
-  assert.match(await checked(b, 'too-large'), /^The file large\.json is 2\.1 MB, and the playground reads files up to 2 MB, so it was not read\./);
+  assert.match(await checked(b, 'too-large'), /^The file large\.json is 10,500,022 bytes, and the playground reads files up to 10,487,808 bytes, .*so it was not read\./);
   // A file of the right size is read in the page, checked, and run.
   const good = join(files, 'mine.oad.json');
   writeFileSync(good, GOOD);
