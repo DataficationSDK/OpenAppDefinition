@@ -1,0 +1,10 @@
+drawn as a card
+view home "Trattoria Esempio"
+design org.openappdefinition.design.default 0.2.0
+- generic (stack)
+  - img (image) "A plate of spaghetti alla carbonara, glossy with egg and cheese, with pieces of crisp pork and black pepper." source "asset:hero"
+  - paragraph (text) "Roman cooking in a small room on the corner. Dinner every evening from 6 PM; the last table sits at 9:30." caption
+  - form (form) "Ask for a table" valid submit "Ask for the table" [on submit]
+    - textbox (dateInput) "Day" value "2026-11-12" required [bound value]
+    - listbox (choice) "Time" value "7:30 PM" options "6:00 PM", "6:30 PM", "7:00 PM", "7:30 PM", "8:00 PM", "8:30 PM", "9:00 PM", "9:30 PM" [bound value]
+    - listbox (choice) "People" value "2 people" options "1 person", "2 people", "3 people", "4 people", "5 people", "6 people" [bound value]

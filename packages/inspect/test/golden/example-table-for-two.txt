@@ -1,0 +1,145 @@
+App: “Table for two”
+====================
+
+SUMMARY
+-------
+
+- “Table for two” is an app with the id “com.example.table-for-two”, version “1.0.0”.
+- Its author describes it as: “Ask a small restaurant, Trattoria Esempio, for a table: choose a day, a time and how many people, and the card says what was asked for. The photo at the top travels inside the app's own file.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 7 values and offers 1 action.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- People use it on 1 screen.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (7)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Day
+    Described as: “The day being chosen, today at first.”
+    - Stored. It starts as today's date.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds a date, or nothing.
+
+* Time
+    Described as: “The seating being chosen, on a 24-hour clock.”
+    - Stored. It starts as “19:30”.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds text, or nothing.
+
+* Party
+    Described as: “How many people the table is being chosen for.”
+    - Stored. It starts as 2.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds a whole number, or nothing.
+
+* Form error
+    Described as: “Why the last request could not be made, shown in the card.”
+    - Stored. It starts empty.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds text, or nothing.
+
+* Booking
+    Described as: “The table last asked for, kept for the person between visits.”
+    - Stored. It starts empty.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a booking, or nothing.
+
+* Seatings
+    Described as: “The times a table can be asked for, every half hour from 6:00 to 9:30 PM.”
+    - Calculated from nothing else. The calculation is long; in words:
+        - A list of (a record with value set to “18:00” and label set to “6:00 PM”), (a record with value set to “18:30” and label set to “6:30 PM”), (a record with value set to “19:00” and label set to “7:00 PM”), (a record with value set to “19:30” and label set to “7:30 PM”), (a record with value set to “20:00” and label set to “8:00 PM”), (a record with value set to “20:30” and label set to “8:30 PM”), (a record with value set to “21:00” and label set to “9:00 PM”) and (a record with value set to “21:30” and label set to “9:30 PM”).
+    - It holds a list of seatings.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Asked
+    Described as: “What was asked for, in one sentence.”
+    - Calculated from booking, the user's language setting, the user's time zone and seatings. The calculation is long; in words:
+        - Nothing if booking is not set; otherwise the text “A table for [party of booking] [“person” or “people”, whichever fits the number party of booking in the user's language] on [the entry at position (the day of the week (1 for Monday to 7 for Sunday) of day of booking minus 1) (counting from 0) of (a list of “Monday”, “Tuesday”, “Wednesday”, “Thursday”, “Friday”, “Saturday” and “Sunday”)], [day of booking written out for display in long form], at [label of (the first entry of seatings where its value is time of booking, or nothing if there is none), or time of booking if there is none].”
+    - It holds text, or nothing.
+
+WHAT IT CAN DO (1)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Ask for table
+    Described as: “Ask Trattoria Esempio for a table on a day, at a time, for a number of people. A new request takes the place of the one before.”
+    - It needs:
+        - Day: a date. Described as: “The day, from today to 60 days ahead.”
+        - Time: text. Described as: “The seating on a 24-hour clock: every half hour from 18:00 to 21:30.”
+        - Party: a whole number. Described as: “How many people, from 1 to 6.”
+    - It gives back a booking.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The day given is on or after today's date. Otherwise it is refused with the message “Choose today or a later day.”
+        - The day given is on or before (60 days after today's date). Otherwise it is refused with the message “A table can be asked for up to 60 days ahead.”
+        - Seatings has an entry where its value is the time given. Otherwise it is refused with the message “Choose one of the times from 6:00 to 9:30 PM.”
+        - The party given is at least 1 and the party given is at most 6. Otherwise it is refused with the message “A table is for 1 to 6 people.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Set booking to a record with day set to the day given, time set to the time given and party set to the party given
+        - Clear form error
+        - Finish, giving back booking
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (1)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen home
+    - This is the first screen.
+    - Its title is “Trattoria Esempio”.
+    - From here you can start: ask for table.
+    - It changes these values directly as you use it: day, time, party and form error.
+    - It shows hero, a picture the app carries (for the image control). Showing it reaches nothing outside the app.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.
+
+CREDITS
+-------
+
+Credit for a picture: “Photo: Mattes Boch, public domain, via Wikimedia Commons” (from “https://commons.wikimedia.org/wiki/File:Spaghetti_alla_Carbonara.jpg”)

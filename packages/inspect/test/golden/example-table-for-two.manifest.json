@@ -1,0 +1,21 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.table-for-two",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Table for two",
+    "description": "Ask a small restaurant, Trattoria Esempio, for a table: choose a day, a time and how many people, and the card says what was asked for. The photo at the top travels inside the app's own file.",
+    "license": "Apache-2.0",
+    "tags": [
+      "booking",
+      "restaurant",
+      "picture"
+    ],
+    "icon": "calendar"
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}
