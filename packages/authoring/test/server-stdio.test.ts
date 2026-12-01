@@ -105,12 +105,12 @@ test('a message longer than the server reads is answered with an error, and the 
   const url = addressIn(textOf(await c.response(2)));
   assert.equal(await statusAt(url), 200);
 
-  // 5 MiB in one definition: the line passes the bound of 4 MiB.
-  c.send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'create_app', arguments: { name: 'big', definition: { ...counter(), pad: 'x'.repeat(5 * 1024 * 1024) }, intent: 'x' } } });
+  // 8 MiB in one definition: the line passes the bound of 7 MiB.
+  c.send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'create_app', arguments: { name: 'big', definition: { ...counter(), pad: 'x'.repeat(8 * 1024 * 1024) }, intent: 'x' } } });
   const big = await c.response(3);
   const error = big['error'] as { code: number; message: string };
   assert.equal(error.code, -32600);
-  assert.match(error.message, new RegExp(`^The message is \\d+ bytes long, more than the ${MAX_MESSAGE_BYTES} bytes this server reads, so it was not read and nothing was done\\.`));
+  assert.match(error.message, /^The message is 8\.1 MB, more than the 7 MB this server reads, so it was not read and nothing was done\. A definition is at most 2\.5 MB and a sample at most 1 MB as JSON; make the change in smaller steps with change_app\.$/);
 
   // The next call is answered, and the app that ran still answers at its address.
   c.send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'list_apps', arguments: {} } });
@@ -119,7 +119,7 @@ test('a message longer than the server reads is answered with an error, and the 
 
   // A long line whose head gives no id is answered with a null id; a line of the bound itself is read.
   c.write(`${'y'.repeat(MAX_MESSAGE_BYTES + 1)}\n`);
-  assert.match(((await c.response(null))['error'] as { message: string }).message, /more than the 4194304 bytes this server reads/);
+  assert.match(((await c.response(null))['error'] as { message: string }).message, /^The message is 7\.1 MB, more than the 7 MB this server reads/);
   const exact = JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'list_apps', arguments: {} } });
   c.write(`${exact}${' '.repeat(MAX_MESSAGE_BYTES - exact.length)}\n`);
   assert.match(textOf(await c.response(5)), /^counter: /);

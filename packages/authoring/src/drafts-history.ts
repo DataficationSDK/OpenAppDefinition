@@ -8,10 +8,11 @@ import { join } from 'node:path';
 import { digest } from '@openappdefinition/core';
 import type { History, HistoryAuthor, HistoryEntry } from '@openappdefinition/core';
 import { DraftFileError, indentedExtra, readJsonBounded } from './drafts-files.ts';
+import { DEFAULT_SIZES, limitWords } from './sizes.ts';
 
-/** Entries a history holds at most, and the largest history file, in bytes. */
+/** Entries a history holds at most, and the largest history file at the default limit of a definition, in bytes (see `SizeBounds.historyBytes`). */
 export const MAX_HISTORY_ENTRIES = 200;
-export const MAX_HISTORY_BYTES = 8 * 1024 * 1024;
+export const MAX_HISTORY_BYTES = DEFAULT_SIZES.historyBytes;
 /** Histories moved aside by a roll-over that a draft keeps, at most. */
 export const MAX_ROLLED_OVER = 5;
 
@@ -72,13 +73,13 @@ function historyProblem(value: unknown, id: unknown): string | undefined {
 }
 
 /** Reads a draft's history; one that is too large, not JSON or not of the tools' shape is unreadable. */
-export async function readHistory(folder: string, id: unknown): Promise<ReadHistory> {
+export async function readHistory(folder: string, id: unknown, maxBytes = MAX_HISTORY_BYTES): Promise<ReadHistory> {
   let read;
   try {
-    read = await readJsonBounded(join(folder, HISTORY_FILE), MAX_HISTORY_BYTES, `The history ${HISTORY_FILE}`);
+    read = await readJsonBounded(join(folder, HISTORY_FILE), maxBytes, `The history ${HISTORY_FILE}`);
   } catch (e) {
     const why = e instanceof DraftFileError ? e.code : 'unreadable';
-    const words: Record<string, string> = { link: 'it is a symbolic link', 'not-file': 'it is not a file', 'too-large': `it is larger than ${MAX_HISTORY_BYTES} bytes`, unreadable: 'it could not be read', 'not-json': 'it is not valid JSON' };
+    const words: Record<string, string> = { link: 'it is a symbolic link', 'not-file': 'it is not a file', 'too-large': `it is larger than the ${limitWords(maxBytes)} a history holds`, unreadable: 'it could not be read', 'not-json': 'it is not valid JSON' };
     return { state: 'unreadable', why: words[why] ?? 'it could not be read' };
   }
   if (read === undefined) return { state: 'missing' };
@@ -118,18 +119,18 @@ export function historyBytes(history: History): number {
 }
 
 /** Whether a history is within its bounds: its entries and its size as compact JSON. */
-export function historyFits(history: History): boolean {
-  return history.entries.length <= MAX_HISTORY_ENTRIES && historyBytes(history) <= MAX_HISTORY_BYTES;
+export function historyFits(history: History, maxBytes = MAX_HISTORY_BYTES): boolean {
+  return history.entries.length <= MAX_HISTORY_ENTRIES && historyBytes(history) <= maxBytes;
 }
 
 /** The text of a history file as the tools write it, or undefined when it would be larger than the bound: such a history is never written. */
-export function historyText(history: History): string | undefined {
+export function historyText(history: History, maxBytes = MAX_HISTORY_BYTES): string | undefined {
   if (history.entries.length > MAX_HISTORY_ENTRIES) return undefined;
   const compact = `${JSON.stringify(history)}\n`;
   const bytes = Buffer.byteLength(compact, 'utf8');
-  if (bytes > MAX_HISTORY_BYTES) return undefined;
+  if (bytes > maxBytes) return undefined;
   // The indented text is built only when it is known to fit.
-  return bytes + indentedExtra(history, MAX_HISTORY_BYTES - bytes) <= MAX_HISTORY_BYTES ? `${JSON.stringify(history, null, 2)}\n` : compact;
+  return bytes + indentedExtra(history, maxBytes - bytes) <= maxBytes ? `${JSON.stringify(history, null, 2)}\n` : compact;
 }
 
 /** How deep core's diff writes pointers: a value that differs further down is replaced at that depth. */

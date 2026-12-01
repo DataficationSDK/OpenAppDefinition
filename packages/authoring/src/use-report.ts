@@ -26,7 +26,6 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ERROR_CODES } from '@openappdefinition/runtime';
-import { MAX_DOCUMENT_BYTES } from './drafts.ts';
 import type { Drafts } from './drafts.ts';
 import { entryKind, readBounded, readBytesBounded, writeAtomic } from './drafts-files.ts';
 import { takeLock } from './drafts-lock.ts';
@@ -438,10 +437,10 @@ export async function readUse(data: string, appId: string, now: () => number = D
 }
 
 /** The app id and the app's own actions, from a draft's definition as it is on disk; undefined when it cannot be read. */
-async function definitionOf(path: string): Promise<{ id: string; actions: string[] } | undefined> {
+async function definitionOf(path: string, maxBytes: number): Promise<{ id: string; actions: string[] } | undefined> {
   let text: string | undefined;
   try {
-    text = await readBounded(path, MAX_DOCUMENT_BYTES, 'The definition');
+    text = await readBounded(path, maxBytes, 'The definition');
   } catch {
     return undefined;
   }
@@ -529,7 +528,7 @@ const MAX_CACHED = 16;
 /** The record of use of a draft, read from disk: from the cache while neither the record nor its key changed. */
 export async function useOf(drafts: Drafts, name: string, now: () => number = Date.now): Promise<{ read: UseRead; actions: string[] } | undefined> {
   const files = drafts.files(name);
-  const definition = await definitionOf(files.definition);
+  const definition = await definitionOf(files.definition, drafts.sizes.fileBytes);
   if (definition === undefined) return undefined;
   const record = join(files.data, 'apps', definition.id, 'audit.json');
   let stamp: string;

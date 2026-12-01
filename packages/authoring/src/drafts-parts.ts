@@ -28,19 +28,18 @@ import { join } from 'node:path';
 import { MAX_PART_DEPTH, compareVersions, digest, isValidRange, satisfies } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
 import { DraftFileError, measureJson, readJsonBounded } from './drafts-files.ts';
+import { DEFAULT_SIZES, limitWords, sizeWords } from './sizes.ts';
+import type { SizeBounds } from './sizes.ts';
 
 /** Drafts one app includes at most, counting the parts of its parts once each. */
 export const MAX_INCLUDED_DRAFTS = 16;
-/** The bytes of the drafts one app includes, as compact JSON, at most in all. */
-export const MAX_INCLUDED_BYTES = 1024 * 1024;
+/** The bytes of the drafts one app includes, as compact JSON, at most in all, at the default limit of a definition: one definition (see `SizeBounds.includedBytes`). */
+export const MAX_INCLUDED_BYTES = DEFAULT_SIZES.includedBytes;
 /** How deep parts may nest: an app's own parts are at level 1. */
 export const MAX_PART_LEVELS = MAX_PART_DEPTH;
 
 /** The file of a draft's definition, as the drafts folder keeps it. */
 const DEFINITION = 'app.oad.json';
-/** The largest definition file read, and the largest definition kept, in bytes. */
-const MAX_FILE_BYTES = 2 * 1024 * 1024;
-const MAX_KEPT_BYTES = 1024 * 1024;
 const MAX_DEPTH = 256;
 /** Drafts looked at in one search, at most: the most a drafts folder holds, and some room. */
 const MAX_LISTED = 400;
@@ -121,9 +120,12 @@ interface Indexed {
 export class DraftIndex {
   private readonly ids = new Map<string, Indexed>();
   readonly folder: string;
+  /** The bounds of the folder's drafts: the largest definition file read and definition kept follow from its limit of a definition. */
+  readonly sizes: Readonly<SizeBounds>;
 
-  constructor(folder: string) {
+  constructor(folder: string, sizes: Readonly<SizeBounds> = DEFAULT_SIZES) {
     this.folder = folder;
+    this.sizes = sizes;
   }
 
   /** The names of the drafts whose definition has `id`, in name order, `except` left out. */
@@ -164,7 +166,7 @@ export class DraftIndex {
     if (kept !== undefined && kept.stamp.mtimeMs === stamp.mtimeMs && kept.stamp.size === stamp.size && kept.stamp.ino === stamp.ino) return kept.id;
     let id: string | undefined;
     try {
-      const read = await readJsonBounded(file, MAX_FILE_BYTES, DEFINITION);
+      const read = await readJsonBounded(file, this.sizes.fileBytes, DEFINITION);
       const value = read?.value;
       id = isObj(value) && typeof value['id'] === 'string' ? value['id'] : undefined;
     } catch {
@@ -197,10 +199,10 @@ export async function findParts(index: DraftIndex, definition: unknown, owner?: 
     if (known !== undefined) return known;
     let out: Read = { ok: false };
     try {
-      const r = await readJsonBounded(join(index.folder, name, DEFINITION), MAX_FILE_BYTES, DEFINITION);
+      const r = await readJsonBounded(join(index.folder, name, DEFINITION), index.sizes.fileBytes, DEFINITION);
       const value = r?.value;
       if (isObj(value) && typeof value['id'] === 'string' && typeof value['version'] === 'string') {
-        const m = measureJson(value, MAX_KEPT_BYTES, MAX_DEPTH);
+        const m = measureJson(value, index.sizes.definitionBytes, MAX_DEPTH);
         if (m.fit === 'ok') out = { ok: true, draft: { name, id: value['id'], version: value['version'], digest: await digest(value), definition: value, bytes: m.text.length } };
       }
     } catch (e) {
@@ -260,8 +262,8 @@ export async function findParts(index: DraftIndex, definition: unknown, owner?: 
           return { problem: `This app includes more than ${MAX_INCLUDED_DRAFTS} drafts in all, counting the parts of its parts, the most an app may include`, todo: 'use fewer parts, or put what several of them do into one app' };
         }
         bytes += chosen.bytes;
-        if (bytes > MAX_INCLUDED_BYTES) {
-          return { problem: `The drafts this app includes come to more than ${MAX_INCLUDED_BYTES} bytes of JSON in all (1 MiB), the most an app may include`, todo: 'make them smaller, or use fewer parts' };
+        if (bytes > index.sizes.includedBytes) {
+          return { problem: `The drafts this app includes come to at least ${sizeWords(bytes)} of JSON in all, more than the ${limitWords(index.sizes.includedBytes)} an app may include`, todo: 'make them smaller, or use fewer parts' };
         }
         found.set(chosen.name, chosen);
       }

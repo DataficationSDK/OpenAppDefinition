@@ -128,7 +128,7 @@ What the tools say when a part cannot be used, and what to do:
 | A digest that differs | Leave `digest` out. |
 | The part does not pass its checks, with its first problem | Fix the part first, then try the parent again. |
 | A cycle, or more than 8 levels of parts | Take an include out; a part never includes its parent. |
-| More than 16 parts in all, or more than 1 MiB of them | Use fewer parts. |
+| More than 16 parts in all, or more of them than one definition holds (2.5 MiB) | Use fewer parts. |
 
 ## The whole pair
 

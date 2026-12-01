@@ -7,10 +7,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyPatch } from '@openappdefinition/core';
 import type { PatchOperation } from '@openappdefinition/core';
-import { MAX_DEFINITION_BYTES, applyBounded } from '../src/drafts.ts';
+import { applyBounded } from '../src/drafts.ts';
 import { jsonFloor } from '../src/drafts-files.ts';
 import type { DraftRefusal } from '../src/drafts.ts';
 import { AGENT, counter, readDefinition, readHistoryFile, tempDrafts } from './drafts-fixtures.ts';
+
+/** The tests that count bytes to the limit run with drafts that hold at most 1 MiB, a limit a drafts folder may be given. */
+const MAX_DEFINITION_BYTES = 1024 * 1024;
+const ONE_MIB = { maxDefinitionBytes: MAX_DEFINITION_BYTES };
 
 function refused(r: { ok: boolean }): DraftRefusal {
   assert.equal(r.ok, false, JSON.stringify(r).slice(0, 500));
@@ -43,11 +47,11 @@ test('a copy of a value nested deep into a deep place is refused before it is ma
 });
 
 test('a sequence of adds, each within the bounds, is refused at the one that takes the definition past them', async (t) => {
-  const { folder, drafts } = await tempDrafts(t);
+  const { folder, drafts } = await tempDrafts(t, ONE_MIB);
   assert.ok((await drafts.createDraft({ name: 'counter', definition: counter(), intent: 'x', by: AGENT })).ok);
   const adds = Array.from({ length: 200 }, (_, i) => ({ op: 'add', path: `/p${i}`, value: 'z'.repeat(6000) }));
   const r = refused(await drafts.changeDraft({ name: 'counter', patch: adds, intent: 'grow', by: AGENT }));
-  const at = /^The patch was not applied: operation (\d+) \(add \/p(\d+)\) would make the definition larger than 1048576 bytes as JSON/.exec(r.message);
+  const at = /^The patch was not applied: operation (\d+) \(add \/p(\d+)\) would make the definition at least 1\.1 MB as JSON, more than the 1 MB a draft holds/.exec(r.message);
   assert.ok(at !== null, r.message);
   // 6000 characters and their quotes, key and comma, from a counter of under a kilobyte: the 175th add passes 1 MiB.
   assert.equal(at[1], at[2]);
@@ -94,7 +98,7 @@ function wide(n: number): Record<string, unknown> {
 }
 
 test('a patch that copies a wide object again and again is refused for the work, before the operation that would pass it, and nothing is written', async (t) => {
-  const { folder, drafts } = await tempDrafts(t);
+  const { folder, drafts } = await tempDrafts(t, ONE_MIB);
   assert.ok((await drafts.createDraft({ name: 'wide', definition: wide(30000), intent: 'x', by: AGENT })).ok);
   for (const [op, at] of [['move', 2], ['replace', 8]] as const) {
     const patch = Array.from({ length: 200 }, (_, i) => (op === 'move' ? { op, from: `/extensions/com.example.wide/k${i}`, path: `/extensions/com.example.wide/m${i}` } : { op, path: `/extensions/com.example.wide/k${i}`, value: 1 }));
@@ -228,7 +232,7 @@ test('the floor of a value is never above the length of its JSON, in characters 
 });
 
 test('a definition within 1 MiB as JSON is not refused as larger, when made or by a patch that empties containers and fills them again', async (t) => {
-  const { folder, drafts } = await tempDrafts(t);
+  const { folder, drafts } = await tempDrafts(t, ONE_MIB);
   // 240000 lists of one number, in 600 lists of 400: a floor that counted a comma for every member would be 240600 bytes too high.
   const def = counter({ extensions: { 'com.example.many': { v: Array.from({ length: 600 }, () => Array.from({ length: 400 }, () => [0])) } } });
   const pad = MAX_DEFINITION_BYTES - 2 - Buffer.byteLength(JSON.stringify(def), 'utf8');
@@ -247,5 +251,5 @@ test('a definition within 1 MiB as JSON is not refused as larger, when made or b
   assert.ok(r.ok, JSON.stringify(r).slice(0, 400));
   assert.equal(Buffer.byteLength(JSON.stringify(readDefinition(folder, 'many')), 'utf8'), MAX_DEFINITION_BYTES);
   // One byte more is refused.
-  assert.match(refused(await drafts.changeDraft({ name: 'many', patch: [{ op: 'add', path: `${at}/1/-`, value: 2 }], intent: 'past it', by: AGENT })).message, /would make the definition larger than 1048576 bytes as JSON/);
+  assert.match(refused(await drafts.changeDraft({ name: 'many', patch: [{ op: 'add', path: `${at}/1/-`, value: 2 }], intent: 'past it', by: AGENT })).message, /would make the definition at least 1\.1 MB as JSON, more than the 1 MB a draft holds/);
 });

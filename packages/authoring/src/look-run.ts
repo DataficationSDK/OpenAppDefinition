@@ -5,6 +5,7 @@
  * bounded by the look's time limit, and whatever happens the host is taken
  * down before the look returns.
  */
+import { DEFAULT_DEFINITION_BYTES, definitionLimitProblem } from './sizes.ts';
 import { DEFAULT_PERSON, HostError, checkInstance, checkPeople, loadFailure, loadSource } from '@openappdefinition/host';
 import type { AppData, LoadedSource, Person, PersonSpec } from '@openappdefinition/host';
 import type { FetchLike } from '@openappdefinition/providers';
@@ -172,6 +173,8 @@ interface Read {
   timeoutMs: number;
   allowOptional: 'when needed' | 'at once';
   show: 'all' | 'last';
+  /** The largest definition the look takes, in bytes as compact JSON. */
+  maxDefinitionBytes: number;
 }
 
 /** The options, checked. Throws `OptionsError` with words that say what to change. */
@@ -226,7 +229,10 @@ function readOptions(options: unknown, notes: Notes): Read {
   const show = o.show === undefined ? 'all' : o.show;
   // Compared with the two values only, so a long text is never looked at or copied.
   if (show !== 'all' && show !== 'last') throw new OptionsError('show must be "all" or "last"');
-  return { people, peopleGiven: o.people !== undefined, as, decline: new Set(o.decline ?? []), acts: o.acts, now, maxChars, timeoutMs, allowOptional, show };
+  const maxDefinitionBytes = o.maxDefinitionBytes ?? DEFAULT_DEFINITION_BYTES;
+  const limitProblem = definitionLimitProblem(maxDefinitionBytes);
+  if (limitProblem !== undefined) throw new OptionsError(`maxDefinitionBytes: ${limitProblem}`);
+  return { people, peopleGiven: o.people !== undefined, as, decline: new Set(o.decline ?? []), acts: o.acts, now, maxChars, timeoutMs, allowOptional, show, maxDefinitionBytes };
 }
 
 /**
@@ -1723,7 +1729,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
         confined: true,
         ...(s['within'] === undefined ? {} : { within: s['within'] as string }),
         ...(s['included'] === undefined ? {} : { included: s['included'] as unknown[] }),
-      }),
+      }, { definitionBytes: o.maxDefinitionBytes }),
     );
   } catch (e) {
     if (e instanceof TimeUp) throw e;

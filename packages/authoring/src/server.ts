@@ -70,6 +70,13 @@ export const RECORD_CLOSE_WAIT_MS = 15_000;
 export interface AuthoringServerOptions {
   /** The drafts folder, an absolute path: the one folder every look and every run of this server reads from. */
   drafts: string;
+  /**
+   * The largest definition the tools take, in bytes as compact JSON in
+   * UTF-8. Default `DEFAULT_DEFINITION_BYTES` (2.5 MiB), the size every host
+   * accepts; a lower one refuses more. The bounds of patches, files, histories
+   * and messages follow from it (see `sizeBounds`).
+   */
+  maxDefinitionBytes?: number;
   /** Drafts that run at once, at most. Default 3. */
   maxRunning?: number;
   /** The time limit of each look, in milliseconds. Default: the look's own. */
@@ -194,6 +201,7 @@ function indented(screen: string): string[] {
 export async function createAuthoringServer(options: AuthoringServerOptions): Promise<AuthoringServer> {
   const drafts = await openDrafts({
     folder: options.drafts,
+    ...(options.maxDefinitionBytes === undefined ? {} : { maxDefinitionBytes: options.maxDefinitionBytes }),
     ...(options.lookTimeoutMs === undefined ? {} : { lookTimeoutMs: options.lookTimeoutMs }),
     ...(options.explainTimeoutMs === undefined ? {} : { explainTimeoutMs: options.explainTimeoutMs }),
     ...(options.threadEntry === undefined ? {} : { threadEntry: options.threadEntry }),
@@ -381,7 +389,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const named = nameOf('import_app', args);
       if (!named.ok) return named.result;
     }
-    const read = await readImportFile(args['path']);
+    const read = await readImportFile(args['path'], drafts.sizes.fileBytes);
     if (!read.ok) return refuse(read.code, read.message);
     const name = (args['name'] as string | undefined) ?? nameFromFile(read.stem, MAX_DRAFT_NAME);
     if (name === undefined) return refuse('bad-name', 'import_app: no name could be made from the file\'s name. Give the app a name with name.');

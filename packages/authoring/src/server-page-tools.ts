@@ -48,13 +48,16 @@ import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { MAX_BODY_CHARS, MAX_MESSAGE_CHARS } from './app-road.ts';
 import { createTurns } from './app-road.ts';
 import type { AppRoad, LinkMark, RoadRefusal, Turn } from './app-road.ts';
-import { MAX_DOCUMENT_BYTES } from './drafts.ts';
+import { sizeBounds } from './sizes.ts';
 import { MAX_HANDLE_CHARS, PAGE_KEY_CHARS } from './page-handle.ts';
 import type { PageHandles } from './page-handle.ts';
 import type { PageCallRecord } from './server-journal.ts';
 
 export const PAGE_TOOL_NAMES = ['app_view', 'app_answer', 'app_file', 'app_open_in_browser', 'app_document'] as const;
 export type PageToolName = (typeof PAGE_TOOL_NAMES)[number];
+
+/** The furthest a part of the definition file may begin, in characters: the largest file of the largest limit a server may be given. */
+const MAX_DOCUMENT_FROM = sizeBounds(1024 * 1024 * 1024).fileBytes;
 
 /** Calls of the page's tools under way at once across the server, at most. */
 export const MAX_PAGE_CALLS = 16;
@@ -180,7 +183,7 @@ export const PAGE_INPUT_SCHEMAS: Record<PageToolName, Record<string, unknown>> =
   app_open_in_browser: { type: 'object', properties: { key: KEY_SCHEMA, handle: HANDLE_SCHEMA }, required: ['key', 'handle'], additionalProperties: false },
   app_document: {
     type: 'object',
-    properties: { key: KEY_SCHEMA, handle: HANDLE_SCHEMA, from: { type: 'integer', minimum: 0, maximum: MAX_DOCUMENT_BYTES, description: 'Where the part begins, in characters of the whole; 0 by default.' } },
+    properties: { key: KEY_SCHEMA, handle: HANDLE_SCHEMA, from: { type: 'integer', minimum: 0, maximum: MAX_DOCUMENT_FROM, description: 'Where the part begins, in characters of the whole; 0 by default.' } },
     required: ['key', 'handle'],
     additionalProperties: false,
   },
@@ -296,7 +299,7 @@ function checkArgs(tool: PageToolName, raw: unknown): Checked {
       break;
     case 'app_document': {
       const from = raw['from'];
-      if (from !== undefined && (typeof from !== 'number' || !Number.isSafeInteger(from) || from < 0 || from > MAX_DOCUMENT_BYTES)) return bad;
+      if (from !== undefined && (typeof from !== 'number' || !Number.isSafeInteger(from) || from < 0 || from > MAX_DOCUMENT_FROM)) return bad;
       break;
     }
   }
@@ -549,7 +552,7 @@ export function createPageTools(options: PageToolsOptions): PageTools {
         const file = await options.documents(app);
         if (!file.ok) {
           const code: PageRefusalCode = file.code === 'too-large' || file.code === 'unknown-app' ? file.code : 'unreadable';
-          return { result: refused(code, code === 'too-large' ? `The app is larger than the ${MAX_DOCUMENT_BYTES} bytes that can be saved from here.` : 'The app could not be read to save it.'), app, idle: false };
+          return { result: refused(code, code === 'too-large' ? `The app cannot be saved from here: ${file.message}` : 'The app could not be read to save it.'), app, idle: false };
         }
         const from = (args['from'] as number | undefined) ?? 0;
         if (from > file.text.length) return { result: refused('bad-message', 'The app changed while it was being saved. Try again.'), app, idle: false };

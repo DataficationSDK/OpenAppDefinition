@@ -8,17 +8,19 @@
 import type { Readable, Writable } from 'node:stream';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
-import { MAX_DEFINITION_BYTES } from './drafts.ts';
 import { createAuthoringServer } from './server.ts';
 import type { AuthoringServerOptions } from './server.ts';
 import { LineBound } from './server-lines.ts';
+import { DEFAULT_SIZES, limitWords, sizeWords } from './sizes.ts';
 
 /**
- * The largest message the server reads, in bytes: a definition and a sample
- * of 1 MiB each, written as JSON in a request. A longer line is refused with
- * an error, and the server goes on.
+ * The largest message the server reads at the default limit of a definition,
+ * in bytes: a patch of twice the largest definition and a sample, written as
+ * JSON in a request, with room for text a client escapes (see
+ * `SizeBounds.messageBytes`; a server with another limit reads its own). A
+ * longer line is refused with an error, and the server goes on.
  */
-export const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
+export const MAX_MESSAGE_BYTES = DEFAULT_SIZES.messageBytes;
 
 export interface AuthoringStdioOptions extends AuthoringServerOptions {
   /** Default: the process's standard input. */
@@ -42,17 +44,18 @@ export async function serveAuthoringStdio(options: AuthoringStdioOptions): Promi
   const output = (options.stdout ?? process.stdout) as Writable;
   // A message longer than the bound is refused here, as it streams, and the server goes on; the transport sees only lines within it.
   let transport: StdioServerTransport | undefined;
-  const lines = new LineBound(MAX_MESSAGE_BYTES, (long) => {
+  const sizes = served.drafts.sizes;
+  const lines = new LineBound(sizes.messageBytes, (long) => {
     const error = {
       jsonrpc: '2.0' as const,
       id: long.id,
-      error: { code: -32600, message: `The message is ${long.bytes} bytes long, more than the ${MAX_MESSAGE_BYTES} bytes this server reads, so it was not read and nothing was done. A definition and a sample are each at most ${MAX_DEFINITION_BYTES} bytes as JSON; make the change in smaller steps with change_app.` },
+      error: { code: -32600, message: `The message is ${sizeWords(long.bytes)}, more than the ${limitWords(sizes.messageBytes)} this server reads, so it was not read and nothing was done. A definition is at most ${limitWords(sizes.definitionBytes)} and a sample at most ${limitWords(sizes.sampleBytes)} as JSON; make the change in smaller steps with change_app.` },
     };
     void transport?.send(error as unknown as JSONRPCMessage).catch(() => {});
   });
   input.pipe(lines);
   // The transport's own buffer holds one line at most, which the bound above keeps within it.
-  transport = new StdioServerTransport(lines, output, { maxBufferSize: 2 * MAX_MESSAGE_BYTES });
+  transport = new StdioServerTransport(lines, output, { maxBufferSize: 2 * sizes.messageBytes });
   try {
     await served.server.connect(transport);
   } catch (e) {

@@ -37,9 +37,9 @@ export function tempRoot(t: { after(fn: () => void): void }): { root: string; dr
   return { root, drafts: join(root, 'drafts') };
 }
 
-export async function tempDrafts(t: { after(fn: () => void): void }): Promise<{ root: string; folder: string; drafts: Drafts }> {
+export async function tempDrafts(t: { after(fn: () => void): void }, options: { maxDefinitionBytes?: number } = {}): Promise<{ root: string; folder: string; drafts: Drafts }> {
   const { root, drafts } = tempRoot(t);
-  return { root, folder: drafts, drafts: await openDrafts({ folder: drafts }) };
+  return { root, folder: drafts, drafts: await openDrafts({ folder: drafts, ...options }) };
 }
 
 /** The smallest counting app: one number, one button, one screen. */

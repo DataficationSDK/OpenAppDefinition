@@ -98,7 +98,8 @@ test('the walk stops as soon as the sum passes its limit', () => {
   assert.equal(indentedExtra(v, Infinity, all), JSON.stringify(v, null, 2).length - JSON.stringify(v).length);
   assert.equal(all.steps, 240 + 1 + 20_000);
   const bounded = { steps: 0 };
-  assert.ok(indentedExtra(v, MAX_LOOK_FILE_BYTES, bounded) > MAX_LOOK_FILE_BYTES);
+  const limit = 2 * 1024 * 1024;
+  assert.ok(indentedExtra(v, limit, bounded) > limit);
   // It passes the limit at the list of zeros, before it visits any of them.
   assert.ok(bounded.steps <= 242, `${bounded.steps} steps`);
   // A limit already passed takes no step at all.
@@ -133,13 +134,14 @@ test('a deep history is written compact without its indented text being built, a
 });
 
 test('a change to a deep definition inside every bound is made and recorded, and no indented text longer than its bound is built', async (t) => {
-  const { folder, drafts } = await tempDrafts(t);
+  // Drafts of at most 1 MiB, whose files hold 6 MiB: the definition indented would be more.
+  const { folder, drafts } = await tempDrafts(t, { maxDefinitionBytes: 1024 * 1024 });
   const made = await drafts.createDraft({ name: 'deep', definition: counter({ extensions: { 'com.example.deep': { v: deepList(240, 20_000) } } }), intent: 'Make it', by: AGENT });
   assert.ok(made.ok, JSON.stringify(made).slice(0, 400));
   for (let i = 1; i <= 2; i++) {
     const watched = await watchingIndented(() => drafts.changeDraft({ name: 'deep', patch: [{ op: 'replace', path: '/extensions/com.example.deep', value: { v: deepList(240, 20_000, i) } }], intent: `Change ${i}`, by: AGENT }));
     assert.ok(watched.result.ok, JSON.stringify(watched.result).slice(0, 400));
-    assert.ok(watched.longest <= MAX_LOOK_FILE_BYTES, `an indented text of ${watched.longest} characters was built`);
+    assert.ok(watched.longest <= drafts.sizes.fileBytes, `an indented text of ${watched.longest} characters was built`);
   }
   const text = readFileSync(join(folder, 'deep', 'app.oad.json'), 'utf8');
   assert.equal(text, `${JSON.stringify(JSON.parse(text))}\n`, 'the definition is written compact');

@@ -26,9 +26,9 @@ function put(folder: string, name: string, definition: unknown): void {
   writeFileSync(join(folder, name, 'app.oad.json'), JSON.stringify(definition, null, 2));
 }
 
-test('the bounds: 16 drafts and 1 MiB included in all, parts 8 levels deep, and as many included definitions in the screen\'s data and the host as an app may include', () => {
+test('the bounds: 16 drafts and one definition (2.5 MiB at the default limit) included in all, parts 8 levels deep, and as many included definitions in the screen\'s data and the host as an app may include', () => {
   assert.equal(MAX_INCLUDED_DRAFTS, 16);
-  assert.equal(MAX_INCLUDED_BYTES, 1024 * 1024);
+  assert.equal(MAX_INCLUDED_BYTES, 2_621_440);
   assert.equal(MAX_PART_LEVELS, 8);
   assert.equal(MAX_SCREEN_INCLUDED, MAX_INCLUDED_DRAFTS);
   assert.ok(MAX_INCLUDED_DEFINITIONS >= MAX_INCLUDED_DRAFTS);
@@ -146,8 +146,8 @@ test('each way a part cannot be used is refused with one sentence that says what
   assert.match(invalid.text, /^The draft "tally-twin" \(com\.example\.tally 1\.3\.0\), which this app includes, does not pass its checks, so it was not opened: fix "tally-twin" with change_app first, then try again; its first problem is [a-zA-Z.]+ at \/[^,]+, and look_at_app on "tally-twin" lists every one\./);
 });
 
-test('parts nested more than 8 levels, more than 16 drafts, or more than 1 MiB of them are refused, each in one sentence', async (t) => {
-  const c = await connected(t);
+test('parts nested more than 8 levels, more than 16 drafts, or more than a definition of them (1 MiB in drafts set to hold 1 MiB) are refused, each in one sentence', async (t) => {
+  const c = await connected(t, { maxDefinitionBytes: 1024 * 1024 });
   // A chain of ten: the app at the top would include parts ten levels deep.
   for (let i = 1; i <= 10; i++) put(c.folder, `link-${i}`, link(`com.example.link${i}`, i === 10 ? undefined : `com.example.link${i + 1}`));
   const deep = await c.call('create_app', { name: 'deep', definition: link('com.example.deep', 'com.example.link1'), intent: 'x' });
@@ -174,7 +174,7 @@ test('parts nested more than 8 levels, more than 16 drafts, or more than 1 MiB o
   large.uses.definitions = { a: { id: 'com.example.big1', version: '^1.0.0' }, b: { id: 'com.example.big2', version: '^1.0.0' } };
   large.parts = { a: { definition: 'a' }, b: { definition: 'b' } };
   const tooLarge = await c.call('create_app', { name: 'large', definition: large, intent: 'x' });
-  assert.equal(tooLarge.text, 'The drafts this app includes come to more than 1048576 bytes of JSON in all (1 MiB), the most an app may include, so nothing was written: make them smaller, or use fewer parts.');
+  assert.equal(tooLarge.text, 'The drafts this app includes come to at least 1.2 MB of JSON in all, more than the 1 MB an app may include, so nothing was written: make them smaller, or use fewer parts.');
 });
 
 test('a source hint that leads outside the drafts folder is not followed: nothing there is read, and the part is looked for among the drafts alone', async (t) => {

@@ -100,7 +100,7 @@ test('a history file larger than 8 MiB is kept aside as one that cannot be read'
   await created(drafts);
   writeFileSync(join(folder, 'counter', 'app.oad.history.json'), `{"pad": "${'x'.repeat(MAX_HISTORY_BYTES)}"}`);
   const undo = await drafts.undoDraft({ name: 'counter', by: AGENT });
-  assert.match((undo as { message: string }).message, /could not be read \(it is larger than 8388608 bytes\)/);
+  assert.match((undo as { message: string }).message, /could not be read \(it is larger than the 8 MB a history holds\)/);
   const changed = await drafts.changeDraft({ name: 'counter', patch: [{ op: 'replace', path: '/state/count/initial', value: 1 }], intent: 'Start at one', by: AGENT });
   assert.ok(changed.ok, JSON.stringify(changed));
   assert.equal(changed.historyStarted?.why, 'unreadable');
@@ -141,7 +141,7 @@ test('a history larger than its bound is never written, whatever made it', async
   for (const rolled of [false, true]) {
     const r = await historySteps(drafts, 'counter', big, before, rolled, undefined);
     assert.ok(!r.ok);
-    assert.equal(r.message, `The change was not made: the history would be larger than the ${MAX_HISTORY_BYTES} bytes it holds, so nothing was written. Make the definition smaller.`);
+    assert.equal(r.message, 'The change was not made: the history would be larger than the 8 MB it holds, so nothing was written. Make the definition smaller.');
   }
   assert.equal(readFileSync(join(folder, 'counter', 'app.oad.history.json'), 'utf8'), file);
 });

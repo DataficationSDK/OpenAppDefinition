@@ -18,6 +18,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { MAX_INCLUDED_DEFINITIONS } from '@openappdefinition/host';
 import { clean, fileName } from './look-clean.ts';
 import { fitResult, lookLines } from './look-fit.ts';
+import { DEFAULT_SIZES, limitWords, sizeBounds, sizeWords } from './sizes.ts';
 import { beyondActsWords, lookLimits } from './look-run.ts';
 import { lookInThread } from './look-thread.ts';
 
@@ -106,6 +107,12 @@ export interface LookOptions {
    * most of a second of it) and at most 60000; a value outside is brought within, with a note.
    */
   timeoutMs?: number;
+  /**
+   * The largest definition the look takes, in bytes as compact JSON. Default `DEFAULT_DEFINITION_BYTES` (2.5 MiB), the size every
+   * host accepts; the drafts give their own. The largest definition file and sample document read follow from it
+   * (`SizeBounds.fileBytes`).
+   */
+  maxDefinitionBytes?: number;
   /**
    * When an optional request is answered: `'when needed'` (the default) at the moment an act of the look first needs it, as the
    * reference host asks one person; `'at once'` as the app opens, to see everything the app can show with it allowed.
@@ -220,8 +227,11 @@ export const MAX_MAX_CHARS = 1_000_000;
 export const DEFAULT_TIMEOUT_MS = 20_000;
 export const MAX_TIMEOUT_MS = 60_000;
 
-/** The largest definition file and sample document a look reads, in bytes. */
-export const MAX_LOOK_FILE_BYTES = 2 * 1024 * 1024;
+/**
+ * The largest definition file and sample document a look reads by default, in bytes: a definition of the size every host
+ * accepts, written with indentation, with room for pictures (see `SizeBounds.fileBytes`).
+ */
+export const MAX_LOOK_FILE_BYTES = DEFAULT_SIZES.fileBytes;
 /** Registry directories a look searches, at most, besides the definition's own folder. */
 export const MAX_LOOK_REGISTRY = 8;
 /** Entries of `registry` a look takes, at most, duplicates included. */
@@ -284,7 +294,7 @@ function below(path: string, folders: readonly string[]): boolean {
  * that cannot be found is left for the look to report. A file the host would refuse without looking it up (a definition outside
  * `within`, a sample outside the definition's folder) is not looked up here either, so its size is never told.
  */
-async function checkSizes(source: LookSource): Promise<string | undefined> {
+async function checkSizes(source: LookSource, maxBytes: number): Promise<string | undefined> {
   const definition = resolve(source.definition);
   const folder = dirname(definition);
   const kept: string[] = [];
@@ -311,7 +321,7 @@ async function checkSizes(source: LookSource): Promise<string | undefined> {
     } catch {
       continue;
     }
-    if (size > MAX_LOOK_FILE_BYTES) return `The ${what} ${fileName(file, folder)} is larger than ${MAX_LOOK_FILE_BYTES} bytes (2 MiB), the most a look reads.`;
+    if (size > maxBytes) return `The ${what} ${fileName(file, folder)} is ${sizeWords(size)}, more than the ${limitWords(maxBytes)} a look reads.`;
   }
   return undefined;
 }
@@ -502,7 +512,7 @@ function sendable(act: LookAct): LookAct {
 function optionsToSend(options: LookOptions | undefined, notes: string[]): LookOptions | string {
   const o = options ?? {};
   const out: LookOptions = {};
-  for (const key of ['as', 'decline', 'now', 'maxChars', 'timeoutMs', 'allowOptional', 'show'] as const) {
+  for (const key of ['as', 'decline', 'now', 'maxChars', 'timeoutMs', 'allowOptional', 'show', 'maxDefinitionBytes'] as const) {
     if (o[key] !== undefined) (out as Record<string, unknown>)[key] = o[key];
   }
   if (Array.isArray(o.people)) out.people = o.people.map((p) => ({ id: p.id, ...(p.name === undefined ? {} : { name: p.name }), ...(p.roles === undefined ? {} : { roles: p.roles }) }));
@@ -537,7 +547,8 @@ export async function look(source: LookSource, options?: LookOptions): Promise<L
     const endsAt = startedAt + limits.timeoutMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<'late'>((r) => (timer = setTimeout(() => r('late'), Math.max(0, endsAt - Date.now()))));
-    const sized = await Promise.race([checkSizes(checked), late]).finally(() => clearTimeout(timer));
+    const maxBytes = options?.maxDefinitionBytes === undefined ? MAX_LOOK_FILE_BYTES : sizeBounds(options.maxDefinitionBytes).fileBytes;
+    const sized = await Promise.race([checkSizes(checked, maxBytes), late]).finally(() => clearTimeout(timer));
     if (sized === 'late') return refused(`The app did not open within the time limit of ${limits.timeoutMs} ms.`, [...limits.notes, `the look reached its time limit of ${limits.timeoutMs} ms before its files could be measured`]);
     if (sized !== undefined) return refused(sized, limits.notes);
     return fitResult(await lookInThread({ data: { source: checked, options: sent, endsAt, startedAt }, timeoutMs: limits.timeoutMs, startedAt, notes }), limits.maxChars, limits.show);

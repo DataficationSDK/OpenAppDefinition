@@ -6,6 +6,7 @@
 import { constants } from 'node:fs';
 import { lstat, open, rename, rm, unlink } from 'node:fs/promises';
 import { writeFileAtomic } from '@openappdefinition/host';
+import { limitWords, sizeWords } from './sizes.ts';
 
 /** Why a file of a draft could not be read, in words a model can act on. */
 export class DraftFileError extends Error {
@@ -40,7 +41,7 @@ export async function readBytesBounded(path: string, max: number, label: string)
   try {
     const s = await handle.stat();
     if (!s.isFile()) throw new DraftFileError('not-file', `${label} is not a file.`);
-    if (s.size > max) throw new DraftFileError('too-large', `${label} is ${s.size} bytes, larger than the ${max} bytes the tools read.`);
+    if (s.size > max) throw new DraftFileError('too-large', `${label} is ${sizeWords(s.size)}, more than the ${limitWords(max)} the tools read.`);
     const buffer = Buffer.alloc(Math.min(s.size, max) + 1);
     let filled = 0;
     while (filled < buffer.length) {
@@ -48,7 +49,7 @@ export async function readBytesBounded(path: string, max: number, label: string)
       if (bytesRead === 0) break;
       filled += bytesRead;
     }
-    if (filled > max) throw new DraftFileError('too-large', `${label} is larger than the ${max} bytes the tools read.`);
+    if (filled > max) throw new DraftFileError('too-large', `${label} is more than the ${limitWords(max)} the tools read.`);
     return buffer.subarray(0, filled);
   } finally {
     await handle.close().catch(() => {});

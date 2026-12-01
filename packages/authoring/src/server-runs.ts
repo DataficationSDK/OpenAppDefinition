@@ -194,7 +194,9 @@ export class DraftRuns {
   constructor(options: DraftRunsOptions) {
     this.drafts = options.drafts;
     this.max = options.maxRunning ?? MAX_RUNNING;
-    this.host = options.host ?? {};
+    // The host takes a definition as large as the drafts hold, unless the caller sets its own limit.
+    const host = options.host ?? {};
+    this.host = { ...host, limits: { definitionBytes: options.drafts.sizes.definitionBytes, ...(host.limits ?? {}) } };
     this.maxCheck = options.maxStartCheckMs ?? MAX_START_CHECK_MS;
     this.owners = new OwnerRecords(options.drafts);
   }

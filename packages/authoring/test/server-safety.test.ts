@@ -78,8 +78,8 @@ test('every input is bounded and every unknown field refused before anything is 
   const c = await connected(t);
   const cases: [string, Record<string, unknown>, RegExp][] = [
     ['create_app', { name: 'a', definition: counter(), intent: 'x'.repeat(2001) }, /intent is 2001 characters long; it is at most 2000/],
-    ['create_app', { name: 'a', definition: { ...counter(), pad: 'x'.repeat(1024 * 1024) }, intent: 'x' }, /definition is larger than 1048576 bytes/],
-    ['create_app', { name: 'a', definition: counter(), sample: { pad: 'x'.repeat(1024 * 1024) }, intent: 'x' }, /sample is larger than 1048576 bytes/],
+    ['create_app', { name: 'a', definition: { ...counter(), pad: 'x'.repeat(2_621_440) }, intent: 'x' }, /definition is 2\.6 MB as JSON, more than the 2\.5 MB a draft holds/],
+    ['create_app', { name: 'a', definition: counter(), sample: { pad: 'x'.repeat(1024 * 1024) }, intent: 'x' }, /sample is 1\.1 MB as JSON, more than the 1 MB a draft holds/],
     ['create_app', { name: 'a', definition: [], intent: 'x' }, /definition must be a JSON object/],
     ['create_app', { name: 'a', definition: counter(), intent: 'x', approved: true }, /does not take the field "approved"/],
     ['create_app', { name: 'a', definition: counter() }, /create_app needs intent/],

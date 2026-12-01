@@ -8,6 +8,8 @@ export * from './look.ts';
 export * from './drafts.ts';
 export * from './server.ts';
 export * from './serve.ts';
+export { DEFAULT_DEFINITION_BYTES, DEFAULT_SIZES, definitionLimitProblem, limitWords, sizeBounds, sizeWords } from './sizes.ts';
+export type { SizeBounds } from './sizes.ts';
 export { CALLS_FILE, KEPT_CALLS_FILE, MAX_CALLS_FILE_BYTES } from './server-journal.ts';
 export type { CallRecord, StartRecord } from './server-journal.ts';
 export { SCREEN_SENTENCE } from './server-text.ts';

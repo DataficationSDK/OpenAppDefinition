@@ -51,8 +51,10 @@ import {
 } from './drafts-history.ts';
 import { DraftIndex, NO_PARTS, appDigest, findParts, includedDefinitions, invalidPartWords, partsWords } from './drafts-parts.ts';
 import type { Parts } from './drafts-parts.ts';
-import { DEFAULT_TIMEOUT_MS, MAX_LOOK_FILE_BYTES, look } from './look.ts';
+import { DEFAULT_TIMEOUT_MS, look } from './look.ts';
 import type { LookOptions, LookResult } from './look.ts';
+import { DEFAULT_DEFINITION_BYTES, DEFAULT_SIZES, DIFF_POINTERS, SAMPLE_BYTES, definitionLimitProblem, limitWords, sizeBounds, sizeWords } from './sizes.ts';
+import type { SizeBounds } from './sizes.ts';
 
 export { EXPLAIN_HEAP_MB, MAX_EXPLAINING, cleanIndented, cleanLines, threads, timeKey } from './drafts-explain.ts';
 export type { Explained, Timed, ToldChange } from './drafts-explain.ts';
@@ -61,14 +63,15 @@ export { MAX_HISTORY_BYTES, MAX_HISTORY_ENTRIES, MAX_ROLLED_OVER, OUTSIDE_INTENT
 
 /** Drafts a folder holds at most. */
 export const MAX_DRAFTS = 200;
-/** The largest definition and sample document, as compact JSON, in bytes. */
-export const MAX_DEFINITION_BYTES = 1024 * 1024;
-/** The largest definition file `documentFile` gives, in bytes. */
-export const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
-export const MAX_SAMPLE_BYTES = 1024 * 1024;
-/** Operations of one patch, at most; and the bytes its copy operations may copy in all. */
+/** The largest definition at the default limit, as compact JSON, in bytes: see `DEFAULT_DEFINITION_BYTES`. A draft folder's own limit is `Drafts.sizes.definitionBytes`. */
+export const MAX_DEFINITION_BYTES = DEFAULT_DEFINITION_BYTES;
+/** The largest definition file `documentFile` gives at the default limit, in bytes: the definition written with indentation and room for pictures. */
+export const MAX_DOCUMENT_BYTES = DEFAULT_SIZES.fileBytes;
+/** The largest sample document, as compact JSON, in bytes, whatever the limit of a definition. */
+export const MAX_SAMPLE_BYTES = SAMPLE_BYTES;
+/** Operations of one patch, at most; and the bytes its copy operations may copy in all at the default limit. */
 export const MAX_PATCH_OPERATIONS = 200;
-export const MAX_PATCH_COPY_BYTES = 1024 * 1024;
+export const MAX_PATCH_COPY_BYTES = DEFAULT_SIZES.patchCopyBytes;
 /** The longest intent, in characters. */
 export const MAX_INTENT = 2000;
 /** The longest draft name. */
@@ -240,6 +243,13 @@ export interface DraftSummary {
 export interface DraftsOptions {
   /** The drafts folder, an absolute path. It is made, readable by its owner only, when it does not exist. */
   folder: string;
+  /**
+   * The largest definition the drafts hold, in bytes as compact JSON in
+   * UTF-8. Default `DEFAULT_DEFINITION_BYTES` (2.5 MiB), the size every host
+   * accepts. The bounds of patches, files and histories follow from it: see
+   * `sizeBounds`.
+   */
+  maxDefinitionBytes?: number;
   /** The time limit of each look, in milliseconds. Default: the look's own. */
   lookTimeoutMs?: number;
   /**
@@ -479,10 +489,27 @@ function inputProblem(field: string, problem: string): DraftRefusal {
 }
 
 /** Checks a JSON object given as input: its shape, its size and its depth. */
+/**
+ * How large a value is as compact JSON, in a person's words: its size when it
+ * can be written out within `cap` bytes, and "more than" the cap otherwise,
+ * so that a value far past a limit is never written out to be measured.
+ */
+function jsonSizeWords(value: unknown, cap: number): string {
+  if (jsonFloor(value, cap).fit === 'ok') {
+    try {
+      const bytes = Buffer.byteLength(JSON.stringify(value), 'utf8');
+      if (bytes <= cap) return sizeWords(bytes);
+    } catch {
+      // Not JSON data: said as more than the cap below.
+    }
+  }
+  return `more than ${limitWords(cap)}`;
+}
+
 function checkObject(value: unknown, field: string, max: number): Refusable<{ ok: true; text: string }> {
   if (!isObj(value)) return inputProblem(field, 'must be a JSON object.');
   const m = measureJson(value, max, MAX_JSON_DEPTH);
-  if (m.fit === 'large') return inputProblem(field, `is larger than ${max} bytes as JSON, the most a draft holds. Make it smaller.`);
+  if (m.fit === 'large') return inputProblem(field, `is ${jsonSizeWords(value, 4 * max)} as JSON, more than the ${limitWords(max)} a draft holds. Make it smaller.`);
   if (m.fit === 'deep') return inputProblem(field, `is nested more than ${MAX_JSON_DEPTH} levels deep.`);
   if (m.fit !== 'ok') return inputProblem(field, 'holds a value that is not JSON data.');
   return { ok: true, text: m.text };
@@ -500,7 +527,7 @@ function checkAuthor(by: unknown): HistoryAuthor | DraftRefusal {
 }
 
 /** Why a patch cannot be used, checked by shape and count before anything of it is applied. */
-function checkPatch(patch: unknown): DraftRefusal | undefined {
+function checkPatch(patch: unknown, sizes: SizeBounds): DraftRefusal | undefined {
   if (!Array.isArray(patch)) return inputProblem('patch', 'must be a list of JSON Patch operations, such as [{ "op": "replace", "path": "/meta/name", "value": "Water" }].');
   if (patch.length > MAX_PATCH_OPERATIONS) return inputProblem('patch', `has ${patch.length} operations; a patch has at most ${MAX_PATCH_OPERATIONS}. Make the change in smaller steps.`);
   for (let i = 0; i < patch.length; i++) {
@@ -515,8 +542,8 @@ function checkPatch(patch: unknown): DraftRefusal | undefined {
       if (typeof v !== 'string' || v.length > MAX_POINTER) return inputProblem('patch', `operation ${i}: ${k} must be a JSON pointer of at most ${MAX_POINTER} characters, such as "/state/goal".`);
     }
   }
-  const m = measureJson(patch, 2 * MAX_DEFINITION_BYTES, MAX_JSON_DEPTH);
-  if (m.fit !== 'ok') return inputProblem('patch', m.fit === 'large' ? `is larger than ${2 * MAX_DEFINITION_BYTES} bytes as JSON. Make the change in smaller steps.` : m.fit === 'deep' ? `holds a value nested more than ${MAX_JSON_DEPTH} levels deep.` : 'holds a value that is not JSON data.');
+  const m = measureJson(patch, sizes.patchBytes, MAX_JSON_DEPTH);
+  if (m.fit !== 'ok') return inputProblem('patch', m.fit === 'large' ? `is ${jsonSizeWords(patch, 2 * sizes.patchBytes)} as JSON, more than the ${limitWords(sizes.patchBytes)} a patch may be. Make the change in smaller steps.` : m.fit === 'deep' ? `holds a value nested more than ${MAX_JSON_DEPTH} levels deep.` : 'holds a value that is not JSON data.');
   return undefined;
 }
 
@@ -561,35 +588,22 @@ function pointerTokens(pointer: string): string[] | undefined {
 }
 
 /**
- * The work a patch may cost to keep its bounds, in the units of `jsonFloor`:
- * the parts it puts in, takes out or moves are walked to measure them, and a
- * patch that would walk more than this is refused.
- */
-const MAX_PATCH_WORK = 16 * MAX_DEFINITION_BYTES;
-
-/**
  * The work of copying one member of an object or list, in the units of
- * `MAX_PATCH_WORK`. Core's `applyPatch` copies every object and list on the
+ * `SizeBounds.patchWork`, the work a patch may cost to keep its bounds. Core's `applyPatch` copies every object and list on the
  * path of an operation, member by member, which costs about as much for each
  * member as `jsonFloor` walking this many bytes; so a patch within its work
- * copies at most MAX_PATCH_WORK / MEMBER_COPY_WORK members.
+ * copies at most `patchWork / MEMBER_COPY_WORK` members.
  */
 export const MEMBER_COPY_WORK = 64;
 
 /**
- * The most work a history entry's diff may take, as the size of a version
- * times how deep it nests (core's diff compares each part again at every
- * level above it). A change past it is recorded as the whole document.
- */
-const MAX_DIFF_WORK = 32 * MAX_DEFINITION_BYTES;
-
-/**
  * The most a history entry's diff may write as JSON pointers, in
- * characters, as `diffPointerWork` sums it over both versions. A change past
- * it is recorded as the whole document. Under it the diff takes a few
- * hundred milliseconds and a few tens of MiB at worst.
+ * characters, as `diffPointerWork` sums it over both versions: see
+ * `DIFF_POINTERS`. A change past it, or past `DIFF_WORK`, is recorded as the
+ * whole document. Under them the diff takes a few hundred milliseconds and a
+ * few tens of MiB at worst.
  */
-export const MAX_DIFF_POINTERS = 16 * MAX_DEFINITION_BYTES;
+export const MAX_DIFF_POINTERS = DIFF_POINTERS;
 
 /**
  * Applies a checked patch one operation at a time, holding the document to
@@ -604,13 +618,17 @@ export const MAX_DIFF_POINTERS = 16 * MAX_DEFINITION_BYTES;
  * The members of the objects and lists each operation copies are counted as
  * work too; `copiedMembers` is their number.
  */
-export function applyBounded(doc: unknown, patch: readonly PatchOperation[]): Refusable<{ ok: true; document: unknown; copiedMembers: number }> {
+export function applyBounded(doc: unknown, patch: readonly PatchOperation[], sizes: SizeBounds = DEFAULT_SIZES): Refusable<{ ok: true; document: unknown; copiedMembers: number }> {
+  const maxBytes = sizes.definitionBytes;
+  const maxWork = sizes.patchWork;
+  const maxCopy = sizes.patchCopyBytes;
+  const holds = `the ${limitWords(maxBytes)} a draft holds`;
   let cur = doc;
   let copied = 0;
   let work = 0;
   let copiedMembers = 0;
-  const start = jsonFloor(doc, MAX_DEFINITION_BYTES);
-  if (start.fit !== 'ok') return refusal('too-large', `The definition is larger than ${MAX_DEFINITION_BYTES} bytes as JSON, more than a draft holds, so no patch is applied to it.`);
+  const start = jsonFloor(doc, maxBytes);
+  if (start.fit !== 'ok') return refusal('too-large', `The definition is ${jsonSizeWords(doc, 4 * maxBytes)} as JSON, more than ${holds}, so no patch is applied to it.`);
   let size = start.size;
   for (let i = 0; i < patch.length; i++) {
     const op = patch[i]!;
@@ -618,10 +636,10 @@ export function applyBounded(doc: unknown, patch: readonly PatchOperation[]): Re
     const named = `operation ${i} (${op.op} ${where})`;
     const no = (why: string): DraftRefusal => refusal('patch', `The patch was not applied: ${named} ${why} Nothing was written.`);
     /** The floor and depth of a part, its walk counted as work; a part that does not fit refuses the patch. */
-    const measure = (value: unknown, limit = MAX_DEFINITION_BYTES): { size: number; depth: number } | DraftRefusal => {
-      const f = jsonFloor(value, Math.min(limit, MAX_PATCH_WORK - work));
+    const measure = (value: unknown, limit = maxBytes): { size: number; depth: number } | DraftRefusal => {
+      const f = jsonFloor(value, Math.min(limit, maxWork - work));
       if (f.fit === 'not-json') return no('takes a value that is not JSON data.');
-      if (f.fit !== 'ok') return work + limit > MAX_PATCH_WORK ? no('would take more work to check than one patch may: it puts in, takes out or moves large parts again and again. Make the change in smaller steps.') : no(`would make the definition larger than ${MAX_DEFINITION_BYTES} bytes as JSON, more than a draft holds.`);
+      if (f.fit !== 'ok') return work + limit > maxWork ? no('would take more work to check than one patch may: it puts in, takes out or moves large parts again and again. Make the change in smaller steps.') : no(`puts in a value larger than ${holds} as JSON.`);
       work += f.size;
       return { size: f.size, depth: f.depth };
     };
@@ -634,8 +652,8 @@ export function applyBounded(doc: unknown, patch: readonly PatchOperation[]): Re
       const value = valueAt(cur, fromTokens);
       if (value !== undefined) {
         if (op.op === 'copy') {
-          const m = measureJson(value, Math.min(MAX_PATCH_COPY_BYTES - copied, MAX_DEFINITION_BYTES), MAX_JSON_DEPTH);
-          if (m.fit === 'large') return no(`would copy more than ${MAX_PATCH_COPY_BYTES} bytes, with the copies before it, the most one patch copies.`);
+          const m = measureJson(value, Math.min(maxCopy - copied, maxBytes), MAX_JSON_DEPTH);
+          if (m.fit === 'large') return no(`would copy more than ${limitWords(maxCopy)}, with the copies before it, the most one patch copies.`);
           if (m.fit === 'deep') return no(`copies a value nested more than ${MAX_JSON_DEPTH} levels deep.`);
           if (m.fit !== 'ok') return no('copies a value that is not JSON data.');
           copied += Buffer.byteLength(m.text, 'utf8');
@@ -649,7 +667,7 @@ export function applyBounded(doc: unknown, patch: readonly PatchOperation[]): Re
     // Core's applyPatch copies every object and list on the way to what an operation changes, member by member: those
     // members are counted as work before each copy is made, and a patch that would pass its work is refused first.
     const spend = (members: number): DraftRefusal | undefined => {
-      if (work + members * MEMBER_COPY_WORK > MAX_PATCH_WORK) return no('does too much work on a large object or list, with any operations before it: each operation copies every object and list on its path, and these have many members. Replace the object or list once with all the changes in its value, or split the patch into smaller patches.');
+      if (work + members * MEMBER_COPY_WORK > maxWork) return no('does too much work on a large object or list, with any operations before it: each operation copies every object and list on its path, and these have many members. Replace the object or list once with all the changes in its value, or split the patch into smaller patches.');
       work += members * MEMBER_COPY_WORK;
       copiedMembers += members;
       return undefined;
@@ -731,7 +749,7 @@ export function applyBounded(doc: unknown, patch: readonly PatchOperation[]): Re
       }
       placed = tokens.length + taken.depth;
     }
-    if (size > MAX_DEFINITION_BYTES) return no(`would make the definition larger than ${MAX_DEFINITION_BYTES} bytes as JSON, more than a draft holds.`);
+    if (size > maxBytes) return no(`would make the definition at least ${sizeWords(size)} as JSON, more than ${holds}.`);
     if (placed !== undefined && placed > MAX_JSON_DEPTH) return no(`would nest the definition more than ${MAX_JSON_DEPTH} levels deep, more than a draft holds.`);
     cur = next;
   }
@@ -818,6 +836,8 @@ interface Current {
 export class Drafts {
   /** The drafts folder, by its real path. */
   readonly folder: string;
+  /** The bounds of this folder's drafts, which follow from its limit of a definition. */
+  readonly sizes: Readonly<SizeBounds>;
   private readonly lookTimeoutMs: number | undefined;
   /** The digest of the last definition a look opened in this process, for each draft. */
   private readonly looked = new Map<string, string>();
@@ -844,6 +864,7 @@ export class Drafts {
 
   constructor(folder: string, options: DraftsOptions) {
     this.folder = folder;
+    this.sizes = sizeBounds(options.maxDefinitionBytes ?? DEFAULT_DEFINITION_BYTES);
     this.lookTimeoutMs = options.lookTimeoutMs;
     this.explainTimeoutMs = options.explainTimeoutMs ?? options.lookTimeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.lockWaitMs = options.lockWaitMs;
@@ -851,7 +872,7 @@ export class Drafts {
     this.threadEntry = options.threadEntry;
     this.threadWaitMs = options.threadWaitMs;
     this.maxStartCheckMs = options.maxStartCheckMs ?? DEFAULT_START_CHECK_MS;
-    this.index = new DraftIndex(folder);
+    this.index = new DraftIndex(folder, this.sizes);
   }
 
   /**
@@ -986,7 +1007,7 @@ export class Drafts {
       const known = this.checkTimes.get(name)?.get(copy.key);
       if (typeof known === 'number' || (known === 'not-in-time' && !again)) return known;
       const files = this.files(name);
-      const timed = await checkInThread({ definition: copy.definition, sample: copy.sample, within: this.folder, data: files.data, ...partsInput(copy) }, this.explainTimeoutMs, this.threadOptions());
+      const timed = await checkInThread({ definition: copy.definition, sample: copy.sample, within: this.folder, data: files.data, maxDefinitionBytes: this.sizes.definitionBytes, ...partsInput(copy) }, this.explainTimeoutMs, this.threadOptions());
       return this.keepTime(name, copy.key, timed);
     });
   }
@@ -1070,7 +1091,7 @@ export class Drafts {
   private async current(files: DraftFiles, name: string, withDigest = true): Promise<Refusable<{ ok: true; current: Current }>> {
     let read;
     try {
-      read = await readJsonBounded(files.definition, MAX_LOOK_FILE_BYTES, `${DEFINITION_FILE} of "${name}"`);
+      read = await readJsonBounded(files.definition, this.sizes.fileBytes, `${DEFINITION_FILE} of "${name}"`);
     } catch (e) {
       return refusal('unreadable', `${e instanceof DraftFileError ? e.message : 'The definition could not be read.'} The person can fix the file by hand.`);
     }
@@ -1080,8 +1101,9 @@ export class Drafts {
       return refusal('not-an-app', `The app "${name}" has no ${DEFINITION_FILE}. The person may have removed it; create the app again under another name.`);
     }
     if (!isObj(read.value)) return refusal('unreadable', `${DEFINITION_FILE} of "${name}" does not hold a JSON object. The person can fix the file by hand.`);
-    const m = measureJson(read.value, MAX_DEFINITION_BYTES, MAX_JSON_DEPTH);
-    if (m.fit !== 'ok') return refusal('too-large', `${DEFINITION_FILE} of "${name}" is larger than ${MAX_DEFINITION_BYTES} bytes as JSON or nested too deeply, more than a draft holds.`);
+    const m = measureJson(read.value, this.sizes.definitionBytes, MAX_JSON_DEPTH);
+    if (m.fit === 'large') return refusal('too-large', `${DEFINITION_FILE} of "${name}" is ${jsonSizeWords(read.value, this.sizes.fileBytes)} as compact JSON, more than the ${limitWords(this.sizes.definitionBytes)} a draft holds.`);
+    if (m.fit !== 'ok') return refusal('too-large', `${DEFINITION_FILE} of "${name}" is nested more than ${MAX_JSON_DEPTH} levels deep, or holds a value that is not JSON data, more than a draft holds.`);
     const value = read.value;
     return { ok: true, current: { value, digest: withDigest ? await digest(value) : '', version: typeof value['version'] === 'string' ? value['version'] : '', text: read.text } };
   }
@@ -1091,7 +1113,8 @@ export class Drafts {
   }
 
   private lookOptions(options: LookOptions = {}): LookOptions {
-    return this.lookTimeoutMs === undefined ? options : { timeoutMs: this.lookTimeoutMs, ...options };
+    const own = { maxDefinitionBytes: this.sizes.definitionBytes, ...options };
+    return this.lookTimeoutMs === undefined ? own : { timeoutMs: this.lookTimeoutMs, ...own };
   }
 
   /**
@@ -1144,7 +1167,7 @@ export class Drafts {
   private async sampleText(files: DraftFiles, name: string): Promise<string | false | DraftRefusal> {
     try {
       if (!(await this.hasSample(files))) return false;
-      return (await readBounded(files.sample, MAX_LOOK_FILE_BYTES, `${SAMPLE_FILE} of "${name}"`)) ?? false;
+      return (await readBounded(files.sample, this.sizes.fileBytes, `${SAMPLE_FILE} of "${name}"`)) ?? false;
     } catch (e) {
       return refusal('unreadable', `${e instanceof DraftFileError ? e.message : `${SAMPLE_FILE} of "${name}" could not be read.`} The person can fix the file by hand.`);
     }
@@ -1189,7 +1212,7 @@ export class Drafts {
         return `unreadable ${e instanceof DraftFileError ? e.code : ''}`;
       }
     };
-    return `${await one(files.definition, MAX_LOOK_FILE_BYTES)} ${await one(files.history, MAX_HISTORY_BYTES)}`;
+    return `${await one(files.definition, this.sizes.fileBytes)} ${await one(files.history, this.sizes.historyBytes)}`;
   }
 
   /**
@@ -1209,13 +1232,13 @@ export class Drafts {
     if ('ok' in by) return by;
     const intentProblem = checkIntent(input.intent);
     if (intentProblem !== undefined) return intentProblem;
-    const def = checkObject(input.definition, 'definition', MAX_DEFINITION_BYTES);
+    const def = checkObject(input.definition, 'definition', this.sizes.definitionBytes);
     if (!def.ok) return def;
     let sampleText: string | undefined;
     if (input.sample !== undefined) {
-      const s = checkObject(input.sample, 'sample', MAX_SAMPLE_BYTES);
+      const s = checkObject(input.sample, 'sample', this.sizes.sampleBytes);
       if (!s.ok) return s;
-      sampleText = documentText(input.sample, MAX_LOOK_FILE_BYTES);
+      sampleText = documentText(input.sample, this.sizes.fileBytes);
     }
     const files = this.files(name);
     const kind = await entryKind(files.folder);
@@ -1240,14 +1263,14 @@ export class Drafts {
     }
     try {
       const definition = input.definition as Record<string, unknown>;
-      if (!(await written(() => writeAtomic(join(staging, DEFINITION_FILE), documentText(definition, MAX_LOOK_FILE_BYTES))))) return unwritable(this.folder, true);
+      if (!(await written(() => writeAtomic(join(staging, DEFINITION_FILE), documentText(definition, this.sizes.fileBytes))))) return unwritable(this.folder, true);
       if (sampleText !== undefined && !(await written(() => writeAtomic(join(staging, SAMPLE_FILE), sampleText)))) return unwritable(this.folder, true);
       const result = await this.lookAt(join(staging, DEFINITION_FILE), sampleText === undefined ? false : join(staging, SAMPLE_FILE), undefined, undefined, parts);
       if (!result.ok) return lookRefusal(result, { name, what: 'The definition', work: 'create' }, parts);
       const history = createHistory(String(definition['id']));
       history.entries.push(await wholeEntry(definition, by, input.fromFile === undefined ? input.intent : fileIntent(input.fromFile.digest, input.intent), nowUtc(), 'add'));
-      const historyFile = historyText(history);
-      if (historyFile === undefined) return refusal('too-large', `The app was not made: its history would be larger than the ${MAX_HISTORY_BYTES} bytes a history holds. Make the definition smaller.`);
+      const historyFile = historyText(history, this.sizes.historyBytes);
+      if (historyFile === undefined) return refusal('too-large', `The app was not made: its history would be larger than the ${limitWords(this.sizes.historyBytes)} a history holds. Make the definition smaller.`);
       if (!(await written(() => writeAtomic(join(staging, HISTORY_FILE), historyFile)))) return unwritable(this.folder, true);
       const appeared = refusal('changed-meanwhile', `An app named "${name}" appeared while this one was checked. Choose another name.`);
       if ((await entryKind(files.folder)) !== 'missing' && !(await emptyFolder(files.folder))) return appeared;
@@ -1276,7 +1299,7 @@ export class Drafts {
    * at the file; otherwise a new one started from the file as it stands.
    */
   private async historyFor(files: DraftFiles, current: Current): Promise<{ history: History; recordedOutside: boolean; started?: { why: 'unreadable' | 'missing'; detail?: string }; aside?: 'unreadable' }> {
-    const read = await readHistory(files.folder, current.value['id']);
+    const read = await readHistory(files.folder, current.value['id'], this.sizes.historyBytes);
     if (read.state !== 'ok') {
       const history = createHistory(String(current.value['id']));
       const intent = read.state === 'missing' ? STARTED_INTENT : RESTARTED_INTENT;
@@ -1301,12 +1324,12 @@ export class Drafts {
     // Core's diff compares each part again at every level above it, and writes a pointer for each part it changes that
     // escapes every key above it again: past either bound, the entry records the whole document instead.
     const cost = (v: unknown): number => {
-      const f = jsonFloor(v, 2 * MAX_DEFINITION_BYTES);
+      const f = jsonFloor(v, this.sizes.patchBytes);
       return f.fit === 'ok' ? f.size * Math.max(1, f.depth) : Infinity;
     };
     const wholePatch: PatchOperation[] = [{ op: 'replace', path: '', value: after }];
     let entry: HistoryEntry | undefined;
-    if (Math.max(cost(before.value), cost(after)) <= MAX_DIFF_WORK && diffPointerWork(before.value, after, MAX_DIFF_POINTERS) <= MAX_DIFF_POINTERS) {
+    if (Math.max(cost(before.value), cost(after)) <= this.sizes.diffWork && diffPointerWork(before.value, after, this.sizes.diffPointers) <= this.sizes.diffPointers) {
       const diffed = await appendHistory(history, before.value, after, { by: meta.by, intent: meta.intent, at });
       const last = diffed.entries[diffed.entries.length - 1]!;
       // An entry is never larger than the one that records the whole document: past it, the entry is that one.
@@ -1315,14 +1338,14 @@ export class Drafts {
     entry ??= await wholeEntry(after, meta.by, meta.intent, at, 'replace');
     const whole: HistoryEntry = { ...entry, patch: wholePatch };
     const appended: History = { ...history, entries: [...history.entries, entry] };
-    if (historyFits(appended)) return { ok: true, history: appended, rolled: false };
+    if (historyFits(appended, this.sizes.historyBytes)) return { ok: true, history: appended, rolled: false };
     const base = createHistory(String(before.value['id']), { version: before.version, digest: before.digest });
     // The new history is held to the bounds too: with the whole document when the entry alone is too large.
     for (const one of [entry, whole]) {
       const rolled: History = { ...base, entries: [one] };
-      if (historyFits(rolled)) return { ok: true, history: rolled, rolled: true };
+      if (historyFits(rolled, this.sizes.historyBytes)) return { ok: true, history: rolled, rolled: true };
     }
-    return refusal('too-large', `The change was not made: its entry in the history would be larger than the ${MAX_HISTORY_BYTES} bytes a history holds, so nothing was written. Make the definition smaller.`);
+    return refusal('too-large', `The change was not made: its entry in the history would be larger than the ${limitWords(this.sizes.historyBytes)} a history holds, so nothing was written. Make the definition smaller.`);
   }
 
   /** Writes the files of a change in order, putting back what was written when a later step fails. */
@@ -1354,8 +1377,8 @@ export class Drafts {
   /** The steps that roll a history over or move an unreadable one aside, and write the new one. */
   private async historySteps(files: DraftFiles, history: History, before: Current, rolled: boolean, aside: 'unreadable' | undefined): Promise<Refusable<{ ok: true; steps: { write: () => Promise<void>; undo: () => Promise<void> }[]; asideName?: string }>> {
     // A history larger than its bound is never written, whatever made it.
-    const text = historyText(history);
-    if (text === undefined) return refusal('too-large', `The change was not made: the history would be larger than the ${MAX_HISTORY_BYTES} bytes it holds, so nothing was written. Make the definition smaller.`);
+    const text = historyText(history, this.sizes.historyBytes);
+    if (text === undefined) return refusal('too-large', `The change was not made: the history would be larger than the ${limitWords(this.sizes.historyBytes)} it holds, so nothing was written. Make the definition smaller.`);
     const steps: { write: () => Promise<void>; undo: () => Promise<void> }[] = [];
     // At most MAX_ROLLED_OVER histories set aside for each reason are kept: the oldest go once the new history is in place.
     const prune = (why: 'rolled-over' | 'unreadable'): { write: () => Promise<void>; undo: () => Promise<void> } => ({
@@ -1373,20 +1396,20 @@ export class Drafts {
       steps.push({ write: () => moveFile(files.history, to), undo: () => moveFile(to, files.history) });
     }
     if (rolled) {
-      const putBase = await this.restorer(files.base, MAX_LOOK_FILE_BYTES);
+      const putBase = await this.restorer(files.base, this.sizes.fileBytes);
       // A history already set aside as unreadable is not moved again.
       if (named === undefined) {
         named = await asideName(files.folder, 'rolled-over', now);
         const to = join(files.folder, named);
         steps.push({ write: () => moveFile(files.history, to), undo: () => moveFile(to, files.history) });
       }
-      steps.push({ write: () => writeAtomic(files.base, documentText(before.value, MAX_LOOK_FILE_BYTES)), undo: putBase });
+      steps.push({ write: () => writeAtomic(files.base, documentText(before.value, this.sizes.fileBytes)), undo: putBase });
       steps.push({ write: () => writeAtomic(files.history, text), undo: async () => {} });
       steps.push(prune('rolled-over'));
       if (aside !== undefined) steps.push(prune('unreadable'));
       return { ok: true, steps, asideName: named };
     }
-    const putHistory = await this.restorer(files.history, MAX_HISTORY_BYTES);
+    const putHistory = await this.restorer(files.history, this.sizes.historyBytes);
     steps.push({ write: () => writeAtomic(files.history, text), undo: aside !== undefined ? () => removeFile(files.history) : putHistory });
     if (named !== undefined) steps.push(prune('unreadable'));
     return named === undefined ? { ok: true, steps } : { ok: true, steps, asideName: named };
@@ -1406,7 +1429,7 @@ export class Drafts {
       const seen = found.ok ? await this.lookAt(files.definition, (await this.hasSample(files)) ? files.sample : false, { acts: [] }, undefined, beforeParts) : undefined;
       if (seen === undefined || !seen.ok) {
         // Nothing is compared, but the version after is still timed: a start of it costs as much.
-        const timed = await checkInThread({ definition: candidate, sample: afterSample, within: this.folder, data: files.data, ...partsInput(afterParts) }, this.explainTimeoutMs, this.threadOptions());
+        const timed = await checkInThread({ definition: candidate, sample: afterSample, within: this.folder, data: files.data, maxDefinitionBytes: this.sizes.definitionBytes, ...partsInput(afterParts) }, this.explainTimeoutMs, this.threadOptions());
         if (timed === 'busy') return { told: [], busy: true };
         return { told: [], toldUnknown: 'the definition as it was before this change did not pass its checks, so what the change widens could not be worked out', timed };
       }
@@ -1422,6 +1445,7 @@ export class Drafts {
           afterSample,
           within: this.folder,
           data: files.data,
+          maxDefinitionBytes: this.sizes.definitionBytes,
           beforeDigest: before.digest,
           afterDigest,
           majorIfBreaking,
@@ -1470,13 +1494,13 @@ export class Drafts {
     if ('ok' in by) return by;
     const intentProblem = checkIntent(input.intent);
     if (intentProblem !== undefined) return intentProblem;
-    const patchProblem = checkPatch(input.patch);
+    const patchProblem = checkPatch(input.patch, this.sizes);
     if (patchProblem !== undefined) return patchProblem;
     let sampleText: string | undefined;
     if (input.sample !== undefined && input.sample !== null) {
-      const s = checkObject(input.sample, 'sample', MAX_SAMPLE_BYTES);
+      const s = checkObject(input.sample, 'sample', this.sizes.sampleBytes);
       if (!s.ok) return s;
-      sampleText = documentText(input.sample, MAX_LOOK_FILE_BYTES);
+      sampleText = documentText(input.sample, this.sizes.fileBytes);
     }
     const at = await this.existing(input.name);
     if (!at.ok) return at;
@@ -1485,14 +1509,15 @@ export class Drafts {
     const cur = await this.current(files, name);
     if (!cur.ok) return cur;
     const before = cur.current;
-    const applied = applyBounded(before.value, input.patch as PatchOperation[]);
+    const applied = applyBounded(before.value, input.patch as PatchOperation[], this.sizes);
     if (!applied.ok) return applied;
     let after = applied.document;
     if (!isObj(after)) return refusal('patch', 'The patch leaves something other than a JSON object, which is not a definition. Nothing was written.');
     // The result is compared, not the patch's paths: a patch that replaces the whole document can change the id too.
     if (!deepEqualJson(before.value['id'], after['id'])) return refusal('id-changed', ID_KEPT);
-    const size = measureJson(after, MAX_DEFINITION_BYTES, MAX_JSON_DEPTH);
-    if (size.fit !== 'ok') return refusal('too-large', `The patch makes the definition larger than ${MAX_DEFINITION_BYTES} bytes as JSON or nested too deeply, more than a draft holds. Nothing was written.`);
+    const size = measureJson(after, this.sizes.definitionBytes, MAX_JSON_DEPTH);
+    if (size.fit === 'large') return refusal('too-large', `The patch makes the definition ${jsonSizeWords(after, 2 * this.sizes.patchBytes)} as JSON, more than the ${limitWords(this.sizes.definitionBytes)} a draft holds. Nothing was written.`);
+    if (size.fit !== 'ok') return refusal('too-large', `The patch makes the definition nested more than ${MAX_JSON_DEPTH} levels deep, more than a draft holds. Nothing was written.`);
     const hadSample = await this.hasSample(files);
     const definitionChanged = !deepEqualJson(before.value, after);
     if (!definitionChanged && (input.sample === undefined || (input.sample === null && !hadSample))) return refusal('no-change', 'The patch changes nothing in the definition, and the sample is left as it is, so there is nothing to change. Read the app with read_app to see it as it is.');
@@ -1520,7 +1545,7 @@ export class Drafts {
     const candidateSample = join(files.folder, `.candidate-${suffix}.sample.json`);
     try {
       // The candidate is a private copy even when the definition is not changed: what is timed is what was read.
-      if (!(await written(() => writeAtomic(candidate, definitionChanged ? documentText(definition, MAX_LOOK_FILE_BYTES) : before.text)))) return unwritable(files.folder);
+      if (!(await written(() => writeAtomic(candidate, definitionChanged ? documentText(definition, this.sizes.fileBytes) : before.text)))) return unwritable(files.folder);
       if (sampleText !== undefined && !(await written(() => writeAtomic(candidateSample, sampleText)))) return unwritable(files.folder);
       // The sample the candidate is started with: the new one, none, or a private copy of the one kept.
       let sampleForLook: string | false = sampleText !== undefined ? candidateSample : false;
@@ -1537,12 +1562,12 @@ export class Drafts {
       const sample: ChangeResult['sample'] = sampleText !== undefined ? (hadSample ? 'replaced' : 'added') : input.sample === null && hadSample ? 'removed' : 'kept';
       const steps: { write: () => Promise<void>; undo: () => Promise<void> }[] = [];
       if (sample === 'replaced' || sample === 'added' || sample === 'removed') {
-        const putSample = await this.restorer(files.sample, MAX_LOOK_FILE_BYTES);
+        const putSample = await this.restorer(files.sample, this.sizes.fileBytes);
         steps.push({ write: () => (sampleText !== undefined ? moveFile(candidateSample, files.sample) : removeFile(files.sample)), undo: putSample });
       }
       if (!definitionChanged) {
         // A start checks the sample against the definition: with a new sample, that is timed anew.
-        const timed = await checkInThread({ definition: candidate, sample: sampleForLook, within: this.folder, data: files.data, ...partsInput(parts) }, this.explainTimeoutMs, this.threadOptions());
+        const timed = await checkInThread({ definition: candidate, sample: sampleForLook, within: this.folder, data: files.data, maxDefinitionBytes: this.sizes.definitionBytes, ...partsInput(parts) }, this.explainTimeoutMs, this.threadOptions());
         const moved = await this.stillAsRead(name, files, start);
         if (moved !== undefined) return moved;
         const failed = await this.commit(files, steps);
@@ -1561,7 +1586,7 @@ export class Drafts {
       if (explained.breaking === true && major !== undefined) {
         // The change removes what others may rely on: the major number goes up instead, and that version is looked at as every version is.
         definition = { ...definition, version: major };
-        if (!(await written(() => writeAtomic(candidate, documentText(definition, MAX_LOOK_FILE_BYTES))))) return unwritable(files.folder);
+        if (!(await written(() => writeAtomic(candidate, documentText(definition, this.sizes.fileBytes))))) return unwritable(files.folder);
         result = await this.lookAt(candidate, sampleForLook, undefined, files, parts);
         if (!result.ok) return lookRefusal(result, { name, what: 'The changed definition', work: 'change' }, parts);
         afterDigest = await digest(definition);
@@ -1571,7 +1596,7 @@ export class Drafts {
       this.keepTime(name, timedKey, explained.timed ?? 'not-in-time');
       const extended = await this.extend(base.history, before, definition, { by, intent: input.intent });
       if (!extended.ok) return extended;
-      const putDefinition = await this.restorer(files.definition, MAX_LOOK_FILE_BYTES);
+      const putDefinition = await this.restorer(files.definition, this.sizes.fileBytes);
       steps.push({ write: () => moveFile(candidate, files.definition), undo: putDefinition });
       const hist = await this.historySteps(files, extended.history, before, extended.rolled, base.aside);
       if (!hist.ok) return hist;
@@ -1630,7 +1655,7 @@ export class Drafts {
     const cur = await this.current(files, name);
     if (!cur.ok) return cur;
     const current = cur.current;
-    const read = await readHistory(files.folder, current.value['id']);
+    const read = await readHistory(files.folder, current.value['id'], this.sizes.historyBytes);
     if (read.state === 'missing') return refusal('no-history', `"${name}" has no history, so there is no change to take back. The next change starts one.`);
     if (read.state === 'unreadable') return refusal('unreadable', `The history of "${name}" could not be read (${read.why}), so there is no change to take back. The next change keeps it aside and starts a new one.`);
     let history = read.history;
@@ -1657,7 +1682,7 @@ export class Drafts {
     let baseDoc: unknown;
     if (history.base !== undefined) {
       try {
-        baseDoc = (await readJsonBounded(files.base, MAX_LOOK_FILE_BYTES, BASE_FILE))?.value;
+        baseDoc = (await readJsonBounded(files.base, this.sizes.fileBytes, BASE_FILE))?.value;
       } catch {
         baseDoc = undefined;
       }
@@ -1673,14 +1698,16 @@ export class Drafts {
       return refusal('undo-failed', `Taking back the last change of "${name}" stopped before it was worked out${undone.why === 'memory' ? ', since it ran out of memory' : ''}, so nothing was taken back. Make the change you want with change_app instead.`);
     }
     const document = undone.document;
-    if (!isObj(document) || measureJson(document, MAX_DEFINITION_BYTES, MAX_JSON_DEPTH).fit !== 'ok') return refusal('undo-failed', `The app as it was before the last change is not a definition a draft holds, so the change cannot be taken back.`);
+    const fit = isObj(document) ? measureJson(document, this.sizes.definitionBytes, MAX_JSON_DEPTH).fit : 'not-json';
+    if (fit === 'large') return refusal('undo-failed', `The app as it was before the last change is ${jsonSizeWords(document, this.sizes.fileBytes)} as JSON, more than the ${limitWords(this.sizes.definitionBytes)} a draft holds, so the change cannot be taken back.`);
+    if (!isObj(document) || fit !== 'ok') return refusal('undo-failed', `The app as it was before the last change is not a definition a draft holds, so the change cannot be taken back.`);
     if (!deepEqualJson(current.value['id'], document['id'])) return refusal('id-changed', `Taking back the last change of "${name}" would give the app another id, so nothing was taken back. An app's id is its identity: its data and the permissions the person allowed are kept under it, so these tools never change it. Make the change you want with change_app instead, leaving id as it is.`);
     await removeStaleCopies(files.folder);
     const suffix = randomBytes(8).toString('hex');
     const candidate = join(files.folder, `.candidate-${suffix}.oad.json`);
     const candidateSample = join(files.folder, `.candidate-${suffix}.sample.json`);
     try {
-      if (!(await written(() => writeAtomic(candidate, documentText(document, MAX_LOOK_FILE_BYTES))))) return unwritable(files.folder);
+      if (!(await written(() => writeAtomic(candidate, documentText(document, this.sizes.fileBytes))))) return unwritable(files.folder);
       // The sample is looked at, timed and compared with as a private copy, so that the time is kept for the sample it was timed with.
       const sampleNow = await this.candidateSample(files, name, candidateSample);
       if (!sampleNow.ok) return sampleNow;
@@ -1708,7 +1735,7 @@ export class Drafts {
         rolled = extended.rolled;
       } else next = undone.history;
       const steps: { write: () => Promise<void>; undo: () => Promise<void> }[] = [];
-      const putDefinition = await this.restorer(files.definition, MAX_LOOK_FILE_BYTES);
+      const putDefinition = await this.restorer(files.definition, this.sizes.fileBytes);
       steps.push({ write: () => moveFile(candidate, files.definition), undo: putDefinition });
       const hist = await this.historySteps(files, next, current, rolled, undefined);
       if (!hist.ok) return hist;
@@ -1762,7 +1789,7 @@ export class Drafts {
   /**
    * The definition file of a draft exactly as it is stored: its text, the
    * SHA-256 of its bytes, and the version it names. A file larger than
-   * `MAX_DOCUMENT_BYTES`, or one that is not UTF-8 text, is refused.
+   * `sizes.fileBytes`, or one that is not UTF-8 text, is refused.
    */
   async documentFile(name: string): Promise<{ ok: true; text: string; digest: string; version: string } | DraftRefusal> {
     const problem = draftNameProblem(name);
@@ -1772,7 +1799,7 @@ export class Drafts {
       if (!at.ok) return at;
       let bytes: Buffer | undefined;
       try {
-        bytes = await readBytesBounded(at.files.definition, MAX_DOCUMENT_BYTES, `${DEFINITION_FILE} of "${name}"`);
+        bytes = await readBytesBounded(at.files.definition, this.sizes.fileBytes, `${DEFINITION_FILE} of "${name}"`);
       } catch (e) {
         return refusal(e instanceof DraftFileError && e.code === 'too-large' ? 'too-large' : 'unreadable', e instanceof DraftFileError ? e.message : 'The definition could not be read.');
       }
@@ -1874,6 +1901,10 @@ function tooWide(folder: string): boolean {
 export async function openDrafts(options: DraftsOptions): Promise<Drafts> {
   if (options === null || typeof options !== 'object' || typeof options.folder !== 'string' || !isAbsolute(options.folder) || options.folder.length > 4000) {
     throw new Error('The drafts folder must be given as an absolute path.');
+  }
+  if (options.maxDefinitionBytes !== undefined) {
+    const problem = definitionLimitProblem(options.maxDefinitionBytes);
+    if (problem !== undefined) throw new Error(problem);
   }
   const written = resolve(options.folder);
   if ((await entryKind(written)) === 'missing') await mkdir(written, { recursive: true, mode: 0o700 });

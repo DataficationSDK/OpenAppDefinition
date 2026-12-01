@@ -201,12 +201,13 @@ test('an undo that widens what the app may do is recorded as an entry of its own
 });
 
 test('every input is bounded before it is used, and nothing is written past a bound', async (t) => {
-  const { folder, drafts } = await tempDrafts(t);
+  // Drafts set to hold at most 1 MiB, a limit a drafts folder may be given.
+  const { folder, drafts } = await tempDrafts(t, { maxDefinitionBytes: 1024 * 1024 });
   const big = 'x'.repeat(1024 * 1024);
   const r1 = refused(await drafts.createDraft({ name: 'big', definition: counter({ meta: { name: 'Big', description: big } }), intent: 'x', by: AGENT }));
-  assert.match(r1.message, /^definition is larger than 1048576 bytes/);
+  assert.match(r1.message, /^definition is 1\.1 MB as JSON, more than the 1 MB a draft holds/);
   const r2 = refused(await drafts.createDraft({ name: 'big', definition: counter(), sample: { s: big }, intent: 'x', by: AGENT }));
-  assert.match(r2.message, /^sample is larger than 1048576 bytes/);
+  assert.match(r2.message, /^sample is 1\.1 MB as JSON, more than the 1 MB a draft holds/);
   assert.match(refused(await drafts.createDraft({ name: 'big', definition: counter(), intent: 'x'.repeat(MAX_INTENT + 1), by: AGENT })).message, /^intent is 2001 characters long/);
   assert.match(refused(await drafts.createDraft({ name: 'big', definition: counter(), intent: '', by: AGENT })).message, /^intent must say/);
   let deep: unknown = 1;
@@ -219,12 +220,12 @@ test('every input is bounded before it is used, and nothing is written past a bo
   assert.match(refused(await drafts.changeDraft({ name: 'counter', patch: ops, intent: 'x', by: AGENT })).message, /has 201 operations/);
   // Each copy adds the description again: the size is held after every operation, so the second copy is refused.
   const bomb = Array.from({ length: 40 }, (_, i) => ({ op: 'copy', from: '/meta', path: `/m${i}` }));
-  assert.match(refused(await drafts.changeDraft({ name: 'counter', patch: bomb, intent: 'x', by: AGENT })).message, /operation 1 \(copy \/m1\) would make the definition larger than 1048576 bytes/);
+  assert.match(refused(await drafts.changeDraft({ name: 'counter', patch: bomb, intent: 'x', by: AGENT })).message, /operation 1 \(copy \/m1\) would make the definition at least 1\.2 MB as JSON, more than the 1 MB a draft holds/);
   // Copies taken out again keep the document small, and what they copy is still bounded in all, measured before each is made.
   const copies = Array.from({ length: 40 }, (_, i) => (i % 2 === 0 ? { op: 'copy', from: '/meta', path: '/m' } : { op: 'remove', path: '/m' }));
-  assert.match(refused(await drafts.changeDraft({ name: 'counter', patch: copies, intent: 'x', by: AGENT })).message, /operation 4 \(copy \/m\) would copy more than 1048576 bytes/);
+  assert.match(refused(await drafts.changeDraft({ name: 'counter', patch: copies, intent: 'x', by: AGENT })).message, /operation 4 \(copy \/m\) would copy more than 1 MB, with the copies before it/);
   const grow = [{ op: 'add', path: '/extra', value: 'z'.repeat(700 * 1024) }];
-  assert.match(refused(await drafts.changeDraft({ name: 'counter', patch: grow, intent: 'x', by: AGENT })).message, /larger than 1048576 bytes/);
+  assert.match(refused(await drafts.changeDraft({ name: 'counter', patch: grow, intent: 'x', by: AGENT })).message, /would make the definition at least 1\.1 MB as JSON, more than the 1 MB a draft holds/);
   assert.equal(readHistoryFile(folder, 'counter').entries.length, 1);
 });
 
