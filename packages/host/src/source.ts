@@ -28,13 +28,14 @@ import { constants, existsSync, statSync } from 'node:fs';
 import type { Dirent } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
-import { MemoryRegistry, catalogTypeContext, check, validateValue } from '@openappdefinition/core';
-import type { Definition, Diagnostic, Linked } from '@openappdefinition/core';
+import { MemoryRegistry, catalogTypeContext, check, definitionSize, documentKind, parseAssetRef, validateValue } from '@openappdefinition/core';
+import type { AssetEntry, AssetSource, Definition, Diagnostic, Linked } from '@openappdefinition/core';
 import { CORE_CATALOG_DIRECTORY, loadRegistryFromDirectories } from '@openappdefinition/core/node';
 import { PERSON_SAMPLES, treeBindings, validateSample } from '@openappdefinition/providers';
 import type { SampleProblem, TreeBinding } from '@openappdefinition/providers';
 import type { SampleDocument } from '@openappdefinition/providers';
 import type { Principal } from '@openappdefinition/runtime';
+import { AssetBytes, takeApartAssets } from '@openappdefinition/web';
 import { HostError, messageOf } from './errors.ts';
 import { limitWords, sizeWords } from './text.ts';
 import { readConfig } from './assemble.ts';
@@ -113,6 +114,14 @@ export interface AppSource {
    * caller vouches for where it read them.
    */
   included?: readonly unknown[];
+  /**
+   * Bytes of pictures held elsewhere, for assets that came without `data`:
+   * for a caller that keeps an app's pictures apart from its definition. The
+   * bytes the load took from the documents it read are looked at first. An
+   * answer is checked against the entry (digest and type) before it is used,
+   * once for each digest, and bytes that do not fit are never shown.
+   */
+  assetSource?: AssetSource;
 }
 
 /** The most definitions `AppSource.included` gives. */
@@ -143,6 +152,14 @@ export interface LoadedSource {
   warnings: string[];
   /** Warnings of the definition's checks. */
   diagnostics: Diagnostic[];
+  /**
+   * The bytes of the pictures the documents carried, by digest: the `data`
+   * the load took out of the definition and of every definition it added to
+   * the registry. `definition`, `linked` and the registry hold no `data`.
+   */
+  assetBytes: ReadonlyMap<string, Uint8Array>;
+  /** `AppSource.assetSource`, when the caller gave one. */
+  assetSource?: AssetSource;
 }
 
 const SUFFIXES = ['.oad.json', '.oadcatalog.json', '.oaddesign.json'];
@@ -259,20 +276,91 @@ export interface LoadBounds {
 }
 
 /**
- * Refuses a definition larger than `limit` as compact JSON, in words that
- * say its size and the limit. The pictures an app carries, its top-level
- * `assets` member, are not counted: they have bounds of their own, and the
- * file bound keeps room for them.
+ * Refuses a definition larger than `limit`, measured as every host measures
+ * it (core section 18.1): its JSON without insignificant white space and
+ * without the `data` of its assets, in UTF-8. The pictures have bounds of
+ * their own (`takeApart`), and the file bound keeps room for them.
  */
 function checkDefinitionSize(definition: object, limit: number, name: string): void {
   let bytes: number;
   try {
-    const { assets: _pictures, ...counted } = definition as Record<string, unknown>;
-    bytes = Buffer.byteLength(JSON.stringify(counted), 'utf8');
+    bytes = definitionSize(definition);
   } catch {
     return;
   }
   if (bytes > limit) throw new HostError('host.definition', `The definition ${name} is ${sizeWords(bytes)} as compact JSON, more than the ${limitWords(limit)} this host takes.`);
+}
+
+/**
+ * The definition a load reads, taken apart: refused with `host.definition`
+ * when its pictures are more than every host accepts (count, each, all
+ * together) or the `data` of one breaks a rule, in words that name the
+ * picture and never hold any of its `data`. The bytes go to `pictures`.
+ */
+function takeApart(definition: object, name: string, pictures: Map<string, Uint8Array>): object {
+  const taken = takeApartAssets(definition, `The definition ${name}`);
+  if (!taken.ok) throw new HostError('host.definition', taken.message);
+  for (const [digest, bytes] of taken.bytes) if (!pictures.has(digest)) pictures.set(digest, bytes);
+  return taken.definition;
+}
+
+/**
+ * A registry document taken apart as it comes in: a definition loses the
+ * `data` of its pictures, whose bytes go to `pictures`; one whose pictures
+ * are refused is left out, with a warning that names it as `name` does.
+ * Other documents pass as they are. Undefined when left out.
+ */
+function admit(doc: unknown, name: string, pictures: Map<string, Uint8Array>, warnings: string[]): unknown {
+  if (documentKind(doc) !== 'definition') return doc;
+  const taken = takeApartAssets(doc, name);
+  if (!taken.ok) {
+    warnings.push(`${taken.message.replace(/\.$/, '')}; it was left out`);
+    return undefined;
+  }
+  for (const [digest, bytes] of taken.bytes) if (!pictures.has(digest)) pictures.set(digest, bytes);
+  return taken.definition;
+}
+
+/** The names of assets a definition refers to with a literal `asset:<name>` anywhere outside its `assets`. */
+function namedAssets(definition: unknown): Set<string> {
+  const out = new Set<string>();
+  let budget = 1_000_000;
+  const visit = (value: unknown, depth: number): void => {
+    if (budget-- <= 0 || depth > 64) return;
+    if (typeof value === 'string') {
+      const name = parseAssetRef(value);
+      if (name !== undefined) out.add(name);
+    } else if (Array.isArray(value)) for (const v of value) visit(v, depth + 1);
+    else if (value !== null && typeof value === 'object') for (const v of Object.values(value)) visit(v, depth + 1);
+  };
+  if (definition !== null && typeof definition === 'object') for (const [k, v] of Object.entries(definition)) if (k !== 'assets') visit(v, 0);
+  return out;
+}
+
+/**
+ * One warning for each picture the app or a part names that has no bytes
+ * here, neither carried nor given by the asset source: where it is drawn,
+ * the control shows its alternative.
+ */
+async function missingPictures(linked: Linked, pictures: AssetBytes): Promise<string[]> {
+  const out: string[] = [];
+  const seen = new Set<Linked>();
+  const visit = async (l: Linked, path: string[]): Promise<void> => {
+    if (seen.has(l) || out.length >= 64) return;
+    seen.add(l);
+    const assets = l.definition.assets as Record<string, unknown> | undefined;
+    if (assets !== null && typeof assets === 'object') {
+      for (const name of namedAssets(l.definition)) {
+        const entry = Object.hasOwn(assets, name) ? (assets[name] as AssetEntry) : undefined;
+        if (entry === undefined || entry === null || typeof entry !== 'object' || typeof entry.digest !== 'string') continue;
+        if ((await pictures.get(entry)) !== undefined) continue;
+        out.push(`the picture ${q(name)}${path.length === 0 ? '' : ` of the part ${path.join('.')}`} has no bytes here, so its alternative is shown in its place`);
+      }
+    }
+    for (const [name, part] of Object.entries(l.parts)) await visit(part, [...path, name]);
+  };
+  await visit(linked, []);
+  return out;
 }
 const MAX_SOURCE_HINTS = 32;
 
@@ -368,7 +456,7 @@ async function readJsonFile(path: string, what: string, code: 'host.definition' 
   }
 }
 
-async function addTopLevel(registry: MemoryRegistry, dir: string, warnings: string[]): Promise<void> {
+async function addTopLevel(registry: MemoryRegistry, dir: string, warnings: string[], pictures: Map<string, Uint8Array>): Promise<void> {
   let names: string[];
   try {
     names = (await readdir(dir)).sort();
@@ -382,7 +470,8 @@ async function addTopLevel(registry: MemoryRegistry, dir: string, warnings: stri
     try {
       const s = await stat(path);
       if (!s.isFile() || s.size > MAX_DOCUMENT_BYTES) continue;
-      if (!registry.tryAdd(JSON.parse(await readFile(path, 'utf8')) as unknown)) warnings.push(`${q(path)} is not a catalog, definition or design system with an id and a version`);
+      const doc = admit(JSON.parse(await readFile(path, 'utf8')) as unknown, q(path), pictures, warnings);
+      if (doc !== undefined && !registry.tryAdd(doc)) warnings.push(`${q(path)} is not a catalog, definition or design system with an id and a version`);
     } catch (e) {
       warnings.push(`${q(path)} could not be read: ${messageOf(e)}`);
     }
@@ -393,7 +482,7 @@ async function addTopLevel(registry: MemoryRegistry, dir: string, warnings: stri
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
 /** Adds the files named by relative `source` hints of `uses.definitions`, following the hints of what they add. */
-async function addSourceHints(registry: MemoryRegistry, definition: unknown, base: string, warnings: string[]): Promise<void> {
+async function addSourceHints(registry: MemoryRegistry, definition: unknown, base: string, warnings: string[], pictures: Map<string, Uint8Array>): Promise<void> {
   const seen = new Set<string>();
   const queue: { doc: unknown; base: string }[] = [{ doc: definition, base }];
   while (queue.length > 0 && seen.size < MAX_SOURCE_HINTS) {
@@ -416,7 +505,8 @@ async function addSourceHints(registry: MemoryRegistry, definition: unknown, bas
       try {
         const s = statSync(path);
         if (!s.isFile() || s.size > MAX_DOCUMENT_BYTES) continue;
-        const included = JSON.parse(await readFile(path, 'utf8')) as unknown;
+        const included = admit(JSON.parse(await readFile(path, 'utf8')) as unknown, `the included definition ${q(path)}`, pictures, warnings);
+        if (included === undefined) continue;
         if (registry.tryAdd(included)) queue.push({ doc: included, base: dirname(path) });
         else warnings.push(`${q(path)} is not a definition with an id and a version`);
       } catch (e) {
@@ -426,8 +516,13 @@ async function addSourceHints(registry: MemoryRegistry, definition: unknown, bas
   }
 }
 
-/** Builds the registry for a definition at `path`. Throws `host.registry` for a listed directory that cannot be read. */
-export async function buildRegistry(path: string, definition: unknown, extra: readonly string[], warnings: string[], hints = true): Promise<MemoryRegistry> {
+/**
+ * Builds the registry for a definition at `path`. Throws `host.registry` for
+ * a listed directory that cannot be read. Every definition added is taken
+ * apart as it comes in: the bytes of its pictures go to `pictures`, and one
+ * whose pictures are refused is left out with a warning.
+ */
+export async function buildRegistry(path: string, definition: unknown, extra: readonly string[], warnings: string[], hints = true, pictures: Map<string, Uint8Array> = new Map()): Promise<MemoryRegistry> {
   const listed = extra.map((d) => resolve(d));
   for (const dir of listed) {
     try {
@@ -449,15 +544,19 @@ export async function buildRegistry(path: string, definition: unknown, extra: re
   }
   const registry = new MemoryRegistry();
   const copy = (from: MemoryRegistry): void => {
-    for (const doc of from.documents()) registry.tryAdd(doc);
+    for (const doc of from.documents()) {
+      const d = doc as { id?: unknown; version?: unknown };
+      const admitted = admit(doc, `the definition ${q(`${String(d.id)} ${String(d.version)}`)} in the registry directories`, pictures, warnings);
+      if (admitted !== undefined) registry.tryAdd(admitted);
+    }
   };
   copy(core);
-  await addTopLevel(registry, folder, warnings);
+  await addTopLevel(registry, folder, warnings, pictures);
   const after: string[] = [];
   if (existsSync(catalogs) && statSync(catalogs).isDirectory() && resolve(catalogs) !== resolve(folder)) after.push(catalogs);
   after.push(...listed);
   if (after.length > 0) copy(await loadRegistryFromDirectories(after, { onError: (file, e) => warnings.push(`${q(file)} could not be read: ${messageOf(e)}`) }));
-  if (hints) await addSourceHints(registry, definition, folder, warnings);
+  if (hints) await addSourceHints(registry, definition, folder, warnings, pictures);
   return registry;
 }
 
@@ -601,7 +700,7 @@ async function readConfinedJson(real: string, what: string, name: string, code: 
 }
 
 /** Adds a registry document read by its real path, named `name` in warnings. The document, or undefined when it was not added. */
-async function addConfinedDocument(registry: MemoryRegistry, real: string, name: string, kind: string, warnings: string[]): Promise<unknown> {
+async function addConfinedDocument(registry: MemoryRegistry, real: string, name: string, kind: string, warnings: string[], pictures: Map<string, Uint8Array>): Promise<unknown> {
   const read = await readInside(real);
   if ('problem' in read) {
     if (read.problem === 'too large') warnings.push(`${q(name)} is more than the ${limitWords(MAX_DOCUMENT_BYTES)} this host reads and was not read`);
@@ -615,11 +714,13 @@ async function addConfinedDocument(registry: MemoryRegistry, real: string, name:
     warnings.push(`${q(name)} is not valid JSON`);
     return undefined;
   }
-  if (!registry.tryAdd(doc)) {
+  const admitted = admit(doc, q(name), pictures, warnings);
+  if (admitted === undefined) return undefined;
+  if (!registry.tryAdd(admitted)) {
     warnings.push(`${q(name)} is not ${kind} with an id and a version`);
     return undefined;
   }
-  return doc;
+  return admitted;
 }
 
 /** The entries of a folder, sorted by name, looking at no more than `budget` of them: `'too many'` when it holds more. */
@@ -681,7 +782,7 @@ async function walkBounded(root: string, what: string, name: (inside: string) =>
 }
 
 /** Adds the registry documents of the walk of `dir`, each read only when its real path lies inside the real path of `dir`. */
-async function addWalked(registry: MemoryRegistry, dir: string, what: string, name: (inside: string) => string, warnings: string[]): Promise<void> {
+async function addWalked(registry: MemoryRegistry, dir: string, what: string, name: (inside: string) => string, warnings: string[], pictures: Map<string, Uint8Array>): Promise<void> {
   let root: string;
   try {
     root = await realpath(dir);
@@ -702,12 +803,12 @@ async function addWalked(registry: MemoryRegistry, dir: string, what: string, na
       warnings.push(`${q(shown)} leads outside ${what} and was not read`);
       continue;
     }
-    await addConfinedDocument(registry, real, shown, 'a catalog, definition or design system', warnings);
+    await addConfinedDocument(registry, real, shown, 'a catalog, definition or design system', warnings, pictures);
   }
 }
 
 /** The registry documents directly in the app's folder, each read only when its real path lies inside that folder. */
-async function addConfinedTopLevel(registry: MemoryRegistry, folder: string, warnings: string[]): Promise<void> {
+async function addConfinedTopLevel(registry: MemoryRegistry, folder: string, warnings: string[], pictures: Map<string, Uint8Array>): Promise<void> {
   const entries = await listBounded(folder, MAX_CONFINED_ENTRIES);
   if (entries === 'unreadable') {
     warnings.push("the app's folder could not be read");
@@ -729,7 +830,7 @@ async function addConfinedTopLevel(registry: MemoryRegistry, folder: string, war
       warnings.push(`${q(name)} lies outside the app's folder and was not read`);
       continue;
     }
-    await addConfinedDocument(registry, real, name, 'a catalog, definition or design system', warnings);
+    await addConfinedDocument(registry, real, name, 'a catalog, definition or design system', warnings, pictures);
   }
 }
 
@@ -740,7 +841,7 @@ async function addConfinedTopLevel(registry: MemoryRegistry, folder: string, war
  * before anything on disk is looked up for it; one inside is read only when
  * its real path lies inside too.
  */
-async function addConfinedHints(registry: MemoryRegistry, definition: unknown, folder: string, warnings: string[]): Promise<void> {
+async function addConfinedHints(registry: MemoryRegistry, definition: unknown, folder: string, warnings: string[], pictures: Map<string, Uint8Array>): Promise<void> {
   const seen = new Set<string>();
   const queue: { doc: unknown; base: string }[] = [{ doc: definition, base: folder }];
   while (queue.length > 0 && seen.size < MAX_SOURCE_HINTS) {
@@ -787,7 +888,7 @@ async function addConfinedHints(registry: MemoryRegistry, definition: unknown, f
         passOver("leads outside the app's folder");
         continue;
       }
-      const included = await addConfinedDocument(registry, real, `the included definition ${shown}`, 'a definition', warnings);
+      const included = await addConfinedDocument(registry, real, `the included definition ${shown}`, 'a definition', warnings, pictures);
       if (included !== undefined) queue.push({ doc: included, base: dirname(real) });
     }
   }
@@ -809,7 +910,7 @@ interface Listed {
 }
 
 /** The registry of a confined load, in the order `buildRegistry` uses. With `kept`, the real path of `within`, the catalogs folder beside the app is searched only when it lies inside it. */
-async function confinedRegistry(folder: string, definition: unknown, listed: readonly Listed[], warnings: string[], kept: string | undefined, hints: boolean): Promise<MemoryRegistry> {
+async function confinedRegistry(folder: string, definition: unknown, listed: readonly Listed[], warnings: string[], kept: string | undefined, hints: boolean, pictures: Map<string, Uint8Array>): Promise<MemoryRegistry> {
   try {
     await realpath(CORE_CATALOG_DIRECTORY);
   } catch {
@@ -820,15 +921,15 @@ async function confinedRegistry(folder: string, definition: unknown, listed: rea
     for (const doc of from.documents()) registry.tryAdd(doc);
   };
   const core = new MemoryRegistry();
-  await addWalked(core, CORE_CATALOG_DIRECTORY, 'the core catalog', (inside) => basename(inside), warnings);
+  await addWalked(core, CORE_CATALOG_DIRECTORY, 'the core catalog', (inside) => basename(inside), warnings, pictures);
   copy(core);
-  await addConfinedTopLevel(registry, folder, warnings);
+  await addConfinedTopLevel(registry, folder, warnings, pictures);
   const after = new MemoryRegistry();
   const catalogs = join(dirname(folder), 'catalogs');
-  if (catalogs !== folder && (kept === undefined || within(catalogs, kept)) && (await isRealDirectory(catalogs))) await addWalked(after, catalogs, 'the catalogs folder beside the app', (inside) => basename(inside), warnings);
-  for (const dir of listed) await addWalked(after, dir.real, `the registry directory ${dir.written}`, (inside) => join(dir.written, inside), warnings);
+  if (catalogs !== folder && (kept === undefined || within(catalogs, kept)) && (await isRealDirectory(catalogs))) await addWalked(after, catalogs, 'the catalogs folder beside the app', (inside) => basename(inside), warnings, pictures);
+  for (const dir of listed) await addWalked(after, dir.real, `the registry directory ${dir.written}`, (inside) => join(dir.written, inside), warnings, pictures);
   copy(after);
-  if (hints) await addConfinedHints(registry, definition, folder, warnings);
+  if (hints) await addConfinedHints(registry, definition, folder, warnings, pictures);
   return registry;
 }
 
@@ -869,12 +970,13 @@ interface Read {
 }
 
 /** Reads the definition, its registry and its sample as a load that is not confined does. */
-async function readOpen(source: AppSource, path: string, limit: number): Promise<Read> {
-  const definition = await readJsonFile(path, 'definition file', 'host.definition', definitionFileBytes(limit));
-  if (definition === null || typeof definition !== 'object' || Array.isArray(definition)) throw new HostError('host.definition', `The definition file ${path} does not hold a definition object.`);
+async function readOpen(source: AppSource, path: string, limit: number, pictures: Map<string, Uint8Array>): Promise<Read> {
+  const read = await readJsonFile(path, 'definition file', 'host.definition', definitionFileBytes(limit));
+  if (read === null || typeof read !== 'object' || Array.isArray(read)) throw new HostError('host.definition', `The definition file ${path} does not hold a definition object.`);
+  const definition = takeApart(read, `file ${path}`, pictures);
   checkDefinitionSize(definition, limit, `file ${path}`);
   const warnings: string[] = [];
-  const registry = await buildRegistry(path, definition, source.registry ?? [], warnings, source.included === undefined);
+  const registry = await buildRegistry(path, definition, source.registry ?? [], warnings, source.included === undefined, pictures);
 
   let sample: SampleDocument | undefined;
   let samplePath: string | undefined;
@@ -896,7 +998,7 @@ async function readOpen(source: AppSource, path: string, limit: number): Promise
 }
 
 /** Reads the definition, its registry and its sample as a confined load does. */
-async function readConfined(source: AppSource, path: string, limit: number): Promise<Read> {
+async function readConfined(source: AppSource, path: string, limit: number, pictures: Map<string, Uint8Array>): Promise<Read> {
   const homes = await homeFolders();
   const name = source.definition;
   const kept = source.within === undefined ? undefined : await keptIn(source.within, homes);
@@ -942,13 +1044,14 @@ async function readConfined(source: AppSource, path: string, limit: number): Pro
   if (kept !== undefined && folder !== kept.real && !within(folder, kept.real)) {
     throw new HostError('host.options', `The definition file ${name} leads outside the folder the apps are kept in (within), so it was not opened.`);
   }
-  const definition = await readConfinedJson(real, 'definition file', name, 'host.definition', definitionFileBytes(limit));
-  if (definition === null || typeof definition !== 'object' || Array.isArray(definition)) throw new HostError('host.definition', `The definition file ${name} does not hold a definition object.`);
-  checkDefinitionSize(definition, limit, `file ${name}`);
+  const read = await readConfinedJson(real, 'definition file', name, 'host.definition', definitionFileBytes(limit));
+  if (read === null || typeof read !== 'object' || Array.isArray(read)) throw new HostError('host.definition', `The definition file ${name} does not hold a definition object.`);
   // The checks of a document that is not a definition would repeat what it holds.
-  if ((definition as { oad?: unknown }).oad !== OAD_VERSION) throw new HostError('host.definition', `The definition file ${name} is not an OAD ${OAD_VERSION} definition: its oad field is not "${OAD_VERSION}".`);
+  if ((read as { oad?: unknown }).oad !== OAD_VERSION) throw new HostError('host.definition', `The definition file ${name} is not an OAD ${OAD_VERSION} definition: its oad field is not "${OAD_VERSION}".`);
+  const definition = takeApart(read, `file ${name}`, pictures);
+  checkDefinitionSize(definition, limit, `file ${name}`);
   const warnings: string[] = [];
-  const registry = await confinedRegistry(folder, definition, listed, warnings, kept?.real, source.included === undefined);
+  const registry = await confinedRegistry(folder, definition, listed, warnings, kept?.real, source.included === undefined, pictures);
 
   let sample: SampleDocument | undefined;
   let samplePath: string | undefined;
@@ -1017,9 +1120,16 @@ export async function loadSource(source: AppSource, bounds: LoadBounds = {}): Pr
   const config = readConfig(source.config);
   const path = resolve(source.definition);
   const confined = source.confined === true;
-  const { definition, registry, warnings, sample, samplePath, name: named } = confined ? await readConfined(source, path, limit) : await readOpen(source, path, limit);
+  if (source.assetSource !== undefined && (source.assetSource === null || typeof source.assetSource !== 'object' || typeof source.assetSource.get !== 'function')) {
+    throw new HostError('host.options', 'assetSource must be an object with a get function that gives the bytes for a digest.');
+  }
+  const pictures = new Map<string, Uint8Array>();
+  const { definition, registry, warnings, sample, samplePath, name: named } = confined ? await readConfined(source, path, limit, pictures) : await readOpen(source, path, limit, pictures);
   for (const doc of included ?? []) {
-    if (!registry.tryAdd(doc)) throw withWarnings(new HostError('host.options', `An included definition, ${q(String((doc as { id: string }).id))}, has no semantic version.`), warnings);
+    const id = String((doc as { id: string }).id);
+    const admitted = admit(doc, `the included definition ${q(id)}`, pictures, warnings);
+    if (admitted === undefined) continue;
+    if (!registry.tryAdd(admitted)) throw withWarnings(new HostError('host.options', `An included definition, ${q(id)}, has no semantic version.`), warnings);
   }
 
   try {
@@ -1056,6 +1166,7 @@ export async function loadSource(source: AppSource, bounds: LoadBounds = {}): Pr
     if (sample !== undefined) {
       warnings.push(...sampleWarnings(linked, sample));
     }
+    warnings.push(...(await missingPictures(linked, new AssetBytes(new Map(pictures), source.assetSource))));
     return {
       path,
       definition: linked.definition,
@@ -1070,6 +1181,8 @@ export async function loadSource(source: AppSource, bounds: LoadBounds = {}): Pr
       without,
       warnings,
       diagnostics: checked.diagnostics.filter((d) => d.severity !== 'error'),
+      assetBytes: pictures,
+      ...(source.assetSource === undefined ? {} : { assetSource: source.assetSource }),
     };
   } catch (e) {
     throw withWarnings(e, warnings);

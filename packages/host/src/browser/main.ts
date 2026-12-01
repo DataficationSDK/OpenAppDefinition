@@ -36,6 +36,17 @@ import { refusalText, refusalWords } from './refusal.ts';
 import { askPage, inOrder, pageLife, pageSender, reopenAllowing } from './rejoin.ts';
 import type { InOrder } from './rejoin.ts';
 
+/**
+ * Where the files route serves a value: a picture the app carries
+ * (`asset:<name>`) under the path of the part that draws it, one segment for
+ * each part name, so that an app and its part each get their own picture of
+ * the same name; any other value is a stored file, served by its uri alone.
+ */
+function filesPath(uri: string, from: { part: readonly string[] } | undefined): string {
+  const part = uri.startsWith('asset:') && from !== undefined && Array.isArray(from.part) ? from.part.map((p) => `${encodeURIComponent(String(p))}/`).join('') : '';
+  return `${part}${encodeURIComponent(uri)}`;
+}
+
 interface PageData {
   name: string;
   icon: string | null;
@@ -175,7 +186,7 @@ const shell: Shell = createShell(container, {
   paint: {
     assets: './oad/',
     // A stored file is asked for only while the stream is proved, like every other request; otherwise the view shows its alternative.
-    files: { url: (uri) => (life.proved ? at(`files/${encodeURIComponent(uri)}`) : undefined), add: upload },
+    files: { url: (uri, from) => (life.proved ? at(`files/${filesPath(uri, from)}`) : undefined), add: upload },
     locale: ownPlace.locale,
     timeZone: ownPlace.timeZone,
   },

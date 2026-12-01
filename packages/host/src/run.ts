@@ -25,6 +25,8 @@
  *   POST /<token>/info                      `{ part, ... }`: App info, read as this person
  *   POST /<token>/reopen                    `{ allow }`: open again with declined requests allowed
  *   GET  /<token>/files/<uri>               a stored file this instance was given
+ *   GET  /<token>/files/<part>/.../asset:<name>  a picture the app carries: the asset of that name in the
+ *                                           definition of the part (none for the app itself); for everyone it is served to
  *   GET  /<token>/download                  the app's definition, as a file to save: for the owner only
  *   POST /<token>/upload                    `{ name, mediaType, data }`, data in base64
  *   *    /mcp                               the agent endpoint, with its own bearer token
@@ -45,7 +47,9 @@ import type { AgentServer, EndReason } from '@openappdefinition/mcp';
 import type { App, ApprovalContext, ApprovalRequest, Approver, Clock, DeclinedAtLoad, Decision, HostConfig, LoadResult, Principal, Surface } from '@openappdefinition/runtime';
 import { createSession, serveSession, surfaceForm } from '@openappdefinition/view';
 import type { LocalSession, SessionServer, ViewTransport } from '@openappdefinition/view';
-import { sectionsOf } from '@openappdefinition/web';
+import { joinAssets, looksLikeAssetRef } from '@openappdefinition/core';
+import type { AssetEntry } from '@openappdefinition/core';
+import { AssetBytes, assetEntryAt, sectionsOf } from '@openappdefinition/web';
 import { agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
 import type { AgentOptions, Delegation } from './agent.ts';
 import { DEFAULT_CLOSE_MS, agentFiles, assembleHost, checkInstance, checkPeople, loadFailure, loadInstance, sameRoles, servedSurfaces, settleWork } from './assemble.ts';
@@ -541,6 +545,28 @@ interface ListenerSettings {
  * while an app serves on it, so nothing else on the machine can answer at
  * its port in between.
  */
+/**
+ * A segment of the files route that names a picture the app carries: the
+ * last one, `asset:<name>` (written with `:` or `%3A`). The segments before it
+ * are the path of a part, each a part name, which holds only letters and
+ * digits and so is never taken for an asset reference or a file.
+ */
+function isAssetSegment(segment: string): boolean {
+  try {
+    return looksLikeAssetRef(decodeURIComponent(segment));
+  } catch {
+    return false;
+  }
+}
+
+/** Whether an address has ended, read again after a wait. */
+function ended(seat: Seat): boolean {
+  return seat.state === 'ended';
+}
+
+/** A part name as a segment of the files route. */
+const PART_SEGMENT = /^[a-z][a-zA-Z0-9]{0,63}$/;
+
 class Listener {
   /** The app server that answers now; none from the moment one app stops serving until the next serves. */
   serving: AppServer | undefined;
@@ -658,6 +684,8 @@ class AppServer {
   lastActed = 0;
   private readonly agentSecret: Secret | undefined;
   private readonly source: LoadedSource;
+  /** The bytes of the pictures this run's definitions carry, then those of the asset source, checked against each entry. */
+  private readonly pictures: AssetBytes;
   private readonly data: AppData;
   private readonly assembled: Assembled;
   private readonly limits: RunLimits;
@@ -758,6 +786,7 @@ class AppServer {
   }) {
     const takeover = parts.takeover;
     this.source = parts.source;
+    this.pictures = new AssetBytes(new Map(parts.source.assetBytes ?? []), parts.source.assetSource);
     if (takeover !== undefined) {
       const l = takeover.listener.listening;
       this.listener = takeover.listener;
@@ -1628,8 +1657,23 @@ class AppServer {
         const can = abilitiesSaid(rest[1]!);
         return can === undefined ? notFound(res) : this.openStream(seat, req, res, can, rest.length > 2 ? placeSaid(rest.slice(2)) : {});
       }
+      if (rest.length >= 2 && rest[0] === 'files' && isAssetSegment(rest[rest.length - 1]!)) {
+        void this.picture(seat, rest.slice(1, -1), rest[rest.length - 1]!, res).catch((e: unknown) => {
+          this.log(`error: a picture could not be served: ${messageOf(e)}`);
+          if (!res.headersSent) notFound(res);
+          else res.destroy();
+        });
+        return;
+      }
       if (rest.length === 2 && rest[0] === 'files') return this.file(seat, rest[1]!, res);
-      if (route === 'download') return this.download(seat, res);
+      if (route === 'download') {
+        void this.download(seat, res).catch((e: unknown) => {
+          this.log(`error: the definition could not be given: ${messageOf(e)}`);
+          if (!res.headersSent) plain(res, 500, 'The definition could not be given.');
+          else res.destroy();
+        });
+        return;
+      }
       return notFound(res);
     }
     if (method === 'POST') {
@@ -1662,14 +1706,26 @@ class AppServer {
   }
 
   /**
-   * The app's definition as the host loaded it, as a file to save. Only the
-   * owner's addresses are answered: a definition holds the text of its
-   * rules, which is not for every person of a shared app, and everyone
-   * else is answered as for anything unknown.
+   * The app's definition as the host loaded it, as a file to save, with its
+   * pictures inside: the `data` of each asset is put back from the bytes the
+   * load took out and from the asset source, each checked against its entry,
+   * and `assets` is written last. A picture the host holds no bytes for stays
+   * an entry without `data`. The file has the digest of the definition loaded
+   * and loads again. Only the owner's addresses are answered: a definition
+   * holds the text of its rules, which is not for every person of a shared
+   * app, and everyone else is answered as for anything unknown.
    */
-  private download(seat: Seat, res: ServerResponse): void {
+  private async download(seat: Seat, res: ServerResponse): Promise<void> {
     if (!seat.person.owner || seat.state === 'ended') return notFound(res);
-    const body = Buffer.from(`${JSON.stringify(this.source.definition, null, 2)}\n`, 'utf8');
+    const definition = this.source.definition as unknown as Record<string, unknown>;
+    const assets = definition['assets'];
+    const entries = assets !== null && typeof assets === 'object' ? Object.values(assets as Record<string, AssetEntry>) : [];
+    const { definition: joined } = await joinAssets(definition, this.pictures.sourceFor(entries));
+    const { assets: carried, ...rest } = joined;
+    const out = carried === undefined ? rest : { ...rest, assets: carried };
+    // The address may have ended while the pictures were gathered.
+    if (ended(seat) || res.destroyed) return;
+    const body = Buffer.from(`${JSON.stringify(out, null, 2)}\n`, 'utf8');
     res.writeHead(200, {
       ...SECURITY_HEADERS,
       'Content-Type': 'application/json; charset=utf-8',
@@ -1678,6 +1734,38 @@ class AppServer {
       'Content-Disposition': disposition(this.downloadName(), 'application/json'),
     });
     res.end(body);
+  }
+
+  /**
+   * A picture the app carries, for everyone the app is served to, as they
+   * may see the app: the asset `asset:<name>` of the definition of the part
+   * whose path the segments before it give (none for the app itself), its
+   * bytes checked against the entry, sent with the entry's `type`, no
+   * sniffing and the policy every file is sent with. The entry and the bytes
+   * are this run's: an app started in place of this one serves its own, and
+   * a page loads itself again when another run serves, so it never shows a
+   * picture kept from before (nothing here may be stored: `no-store`).
+   */
+  private async picture(seat: Seat, part: readonly string[], segment: string, res: ServerResponse): Promise<void> {
+    if (seat.state === 'ended' || part.length > 8) return notFound(res);
+    let ref: string;
+    try {
+      ref = decodeURIComponent(segment);
+    } catch {
+      return notFound(res);
+    }
+    if (!part.every((p) => PART_SEGMENT.test(p))) return notFound(res);
+    const found = assetEntryAt(this.source.linked, part, ref);
+    if (found === undefined) return notFound(res);
+    const bytes = await this.pictures.get(found.entry);
+    if (bytes === undefined || ended(seat) || res.destroyed) return notFound(res);
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'Content-Type': found.entry.type,
+      'Content-Length': String(bytes.byteLength),
+      'Content-Security-Policy': FILE_CSP,
+    });
+    res.end(Buffer.from(bytes));
   }
 
   private file(seat: Seat, segment: string, res: ServerResponse): void {

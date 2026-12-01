@@ -7,10 +7,12 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { FLOOR_ASSET_BYTES, FLOOR_ASSET_DATA_CHARS, FLOOR_ASSETS_DATA_CHARS, FLOOR_DEFINITION_BYTES, definitionSize, makeAssetEntry } from '@openappdefinition/core';
 import { DEFAULT_DEFINITION_BYTES, DEFAULT_LIMITS, HostError, definitionFileBytes, loadSource, runApp } from '../src/index.ts';
 import { counterDefinition, tempDir } from './helpers.ts';
+import { pngOfLength } from '../../core/test/pictures.ts';
 
 const MiB = 1024 * 1024;
 
@@ -57,17 +59,23 @@ test('set higher than the default, the host takes a definition past 16 MiB', asy
   assert.equal(taken.definition.id, 'com.example.hostcounter');
 });
 
-test('a file of an app at the floor, 2.5 MiB as compact JSON written with indentation, with 2.5 MiB of pictures, is read by the default host; today its checks refuse the assets member', async (t) => {
+test('a file of an app at the floor, 2.5 MiB as compact JSON without the data of its pictures, written with indentation, with 2.5 MiB of pictures, is read and taken by the default host', async (t) => {
   const dir = tempDir(t);
-  const picture = Buffer.alloc(786_432, 7).toString('base64');
-  const assets = Object.fromEntries([0, 1, 2].map((i) => [`picture${i}`, { mediaType: 'image/png', data: picture.slice(0, i === 2 ? 524_288 : undefined) }]));
-  const path = counterOf(dir, 2_621_440);
-  const app = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-  writeFileSync(path, JSON.stringify({ ...app, assets }, null, 2));
-  const r = await loadSource({ definition: path, data: join(dir, 'data') }).catch((e: unknown) => e);
-  // The file is read and measured; what refuses it is the check of the definition, which does not know the member yet.
-  assert.ok(r instanceof HostError);
-  assert.equal(r.code, 'host.definition');
-  assert.match(r.message, /does not pass its checks/);
-  assert.match(r.message, /assets/);
+  const third = ((FLOOR_ASSETS_DATA_CHARS - 2 * FLOOR_ASSET_DATA_CHARS) / 4) * 3;
+  const pictures = [pngOfLength(FLOOR_ASSET_BYTES, 2, 2), pngOfLength(FLOOR_ASSET_BYTES, 3, 2), pngOfLength(third)];
+  const entries = pictures.map((bytes) => {
+    const made = makeAssetEntry(bytes, { withData: true });
+    if (!made.ok) throw new Error(made.message);
+    return made.entry;
+  });
+  const assets = Object.fromEntries(entries.map((e, i) => [`picture${i}`, e]));
+  // The description fills the definition to the floor as every host measures it: without the data of its pictures.
+  const app = counterDefinition({ meta: { name: 'Counter', description: '' }, assets });
+  (app['meta'] as { description: string }).description = 'd'.repeat(FLOOR_DEFINITION_BYTES - definitionSize(app));
+  assert.equal(definitionSize(app), FLOOR_DEFINITION_BYTES);
+  const path = join(dir, 'floor.oad.json');
+  writeFileSync(path, JSON.stringify(app, null, 2));
+  const taken = await loadSource({ definition: path, data: join(dir, 'data') });
+  assert.equal(taken.assetBytes.size, 3);
+  assert.equal(Object.hasOwn(taken.definition.assets!['picture0']!, 'data'), false);
 });
