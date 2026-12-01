@@ -82,12 +82,14 @@
  * element holds an address the app chose; links that leave the app are
  * held and pictures from the internet are not loaded, each said once.
  */
+import { encodeBase64 } from '@openappdefinition/core';
 import { connectSession, surfaceForm } from '@openappdefinition/view';
 import type { RemoteSession, ViewSession, ViewTransport } from '@openappdefinition/view';
 import { createShell, sectionsOf } from '@openappdefinition/web';
 import type { FileAccess, MountOptions, Shell } from '@openappdefinition/web';
 import { holdPresses } from './app.ts';
 import type { Answer, Bridge } from './bridge.ts';
+import { MAX_KEPT, MAX_KEPT_CHARS } from './carried.ts';
 import { NOTICE_PRESS_MS } from './frame.ts';
 import type { Chrome, NoticeButton } from './frame.ts';
 import type { ScreenClock } from './frame-height.ts';
@@ -197,8 +199,10 @@ const MAX_LEFT = 16;
 export const PICTURE_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp'];
 /** Longest picture, in base64 characters, the page shows from `app_file` (about 768 KB). */
 export const MAX_PICTURE_BASE64 = 1_048_576;
-/** Most pictures the page keeps. */
-export const MAX_PICTURES = 32;
+/** Most pictures the page keeps: as many as one app carries. */
+export const MAX_PICTURES = MAX_KEPT;
+/** Most characters of base64 the pictures the page keeps come to: all the pictures of one app at their largest. */
+export const MAX_PICTURE_CHARS = MAX_KEPT_CHARS;
 
 const HELLO = '{"v":2,"type":"hello"}';
 const REFUSED_CODES = new Set(['unknown-app', 'not-started', 'busy', 'too-large', 'bad-message', 'no-answer', 'unreachable', 'stopping', 'bad-handle', 'not-here']);
@@ -484,7 +488,9 @@ class Live implements LiveApp {
   private answersLost = false;
   private linkSaid = false;
   private picturesSaid = false;
-  private readonly pictures = new Map<string, Promise<string | undefined>>();
+  /** The pictures the page fetched, by the part and the value that named them, most recently used last, with the characters of base64 of each once it came. */
+  private readonly pictures = new Map<string, { address: Promise<string | undefined>; chars: number; carried: boolean }>();
+  private pictureChars = 0;
   private readonly cleanups: (() => void)[] = [];
   private mode: 'light' | 'dark' | undefined;
   /** Whether the page holds the shell's app inert (`holdApp`), and its region inert and dimmed (`setRegionHeld`), as `hold` last set them. */
@@ -704,6 +710,8 @@ class Live implements LiveApp {
       }
       this.epoch = epoch;
       this.leaveRun();
+      // The app may have been changed: an asset reference may name another picture now.
+      this.forgetCarried();
       this.begin(undefined);
       this.host(sc['host']);
       this.followAnswers(wasHere);
@@ -931,7 +939,7 @@ class Live implements LiveApp {
   }
 
   private paintOptions(): MountOptions {
-    const files: FileAccess = { url: (uri) => this.picture(uri) };
+    const files: FileAccess = { url: (uri, from) => this.picture(uri, from?.part) };
     return {
       files,
       ...(this.o.locale !== undefined ? { locale: this.o.locale } : {}),
@@ -951,12 +959,66 @@ class Live implements LiveApp {
     };
   }
 
-  /** A picture the instance holds, as a `data:` address, through `app_file`. */
-  private picture(uri: string): Promise<string | undefined> {
-    const known = this.pictures.get(uri);
-    if (known !== undefined) return known;
-    if (this.pictures.size >= MAX_PICTURES) this.pictures.delete(this.pictures.keys().next().value as string);
-    const p = this.o.bridge.file(uri).then((answer: Answer) => {
+  /** Forgets every picture the app carries that the page keeps, so that each is asked for again by reference. */
+  private forgetCarried(): void {
+    for (const [key, entry] of [...this.pictures]) {
+      if (!entry.carried) continue;
+      this.pictureChars -= entry.chars;
+      this.pictures.delete(key);
+    }
+  }
+
+  /** Gives up the pictures used longest ago until those kept are within their bounds. */
+  private trimPictures(): void {
+    while (this.pictures.size > MAX_PICTURES || (this.pictures.size > 1 && this.pictureChars > MAX_PICTURE_CHARS)) {
+      const oldest = this.pictures.keys().next().value as string;
+      this.pictureChars -= this.pictures.get(oldest)!.chars;
+      this.pictures.delete(oldest);
+    }
+  }
+
+  /**
+   * A picture as a `data:` address, through `app_file`: one the instance
+   * stores, by its uri, or one the app carries, by its asset reference and
+   * the part of the node that draws it, read in parts and checked whole
+   * (carried.ts). Kept by part and value.
+   */
+  private picture(uri: string, part: readonly string[] | undefined): Promise<string | undefined> {
+    const path = Array.isArray(part) ? part.filter((n): n is string => typeof n === 'string') : [];
+    const key = JSON.stringify([path, uri]);
+    const known = this.pictures.get(key);
+    if (known !== undefined) {
+      this.pictures.delete(key);
+      this.pictures.set(key, known);
+      return known.address;
+    }
+    const p: Promise<string | undefined> = typeof uri === 'string' && uri.startsWith('asset:') ? this.carriedPicture(uri, path) : this.storedPicture(uri);
+    const entry = { address: p, chars: 0, carried: typeof uri === 'string' && uri.startsWith('asset:') };
+    this.pictures.set(key, entry);
+    this.trimPictures();
+    void p.then((u) => {
+      if (this.pictures.get(key) !== entry) return;
+      // A picture that could not be had is asked for again when it is drawn again.
+      if (u === undefined) {
+        this.pictures.delete(key);
+        return;
+      }
+      entry.chars = u.length - u.indexOf(',') - 1;
+      this.pictureChars += entry.chars;
+      this.trimPictures();
+    });
+    return p;
+  }
+
+  /** A picture the app carries, by reference, as a `data:` address once it is whole and checked. */
+  private async carriedPicture(uri: string, part: readonly string[]): Promise<string | undefined> {
+    const c = await this.o.bridge.carried.byReference(uri, part);
+    return c === undefined ? undefined : `data:${c.type};base64,${encodeBase64(c.bytes)}`;
+  }
+
+  /** A picture the instance stores, whole, as `app_file` gives it. */
+  private storedPicture(uri: string): Promise<string | undefined> {
+    return this.o.bridge.file(uri).then((answer: Answer) => {
       if (!answer.ok || answer.result['isError'] === true) return undefined;
       const sc = answer.result['structuredContent'];
       if (!isPlain(sc) || sc['oadApp'] !== 1) return undefined;
@@ -966,12 +1028,6 @@ class Live implements LiveApp {
       if (typeof data !== 'string' || data.length === 0 || data.length > MAX_PICTURE_BASE64 || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(data)) return undefined;
       return `data:${type};base64,${data}`;
     });
-    this.pictures.set(uri, p);
-    void p.then((u) => {
-      // A picture that could not be had is asked for again when it is drawn again.
-      if (u === undefined && this.pictures.get(uri) === p) this.pictures.delete(uri);
-    });
-    return p;
   }
 
   // What the page shows besides the app.

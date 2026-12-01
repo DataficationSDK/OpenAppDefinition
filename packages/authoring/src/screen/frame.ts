@@ -23,7 +23,7 @@
  * the column is packed against the bottom edge, so what is cut is above it.
  */
 import type { Clock } from './bridge.ts';
-import { cleanText, ADDRESS_LEAD, CAPTION_LABEL, CAPTION_LIVE, CAPTION_LIVE_LABEL, CAPTION_PLAIN, CAPTION_SAMPLED, DOWNLOAD_BUTTON, EXPAND_BUTTON, MAX_LINE, OPEN_BUTTON, SHRINK_BUTTON } from './words.ts';
+import { cleanText, ADDRESS_LEAD, CAPTION_LABEL, CAPTION_LIVE, CAPTION_LIVE_LABEL, CAPTION_PLAIN, CAPTION_SAMPLED, DOWNLOAD_BUTTON, DOWNLOAD_GATHERING, EXPAND_BUTTON, MAX_LINE, OPEN_BUTTON, SHRINK_BUTTON } from './words.ts';
 
 const CSS = `
 html,body{margin:0;padding:0}
@@ -138,8 +138,8 @@ export interface Chrome {
   onOpen(fn: () => void): void;
   /** Shows the `Download` button, or hides it. */
   setDownloadable(downloadable: boolean): void;
-  /** Disables the `Download` button while a save is under way. */
-  setDownloading(busy: boolean): void;
+  /** Disables the `Download` button while a save is under way; with `gathering`, it says that the file is being put together. */
+  setDownloading(busy: boolean, gathering?: boolean): void;
   /** Called on a press of `Download`, with the press's own event. */
   onDownload(fn: (event: Event) => void): void;
   /** Says `text` in the strip in place of its caption, announced politely, or brings the caption back (`text` undefined). */
@@ -363,8 +363,9 @@ export function createChrome(doc: Document, clock?: Pick<Clock, 'setTimeout'>): 
     setDownloadable(downloadable) {
       download.hidden = !downloadable;
     },
-    setDownloading(busy) {
+    setDownloading(busy, gathering) {
       download.disabled = busy;
+      download.textContent = busy && gathering === true ? DOWNLOAD_GATHERING : DOWNLOAD_BUTTON;
       if (busy) download.setAttribute('aria-busy', 'true');
       else download.removeAttribute('aria-busy');
     },

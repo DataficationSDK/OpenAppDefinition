@@ -16,6 +16,12 @@ export const DOWNLOAD_BUTTON = 'Download';
 export const DOWNLOADED = 'Downloaded. The file holds the app, not what you entered.';
 /** Said in the strip for a few seconds when the app's file was not saved. */
 export const NOT_DOWNLOADED = 'Not downloaded.';
+/** What the Download button says while the page puts the file together for longer than a moment: it reads the app's pictures. */
+export const DOWNLOAD_GATHERING = 'Preparing…';
+/** Said in the strip for a few seconds after the chat product saved a file that lacks pictures the page could not have. */
+export function downloadedWithout(missing: number): string {
+  return `Downloaded, but ${missing === 1 ? 'one picture' : `${missing} pictures`} could not be read, so the file lacks ${missing === 1 ? 'it' : 'them'}.`;
+}
 export const EXPAND_BUTTON = 'Expand';
 export const SHRINK_BUTTON = 'Shrink';
 /** Put before the app's address when the page shows it as text. */

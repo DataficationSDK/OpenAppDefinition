@@ -31,8 +31,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, opendir, readdir, realpath, rename, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, parse, resolve, sep } from 'node:path';
-import { FLOOR_ASSET_COUNT, FLOOR_ASSETS_DATA_CHARS, PatchError, appendHistory, applyPatch, createHistory, deepEqualJson, digest, isAssetName, makeAssetEntry, parsePointer, splitAssets, withoutAssetData } from '@openappdefinition/core';
-import type { AssetEntry, History, HistoryAuthor, HistoryEntry, PatchOperation } from '@openappdefinition/core';
+import { FLOOR_ASSET_COUNT, FLOOR_ASSETS_DATA_CHARS, PatchError, digestBytesSync, readPictureHeader, appendHistory, applyPatch, createHistory, deepEqualJson, digest, isAssetName, makeAssetEntry, parsePointer, splitAssets, withoutAssetData } from '@openappdefinition/core';
+import type { AssetEntry, AssetSource, History, HistoryAuthor, HistoryEntry, PatchOperation } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
 import { lockPath, takeLock } from './drafts-lock.ts';
 import { checkInThread, explainInThread, threads, timeKey, undoInThread } from './drafts-explain.ts';
@@ -358,7 +358,26 @@ export interface StartCopy {
   included: unknown[];
   /** The key of those parts (see `appDigest`); empty when it includes none. */
   partsKey: string;
+  /** The pictures of the draft and of the drafts it includes, for assets that come to the host without `data` (see `Drafts.pictureSource`). */
+  pictures: AssetSource;
   dispose(): Promise<void>;
+}
+
+/** Drafts whose reading `pagePictures` keeps, at most. */
+const MAX_PAGE_READS = 4;
+
+/** The size, time of change and identity of each path, in one text; a path that cannot be read is written as missing. */
+async function stampOf(paths: readonly string[]): Promise<string> {
+  const out: string[] = [];
+  for (const p of paths) {
+    try {
+      const s = await stat(p, { bigint: true });
+      out.push(`${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`);
+    } catch {
+      out.push('missing');
+    }
+  }
+  return out.join(',');
 }
 
 /** How many times of checks are kept for each draft, at most: one for each definition and sample document timed last. */
@@ -927,6 +946,9 @@ export class Drafts {
     this.pictures = new PictureStore(folder, options.pictures);
   }
 
+  /** What `pagePictures` read last, by draft, most recently used last. */
+  private readonly pageRead = new Map<string, { stamp: string; partFiles: string[]; definition: Record<string, unknown>; parts: Parts; source: AssetSource }>();
+
   /**
    * The text of a draft's file for `definition`: put together with the
    * pictures of `own` and of the kept pictures, `assets` last. `missing`
@@ -1069,7 +1091,8 @@ export class Drafts {
       }
       const key = timeKey(digestNow, sampleText);
       this.lastRead.set(name, { digest: digestNow, key });
-      return { ok: true, copy: { definition, sample, digest: digestNow, key, included: includedDefinitions(parts), partsKey: parts.key, dispose } };
+      const pictures = this.pictureSource([name, ...parts.drafts.map((d) => d.name)]);
+      return { ok: true, copy: { definition, sample, digest: digestNow, key, included: includedDefinitions(parts), partsKey: parts.key, pictures, dispose } };
     });
   }
 
@@ -1208,7 +1231,9 @@ export class Drafts {
    * are not the person's files and are gone once the work is done.
    */
   private async lookAt(definition: string, sample: string | false, options?: LookOptions, of?: DraftFiles, parts: Parts = NO_PARTS): Promise<LookResult> {
-    const result = await look({ definition, sample, within: this.folder, ...(parts.drafts.length === 0 ? {} : { included: includedDefinitions(parts) }) }, this.lookOptions(options));
+    // The drafts it includes come without the data of their assets: their pictures go with them, by digest.
+    const pictures = parts.drafts.length === 0 ? new Map<string, Uint8Array>() : await this.partPictures(parts);
+    const result = await look({ definition, sample, within: this.folder, ...(parts.drafts.length === 0 ? {} : { included: includedDefinitions(parts) }), ...(pictures.size === 0 ? {} : { pictures }) }, this.lookOptions(options));
     if (of === undefined) return result;
     const copies: CopyOf[] = [];
     if (definition !== of.definition) copies.push([definition, of.definition]);
@@ -2022,6 +2047,83 @@ export class Drafts {
       }
       return { ok: true, text, digest: createHash('sha256').update(bytes).digest('hex'), version };
     });
+  }
+
+  /**
+   * What the page in the chat finds a draft's pictures in: the draft's
+   * present definition without the `data` of its assets, the drafts it
+   * includes as they are now, and a source of the bytes of their pictures
+   * (`pictureSource`). What was read is kept for the next call while the
+   * files it came from are unchanged (their size, time and identity, and
+   * those of the drafts folder, where a new draft may change which one a
+   * part names), so a page that reads a picture in many parts reads the
+   * draft once.
+   */
+  async pagePictures(name: string): Promise<Refusable<{ ok: true; definition: Record<string, unknown>; parts: Parts; source: AssetSource }>> {
+    const problem = draftNameProblem(name);
+    if (problem !== undefined) return refusal('bad-name', problem);
+    const kept = this.pageRead.get(name);
+    if (kept !== undefined && (await stampOf([this.folder, this.files(name).definition, ...kept.partFiles])) === kept.stamp) {
+      this.pageRead.delete(name);
+      this.pageRead.set(name, kept);
+      return { ok: true, definition: kept.definition, parts: kept.parts, source: kept.source };
+    }
+    return this.exclusive(name, async () => {
+      const at = await this.existing(name);
+      if (!at.ok) return at;
+      // The stamp of the draft's own file is taken before it is read, so that a change made while it is read is seen by the next call.
+      const before = await stampOf([this.folder, at.files.definition]);
+      const cur = await this.current(at.files, name, false);
+      if (!cur.ok) return cur;
+      const found = await this.partsOf(cur.current.value, name, 'the picture was not shown');
+      if (!found.ok) return found;
+      const partFiles = found.parts.drafts.map((d) => this.files(d.name).definition);
+      const stamp = partFiles.length === 0 ? before : `${before},${await stampOf(partFiles)}`;
+      const source = this.pictureSource([name, ...found.parts.drafts.map((d) => d.name)]);
+      const read = { stamp, partFiles, definition: cur.current.value, parts: found.parts, source };
+      this.pageRead.delete(name);
+      this.pageRead.set(name, read);
+      while (this.pageRead.size > MAX_PAGE_READS) this.pageRead.delete(this.pageRead.keys().next().value!);
+      return { ok: true, definition: read.definition, parts: read.parts, source };
+    });
+  }
+
+  /**
+   * The bytes of pictures by digest, for a host that runs a draft or a page
+   * that shows it: the pictures the tools keep first, then those the files
+   * of the drafts `names` carry, read when asked. Every answer is the bytes
+   * whose digest is the one asked for, with the media type their header
+   * names.
+   */
+  pictureSource(names: readonly string[]): AssetSource {
+    return {
+      get: async (digest: string) => {
+        let bytes = await this.pictures.get(digest);
+        for (const n of names) {
+          if (bytes !== undefined) break;
+          if (draftNameProblem(n) !== undefined) continue;
+          const cur = await this.current(this.files(n), n, false);
+          if (cur.ok) bytes = cur.current.bytes.get(digest);
+        }
+        if (bytes === undefined || digestBytesSync(bytes) !== digest) return undefined;
+        return { type: readPictureHeader(bytes)?.type ?? '', bytes };
+      },
+    };
+  }
+
+  /** The bytes of the pictures the drafts of `parts` name, by digest, from the pictures kept and their own files: for a look, which takes them as data. */
+  private async partPictures(parts: Parts): Promise<Map<string, Uint8Array>> {
+    const out = new Map<string, Uint8Array>();
+    for (const d of parts.drafts) {
+      const source = this.pictureSource([d.name]);
+      for (const entry of Object.values(assetEntries(d.definition))) {
+        const digest = entryDigest(entry);
+        if (digest === undefined || out.has(digest)) continue;
+        const got = await source.get(digest);
+        if (got !== undefined) out.set(digest, got.bytes);
+      }
+    }
+    return out;
   }
 
   /** The definition of a draft as it is on disk. */

@@ -2,15 +2,18 @@
  * Saving the app's definition from the page in the chat: the bridge's rule
  * for `ui/download-file`, each of its refusals, reading the file in parts
  * from `app_document`, and the Download button in the strip, with stand-in
- * hosts that save files, that do not, and that answer with an error.
+ * hosts that save files, that do not, and that answer with an error; and
+ * what the button and the strip say while the app's pictures are gathered
+ * and when one could not be had.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createBridge, DOWNLOAD_WINDOW_MS, HANDLE_KEY } from '../src/screen/bridge.ts';
 import type { Bridge } from '../src/screen/bridge.ts';
-import { SAID_MS } from '../src/screen/frame-run.ts';
-import { CAPTION_LIVE, CAPTION_SAMPLED, DOWNLOADED, NOT_DOWNLOADED } from '../src/screen/words.ts';
+import { GATHERING_MS, SAID_MS } from '../src/screen/frame-run.ts';
+import { CAPTION_LIVE, CAPTION_SAMPLED, DOWNLOAD_GATHERING, DOWNLOADED, NOT_DOWNLOADED, downloadedWithout } from '../src/screen/words.ts';
+import { digestBytesSync } from '@openappdefinition/core';
 import { ALL_CAPABILITIES, fakeHost, hostContext, initializeResult, manualClock, screenData, settle, settleUntil, TEST_KEY } from './screen-frame-fakes.ts';
 import type { FakeHost, ManualClock, Sent } from './screen-frame-fakes.ts';
 import { livePage, pass, running, tree, trustedClick } from './screen-live-fakes.ts';
@@ -348,4 +351,31 @@ test('the preview of a chat product that does not pass tool calls saves the defi
   p.host.answer('ui/download-file', {});
   await pass(p);
   assert.equal(captionText(p), DOWNLOADED);
+});
+
+test('a save that takes more than a moment says so on the button until the file is put together, and a picture that could not be had is said in one line', async (t) => {
+  const p = await liveRunning(t);
+  const lost = digestBytesSync(Uint8Array.from([1, 2, 3]));
+  const doc = `${JSON.stringify({ oad: '0.2', id: 'com.example.tasks', version: '3.0.0', meta: { name: 'Tasks' }, assets: { photo: { type: 'image/png', digest: lost } } }, null, 2)}\n`;
+  trustedClick(p.button('Download')!);
+  await pass(p);
+  assert.deepEqual(strip(p), ['Download', 'Open in browser', 'Expand'], 'nothing is said in the first moment');
+  await pass(p, GATHERING_MS);
+  assert.deepEqual(strip(p), [DOWNLOAD_GATHERING, 'Open in browser', 'Expand']);
+  assert.equal(p.button(DOWNLOAD_GATHERING)!.disabled, true);
+  const asked = p.callsOf('app_document').at(-1)!;
+  p.answer(asked.id, part(doc, 0, 4096));
+  await settleUntil('the page to ask for the picture', () => p.callsOf('app_file').length > 0);
+  assert.deepEqual(p.callsOf('app_file').map((m) => m.params!['arguments']), [{ handle: (asked.params!['arguments'] as { handle: string }).handle, key: TEST_KEY, digest: lost, from: 0 }]);
+  p.answer(p.callsOf('app_file')[0]!.id, { content: [{ type: 'text', text: 'There is no such picture.' }], isError: true, structuredContent: { oadApp: 1, refused: 'bad-message', message: 'There is no such picture.' } });
+  await settleUntil('the page to ask the host to save', () => downloads(p.host).length > 0);
+  await pass(p);
+  assert.deepEqual(strip(p), ['Download', 'Open in browser', 'Expand'], 'the button says Download again once the file is put together');
+  const saved = (downloads(p.host)[0]!.params!['contents'] as { resource: { text: string } }[])[0]!.resource.text;
+  assert.equal(saved, doc, 'the file is saved as it was read, its entry without data');
+  p.host.answer('ui/download-file', {});
+  await pass(p);
+  assert.equal(captionText(p), downloadedWithout(1));
+  assert.equal(downloadedWithout(1), 'Downloaded, but one picture could not be read, so the file lacks it.');
+  assert.equal(downloadedWithout(2), 'Downloaded, but 2 pictures could not be read, so the file lacks them.');
 });

@@ -6,7 +6,11 @@
  * to save. Each is a thin layer over the road to the draft's
  * running app (app-road.ts): the page key is checked first, then its input
  * against a shape that allows nothing else, then its handle (page-handle.ts);
- * the road is called, and the answer is shaped.
+ * the road is called, and the answer is shaped. A picture the app carries
+ * in its own file (an asset) does not take the road: `app_file` answers it
+ * from the pictures the tools keep for the draft and the drafts it includes
+ * (page-pictures.ts), one bounded part at a time, so that it shows the same
+ * whether the app runs on this computer or in the page.
  *
  * The page key is given only in the document of the page itself, never in
  * a tool's result, so that a model that was shown a handle cannot play the
@@ -45,6 +49,8 @@
  * `HELD_ANSWER_GAP_MS` after the page was last given one.
  */
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
+import { FLOOR_ASSET_BYTES, MAX_PART_DEPTH, digestBytesSync, looksLikeAssetRef, readPictureHeader } from '@openappdefinition/core';
+import type { AssetSource } from '@openappdefinition/core';
 import { MAX_BODY_CHARS, MAX_MESSAGE_CHARS } from './app-road.ts';
 import { createTurns } from './app-road.ts';
 import type { AppRoad, LinkMark, RoadRefusal, Turn } from './app-road.ts';
@@ -52,6 +58,8 @@ import { sizeBounds } from './sizes.ts';
 import { MAX_HANDLE_CHARS, PAGE_KEY_CHARS } from './page-handle.ts';
 import type { PageHandles } from './page-handle.ts';
 import type { PageCallRecord } from './server-journal.ts';
+import { entryAtPart, entryWithDigest } from './page-pictures.ts';
+import type { Parts } from './drafts-parts.ts';
 
 export const PAGE_TOOL_NAMES = ['app_view', 'app_answer', 'app_file', 'app_open_in_browser', 'app_document'] as const;
 export type PageToolName = (typeof PAGE_TOOL_NAMES)[number];
@@ -130,6 +138,20 @@ export function hostAbilities(value: unknown): HostAbility[] | undefined {
 export const MAX_DOCUMENT_PART_CHARS = 40_000;
 /** Room in that answer for everything but the part's text. */
 const DOCUMENT_PART_REST = 1_000;
+/**
+ * The most bytes of a picture one answer of `app_file` gives: as many as
+ * their base64 fits in a part of `app_document`, so that an answer of
+ * either tool is at most `MAX_DOCUMENT_PART_CHARS` as JSON. The largest
+ * picture every host accepts takes 27 parts.
+ */
+export const PICTURE_PART_BYTES = Math.floor((MAX_DOCUMENT_PART_CHARS - DOCUMENT_PART_REST) / 4) * 3;
+/** A digest of a picture, as an asset entry names it. */
+export const PICTURE_DIGEST = /^sha256-[A-Za-z0-9_-]{43}$/;
+/** The longest part name in the path of a picture's part, in characters. */
+export const MAX_PART_NAME = 128;
+/** Pictures whose bytes one connection's tools keep for the next part, at most, and their bytes in all. */
+const KEPT_PICTURES = 8;
+const KEPT_PICTURE_BYTES = 8 * 1024 * 1024;
 /** The name a saved definition file is given: the draft's name, then `.oad.json`. */
 export const DOCUMENT_NAME = /^[a-z0-9-]{1,64}\.oad\.json$/;
 
@@ -176,8 +198,15 @@ export const PAGE_INPUT_SCHEMAS: Record<PageToolName, Record<string, unknown>> =
   },
   app_file: {
     type: 'object',
-    properties: { key: KEY_SCHEMA, handle: HANDLE_SCHEMA, uri: { type: 'string', minLength: 1, maxLength: MAX_FILE_URI, description: 'The uri of a picture the app stores.' } },
-    required: ['key', 'handle', 'uri'],
+    properties: {
+      key: KEY_SCHEMA,
+      handle: HANDLE_SCHEMA,
+      uri: { type: 'string', minLength: 1, maxLength: MAX_FILE_URI, description: 'The uri of a picture the app stores, or an asset reference (asset:<name>) of a picture it carries.' },
+      part: { type: 'array', maxItems: MAX_PART_DEPTH, items: { type: 'string', minLength: 1, maxLength: MAX_PART_NAME }, description: 'With an asset reference: the path of part names of the node that draws it; none for the app itself.' },
+      digest: { type: 'string', minLength: 50, maxLength: 50, pattern: PICTURE_DIGEST.source, description: 'In place of uri: the digest of a picture the app or one of its parts carries.' },
+      from: { type: 'integer', minimum: 0, maximum: FLOOR_ASSET_BYTES, description: 'For a picture the app carries: where the part begins, in bytes of the whole; 0 by default.' },
+    },
+    required: ['key', 'handle'],
     additionalProperties: false,
   },
   app_open_in_browser: { type: 'object', properties: { key: KEY_SCHEMA, handle: HANDLE_SCHEMA }, required: ['key', 'handle'], additionalProperties: false },
@@ -192,7 +221,7 @@ export const PAGE_INPUT_SCHEMAS: Record<PageToolName, Record<string, unknown>> =
 export const PAGE_DESCRIPTIONS: Record<PageToolName, string> = {
   app_view: "For the app's page in the chat only: shows the running app and sends it what the person does.",
   app_answer: "For the app's page in the chat only: gives the app the person's answer to what it asked them.",
-  app_file: "For the app's page in the chat only: a picture the app stores.",
+  app_file: "For the app's page in the chat only: a picture the app stores, or one part of a picture it carries.",
   app_open_in_browser: "For the app's page in the chat only: the address that opens the app in the person's browser.",
   app_document: "For the app's page in the chat only: a part of the app's definition file, for the person to save.",
 };
@@ -209,6 +238,8 @@ export function isPageTool(name: unknown): name is PageToolName {
 const BAD_HANDLE = 'This view of the app can no longer reach it. Ask in the chat to show the app again.';
 const BAD_INPUT = 'That could not be done here.';
 const NOT_WAITING = 'That question is not waiting for an answer here.';
+/** The refusal of a picture that the draft and its parts do not name. */
+export const NO_PICTURE = 'There is no such picture.';
 /** The refusal of an answer on a connection that also carried a call of a model's tool: the person answers in the browser page. */
 export const NOT_HERE = 'Answer this in the app in your browser: press "Open in browser".';
 
@@ -292,9 +323,20 @@ function checkArgs(tool: PageToolName, raw: unknown): Checked {
       if (!text(raw['id'], MAX_REQUEST_ID, 1)) return bad;
       if (!boundedJson(raw['answer'], MAX_BODY_CHARS)) return { ok: false, code: 'too-large', message: 'That answer was too large to send to the app.' };
       break;
-    case 'app_file':
-      if (!text(raw['uri'], MAX_FILE_URI, 1)) return bad;
+    case 'app_file': {
+      const uri = raw['uri'];
+      const digest = raw['digest'];
+      // A picture is named by its uri or by its digest, never both.
+      if ((uri === undefined) === (digest === undefined)) return bad;
+      if (uri !== undefined && !text(uri, MAX_FILE_URI, 1)) return bad;
+      if (digest !== undefined && (typeof digest !== 'string' || !PICTURE_DIGEST.test(digest))) return bad;
+      const carried = digest !== undefined || looksLikeAssetRef(uri);
+      const part = raw['part'];
+      if (part !== undefined && (digest !== undefined || !carried || !Array.isArray(part) || part.length > MAX_PART_DEPTH || !part.every((n) => text(n, MAX_PART_NAME, 1)))) return bad;
+      const from = raw['from'];
+      if (from !== undefined && (!carried || typeof from !== 'number' || !Number.isSafeInteger(from) || from < 0 || from > FLOOR_ASSET_BYTES)) return bad;
       break;
+    }
     case 'app_open_in_browser':
       break;
     case 'app_document': {
@@ -343,11 +385,16 @@ const SYSTEM_CLOCK: HoldClock = {
 /** A draft's definition file as `Drafts.documentFile` gives it. */
 export type DocumentFile = { ok: true; text: string; digest: string; version: string } | { ok: false; code: string; message: string };
 
+/** Where a draft's pictures are found, as `Drafts.pagePictures` gives it. */
+export type DraftPictures = { ok: true; definition: Record<string, unknown>; parts: Parts; source: AssetSource } | { ok: false; code: string; message: string };
+
 export interface PageToolsOptions {
   road: AppRoad;
   handles: PageHandles;
   /** Reads a draft's definition file exactly as stored, for `app_document`; without it, that tool refuses. */
   documents?: (name: string) => Promise<DocumentFile>;
+  /** Finds the pictures a draft and its parts carry, for `app_file`; without it, a picture the app carries is refused. */
+  pictures?: (name: string) => Promise<DraftPictures>;
   /** Whether the person may answer in the chat's page. Default `ANSWERS_IN_CHAT`. */
   answersInChat?: boolean;
   /** The timers of held questions; for a test that moves its own clock. */
@@ -401,6 +448,46 @@ export function createPageTools(options: PageToolsOptions): PageTools {
   };
 
   const fromRoad = (r: RoadRefusal): CallToolResult => refused(r.code, r.message);
+
+  // The bytes of the pictures read last, by digest, most recently used last: a page reads a picture in many parts.
+  const kept = new Map<string, Uint8Array>();
+  const bytesOf = async (digest: string, type: string, source: AssetSource): Promise<Uint8Array | undefined> => {
+    let bytes = kept.get(digest);
+    if (bytes === undefined) {
+      const got = await source.get(digest);
+      const b = got?.bytes;
+      // Only the picture the entry names: its digest, a header of its type, within what every host accepts.
+      if (!(b instanceof Uint8Array) || b.length > FLOOR_ASSET_BYTES || digestBytesSync(b) !== digest) return undefined;
+      bytes = b;
+    }
+    kept.delete(digest);
+    kept.set(digest, bytes);
+    let total = 0;
+    for (const b of kept.values()) total += b.length;
+    while (kept.size > KEPT_PICTURES || (kept.size > 1 && total > KEPT_PICTURE_BYTES)) {
+      const oldest = kept.keys().next().value!;
+      total -= kept.get(oldest)!.length;
+      kept.delete(oldest);
+    }
+    return readPictureHeader(bytes)?.type === type ? bytes : undefined;
+  };
+
+  /** One part of a picture the app or one of its parts carries, named by an asset reference and its part, or by its digest. */
+  const carried = async (app: string, args: Record<string, unknown>): Promise<PageCall> => {
+    if (options.pictures === undefined) return { result: refused('unreadable', 'This picture cannot be shown from here.'), app, idle: false };
+    const found = await options.pictures(app);
+    if (!found.ok) return { result: refused(found.code === 'unknown-app' ? 'unknown-app' : 'unreadable', found.code === 'unknown-app' ? 'The app is not in the drafts any more.' : 'The picture could not be read.'), app, idle: false };
+    const digest = args['digest'];
+    const entry = typeof digest === 'string' ? entryWithDigest(found.definition, found.parts, digest) : entryAtPart(found.definition, found.parts, (args['part'] as string[] | undefined) ?? [], args['uri'] as string);
+    if (entry === undefined) return { result: refused('bad-message', NO_PICTURE), app, idle: false };
+    const bytes = await bytesOf(entry.digest, entry.type, found.source);
+    if (bytes === undefined) return { result: refused('unreadable', 'The picture is not held here, so it cannot be shown.'), app, idle: false };
+    const from = (args['from'] as number | undefined) ?? 0;
+    if (from > bytes.length) return { result: refused('bad-message', 'The picture changed while it was being read. Try again.'), app, idle: false };
+    const end = Math.min(bytes.length, from + PICTURE_PART_BYTES);
+    const partBase64 = Buffer.from(bytes.buffer, bytes.byteOffset + from, end - from).toString('base64');
+    return { result: answered('A part of a picture the app carries is in the data of this result.', { mediaType: entry.type, digest: entry.digest, size: bytes.length, from, partBase64, more: end < bytes.length }), app, idle: false };
+  };
   // Where the person answers what the app asks them, as `app_answer` would hold it on this connection now.
   const answersHere = (): boolean => answersInChat && !answersClosed;
 
@@ -538,6 +625,8 @@ export function createPageTools(options: PageToolsOptions): PageTools {
         return { result: answered('The answer was given to the app.', {}), app, idle: false };
       }
       case 'app_file': {
+        // A picture the app carries is read from the draft, never through the road; its part's text is under a member a page that reads only `base64` does not read.
+        if (args['digest'] !== undefined || looksLikeAssetRef(args['uri'])) return carried(app, args);
         const r = await road.file(app, args['uri'] as string);
         if (!r.ok) return { result: fromRoad(r), app, idle: false };
         return { result: answered('The picture is in the data of this result.', { mediaType: r.mediaType, base64: r.base64 }), app, idle: false };

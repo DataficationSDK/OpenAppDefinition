@@ -8,6 +8,7 @@
 import { DEFAULT_DEFINITION_BYTES, definitionLimitProblem } from './sizes.ts';
 import { DEFAULT_PERSON, HostError, checkInstance, checkPeople, loadFailure, loadSource } from '@openappdefinition/host';
 import type { AppData, LoadedSource, Person, PersonSpec } from '@openappdefinition/host';
+import type { AssetSource } from '@openappdefinition/core';
 import type { FetchLike } from '@openappdefinition/providers';
 import { CORE_CATALOG, SAMPLE_RECORDS, treeBindings } from '@openappdefinition/providers';
 import { dirname } from 'node:path';
@@ -1714,6 +1715,14 @@ function boundNotes(held: Held, notes: Notes): void {
   for (const m of modules) notes.add(`the runtime stopped a code module at its time or memory bound (code.limit): ${m}`);
 }
 
+/** An asset source over bytes kept by digest. */
+function pictureMap(map: ReadonlyMap<string, Uint8Array>): AssetSource {
+  return { get: (digest) => {
+    const bytes = map.get(digest);
+    return bytes instanceof Uint8Array ? { type: '', bytes } : undefined;
+  } };
+}
+
 async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, result: LookResult, notes: Notes, deadline: Deadline, share: number): Promise<void> {
   const names = notes.names!;
   const s = isObject(source) ? source : ({} as Record<string, unknown>);
@@ -1729,6 +1738,8 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
         confined: true,
         ...(s['within'] === undefined ? {} : { within: s['within'] as string }),
         ...(s['included'] === undefined ? {} : { included: s['included'] as unknown[] }),
+        // Pictures the caller keeps apart from the definitions; the host checks each against its entry before it is used.
+        ...(s['pictures'] instanceof Map ? { assetSource: pictureMap(s['pictures'] as ReadonlyMap<string, Uint8Array>) } : {}),
       }, { definitionBytes: o.maxDefinitionBytes }),
     );
   } catch (e) {

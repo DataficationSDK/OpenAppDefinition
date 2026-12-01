@@ -283,6 +283,8 @@ export class DraftRuns {
       within: this.drafts.folder,
       // The drafts it includes, as they were read for this start: what was looked at and timed with it.
       ...(copy.included.length === 0 ? {} : { included: copy.included }),
+      // The pictures of the draft and of its parts, for assets that come without data: the parts' always do.
+      assetSource: copy.pictures,
       logUrl: false,
       log: (line: string) => {
         kept.push(terminalText(line, 500));

@@ -28,7 +28,7 @@ import type { Lines } from './frame-lines.ts';
 import { startLive } from './live.ts';
 import type { LiveApp, LiveOptions } from './live.ts';
 import type { RunningApp, ScreenData, ScreenMarker, StartApp } from './types.ts';
-import { cannotStart, cleanText, COULD_NOT_OPEN, DOWNLOADED, ifNotOpenLine, NOT_DOWNLOADED, lineText, MAX_LINE, MAX_NAME, notStartedLine, QUIET_CANCELLED, QUIET_ERROR, QUIET_NO_HOST, QUIET_NOTHING, TOO_LARGE, toolsDidNotAnswer } from './words.ts';
+import { cannotStart, cleanText, COULD_NOT_OPEN, DOWNLOADED, downloadedWithout, ifNotOpenLine, NOT_DOWNLOADED, lineText, MAX_LINE, MAX_NAME, notStartedLine, QUIET_CANCELLED, QUIET_ERROR, QUIET_NO_HOST, QUIET_NOTHING, TOO_LARGE, toolsDidNotAnswer } from './words.ts';
 
 export interface ScreenOptions {
   window: Window;
@@ -63,6 +63,8 @@ function isPlain(v: unknown): v is Record<string, unknown> {
 
 /** How long the strip says whether the app's file was saved, before its caption comes back. */
 export const SAID_MS = 5000;
+/** How long a save may take before the Download button says that the file is being put together, in milliseconds. */
+export const GATHERING_MS = 400;
 
 /** The most characters the page accepts in the screen's data, written as JSON text. */
 export const MAX_DATA_CHARS = 150_000;
@@ -378,9 +380,17 @@ export function runScreen(options: ScreenOptions): Screen {
     if (downloading || state !== 'running' || !bridge.canDownload || !bridge.allowDownload(event)) return;
     downloading = true;
     chrome.setDownloading(true);
+    // Reading the app's pictures may take more than a moment: the button then says that the file is being put together, until it is.
+    let gathered = false;
+    clock.setTimeout(() => {
+      if (downloading && !gathered && state === 'running') chrome.setDownloading(true, true);
+    }, GATHERING_MS);
     let saved = false;
     try {
-      saved = await bridge.download();
+      saved = await bridge.download(() => {
+        gathered = true;
+        if (state === 'running') chrome.setDownloading(true);
+      });
     } catch {
       saved = false;
     } finally {
@@ -389,7 +399,8 @@ export function runScreen(options: ScreenOptions): Screen {
     }
     if (state !== 'running') return;
     const said = ++sayings;
-    chrome.say(saved ? DOWNLOADED : NOT_DOWNLOADED);
+    const missing = bridge.missingPictures;
+    chrome.say(saved ? (missing > 0 ? downloadedWithout(missing) : DOWNLOADED) : NOT_DOWNLOADED);
     measureSoon();
     clock.setTimeout(() => {
       if (said !== sayings || state === 'stopped') return;
@@ -450,6 +461,8 @@ export function runScreen(options: ScreenOptions): Screen {
       say: (line) => {
         if (state === 'running' || state === 'waiting') lines.add(lineText(line));
       },
+      // The pictures the app carries, by digest through the tools, where the page can call them.
+      ...(bridge.canCall ? { pictures: { get: (digest: string) => bridge.carried.byDigest(digest) } } : {}),
     }).catch(() => undefined);
     const started = await starting;
     if (state === 'stopped') return;

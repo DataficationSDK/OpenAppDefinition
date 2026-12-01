@@ -15,6 +15,7 @@
  */
 import { realpath, stat } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
+import { FLOOR_ASSET_BYTES, FLOOR_ASSET_COUNT } from '@openappdefinition/core';
 import { MAX_INCLUDED_DEFINITIONS } from '@openappdefinition/host';
 import { clean, fileName } from './look-clean.ts';
 import { fitResult, lookLines } from './look-fit.ts';
@@ -40,7 +41,16 @@ export interface LookSource {
    * followed. The caller sets it, never the model it serves.
    */
   included?: unknown[];
+  /**
+   * The bytes of pictures by digest, for assets that come without `data`, such as those of the included definitions: for a caller
+   * that keeps an app's pictures apart from its definitions. At most `MAX_LOOK_PICTURES`, each at most the bytes of one picture
+   * every host accepts. Each is checked against the entry that names it before it is used. The caller sets it, never the model.
+   */
+  pictures?: ReadonlyMap<string, Uint8Array>;
 }
+
+/** Pictures a look takes by digest, at most: those of an app and of every definition it may include, at the count every host accepts. */
+export const MAX_LOOK_PICTURES = FLOOR_ASSET_COUNT * (MAX_INCLUDED_DEFINITIONS + 1);
 
 export type LookAct =
   /** Go to a main section, by its id or its label. */
@@ -280,6 +290,13 @@ function checkSource(source: unknown): LookSource | string {
       return `The look could not start: included must be a list of at most ${MAX_INCLUDED_DEFINITIONS} definitions.`;
     }
     if (list.length > 0) out.included = list;
+  }
+  if (s['pictures'] !== undefined) {
+    const map = s['pictures'];
+    if (!(map instanceof Map) || map.size > MAX_LOOK_PICTURES || ![...map].every(([k, v]) => typeof k === 'string' && k.length <= 128 && v instanceof Uint8Array && v.length <= FLOOR_ASSET_BYTES)) {
+      return `The look could not start: pictures must map at most ${MAX_LOOK_PICTURES} digests to the bytes of a picture of at most ${FLOOR_ASSET_BYTES} bytes.`;
+    }
+    if (map.size > 0) out.pictures = map as ReadonlyMap<string, Uint8Array>;
   }
   return out;
 }

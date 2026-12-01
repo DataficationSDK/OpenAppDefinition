@@ -75,6 +75,13 @@ export interface AuthoringServerOptions {
   /** The drafts folder, an absolute path: the one folder every look and every run of this server reads from. */
   drafts: string;
   /**
+   * When the kept pictures of the drafts folder are swept besides when the
+   * place is full (see `PictureStore.sweepOnSchedule`): by default soon
+   * after the server starts and once a day while it runs; other times, for
+   * a test; or false for never.
+   */
+  sweepPictures?: boolean | { firstMs?: number; everyMs?: number; swept?: (result: { removed: number; ms: number }) => void };
+  /**
    * The largest definition the tools take, in bytes as compact JSON in
    * UTF-8. Default `DEFAULT_DEFINITION_BYTES` (2.5 MiB), the size every host
    * accepts; a lower one refuses more. The bounds of patches, files, histories
@@ -239,6 +246,8 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     // The store times a start's checks by the same bound the server starts a version by.
     ...(options.maxStartCheckMs === undefined ? {} : { maxStartCheckMs: options.maxStartCheckMs }),
   });
+  // The kept pictures are swept soon after the server starts and once a day after that, in the background.
+  const stopSweeps = options.sweepPictures === false ? () => {} : drafts.pictures.sweepOnSchedule(options.sweepPictures === undefined || options.sweepPictures === true ? {} : options.sweepPictures);
   const runs = new DraftRuns({ drafts, ...(options.maxRunning === undefined ? {} : { maxRunning: options.maxRunning }), ...(options.host === undefined ? {} : { host: options.host }), ...(options.maxStartCheckMs === undefined ? {} : { maxStartCheckMs: options.maxStartCheckMs }) });
   const serverVersion = version();
   const screenOn = options.screen !== false;
@@ -253,7 +262,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const screen = screenOn ? wireScreen(server, drafts, { log, ...(handles === undefined ? {} : { pageKey: () => handles.pageKey() }), ...(options.screenBuilder === undefined ? {} : { builder: options.screenBuilder }), ...(options.screenWaitMs === undefined ? {} : { waitMs: options.screenWaitMs }) }) : undefined;
   // The road to each draft's running app, and the page's tools, for a client that draws screens.
   const road = screenOn ? createAppRoad({ runs, drafts }) : undefined;
-  const pageTools = road !== undefined && handles !== undefined ? createPageTools({ road, handles, documents: (name) => drafts.documentFile(name) }) : undefined;
+  const pageTools = road !== undefined && handles !== undefined ? createPageTools({ road, handles, documents: (name) => drafts.documentFile(name), pictures: (name) => drafts.pagePictures(name) }) : undefined;
   const idle = journal !== undefined ? new IdleCalls(journal) : undefined;
   /** Makes a handle for the draft's page, when a result carries the app. */
   const minter = (name: string) => async (): Promise<string | undefined> => handles?.mint(name);
@@ -762,6 +771,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const close = (): Promise<void> => {
     closing ??= (async () => {
       stopping = true;
+      stopSweeps();
       // Every question a page holds is answered now, with nothing new.
       pageTools?.close();
       await road?.close();

@@ -7,6 +7,7 @@
  * carries for the page, and what the part that runs the preview gives the
  * part that talks to the chat product.
  */
+import type { AssetSource } from '@openappdefinition/core';
 
 /** What a tool result carries for the screen, in its `structuredContent`. */
 export interface ScreenData {
@@ -66,6 +67,14 @@ export interface StartOptions {
   timeZone?: string;
   /** Called when the page has something to say in its own words. Never called with text the app chose that was not cleaned and cut. */
   say?: (line: ScreenLine) => void;
+  /**
+   * The pictures the app and its parts carry, by digest, for the assets of
+   * the definitions the page holds, which come without `data`: where the
+   * page can call the tools, `app_file`. Each answer is checked against its
+   * entry before it is shown. Without it, such an image shows its
+   * alternative.
+   */
+  pictures?: AssetSource;
 }
 
 /** An app started in the page. */

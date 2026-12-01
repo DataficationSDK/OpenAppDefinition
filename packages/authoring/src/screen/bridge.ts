@@ -49,7 +49,9 @@
  *    holds itself, either the definition of the page's own tool result
  *    (when the page cannot call the tools) or the definition file it
  *    assembled from `app_document` for its own handle and found to match
- *    the digest the tool gave; its address is `file:///` and the name that
+ *    the digest the tool gave, with the picture of each of its assets put
+ *    in as `app_file` gave it by digest and the bridge checked it (see
+ *    carried.ts); its address is `file:///` and the name that
  *    came with that document, which must match `DOCUMENT_NAME`; and its
  *    media type is `application/json`. No caller passes the text or the
  *    name: `download` reads them from the bridge's own state, and the rule
@@ -58,6 +60,10 @@
  *    given, can add to this list: the rules read only the bridge's own
  *    state.
  */
+
+import { FLOOR_ASSET_BYTES, joinAssets } from '@openappdefinition/core';
+import { DIGEST, MAX_PART_NAME, MAX_PART_PATH, createCarried } from './carried.ts';
+import type { CarriedPictures } from './carried.ts';
 
 /** The version of the extension's protocol this page speaks. */
 export const PROTOCOL_VERSION = '2026-01-26';
@@ -241,6 +247,10 @@ export interface Bridge {
   answerRequest(id: string, answer: Record<string, unknown>): Promise<Answer>;
   /** Calls `app_file` for one file reference. */
   file(uri: string): Promise<Answer>;
+  /** The pictures the app carries, read in parts through `app_file` with the page's handle and kept by digest. */
+  readonly carried: CarriedPictures;
+  /** How many pictures the last document saved lacks, since they could not be had; 0 before any. */
+  readonly missingPictures: number;
   /** Calls `app_open_in_browser`; the address it answers with may then be opened. */
   openInBrowser(): Promise<{ ok: false } | { ok: true; address: string | undefined; result: Record<string, unknown> }>;
   /** Lets the next `app_view` call start the app, when `event` is a press of the person's own. */
@@ -263,9 +273,10 @@ export interface Bridge {
    * Saves the app's definition through the host, after `allowDownload`: the
    * file as `app_document` gives it, read in parts and checked against its
    * digest, or, when the page cannot call the tools, the definition its
-   * tool result held. True when the host said it saved it.
+   * tool result held. True when the host said it saved it. `gathered` is
+   * called once the document is put together, before the host is asked.
    */
-  download(): Promise<boolean>;
+  download(gathered?: () => void): Promise<boolean>;
   /** Tells the host the page's height. */
   sizeChanged(height: number): boolean;
   /** Stops listening and sending. */
@@ -478,6 +489,12 @@ export function createBridge(options: BridgeOptions): Bridge {
   /** When the person last pressed Download, until a request to save used it (rule 7). */
   let downloadPressedAt: number | undefined;
   let downloading = false;
+  let missingPictures = 0;
+  /** The pictures the app carries, asked for with the page's own handle and key. */
+  const carried = createCarried(
+    (args) => (handle === undefined || key === undefined ? Promise.resolve({ ok: false, unsent: true }) : request('tools/call', { name: 'app_file', arguments: { handle, key, ...args } }, TOOL_CALL_WAIT_MS)),
+    (ms) => new Promise((r) => clock.setTimeout(r, ms)),
+  );
 
   // Every rule of what may leave the page is here, and only here.
   function allowed(message: unknown): boolean {
@@ -580,8 +597,21 @@ export function createBridge(options: BridgeOptions): Bridge {
         }
         return text.length <= MAX_ANSWER_CHARS;
       }
-      case 'app_file':
-        return keys.length === 3 && only(['handle', 'key', 'uri']) && typeof args['uri'] === 'string' && args['uri'].length > 0 && args['uri'].length <= MAX_URI;
+      case 'app_file': {
+        if (!only(['handle', 'key', 'uri', 'part', 'digest', 'from'])) return false;
+        const uri = args['uri'];
+        const digest = args['digest'];
+        // A picture is named by its uri or by its digest, never both.
+        if (hasOwn(args, 'uri') === hasOwn(args, 'digest')) return false;
+        if (hasOwn(args, 'uri') && (typeof uri !== 'string' || uri.length === 0 || uri.length > MAX_URI)) return false;
+        if (hasOwn(args, 'digest') && (typeof digest !== 'string' || !DIGEST.test(digest))) return false;
+        const carried = hasOwn(args, 'digest') || (typeof uri === 'string' && uri.startsWith('asset:'));
+        const part = args['part'];
+        if (hasOwn(args, 'part') && (hasOwn(args, 'digest') || !carried || !Array.isArray(part) || part.length > MAX_PART_PATH || !part.every((n) => typeof n === 'string' && n.length > 0 && n.length <= MAX_PART_NAME))) return false;
+        const from = args['from'];
+        if (hasOwn(args, 'from') && (!carried || typeof from !== 'number' || !Number.isSafeInteger(from) || from < 0 || from > FLOOR_ASSET_BYTES)) return false;
+        return true;
+      }
       case 'app_open_in_browser':
         return keys.length === 2;
       case 'app_document':
@@ -814,6 +844,55 @@ export function createBridge(options: BridgeOptions): Bridge {
     return undefined;
   }
 
+  /**
+   * The document with the picture of every asset that came without one put
+   * in (`joinAssets`), each the one the page holds or `app_file` gives by
+   * digest, written as the text was: indented when it was, `assets` where it
+   * was. `missing` counts the assets whose picture could not be had: they
+   * stay entries without `data`. A text that is not a definition with
+   * assets is given back as it is.
+   */
+  async function withPictures(doc: SavedDocument): Promise<{ doc: SavedDocument; missing: number }> {
+    const bom = doc.text.charCodeAt(0) === 0xfeff;
+    let value: unknown;
+    try {
+      value = JSON.parse(bom ? doc.text.slice(1) : doc.text);
+    } catch {
+      return { doc, missing: 0 };
+    }
+    const assets = isPlain(value) && hasOwn(value, 'assets') ? value['assets'] : undefined;
+    if (!isPlain(assets)) return { doc, missing: 0 };
+    const wanted = new Map<string, string>();
+    for (const name of Object.keys(assets)) {
+      const e = assets[name];
+      if (isPlain(e) && !hasOwn(e, 'data') && typeof e['digest'] === 'string' && typeof e['type'] === 'string' && !wanted.has(e['digest'])) wanted.set(e['digest'], e['type']);
+    }
+    if (wanted.size === 0) return { doc, missing: 0 };
+    const bytes = new Map<string, Uint8Array>();
+    await Promise.all(
+      [...wanted].map(async ([digest, type]) => {
+        const c = carried.held(digest) ?? (await carried.byDigest(digest));
+        if (c !== undefined && c.type === type) bytes.set(digest, c.bytes);
+      }),
+    );
+    const joined = await joinAssets(value, bytes);
+    if (bytes.size === 0) return { doc, missing: joined.missing.length };
+    const indented = /^\{\r?\n/u.test(bom ? doc.text.slice(1) : doc.text);
+    const text = `${bom ? '\uFEFF' : ''}${indented ? JSON.stringify(joined.definition, null, 2) : JSON.stringify(joined.definition)}\n`;
+    return { doc: { name: doc.name, text }, missing: joined.missing.length };
+  }
+
+  /** The assets a definition's text names without their picture, for a document the page cannot fill in. */
+  function withoutPictures(doc: SavedDocument): number {
+    try {
+      const value = JSON.parse(doc.text) as unknown;
+      const assets = isPlain(value) && hasOwn(value, 'assets') ? value['assets'] : undefined;
+      return isPlain(assets) ? Object.values(assets).filter((e) => isPlain(e) && !hasOwn(e, 'data')).length : 0;
+    } catch {
+      return 0;
+    }
+  }
+
   /** Notes the requests an answer of `app_view` lists, and forgets those it says were withdrawn. */
   function noteRequests(result: Plain): void {
     const sc = result['structuredContent'];
@@ -945,6 +1024,10 @@ export function createBridge(options: BridgeOptions): Bridge {
       if (handle === undefined || key === undefined) return { ok: false };
       return request('tools/call', { name: 'app_file', arguments: { handle, key, uri } }, TOOL_CALL_WAIT_MS);
     },
+    carried,
+    get missingPictures() {
+      return missingPictures;
+    },
     async openInBrowser() {
       if (handle === undefined || key === undefined) return { ok: false };
       const answer = await request('tools/call', { name: 'app_open_in_browser', arguments: { handle, key } }, TOOL_CALL_WAIT_MS);
@@ -988,13 +1071,22 @@ export function createBridge(options: BridgeOptions): Bridge {
       downloadPressedAt = clock.now();
       return true;
     },
-    async download() {
+    async download(gathered) {
       if (downloading || state !== 'ready' || !capabilities.downloadFile || downloadPressedAt === undefined || clock.now() - downloadPressedAt > DOWNLOAD_WINDOW_MS) return false;
       downloading = true;
       try {
         const viaTools = capabilities.serverTools && handle !== undefined && key !== undefined;
-        const doc = viaTools ? await documentOfTools() : resultDocument;
-        if (doc === undefined) return false;
+        const read = viaTools ? await documentOfTools() : resultDocument;
+        if (read === undefined) return false;
+        // The whole app: its pictures put in where the page can have them.
+        const whole = viaTools ? await withPictures(read) : { doc: read, missing: withoutPictures(read) };
+        const doc = whole.doc;
+        missingPictures = whole.missing;
+        try {
+          gathered?.();
+        } catch {
+          // What the strip shows is its own business.
+        }
         saving = doc;
         const a = await request('ui/download-file', { contents: [{ type: 'resource', resource: { uri: `file:///${doc.name}`, mimeType: 'application/json', text: doc.text } }] }, DOWNLOAD_WAIT_MS);
         return a.ok && a.result['isError'] !== true;

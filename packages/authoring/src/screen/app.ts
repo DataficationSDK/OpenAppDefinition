@@ -16,7 +16,7 @@
  * addresses. What the page says in its own words goes to `say`, never into
  * the app's region. Nothing here talks to anything outside the page.
  */
-import { MemoryRegistry, check } from '@openappdefinition/core';
+import { MemoryRegistry, check, withoutAssetData } from '@openappdefinition/core';
 import type { Definition, Diagnostic } from '@openappdefinition/core';
 import type { InteractionHost, SampleDocument } from '@openappdefinition/providers';
 import type { App, CodeRunner, Principal } from '@openappdefinition/runtime';
@@ -394,7 +394,8 @@ function nameOf(definition: unknown): { name: string; icon: string | null } {
 
 /** Starts the app that `data` holds in `root`. Never throws: an app that cannot open is said so in `root`. */
 export const startApp: StartApp = async (root: Element, data: ScreenData, options: StartOptions = {}): Promise<RunningApp> => {
-  const definition = (data as { definition?: unknown } | null)?.definition;
+  // The definitions are loaded without the data of their assets: their pictures come by digest, from `options.pictures`.
+  const definition = withoutAssetData((data as { definition?: unknown } | null)?.definition);
   const { name, icon } = nameOf(definition);
   const sample = (data as { sample?: unknown } | null)?.sample;
   const sampled = sample !== null && typeof sample === 'object' && !Array.isArray(sample);
@@ -430,7 +431,7 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
     registry.tryAdd(defaultDesign);
     const included = (data as { included?: unknown } | null)?.included;
     if (Array.isArray(included) && included.length <= MAX_INCLUDED && included.every((d) => d !== null && typeof d === 'object' && !Array.isArray(d) && typeof (d as { oad?: unknown }).oad === 'string')) {
-      for (const d of included) registry.tryAdd(d);
+      for (const d of included) registry.tryAdd(withoutAssetData(d));
     }
     const checked = check(definition, registry);
     if (needsMore(checked.diagnostics)) {
@@ -492,7 +493,7 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
         acceptFiles: (refs) => Array.isArray(refs) && refs.every((r) => files.owns(r as never, opened.ref)),
       }),
     );
-    const access = fileAccessFor(files, opened, { addresses: 'data' });
+    const access = fileAccessFor(files, opened, { addresses: 'data', ...(options.pictures === undefined ? {} : { assetSource: options.pictures }) });
     const time = new PageTime(host);
     // A link that leaves the app is drawn so that it cannot be followed; a press says so in the page's own words.
     const link = (): void => {

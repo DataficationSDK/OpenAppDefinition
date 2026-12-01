@@ -20,6 +20,10 @@
  * bytes in all. A picture is put only within them. When putting one would
  * pass a bound, the place is swept first: every picture that no draft names
  * is removed, once it has been named by nothing for `PICTURE_GRACE_MS`.
+ * A server also sweeps it on a schedule (`sweepOnSchedule`): once soon
+ * after it starts and then once a day while it runs, so that the pictures
+ * of an app the person removed do not wait on their disk for the place to
+ * fill.
  * What a draft names is read from the text of every JSON file in each draft's
  * folder (its definition, its history, the document a rolled-over history
  * starts from, the histories kept aside and copies in use) and of every
@@ -52,6 +56,10 @@ export const MAX_KEPT_PICTURE_BYTES = FLOOR_ASSET_BYTES;
 export const PICTURE_GRACE_MS = 60 * 60 * 1000;
 /** The shortest time between two sweeps of one store, in milliseconds, so that a full place is not read again for every picture refused. */
 export const SWEEP_EVERY_MS = 60 * 1000;
+/** How long after a server starts its first sweep of the kept pictures runs, in milliseconds. */
+export const FIRST_SWEEP_MS = 30 * 1000;
+/** How long after a sweep on the schedule the next one runs, in milliseconds: one day. */
+export const SCHEDULED_SWEEP_MS = 24 * 60 * 60 * 1000;
 /** The largest JSON file a sweep reads for the digests it names, in bytes; a larger one is read no further than this. */
 const MAX_SCANNED_FILE_BYTES = 64 * 1024 * 1024;
 /** The most entries of one folder a sweep reads. */
@@ -227,7 +235,50 @@ export class PictureStore {
     return this.serial(() => this.sweepNow());
   }
 
-  private async sweepNow(): Promise<{ removed: number }> {
+  /**
+   * Sweeps the place as `sweep` does, without holding up what this store is
+   * asked meanwhile: what the drafts name is read first, outside the store's
+   * one operation at a time, and only the removal waits its turn. Since a
+   * picture put meanwhile is within its grace, nothing put while the names
+   * are read is removed.
+   */
+  async sweepAside(): Promise<{ removed: number }> {
+    const named = await namedDigests(this.drafts);
+    return this.serial(() => this.sweepNow(named));
+  }
+
+  /**
+   * Sweeps the place on a schedule, in the background: the first time
+   * `firstMs` after this call (default `FIRST_SWEEP_MS`), then `everyMs`
+   * after each sweep ends (default `SCHEDULED_SWEEP_MS`). The timers do not
+   * keep a process running. Gives the function that stops the schedule; a
+   * sweep under way then ends by itself.
+   */
+  sweepOnSchedule(options: { firstMs?: number; everyMs?: number; swept?: (result: { removed: number; ms: number }) => void } = {}): () => void {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const next = (ms: number): void => {
+      if (stopped) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        const began = Date.now();
+        void this.sweepAside().then(
+          (result) => {
+            if (!stopped) options.swept?.({ removed: result.removed, ms: Date.now() - began });
+          },
+          () => {},
+        ).finally(() => next(options.everyMs ?? SCHEDULED_SWEEP_MS));
+      }, ms);
+      timer.unref?.();
+    };
+    next(options.firstMs ?? FIRST_SWEEP_MS);
+    return () => {
+      stopped = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }
+
+  private async sweepNow(known?: Set<string>): Promise<{ removed: number }> {
     this.lastSweep = this.now();
     let names: string[];
     try {
@@ -236,7 +287,7 @@ export class PictureStore {
     } catch {
       return { removed: 0 };
     }
-    const named = await namedDigests(this.drafts);
+    const named = known ?? (await namedDigests(this.drafts));
     let removed = 0;
     const old = (path: string): Promise<boolean> => stat(path).then((s) => this.now() - s.mtimeMs > this.graceMs, () => false);
     for (const name of names) {

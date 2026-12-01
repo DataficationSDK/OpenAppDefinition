@@ -141,9 +141,12 @@ export interface Chat {
    * frame made it ends with an error, as a chat product that keeps a call
    * open only so long does. With `oneAtATime`, a call a frame makes while
    * another of its calls is under way is refused with an error, as a chat
-   * product that runs one call of a page at a time does.
+   * product that runs one call of a page at a time does. With `loses`, a
+   * call it says yes to (given its name, its arguments and its place among
+   * the calls of the conversation, from 0) ends with an error at once, as a
+   * chat product that lost it on its way does.
    */
-  conversation(u: Served, options?: { page?: string; latencyMs?: number; cutAfterMs?: number; oneAtATime?: boolean }): Promise<Conversation>;
+  conversation(u: Served, options?: { page?: string; latencyMs?: number; cutAfterMs?: number; oneAtATime?: boolean; loses?: (call: { name: string; args: Record<string, unknown>; index: number }) => boolean }): Promise<Conversation>;
   /** Opens an address in a tab of the same browser, as the person's browser opens a link. */
   tab(url: string): Promise<Tab>;
   /** The person goes back to the chat: its tab comes to the front. */
@@ -415,6 +418,11 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
           if (!forPage.has(name)) {
             entry.refusedByChat = true;
             entry.error = 'This tool is not for the page.';
+            return { error: entry.error };
+          }
+          if (options.loses?.({ name, args, index: relayed.length - 1 }) === true) {
+            entry.refusedByChat = true;
+            entry.error = 'The call was lost on its way.';
             return { error: entry.error };
           }
           if (options.oneAtATime === true && (underWay.get(frame) ?? 0) > 0) {
