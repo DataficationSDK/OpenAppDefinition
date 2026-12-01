@@ -233,7 +233,7 @@ test("the inspector's details: empty fields do not submit, cancelling keeps noth
   const page = app.page;
   await page.press({ control: 'button', text: 'Add your details' });
   await page.waitForView('profile');
-  assert.deepEqual(page.views, ['home', 'profile'], 'beside the list');
+  assert.deepEqual(page.views, ['profile'], 'the details are a section of the app: the button chooses it, as the navigation does');
   const empty = await page.submit({ control: 'form', text: 'Inspector details' });
   assert.equal(code(empty), 'action.invalidInput');
   await type(page, 'Your name', '   ');

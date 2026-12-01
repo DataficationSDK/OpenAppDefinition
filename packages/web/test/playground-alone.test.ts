@@ -322,9 +322,9 @@ test('the colour mode follows the page, and at a phone’s width nothing scrolls
   await b.size(1280, 900);
 });
 
-test('the gallery as wide as a website shows it, its navigation folded: the page "Lists and tables" opened from the overview keeps one layout when scrolled to its end at once', { skip: SKIP, timeout: 90_000 }, async () => {
+test('the gallery as wide as a website shows it, its navigation folded: the page "Lists and tables" opened from the overview takes the whole content and keeps one layout when scrolled to its end at once', { skip: SKIP, timeout: 90_000 }, async () => {
   const b = browser as Browser;
-  // Scrollbars that lie over the content, as a Mac shows them without a mouse: the panel keeps its whole width.
+  // Scrollbars that lie over the content, as a Mac shows them without a mouse: the page keeps its whole width.
   await b.send('Emulation.setScrollbarsHidden', { hidden: true });
   try {
     await openPage(b, '/site/wide/');
@@ -332,20 +332,24 @@ test('the gallery as wide as a website shows it, its navigation folded: the page
     await pressIn(b, 'the button that folds the navigation', `window.__one.app().querySelector('.oad-shell-fold')`);
     await b.waitFor('the folded navigation', `window.__one.app().querySelector('.oad-shell').hasAttribute('data-folded')`);
     await pressIn(b, 'the link to Lists and tables', `[...window.__one.app().querySelectorAll('.oad-shell-main a')].find((a) => (a.getAttribute('aria-label') || a.textContent).trim() === 'Open Lists and tables') || null`);
-    const panel = `(window.__one.app().querySelector('.oad-c-table') || { closest: () => null }).closest('section.oad-view')`;
-    await b.waitFor('the page beside the overview', `!!${panel} && !!window.__one.app().querySelector('.oad-c-table .oad-c-actions')`, 15_000);
-    const width = Number(await b.value(`${panel}.clientWidth`));
-    assert.ok(width > 300 && width < 420, `the page is drawn in a narrow panel (${width})`);
-    // A fast fling of the wheel over the panel, then its end at once.
-    const at = (await b.value(`window.__one.offset(${panel})`)) as { x: number; y: number };
+    const page = `(window.__one.app().querySelector('.oad-c-table') || { closest: () => null }).closest('section.oad-view')`;
+    await b.waitFor('the page in place of the overview', `!!${page} && !!window.__one.app().querySelector('.oad-c-table .oad-c-actions') && window.__one.app().querySelectorAll('section.oad-view').length === 1`, 15_000);
+    const width = Number(await b.value(`${page}.clientWidth`));
+    assert.ok(width > 900, `the page takes the whole content beside the folded navigation (${width})`);
+    assert.equal(await b.value(`${page}.hasAttribute('data-panel')`), false, 'a section opened from a link is not a panel');
+    // What scrolls the page: the nearest element around it that scrolls, or else the app's window.
+    const scroller = `(() => { for (let n = ${page}; n; n = n.parentElement || (n.getRootNode() && n.getRootNode().host)) { const o = n.ownerDocument.defaultView.getComputedStyle(n).overflowY; if ((o === 'auto' || o === 'scroll') && n.scrollHeight > n.clientHeight) return n; } return window.__one.frame().contentDocument.scrollingElement; })()`;
+    // A fast fling of the wheel over the page, then its end at once.
+    const at = (await b.value(`window.__one.offset(${page})`)) as { x: number; y: number };
     for (let i = 0; i < 12; i++) await b.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at.x, y: at.y, deltaX: 0, deltaY: 600 });
-    await b.value(`(() => { const p = ${panel}; p.scrollTop = p.scrollHeight; return true; })()`);
+    await b.value(`(() => { const p = ${scroller}; p.scrollTop = p.scrollHeight; return true; })()`);
     // For two seconds after the scroll, on every frame of the app's window: nothing takes turns.
     const seen = (await b.value(`new Promise((done) => {
       const win = window.__one.frame().contentWindow;
-      const p = ${panel};
+      const p = ${page};
+      const s = ${scroller};
       const read = () => { const t = p.querySelector('.oad-c-table'); const a = t.querySelector('.oad-c-actions'); const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].join(); };
-        return { wrapped: String(a.hasAttribute('data-wrapped')), actions: box(a), table: box(t), clientWidth: String(p.clientWidth), scrollHeight: String(p.scrollHeight), scrollTop: String(p.scrollTop), app: box(window.__one.app().querySelector('.oad-shell')) }; };
+        return { wrapped: String(a.hasAttribute('data-wrapped')), actions: box(a), table: box(t), clientWidth: String(p.clientWidth), scrollHeight: String(s.scrollHeight), scrollTop: String(s.scrollTop), app: box(window.__one.app().querySelector('.oad-shell')) }; };
       const out = {};
       let last = null;
       const end = win.performance.now() + 2000;
@@ -358,7 +362,7 @@ test('the gallery as wide as a website shows it, its navigation folded: the page
       win.requestAnimationFrame(step);
     })`)) as Record<string, { seen: string[]; changes: number }>;
     for (const [k, v] of Object.entries(seen)) assert.equal(v.changes, 0, `${k} took turns between ${v.seen.slice(0, 3).join(' and ')}`);
-    assert.ok(Number(await b.value(`${panel}.scrollTop`)) > 0, 'the panel is scrolled');
+    assert.ok(Number(await b.value(`${scroller}.scrollTop`)) > 0, 'the page is scrolled');
   } finally {
     await b.send('Emulation.setScrollbarsHidden', { hidden: false });
   }

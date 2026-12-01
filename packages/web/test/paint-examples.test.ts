@@ -164,9 +164,14 @@ for (const name of visual) {
           await sync();
           checkDrawn(`after pressing ${next.textContent} in ${before}`);
           if (topView(loaded.session.current()) !== before) {
-            // Followed navigation: look at the new view, then go back.
+            // Followed navigation: look at the new view, then go back. A navigation to one of the app's sections
+            // chooses that section, which replaces the stack: there is no way back, and the section the press was
+            // made in is chosen again afterwards.
+            const now = loaded.session.current();
+            const chose = now.depth === 1 && (now.sections ?? []).some((s) => s.current && s.view === topView(now));
             const back = root.app.querySelector<HTMLButtonElement>('.oad-surface-back');
-            assert.ok(back !== null && !back.hidden, 'a way back is shown after navigation');
+            if (chose) assert.ok(back === null || back.hidden, `no way back is shown after choosing the section ${topView(now)}`);
+            else assert.ok(back !== null && !back.hidden, 'a way back is shown after navigation');
             for (const b of Array.from(root.app.querySelectorAll<HTMLButtonElement>('.oad-surface-main button.oad-c-button, .oad-surface-main button[data-action="submit"]')).filter((x) => !x.disabled && x.closest('[hidden]') === null)) {
               const o = b.closest('[data-oad-key]')?.getAttribute('data-oad-key') ?? '';
               if (pressed.has(`${topView(loaded.session.current())}|${o}|${b.textContent}`)) continue;
@@ -184,6 +189,11 @@ for (const name of visual) {
             }
             while (loaded.session.current().canGoBack) {
               root.app.querySelector<HTMLButtonElement>('.oad-surface-back')?.click();
+              await sync();
+            }
+            const from = chose ? (loaded.session.current().sections ?? []).find((s) => s.view === before) : undefined;
+            if (from !== undefined && topView(loaded.session.current()) !== before) {
+              await loaded.session.chooseSection(from.key);
               await sync();
             }
           }
