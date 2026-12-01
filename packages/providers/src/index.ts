@@ -10,7 +10,7 @@ export { notifyProvider } from './notify.ts';
 export type { DeliveryContext, Notification, NotifyOptions, NotifyProvider, Urgency } from './notify.ts';
 export { schedulerProvider } from './scheduler.ts';
 export type { PendingWake, SchedulerChange, SchedulerOptions, SchedulerProvider, WakeSnapshot } from './scheduler.ts';
-export { HTTP_DEFAULT_MAX_BYTES, buildUrl, canonicalOrigin, checkPath, httpProvider } from './http.ts';
+export { HTTP_DEFAULT_MAX_BYTES, PRIVATE_SUFFIXES, buildUrl, canonicalOrigin, checkPath, httpProvider, specialIpv4 } from './http.ts';
 export type { FetchLike, HttpOptions, HttpProvider, HttpSecret, HttpSecrets } from './http.ts';
 export { FILE_KINDS, FileStore, filesProvider, isKind, mediaTypeOf } from './files.ts';
 export type { FileContent, FileEntry, FileHanding, FileKind, FileRef, FileStoreChange, FileStoreOptions, FileVia, FilesOptions, FilesProvider, HandedBy, StoredFileRecord } from './files.ts';

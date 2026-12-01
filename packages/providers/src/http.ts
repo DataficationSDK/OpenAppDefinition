@@ -170,7 +170,7 @@ function ipv4(host: string): number[] | undefined {
 }
 
 /** Whether an IPv4 address is in a range that is not the public internet. */
-function specialIpv4([a = 0, b = 0, c = 0]: number[]): boolean {
+export function specialIpv4([a = 0, b = 0, c = 0]: number[]): boolean {
   return (
     a === 0 || // this network
     a === 10 || // private
@@ -189,7 +189,8 @@ function specialIpv4([a = 0, b = 0, c = 0]: number[]): boolean {
   );
 }
 
-const PRIVATE_SUFFIXES = ['.localhost', '.local', '.internal', '.intranet', '.lan', '.home.arpa', '.corp', '.private'];
+/** Name endings used only on local and private networks, never on the public internet. */
+export const PRIVATE_SUFFIXES: readonly string[] = ['.localhost', '.local', '.internal', '.intranet', '.lan', '.home.arpa', '.corp', '.private'];
 
 /**
  * Checks and canonicalizes a configured origin. Returns the lowercase
