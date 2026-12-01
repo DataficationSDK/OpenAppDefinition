@@ -218,6 +218,10 @@ Why: in 0.1 a definition with a misspelled field inside an expression validated 
 
 **Where a carried picture was taken.** A tool that adds a picture to a definition removes the location its metadata holds (EXIF GPS data and XMP GPS properties) before the digest is taken; a validator warns about a carried picture that still holds one; a host shows pictures as they are (`core.md` section 12.5). Why: a photo from a phone says where it was taken, and carried in an app that place went to everyone who received the file, unseen. *No change.*
 
+**A place named in words is part of where a picture was taken.** Beside coordinates, the location a tool removes and a validator warns about includes the place a photo manager writes as words: the XMP properties `photoshop:City`, `photoshop:State`, `photoshop:Country`, `Iptc4xmpCore:Location`, `Iptc4xmpCore:CountryCode`, `Iptc4xmpExt:LocationCreated` and `Iptc4xmpExt:LocationShown`, and the IPTC datasets 2:26, 2:27, 2:90, 2:92, 2:95, 2:100 and 2:101; a title, caption, keywords, credit, author and copyright stay (`core.md` section 12.5). Why: with the coordinates gone, a photo that went through a photo manager still told its city and country. *No change to definitions.*
+
+**The size of a turned picture is the size it shows at.** An asset's `width` and `height` are the size the picture shows at: for a JPEG or a PNG whose EXIF orientation is 5 to 8, the sides its header gives, swapped. A host shows a JPEG or a PNG turned as its orientation says; a WebP and a GIF show as stored (`core.md` section 12.5, "Orientation"). Why: a photo taken upright on a phone is stored on its side and every browser shows it upright, so the stored size told a host the wrong shape to keep room for. *An entry that gives the stored size of a turned picture is now `asset.sizeMismatch`: give the two numbers the other way round, or leave both out.*
+
 ## 9. Expressions
 
 These are defined in `expressions.md`.

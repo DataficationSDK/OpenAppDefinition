@@ -302,7 +302,7 @@ These checks apply to the `assets` of a definition (`core.md`, section 12.5). Th
 | `asset.unrecognized` | error | The bytes of an asset's `data` MUST be a PNG, JPEG, WebP or GIF picture whose header can be read as `core.md` section 12.5 sets out. Reported at `data`. |
 | `asset.typeMismatch` | error | The bytes of an asset's `data` MUST be a picture of the type its `type` gives. Reported at `type`. |
 | `asset.tooLarge` | error | The picture an asset's `data` holds MUST be at most 4096 pixels wide and at most 4096 pixels high, as its header gives them. Reported at `data`. |
-| `asset.sizeMismatch` | error | An asset's `width` and `height`, where given, MUST be those its picture's header gives. Reported at the member that differs. |
+| `asset.sizeMismatch` | error | An asset's `width` and `height`, where given, MUST be the size its picture shows at: those its header gives, swapped when its EXIF orientation turns it a quarter (`core.md` section 12.5). Reported at the member that differs. |
 | `asset.unknown` | error | An asset reference MUST be `asset:` followed by the name of an entry of the definition's own `assets`. Reported at the string. |
 | `asset.unused` | warning | Every asset SHOULD be named by an asset reference. It is not reported when any `remote` prop of the definition holds an expression, which could name it. |
 | `document.beyondFloor` | warning | A definition, as JSON without insignificant white space and without the `data` of its assets, SHOULD be at most 2,621,440 bytes in UTF-8, which every host accepts (`core.md`, section 18.1). Reported at the document. |
