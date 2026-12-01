@@ -89,7 +89,7 @@ test('a turned photo over 4096 pixels a side is made smaller and still shows upr
   assert.deepEqual([m[2], m[3], m[5], m[6]], ['3000', '4800', '1280', '2048'], 'the sizes as the photo shows');
   assert.match(added.text, /^The place where the picture was taken was removed from it\.$/m, 'the tool kept the location, and the door removed it');
   const { entry, bytes } = carried(c.folder, 'hero');
-  assert.deepEqual([entry['width'], entry['height']], [2048, 1280], 'the entry gives the stored pixels, as its header does');
+  assert.deepEqual([entry['width'], entry['height']], [1280, 2048], 'the entry gives the size the photo shows at, as the sentence does');
   assert.equal(pictureOrientation(bytes), 6, 'the orientation is kept');
   assert.equal(pictureHasLocation(bytes), false);
   assert.deepEqual(readdirSync(tempRoot), []);
@@ -171,22 +171,25 @@ test('an animated GIF is never changed: refused as before, with why', async (t) 
   assert.deepEqual(readdirSync(tempRoot), []);
 });
 
-test('everywhere else the picture is refused with its size, the most allowed and what to do: the setting off, another system, no tool, a tool that fails or hangs', async (t) => {
+test('everywhere else the picture is refused with its size, the most allowed and what to do: the setting off, another system, no tool, a tool that fails, hangs, prints too much or is ended by the system', async (t) => {
   const big = noisePng(600, 500);
   assert.ok(big.length > FLOOR_ASSET_BYTES);
-  const cases: { options: Partial<AuthoringServerOptions>; tool?: string; why: RegExp }[] = [
+  const cases: { options: Partial<AuthoringServerOptions>; tool?: string; runMs?: number; why: RegExp }[] = [
     { options: { shrink: false }, why: /; making pictures smaller is turned off for these tools, so nothing was added: ask the person to make it smaller first, such as 2048 pixels on its longer side as a JPEG, which fits\.$/ },
     { options: { testOnlyFit: { platform: 'linux' } }, why: /; these tools make a picture smaller only on a Mac, so nothing was added: ask the person to make it smaller first, such as 2048 pixels on its longer side as a JPEG, which fits\.$/ },
     { options: { testOnlyFit: { platform: 'darwin', tool: '/nowhere/sips' } }, why: /; the picture tool of this Mac \(\/usr\/bin\/sips\) is not there, so nothing was added: / },
     { options: {}, tool: 'exec /bin/sh -c "exit 3"', why: /; the picture tool of this Mac could not make it smaller, so nothing was added: / },
     { options: {}, tool: 'exec /bin/sleep 30', why: /; the picture tool of this Mac did not finish within 30 seconds, so nothing was added: / },
+    // Ended for printing more than a run may, or by the system: a failure, not a run out of time, given time enough to start on a busy machine.
+    { options: {}, tool: 'exec /usr/bin/yes', runMs: 5000, why: /; the picture tool of this Mac could not make it smaller, so nothing was added: / },
+    { options: {}, tool: 'kill -9 $$', runMs: 5000, why: /; the picture tool of this Mac could not make it smaller, so nothing was added: / },
   ];
   for (const k of cases) {
     const scratch = join(process.env['TMPDIR'] ?? '/tmp', `fit-tool-${process.pid}-${Math.random().toString(36).slice(2)}`);
     mkdirSync(scratch, { recursive: true });
     t.after(() => rmSync(scratch, { recursive: true, force: true }));
     const tool = k.tool === undefined ? undefined : standIn(scratch, 'tool', k.tool);
-    const options = tool === undefined ? k.options : { testOnlyFit: { platform: 'darwin', tool, runMs: 500 } };
+    const options = tool === undefined ? k.options : { testOnlyFit: { platform: 'darwin', tool, runMs: k.runMs ?? 500 } };
     const { c, tempRoot, pictures } = await withApp(t, options);
     const path = join(pictures, 'big.png');
     writeFileSync(path, big);

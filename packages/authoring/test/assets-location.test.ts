@@ -53,7 +53,7 @@ test('add_asset removes the place where the picture was taken, by path, by addre
   const byPath = await c.call('add_asset', { name: 'board', asset: 'byPath', path });
   assert.equal(byPath.isError, false, byPath.text);
   const lines = byPath.text.split('\n');
-  assert.match(lines[0]!, /^Added the asset "byPath" to "board": a JPEG picture of 9 by 7 pixels/);
+  assert.match(lines[0]!, /^Added the asset "byPath" to "board": a JPEG picture of 7 by 9 pixels/);
   assert.equal(lines[1], SENTENCE);
   const fromPath = carriedBytes(c.folder, 'board', 'byPath');
   assert.equal(pictureHasLocation(fromPath), false);
