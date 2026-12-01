@@ -523,7 +523,7 @@ export class LocalSession implements ViewSession {
   }
 
   private eventNode(rec: NodeRecord): EventNode {
-    return { key: rec.key, control: rec.control ?? '', contract: rec.match!.contract, props: rec.props, writable: rec.writable, memory: rec.memory, data: rec.data, display: rec.display };
+    return { key: rec.key, control: rec.control ?? '', contract: rec.match!.contract, props: rec.props, writable: rec.writable, given: rec.given, memory: rec.memory, data: rec.data, display: rec.display };
   }
 
   private acceptFiles(files: Json[]): boolean {

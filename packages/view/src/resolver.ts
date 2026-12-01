@@ -44,6 +44,8 @@ export interface NodeRecord {
   locals: Record<string, Json>;
   props: Record<string, Json>;
   writable: Record<string, 'bound' | 'local'>;
+  /** Props the definition gives the node, as a value, an expression or a binding. */
+  given: string[];
   /** Pointer of each `bind` entry, by prop or output name. */
   binds: Record<string, string>;
   /** The value each local prop was seeded from, as stable text. */
@@ -660,7 +662,7 @@ class Run {
     const replaced: Replacement = { requested: inst.replaced?.requested ?? requested, by: 'placeholder', note };
     this.records.set(inst.key, {
       key: inst.key, app: ctx.app, part: ctx.part, entry: this.in.entry, holder: ctx.holder, pointer: inst.pointer, control: null, locals: inst.locals,
-      props: {}, writable: {}, binds: {}, seeds: {}, events: new Set(), handlers: new Map(), hidden: hidden || ctx.concealed, disabled, within: ctx.dialogs, inert: false, memory: {}, data: undefined, display: null, views: ctx.views,
+      props: {}, writable: {}, given: [], binds: {}, seeds: {}, events: new Set(), handlers: new Map(), hidden: hidden || ctx.concealed, disabled, within: ctx.dialogs, inert: false, memory: {}, data: undefined, display: null, views: ctx.views,
     });
     return {
       key: inst.key, pointer: inst.pointer, part: [...ctx.part], id: this.nodeId(inst.def, ctx), control: null, replaced, degraded: [],
@@ -827,7 +829,8 @@ class Run {
       else if (replaced?.by === 'degradeTo') diagnose('view.control', `${control} has no ${quoted(name)} event; its handler is not reachable while the control is replaced`);
     }
 
-    const modelNode: ModelNode = { key, control, contract, props, writable, memory };
+    const given = [...new Set([...Object.keys(authored), ...Object.keys(binds)])];
+    const modelNode: ModelNode = { key, control, contract, props, writable, given, memory };
     const slotNames = Object.keys(isObject(def['slots']) ? def['slots'] : {});
     let prepared: Prepared = {};
     if (model?.prepare !== undefined) {
@@ -935,7 +938,7 @@ class Run {
 
     this.records.set(key, {
       key, app: ctx.app, part: ctx.part, entry: this.in.entry, holder: ctx.holder, pointer, control, match, ...(model === undefined ? {} : { model }), typeCtx, locals: inst.locals,
-      props, writable, binds, seeds, events: new Set(events), handlers, hidden: unseen, disabled, within: ctx.dialogs, inert: false, memory, data: prepared.data, display, views: ctx.views,
+      props, writable, given, binds, seeds, events: new Set(events), handlers, hidden: unseen, disabled, within: ctx.dialogs, inert: false, memory, data: prepared.data, display, views: ctx.views,
     });
     const alternates = Array.isArray(contract.accessibility?.alternateRoles) ? contract.accessibility.alternateRoles.filter((r): r is string => typeof r === 'string') : [];
     const drawn: ViewNode = {

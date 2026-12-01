@@ -721,12 +721,94 @@ function chartFields(props: Readonly<Record<string, Json>>): string[] {
 /** Categories a horizontal bar chart draws, at most; the painter draws the same number and its table holds them all. */
 export const CHART_HORIZONTAL_BARS = 30;
 
+/** The field that names a chart's records in its selection: `itemKey`, or else the category field. */
+function chartKeyField(props: Readonly<Record<string, Json>>): string | undefined {
+  if (typeof props['itemKey'] === 'string') return props['itemKey'];
+  return typeof props['category'] === 'string' ? props['category'] : undefined;
+}
+
+/** The value a record is named by in a chart's selection, a string, a number or a boolean, or `undefined` when it has none. */
+function chartKey(item: Json, field: string | undefined): Json | undefined {
+  if (field === undefined || !isObject(item) || !Object.hasOwn(item, field)) return undefined;
+  const v = item[field];
+  return typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v)) ? v : undefined;
+}
+
+/** What the painter is told of the selection: the positions of the records it names and the field of its series. */
+export interface ChartSelection {
+  items: number[];
+  series: string;
+}
+
+/**
+ * The records a chart's selection names, among those drawn, in the series
+ * it names. A selection that names nothing the chart draws now marks
+ * nothing; it is kept, and marks its record again when that is drawn.
+ */
+function chartSelection(selected: Json | undefined, items: readonly Json[], field: string | undefined, drawnFields: readonly string[]): ChartSelection | null {
+  if (!isObject(selected) || typeof selected['series'] !== 'string' || !drawnFields.includes(selected['series'])) return null;
+  const want = selected['item'];
+  if (want === null || want === undefined) return null;
+  const at: number[] = [];
+  items.forEach((item, i) => {
+    const k = chartKey(item, field);
+    if (k !== undefined && jsonEqual(k, want)) at.push(i);
+  });
+  return at.length === 0 ? null : { items: at, series: selected['series'] };
+}
+
+/** Whether the chart draws record `i` of `items` in `series`: a number there, more than nothing in a pie, and among the bars a horizontal chart draws. */
+function chartDraws(props: Readonly<Record<string, Json>>, items: readonly Json[], i: number, series: string): boolean {
+  const item = items[i];
+  const v = isObject(item) ? item[series] : undefined;
+  if (typeof v !== 'number' || !Number.isFinite(v)) return false;
+  if (props['kind'] === 'pie') return v > 0;
+  return !(props['kind'] === 'bar' && props['orientation'] === 'horizontal' && i >= CHART_HORIZONTAL_BARS);
+}
+
+/**
+ * Escape clears the selection. The event names the value whose selection it
+ * clears, the first drawn record of its key, so `item` and `series` are never
+ * null; `selected` is null. Only an app that gave `selected` (bound, a value
+ * or an expression) hears it: an app that gave none was written for presses,
+ * and its handler may do what must not happen twice, so the host clears its
+ * own mark without calling it. With nothing drawn selected, nothing changes.
+ */
+async function clearChart(ctx: EventContext, items: readonly Json[], allowed: readonly string[]): Promise<EventOutcome> {
+  const p = ctx.node.props;
+  const current = p['selected'];
+  const selection = chartSelection(current, items, chartKeyField(p), allowed);
+  const at = selection === null ? undefined : selection.items.find((i) => chartDraws(p, items, i, selection.series));
+  // Nothing drawn is selected (a stale press of Escape): nothing is written and no handler is called, so this payload reaches no one.
+  if (selection === null || at === undefined) return { ok: true, payload: { item: null, series: '', selected: (current ?? null) as Json }, handler: false };
+  const given = ctx.node.writable['selected'] === 'bound' || (ctx.node.given ?? []).includes('selected');
+  const r = await ctx.write('selected', null);
+  if (!r.ok) return r;
+  return { ok: true, payload: { item: items[at]!, series: selection.series, selected: null }, ...(given ? {} : { handler: false }) };
+}
+
 const chart: ControlModel = {
   prepare(ctx) {
     const p = ctx.node.props;
     const items = list(p['items']);
     const category = typeof p['category'] === 'string' ? p['category'] : undefined;
     const fields = chartFields(p);
+    // Values can be selected when the app handles select or keeps the selection, as a table's rows can.
+    const selectable = ctx.handled.includes('select') || ctx.node.writable['selected'] === 'bound';
+    const keyField = chartKeyField(p);
+    if (selectable && keyField !== undefined) {
+      const seen = new Set<string>();
+      let repeated = 0;
+      for (const item of items) {
+        const k = chartKey(item, keyField);
+        if (k === undefined) continue;
+        const text = stableText(k);
+        if (seen.has(text)) repeated++;
+        else seen.add(text);
+      }
+      const named = JSON.stringify(keyField.length > 64 ? `${keyField.slice(0, 64)}...` : keyField);
+      if (repeated > 0) ctx.diagnose('view.key', `${repeated} record(s) repeat the ${named} of an earlier record; selecting one marks every record of that ${named}; give itemKey a field that tells them apart`);
+    }
     // Only the fields the chart plots reach the painter.
     const keep = category === undefined ? fields : [category, ...fields];
     const slim = items.map((item) => {
@@ -763,26 +845,39 @@ const chart: ControlModel = {
       if (currency !== null && typeof p['currency'] !== 'string') props['currency'] = currency;
       if (currency === null) props['series'] = series.map((s) => (isObject(s) && s['format'] === 'currency' ? { ...s, format: 'plain', ...(typeof (s['unit'] ?? p['unit']) === 'string' ? { unit: '' } : {}) } : s));
     }
-    return { props, data: { items, fields } };
+    // The painter is told which records are selected by position, since the field that names them does not reach it.
+    const drawnFields = kind === 'pie' ? fields.slice(0, 1) : fields;
+    const selection = selectable ? chartSelection(p['selected'], items, keyField, drawnFields) : null;
+    return { props, data: { items, fields }, display: { selectable, selected: selection as Json }, ...(selectable ? {} : { unavailable: ['select'] }) };
   },
   events: {
     select: {
       request: {
-        index: { type: 'integer', description: 'Position of the picked record among items, counting from 0.' },
-        series: { type: 'string', description: 'Field of the series picked.' },
+        index: { type: 'integer?', description: 'Position of the pressed record among items, counting from 0, or null to clear the selection.' },
+        series: { type: 'string?', description: 'Field of the series pressed, or null to clear the selection.' },
       },
-      run: (ctx, req) => {
+      run: async (ctx, req) => {
         const d = ctx.node.data;
         const items = isObject(d) && Array.isArray(d['items']) ? (d['items'] as Json[]) : [];
         const fields = isObject(d) && Array.isArray(d['fields']) ? (d['fields'] as string[]) : [];
-        const i = req['index'];
-        if (typeof i !== 'number' || i < 0 || i >= items.length) return invalid('there is no record at that position');
+        const i = req['index'] ?? null;
         const allowed = ctx.node.props['kind'] === 'pie' ? fields.slice(0, 1) : fields;
+        if (i === null) return clearChart(ctx, items, allowed);
+        if (typeof i !== 'number' || i < 0 || i >= items.length) return invalid('there is no record at that position');
         if (typeof req['series'] !== 'string' || !allowed.includes(req['series'])) return invalid('that is not a series of the chart');
-        return { ok: true, payload: { item: items[i]!, series: req['series'] } };
+        const item = items[i]!;
+        const series = req['series'];
+        const key = chartKey(item, chartKeyField(ctx.node.props));
+        const current = ctx.node.props['selected'];
+        // Pressing the selected value again clears the selection; a record with no key cannot be kept selected.
+        const same = isObject(current) && current['series'] === series && key !== undefined && jsonEqual(current['item'], key);
+        const next: Json = key === undefined || same ? null : { item: key, series };
+        return writeThen(ctx, 'selected', next, { item, series, selected: next });
       },
     },
   },
+  // Pressing a value is the select event; a painter never writes the selection itself.
+  eventOnly: ['selected'],
   tokens(node) {
     const out: TokenRef[] = [];
     list(node.props['series']).forEach((s, i) => {

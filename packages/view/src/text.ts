@@ -347,6 +347,14 @@ function facts(node: ViewNode): string[] {
       if (typeof p['valueLabel'] === 'string') out.push(`value axis ${q(p['valueLabel'])}`);
       const goal = p['goal'];
       if (isObject(goal) && typeof goal['value'] === 'number') out.push(`goal ${q(goal['value'])}${typeof goal['label'] === 'string' ? ` ${q(goal['label'])}` : ''}`);
+      // The value selected, by its record's category and its series' label, as the page says it.
+      const sel = isObject(d['selected']) ? d['selected'] : null;
+      const at = sel !== null && Array.isArray(sel['items']) ? sel['items'][0] : undefined;
+      if (sel !== null && typeof at === 'number') {
+        const records = Array.isArray(p['items']) ? p['items'] : [];
+        const s = drawn.find((x) => x['field'] === sel['series']);
+        out.push(`selected ${categoryOf(records[at], p['category'], at)}, ${q(s === undefined ? String(sel['series']) : seriesLabel(s))}`);
+      }
       break;
     }
     case 'diagram': {

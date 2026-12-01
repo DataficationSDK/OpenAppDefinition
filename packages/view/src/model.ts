@@ -17,6 +17,8 @@ export interface ModelNode {
   /** The node's evaluated props, after defaults, the variant and bound or local values. */
   readonly props: Readonly<Record<string, Json>>;
   readonly writable: Readonly<Record<string, 'bound' | 'local'>>;
+  /** Props the definition gives the node, as a value, an expression or a binding; a prop left to its default is not among them. */
+  readonly given?: readonly string[];
   /** Model-private state that lives as long as the node does. Changes made during an event are kept. */
   readonly memory: Record<string, Json>;
 }
