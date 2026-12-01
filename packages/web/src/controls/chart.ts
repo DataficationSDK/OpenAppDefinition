@@ -6,8 +6,13 @@
  * own marker shape, so series never differ by colour alone.
  *
  * The plot takes focus as one stop: the arrow keys move among the data
- * points, and Enter picks the focused one when the author handles `select`.
- * The same data is always available as a table below the chart.
+ * points, and Enter selects the focused one when the app handles `select`
+ * or keeps `selected`; pressing a mark does the same, and Escape clears the
+ * selection. Two marks are drawn over the data, never confused: the
+ * selected value keeps a solid outline in the colour of the text until it
+ * is cleared, and the place of the keys has a dashed ring in the focus
+ * colour, shown only while the keyboard is in the plot. The same data is
+ * always available as a table below the chart, the selected value marked.
  */
 import { clean, setAttr } from '../dom.ts';
 import type { ViewNode } from '@openappdefinition/view';
@@ -214,8 +219,19 @@ export const chart: ControlRenderer = (ctx) => {
   let width = 0;
   let selectable = false;
   const marks = new Map<string, SVGElement>();
+  /** The middle and size of each point mark, around which the place of the keys is ringed. */
+  const centers = new Map<string, { x: number; y: number; r: number }>();
+  /** Ids of the marks of the selected value: one, or one per record when records share the key that names them. */
+  let chosen = new Set<string>();
+  /** The selection as last drawn, to say when it changes; undefined before the first draw. */
+  let said: string | undefined;
+  /** Whether the keyboard is in the plot: the place of the keys is shown only then. */
+  let keys = false;
+  /** The group the two marks are drawn in, over the data. */
+  let rings: SVGElement | undefined;
 
   const markId = (i: number, si: number): string => `${captionId}-m${i}-${si}`;
+  const isChosen = (i: number, si: number): boolean => chosen.has(markId(i, si));
   // A series' own format comes first, then the chart's.
   const numberText = (v: number | undefined, si?: number): string => {
     if (v === undefined) return 'no value';
@@ -237,17 +253,19 @@ export const chart: ControlRenderer = (ctx) => {
     const unit = sharedUnit(d);
     return unit === undefined ? n : `${n} ${unit}`;
   };
+  // The words of a point, and that it is selected when it is: its name, its title, the tip and the live region say them.
   const pointWords = (i: number, si: number): string => {
     if (data === undefined) return '';
     const v = data.values[i]?.[si];
     const series = data.series[si];
+    const tail = isChosen(i, si) ? ', selected' : '';
     if (data.kind === 'pie') {
       const total = data.values.reduce((a, row) => a + Math.max(0, row[0] ?? 0), 0);
       const share = total > 0 && v !== undefined ? ` (${ctx.format.number(Math.max(0, v) / total, 'percent', undefined, { maximumFractionDigits: 0 })})` : '';
-      return `${data.categories[i] ?? ''}: ${valueText(v, si)}${share}`;
+      return `${data.categories[i] ?? ''}: ${valueText(v, si)}${share}${tail}`;
     }
-    if (data.kind === 'scatter') return `${series?.label ?? ''}: ${valueText(data.xs[i])}, ${valueText(v, si)}`;
-    return `${data.categories[i] ?? ''}, ${series?.label ?? ''}: ${valueText(v, si)}`;
+    if (data.kind === 'scatter') return `${series?.label ?? ''}: ${valueText(data.xs[i])}, ${valueText(v, si)}${tail}`;
+    return `${data.categories[i] ?? ''}, ${series?.label ?? ''}: ${valueText(v, si)}${tail}`;
   };
 
   const colorOf = (si: number): string => ctx.colorVar(data?.series[si]?.token, '--oad-ui-accent');
@@ -276,6 +294,8 @@ export const chart: ControlRenderer = (ctx) => {
   const draw = (): void => {
     plot.replaceChildren();
     marks.clear();
+    centers.clear();
+    rings = undefined;
     if (data === undefined || data.categories.length === 0 || data.series.length === 0) {
       setAttr(plot, 'hidden', true);
       setAttr(empty, 'hidden', false);
@@ -420,10 +440,12 @@ export const chart: ControlRenderer = (ctx) => {
         const shape = SHAPES[si % SHAPES.length] as (typeof SHAPES)[number];
         for (const p of pts) {
           const id = markId(p.i, si);
-          const mk = marker(shape, p.x, p.y, d.kind === 'scatter' ? 5 : 4, 'oad-c-point', id, color, pointWords(p.i, si));
+          const size = d.kind === 'scatter' ? 5 : 4;
+          const mk = marker(shape, p.x, p.y, size, 'oad-c-point', id, color, pointWords(p.i, si));
           setAttr(mk, 'data-index', p.i);
           setAttr(mk, 'data-series', si);
           marks.set(id, mk);
+          centers.set(id, { x: p.x, y: p.y, r: size * 1.3 });
           marksG.append(mk);
         }
       });
@@ -458,6 +480,13 @@ export const chart: ControlRenderer = (ctx) => {
       const below = reachAbove && !reachBelow;
       svg.append(goalMark({ x1: left, x2: W - 12, y1: gy, y2: gy }, W - 12, below ? gy + 15 : gy - 6, 'end', room, words, reachAbove && reachBelow, d.kind !== 'line'));
     }
+    finish(svg);
+  };
+
+  /** Puts the group of the two marks over everything drawn, and the plot's tip after it. */
+  const finish = (svg: SVGElement): void => {
+    rings = s('g', { class: 'oad-c-chart-rings', attrs: { 'aria-hidden': 'true' } });
+    svg.append(rings);
     plot.append(svg, tip);
     highlight();
   };
@@ -613,8 +642,7 @@ export const chart: ControlRenderer = (ctx) => {
       const toLeft = gx > left + plotW / 2;
       svg.append(goalMark({ x1: gx, x2: gx, y1: top - 4, y2: r1(top + plotH) }, toLeft ? gx - 4 : gx + 4, top - 8, toLeft ? 'end' : 'start', toLeft ? gx - 8 : W - gx - 8, goalWords(d, Math.abs(dom.max) >= 10000 || Math.abs(dom.min) >= 10000), false, true));
     }
-    plot.append(svg, tip);
-    highlight();
+    finish(svg);
   };
 
   const drawPie = (W: number, d: Data): void => {
@@ -654,8 +682,7 @@ export const chart: ControlRenderer = (ctx) => {
       g.append(el);
     });
     svg.append(g);
-    plot.append(svg, tip);
-    highlight();
+    finish(svg);
   };
 
   const points = (): { i: number; s: number }[] => {
@@ -667,21 +694,58 @@ export const chart: ControlRenderer = (ctx) => {
     return out;
   };
 
-  const highlight = (): void => {
-    for (const el of marks.values()) el.classList.remove('oad-c-mark--active');
-    if (active === undefined) {
-      setAttr(plot, 'aria-activedescendant', null);
-      return;
-    }
-    const id = markId(active.i, active.s);
-    const el = marks.get(id);
-    if (el === undefined) {
-      setAttr(plot, 'aria-activedescendant', null);
-      return;
-    }
-    el.classList.add('oad-c-mark--active');
-    setAttr(plot, 'aria-activedescendant', id);
+  /**
+   * One of the two marks, drawn over a mark of the data. The selected value
+   * is outlined on the edge of a bar or a slice, and ringed close around a
+   * point, which is too small to outline without hiding its colour; the
+   * place of the keys is ringed a little outside a bar and further out
+   * around a point, as a focus ring stands off what it rings, and on the
+   * edge of a slice.
+   */
+  const ring = (el: SVGElement, id: string, which: 'selected' | 'keys'): SVGElement => {
+    const cls = ['oad-c-ring', `oad-c-ring--${which}`];
+    const at = (name: string): number => Number(el.getAttribute(name));
+    const point = centers.get(id);
+    if (point !== undefined) return s('circle', { class: cls, attrs: { cx: r1(point.x), cy: r1(point.y), r: r1(point.r + (which === 'keys' ? 7 : 2.5)) } });
+    const out = which === 'keys' ? 3.5 : 0;
+    if (el.localName === 'rect') return s('rect', { class: cls, attrs: { x: r1(at('x') - out), y: r1(at('y') - out), width: r1(at('width') + out * 2), height: r1(at('height') + out * 2), rx: r1((at('rx') || 0) + (out > 0 ? out : 0)) } });
+    if (el.localName === 'circle') return s('circle', { class: cls, attrs: { cx: at('cx'), cy: at('cy'), r: r1(at('r') + out) } });
+    return s('path', { class: cls, attrs: { d: el.getAttribute('d') ?? '' } });
   };
+
+  const highlight = (): void => {
+    for (const [id, el] of marks) setAttr(el, 'data-selected', chosen.has(id));
+    rings?.replaceChildren();
+    for (const id of chosen) {
+      const el = marks.get(id);
+      if (el !== undefined) rings?.append(ring(el, id, 'selected'));
+    }
+    const id = active === undefined ? undefined : markId(active.i, active.s);
+    const el = id === undefined ? undefined : marks.get(id);
+    if (id === undefined || el === undefined) {
+      setAttr(plot, 'aria-activedescendant', null);
+      return;
+    }
+    setAttr(plot, 'aria-activedescendant', id);
+    // The place of the keys is shown only while the keyboard is in the plot.
+    if (keys) rings?.append(ring(el, id, 'keys'));
+  };
+
+  /** Whether the plot has keyboard focus: it was reached with Tab, or a key has been used in it since the last press. */
+  const keyboardIn = (): boolean => {
+    try {
+      return plot.matches(':focus-visible');
+    } catch {
+      return false;
+    }
+  };
+  const setKeys = (on: boolean): void => {
+    if (keys === on) return;
+    keys = on;
+    highlight();
+  };
+  plot.addEventListener('focus', () => setKeys(keyboardIn()));
+  plot.addEventListener('pointerdown', () => setKeys(false));
 
   const showTip = (p: { i: number; s: number } | undefined): void => {
     const el = p === undefined ? undefined : marks.get(markId(p.i, p.s));
@@ -694,7 +758,9 @@ export const chart: ControlRenderer = (ctx) => {
     try {
       const box = plot.getBoundingClientRect();
       const r = el.getBoundingClientRect();
-      const x = Math.max(0, Math.min(box.width - 8, r.left + r.width / 2 - box.left));
+      // The tip is centred over its mark, and kept inside the plot where a mark is near its edge.
+      const half = Math.min(box.width / 2, tip.getBoundingClientRect().width / 2);
+      const x = Math.max(half, Math.min(box.width - half, r.left + r.width / 2 - box.left));
       const y = Math.max(0, r.top - box.top);
       tip.style.setProperty('left', `${Math.round(x)}px`);
       tip.style.setProperty('top', `${Math.round(y)}px`);
@@ -709,13 +775,17 @@ export const chart: ControlRenderer = (ctx) => {
     const si = Number(t.getAttribute('data-series'));
     showTip(Number.isInteger(i) && Number.isInteger(si) ? { i, s: si } : undefined);
   });
-  plot.addEventListener('pointerleave', () => showTip(plot.matches(':focus-visible') ? active : undefined));
-  plot.addEventListener('blur', () => showTip(undefined));
+  plot.addEventListener('pointerleave', () => showTip(keys ? active : undefined));
+  plot.addEventListener('blur', () => {
+    showTip(undefined);
+    setKeys(false);
+  });
 
-  const focusPoint = (p: { i: number; s: number }): void => {
+  /** Moves the place of the keys; `say` puts its words in the live region, which a press that changes the selection leaves to the change. */
+  const focusPoint = (p: { i: number; s: number }, say = true): void => {
     active = p;
     highlight();
-    setText(live, pointWords(p.i, p.s));
+    if (say) setText(live, pointWords(p.i, p.s));
     showTip(p);
   };
   const choose = (p: { i: number; s: number }): void => {
@@ -726,6 +796,14 @@ export const chart: ControlRenderer = (ctx) => {
   };
 
   plot.addEventListener('keydown', (event) => {
+    // Escape clears a selection the chart shows; with none shown it is left to what is around the chart.
+    if (event.key === 'Escape') {
+      if (selectable && chosen.size > 0) {
+        event.preventDefault();
+        void ctx.event('select', { index: null, series: null });
+      }
+      return;
+    }
     const list_ = points();
     if (list_.length === 0) return;
     const cur = active === undefined ? -1 : list_.findIndex((p) => p.i === active!.i && p.s === active!.s);
@@ -767,6 +845,7 @@ export const chart: ControlRenderer = (ctx) => {
       case ' ':
         if (active !== undefined) {
           event.preventDefault();
+          setKeys(true);
           choose(active);
         }
         return;
@@ -775,16 +854,18 @@ export const chart: ControlRenderer = (ctx) => {
     }
     if (next !== undefined) {
       event.preventDefault();
+      keys = true;
       focusPoint(next);
     }
   });
+  // A press selects what it lands on; a press of empty space changes nothing, since marks are thin and a miss must not lose the selection.
   plot.addEventListener('click', (event) => {
     const t = (event.target as Element | null)?.closest('.oad-c-mark');
     if (t === null || t === undefined) return;
     const i = Number(t.getAttribute('data-index'));
     const si = Number(t.getAttribute('data-series'));
     if (!Number.isInteger(i) || !Number.isInteger(si)) return;
-    focusPoint({ i, s: si });
+    focusPoint({ i, s: si }, !selectable);
     choose({ i, s: si });
   });
 
@@ -831,7 +912,11 @@ export const chart: ControlRenderer = (ctx) => {
     for (const series of d.series) tableHead.append(h('th', { attrs: { scope: 'col', 'data-numeric': true, dir: 'auto' } }, series.unit === undefined ? series.label : `${series.label} (${series.unit})`));
     d.categories.forEach((c, i) => {
       const tr = h('tr', null, h('th', { attrs: { scope: 'row', dir: 'auto' } }, d.kind === 'scatter' ? numberText(d.xs[i]) : c));
-      d.series.forEach((_, si) => tr.append(h('td', { attrs: { 'data-numeric': true } }, numberText(d.values[i]?.[si], si))));
+      // The selected value's cell is marked, and says so to those who hear the table.
+      d.series.forEach((_, si) => {
+        const on = isChosen(i, si);
+        tr.append(h('td', { attrs: { 'data-numeric': true, 'data-selected': on } }, numberText(d.values[i]?.[si], si), ...(on ? [h('span', { class: 'oad-visually-hidden' }, ', selected')] : [])));
+      });
       tableBody.append(tr);
     });
     setText(tableCaption, goalSentence(d));
@@ -869,7 +954,13 @@ export const chart: ControlRenderer = (ctx) => {
     element,
     update(node) {
       data = dataOf(ctx, node);
-      selectable = ctx.can('select') && ctx.handles('select');
+      // The presenter says whether values can be selected (the app handles select or keeps selected) and which are.
+      const shown = isPlain(node.display) ? node.display : {};
+      selectable = ctx.can('select') && (shown['selectable'] === true || (shown['selectable'] === undefined && ctx.handles('select')));
+      const sel = selectable && isPlain(shown['selected']) ? shown['selected'] : undefined;
+      const si = sel === undefined ? -1 : data.series.findIndex((x) => x.field === sel['series']);
+      const picked = si < 0 || !Array.isArray(sel?.['items']) ? [] : (sel['items'] as unknown[]).filter((i): i is number => typeof i === 'number' && data!.values[i]?.[si] !== undefined);
+      chosen = new Set(picked.map((i) => markId(i, si)));
       const label = labelOf(node);
       // As the app's card, the head shows the view's title as the page's heading, and the figure is only the card
       // around it: the label stays the accessible name of the plot.
@@ -893,7 +984,7 @@ export const chart: ControlRenderer = (ctx) => {
       setAttr(element, 'data-app-card', card);
       setAttr(element, 'data-kind', data.kind);
       if (active !== undefined && (data.values[active.i]?.[active.s] === undefined)) active = undefined;
-      setText(hint, data.categories.length > 0 ? (selectable ? 'Use the arrow keys to move between values and Enter to pick one.' : 'Use the arrow keys to move between values.') : '');
+      setText(hint, data.categories.length > 0 ? (selectable ? 'Use the arrow keys to move between values, Enter to select one and Escape to clear the selection.' : 'Use the arrow keys to move between values.') : '');
       setAttr(hint, 'hidden', data.categories.length === 0);
       const described = data.categories.length === 0 ? '' : describe(data);
       setText(desc, described);
@@ -911,6 +1002,15 @@ export const chart: ControlRenderer = (ctx) => {
       setAttr(legend, 'hidden', legend.children.length === 0);
       drawTable();
       setAttr(details, 'hidden', data.categories.length === 0);
+      // A change of the selection is said, as a diagram says its own: the value now selected, or that the app cleared it.
+      // A selection the chart no longer draws (its record filtered away) is not called cleared, since the app keeps it.
+      const now = picked.length === 0 ? '' : `${picked.map((i) => data!.categories[i] ?? '').join('\n')}\n${data.series[si]?.field ?? ''}`;
+      if (said !== undefined && now !== said) {
+        const first = picked[0];
+        if (first !== undefined) setText(live, pointWords(first, si));
+        else if (node.props['selected'] === null || node.props['selected'] === undefined) setText(live, 'Selection cleared.');
+      }
+      said = now;
     },
     dispose() {
       observer?.disconnect();

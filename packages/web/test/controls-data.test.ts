@@ -291,7 +291,7 @@ test('chart: help for the keys is given to assistive technology and is not part 
   const plot = p.el('/c').querySelector('.oad-c-chart-plot') as HTMLElement;
   const hint = p.el('/c').querySelector('.oad-c-chart-hint') as HTMLElement;
   assert.equal(plot.getAttribute('aria-describedby'), hint.id);
-  assert.equal(hint.textContent, 'Use the arrow keys to move between values and Enter to pick one.');
+  assert.equal(hint.textContent, 'Use the arrow keys to move between values, Enter to select one and Escape to clear the selection.');
   // The base stylesheet hides it unless the plot before it has keyboard focus.
   assert.match(BASE_CSS, /\.oad-c-chart-hint:not\(\.oad-c-chart-plot:focus-visible ~ \.oad-c-chart-hint\) \{ position: absolute !important;[^}]*clip-path: inset\(50%\)/);
   assert.match(BASE_CSS, /\.oad-c-chart-plot:focus-visible ~ \.oad-c-chart-hint \{/);

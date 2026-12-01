@@ -950,7 +950,12 @@ const RULES = `
 .oad-root .oad-c-bar { stroke-width: 0; }
 .oad-root .oad-c-chart-plot[data-stacked] .oad-c-bar { stroke-width: 1; }
 .oad-root .oad-c-slice { stroke-width: 2; }
-.oad-root .oad-c-mark--active { stroke: var(--oad-ui-text); stroke-width: 2.5; }
+/* Two marks over the data, never confused: the selected value keeps a solid outline in the colour of the text, as a pressed mark has had; the place of the keys, shown only while the keyboard is in the plot, is a dashed ring in the focus colour that stands off a bar or a point. */
+.oad-root .oad-c-chart-rings { pointer-events: none; }
+.oad-root .oad-c-ring { fill: none; }
+.oad-root .oad-c-ring--selected { stroke: var(--oad-ui-text); stroke-width: 2.5; stroke-linejoin: round; }
+.oad-root .oad-c-ring--keys { stroke: var(--oad-ui-focus); stroke-width: 2; stroke-dasharray: 4 3; }
+.oad-root .oad-c-chart-table td[data-selected] { background: var(--oad-ui-tint); font-weight: 600; }
 .oad-root .oad-c-chart-plot[data-selectable] .oad-c-mark { cursor: pointer; }
 .oad-root .oad-c-chart-plot[data-selectable] .oad-c-mark:hover { opacity: 0.85; }
 /* Help for the plot's keys is read with it, and shown only while it has keyboard focus. */
@@ -1431,7 +1436,9 @@ const RULES = `
   .oad-root input.oad-c-switch-input:checked + .oad-c-switch-track { background: Highlight; }
   .oad-root .oad-c-tab[aria-selected="true"]::after { background: Highlight; }
   .oad-root .oad-c-table-grid tr[data-selected] > :is(th, td) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
-  .oad-root .oad-c-mark--active { stroke: Highlight; }
+  .oad-root .oad-c-ring--selected { forced-color-adjust: none; stroke: Highlight; stroke-width: 3; }
+  .oad-root .oad-c-ring--keys { forced-color-adjust: none; stroke: CanvasText; }
+  .oad-root .oad-c-chart-table td[data-selected] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .oad-root .oad-move-menu, .oad-root .oad-move-lift { border: 1px solid CanvasText; }
   .oad-root .oad-move-control { color: ButtonText; }
   .oad-root .oad-move-entry:focus { outline: 2px solid Highlight; outline-offset: -2px; }

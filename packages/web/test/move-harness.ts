@@ -345,6 +345,12 @@ export class MovePage {
     await this.cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }, this.page);
   }
 
+  /** The names the browser gives assistive technology for what the page shows: every name in its accessibility tree. */
+  async spoken(): Promise<string[]> {
+    const r = await this.cdp.send<{ nodes: { ignored?: boolean; name?: { value?: unknown } }[] }>('Accessibility.getFullAXTree', {}, this.target);
+    return r.nodes.filter((n) => n.ignored !== true && typeof n.name?.value === 'string' && n.name.value !== '').map((n) => String(n.name!.value));
+  }
+
   /** The app's frames to settle: two animation frames and a moment. */
   async settle(ms = 30): Promise<void> {
     await this.eval('window.__painted()');
