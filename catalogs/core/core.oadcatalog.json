@@ -130,6 +130,17 @@
       "required": ["value"],
       "additionalProperties": false
     },
+    "ChartValue": {
+      "title": "Chart value",
+      "description": "One value a chart draws as a bar, a point or a slice, named by the record it comes from and its series, such as { \"item\": \"Mar\", \"series\": \"hours\" }.",
+      "type": "object",
+      "properties": {
+        "item": { "type": ["string", "number", "boolean"], "description": "The value of the record's key field: the field itemKey names, or else the category field. A record whose key is not a string, a number or a boolean cannot stay selected." },
+        "series": { "type": "string", "description": "Field of the series." }
+      },
+      "required": ["item", "series"],
+      "additionalProperties": false
+    },
     "PathPoint": {
       "title": "Path point",
       "description": "One point of a path, placed as every position of a scene. The segment that ends at it is straight, or curved when it also gives control points, placed as x and y are: cx and cy for one (a quadratic curve), or c1x, c1y, c2x and c2y for two (a cubic curve, used when both are given). The curve leaves the point before toward the first control point and arrives from the last. A curved point counts as one point. A control point given only in part bends nothing, and the canvas is reported as degraded. Other fields are ignored.",
@@ -1606,14 +1617,26 @@
             "type": "ChartGoal",
             "description": "For bar, line and area: a value to measure the figures against, such as { \"value\": 40, \"label\": \"Weekly target\" }, drawn as a dashed line across the plot and read aloud. The value axis always reaches it. Ignored for pie and scatter.",
             "required": false
+          },
+          "selected": {
+            "type": "ChartValue?",
+            "description": "The value selected, or null for none, such as { \"item\": \"Mar\", \"series\": \"hours\" }. Pressing a bar, a point or a slice selects it, and pressing it again clears it; pressing empty space changes nothing. The host draws the selected value outlined and says that it is selected. A selection that names a record or a series the chart does not draw now marks nothing, and marks it again when it is drawn. Bind it to keep, set or clear the selection.",
+            "default": null,
+            "bindable": true
+          },
+          "itemKey": {
+            "type": "string",
+            "description": "Name of the field that identifies each record, as selected names it. When absent the category field does, and records that share a category are selected together.",
+            "required": false
           }
         },
         "events": {
           "select": {
-            "description": "The person picked a bar, point or slice.",
+            "description": "The person pressed a bar, a point or a slice, or cleared the selection with Escape. The host works out the new selection and writes it to selected when selected is bound. Escape is heard only by an app that gives selected; for one that does not, the host clears its own mark without calling the handler.",
             "payload": {
-              "item": { "type": "any", "description": "The element of items behind it, exactly as the app passed it, so a handler can read any of its fields." },
-              "series": { "type": "string", "description": "Field of the series picked." }
+              "item": { "type": "any", "description": "The element of items behind the value pressed, or behind the value whose selection Escape cleared (the first drawn of the records that share its key), exactly as the app passed it, so a handler can read any of its fields." },
+              "series": { "type": "string", "description": "Field of the series of that value." },
+              "selected": { "type": "ChartValue?", "description": "The value selected now, or null when the press or Escape cleared the selection." }
             }
           }
         },
@@ -1622,7 +1645,7 @@
       },
       "surfaces": {
         "visual": { "support": "full", "note": "Axes, legend and colors are chosen by the host and design system. The host should offer the data as a table for people who cannot see the chart." },
-        "voice": { "support": "degraded", "note": "Spoken as a short summary: what is shown, the highest and lowest values, and the overall direction; its actions are offered after the summary, by their labels. A unit is spoken after each value as written, such as 38 hours, and a goal by its label and value with how the figures stand against it, such as: the weekly target of 40 hours was passed in March." }
+        "voice": { "support": "degraded", "note": "Spoken as a short summary: what is shown, the highest and lowest values, the overall direction, and the value selected when there is one; its actions are offered after the summary, by their labels. A unit is spoken after each value as written, such as 38 hours, and a goal by its label and value with how the figures stand against it, such as: the weekly target of 40 hours was passed in March." }
       },
       "accessibility": {
         "role": "figure",
@@ -1633,7 +1656,9 @@
           { "key": "ArrowLeft", "does": "Moves to the previous data point; in a horizontal bar chart, to the previous series of the same category." },
           { "key": "ArrowDown", "does": "Moves to the next series of the same data point; in a horizontal bar chart, to the next category." },
           { "key": "ArrowUp", "does": "Moves to the previous series of the same data point; in a horizontal bar chart, to the previous category." },
-          { "key": "Enter", "does": "Picks the focused data point." }
+          { "key": "Enter", "does": "Selects the focused data point, or clears the selection when it is the selected one." },
+          { "key": "Space", "does": "Selects the focused data point, or clears the selection when it is the selected one." },
+          { "key": "Escape", "does": "Clears the selection." }
         ]
       },
       "implementations": [],
