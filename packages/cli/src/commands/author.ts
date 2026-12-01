@@ -39,7 +39,11 @@ async function authoring(ctx: Context): Promise<AuthoringModule | undefined> {
   }
 }
 
-export const AUTHOR_OPTIONS: OptionSpecs = { help: {}, drafts: { value: true }, 'print-config': {}, 'no-screen': {} };
+export const AUTHOR_OPTIONS: OptionSpecs = { help: {}, drafts: { value: true }, 'max-definition-bytes': { value: true }, 'print-config': {}, 'no-screen': {} };
+
+/** The range `--max-definition-bytes` takes, in bytes: 1 KB to 1024 MB. */
+const MIN_DEFINITION_BYTES = 1024;
+const MAX_DEFINITION_BYTES = 1024 * 1024 * 1024;
 export const GUIDE_OPTIONS: OptionSpecs = { help: {}, example: { value: true }, sample: {} };
 export const LOOK_OPTIONS: OptionSpecs = {
   help: {},
@@ -130,8 +134,12 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
   const given = one(parsed, 'drafts');
   const drafts = given === undefined ? join(homeOf(ctx), 'oad-drafts') : ctx.path(given);
   const noScreen = parsed.flags.has('no-screen');
+  const limit = one(parsed, 'max-definition-bytes');
+  if (limit !== undefined && (!/^[0-9]{1,10}$/.test(limit) || Number(limit) < MIN_DEFINITION_BYTES || Number(limit) > MAX_DEFINITION_BYTES)) {
+    throw new UsageError(`--max-definition-bytes must be a whole number of bytes from ${MIN_DEFINITION_BYTES} to ${MAX_DEFINITION_BYTES}`);
+  }
   if (parsed.flags.has('print-config')) {
-    const args = [entryFile(), 'author', ...(given === undefined ? [] : ['--drafts', drafts]), ...(noScreen ? ['--no-screen'] : [])];
+    const args = [entryFile(), 'author', ...(given === undefined ? [] : ['--drafts', drafts]), ...(limit === undefined ? [] : ['--max-definition-bytes', limit]), ...(noScreen ? ['--no-screen'] : [])];
     ctx.out(json({ mcpServers: { 'oad-author': { command: process.execPath, args } } }));
     ctx.err(`The Claude desktop app keeps this in ${desktopConfigPath(process.platform, homeOf(ctx), ctx.io.env['APPDATA'])}: add the "oad-author" entry to its "mcpServers", then restart the app.\n`);
     return EXIT_OK;
@@ -147,6 +155,7 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
       stdout: textStream((text) => ctx.io.stdout(text)),
       log: (line) => ctx.err(`${inline(String(line), 4000)}\n`),
       ...(noScreen ? { screen: false } : {}),
+      ...(limit === undefined ? {} : { maxDefinitionBytes: Number(limit) }),
     });
   } catch (error) {
     ctx.err(`oad: the authoring tools could not start: ${inline(error instanceof Error ? error.message : String(error), 2000)}\n`);

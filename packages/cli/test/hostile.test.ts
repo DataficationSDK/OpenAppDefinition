@@ -143,7 +143,7 @@ test('a very large file is refused before it is parsed', async () => {
     for (const command of ['validate', 'explain', 'digest']) {
       const r = await run([command, file]);
       assert.equal(r.code, 1, command);
-      assert.match(r.stdout + r.stderr, /larger than the limit of 16 MiB/, command);
+      assert.match(r.stdout + r.stderr, /huge\.oad\.json: 17\.1 MB, larger than the limit of 16 MB/, command);
     }
     const p = await run(['patch', join(repo, 'examples/trip-savings/trip-savings.oad.json'), '--patch', '-'], { stdin: `[${' '.repeat(17 * 1024 * 1024)}]` });
     assert.equal(p.code, 1);

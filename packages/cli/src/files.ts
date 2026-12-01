@@ -13,8 +13,24 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { MAX_DOCUMENT_DEPTH } from '@openappdefinition/core';
 import { UsageError } from './args.ts';
 
-/** The largest file any command reads, in bytes. */
+/**
+ * The largest file any command reads, in bytes: room for a definition of
+ * the 2.5 MiB every host accepts, written with indentation, with the
+ * pictures it carries, many times over.
+ */
 export const MAX_FILE_BYTES = 16 * 1024 * 1024;
+
+/** Bytes in MB with one decimal at most: a size rounded up, a limit rounded down, so a size over a limit never reads as the limit. */
+function megabytes(bytes: number, round: 'up' | 'down'): string {
+  const tenths = (round === 'up' ? Math.ceil : Math.floor)((bytes / (1024 * 1024)) * 10);
+  return `${String(Number((tenths / 10).toFixed(1)))} MB`;
+}
+
+/** Why a file or a stream is not read for its size: its size when it is known, and the limit. */
+function tooLarge(label: string, size?: number): InputError {
+  const limit = megabytes(MAX_FILE_BYTES, 'down');
+  return new InputError('document.invalid', size === undefined ? `${label}: larger than the limit of ${limit}` : `${label}: ${megabytes(size, 'up')}, larger than the limit of ${limit}`);
+}
 
 /** A problem with the input itself: exit status 1. */
 export class InputError extends Error {
@@ -59,9 +75,10 @@ export async function readCapped(path: string, label = path): Promise<Uint8Array
     const info = await handle.stat();
     if (info.isDirectory()) throw new UsageError(`${label}: is a directory, not a file`);
     if (!info.isFile()) throw new UsageError(`${label}: not a regular file`);
+    if (info.size > MAX_FILE_BYTES) throw tooLarge(label, info.size);
   } catch (error) {
     await handle.close();
-    if (error instanceof UsageError) throw error;
+    if (error instanceof InputError || error instanceof UsageError) throw error;
     throw new UsageError(`cannot read ${label}: ${describeFsError(error)}`);
   }
   try {
@@ -72,7 +89,7 @@ export async function readCapped(path: string, label = path): Promise<Uint8Array
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
       if (bytesRead === 0) break;
       total += bytesRead;
-      if (total > MAX_FILE_BYTES) throw new InputError('document.invalid', `${label}: larger than the limit of ${MAX_FILE_BYTES / (1024 * 1024)} MiB`);
+      if (total > MAX_FILE_BYTES) throw tooLarge(label);
       chunks.push(buffer.slice(0, bytesRead));
     }
     return concat(chunks, total);
@@ -94,7 +111,7 @@ export async function readStreamCapped(stream: NodeJS.ReadableStream, label: str
     if (total > MAX_FILE_BYTES) {
       // Stop reading; the rest of the stream is not wanted.
       (stream as { destroy?: () => void }).destroy?.();
-      throw new InputError('document.invalid', `${label}: larger than the limit of ${MAX_FILE_BYTES / (1024 * 1024)} MiB`);
+      throw tooLarge(label);
     }
     chunks.push(bytes);
   }

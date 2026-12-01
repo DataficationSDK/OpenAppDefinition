@@ -650,6 +650,11 @@ client the tools also include four that only the app's page calls
 text only: each app they create is started and its address given, as for a
 client that draws nothing.
 
+`--max-definition-bytes <n>` sets the largest app definition the tools take,
+in bytes as compact JSON: by default 2621440 (2.5 MB), the size every host
+accepts. A lower number refuses more; a higher one takes more, and the bounds
+of patches, files and histories follow it.
+
 `oad author --print-config [--drafts <dir>]` prints, instead of serving, the
 entry for an MCP client's configuration, with the absolute paths of this
 node and of the command:

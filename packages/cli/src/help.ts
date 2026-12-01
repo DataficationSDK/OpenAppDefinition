@@ -497,6 +497,10 @@ Options:
   --drafts <dir>          the drafts folder (default: oad-drafts in your home
                           folder; it is made, readable by you only, when it
                           does not exist)
+  --max-definition-bytes <n>
+                          the largest app definition the tools take, in bytes
+                          as compact JSON (default 2621440, 2.5 MB, the size
+                          every host accepts); a lower number refuses more
   --print-config          print the entry for an MCP client's configuration
                           and where the Claude desktop app keeps that file,
                           instead of serving
