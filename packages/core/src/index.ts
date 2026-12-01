@@ -25,6 +25,7 @@ export {
   definitionDigest,
   definitionDigestSync,
   readPictureHeader,
+  pictureShownSize,
   pictureTypeName,
   checkAssetData,
   makeAssetEntry,
@@ -37,8 +38,9 @@ export {
   definitionSize,
   beyondFloor,
   assetByteLength,
+  assetsWithLocation,
 } from './assets.ts';
-export { pictureHasLocation, removePictureLocation, assetsWithLocation, assetLocationWarning, locationRemovalSentence, pictureOrientation } from './picture-location.ts';
+export { pictureHasLocation, removePictureLocation, assetLocationWarning, locationRemovalSentence, pictureOrientation } from './picture-location.ts';
 export type { PictureLocationRemoval } from './picture-location.ts';
 export type { PictureHeader, AssetDataCode, AssetDataProblem, AssetProblem, AssetBytes, AssetEntryProblemCode, SplitAssets, FloorExcess, AssetSource } from './assets.ts';
 export { signatureSidecarName, historySidecarName } from './sidecars.ts';

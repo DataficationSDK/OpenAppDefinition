@@ -12,6 +12,7 @@ import { canonicalizeDefinition, sha256Base64url } from './canonical.ts';
 import type { AssetEntry, AssetType } from './model.ts';
 import { base64url, digestBytesSync as assetDigest, sha256 } from './sha256.ts';
 import { escapePointerToken } from './pointer.ts';
+import { pictureHasLocation, pictureOrientation } from './picture-location.ts';
 
 
 /** The media types an asset may have, in the order the specification lists them. */
@@ -66,7 +67,7 @@ export interface AssetProblem extends AssetDataProblem {
   name: string;
 }
 
-/** The bytes of an entry that carries good data, and what their header says. */
+/** The bytes of an entry that carries good data, and their type and the size they show at (`pictureShownSize`). */
 export interface AssetBytes {
   bytes: Uint8Array;
   picture: PictureHeader;
@@ -299,6 +300,20 @@ export function readPictureHeader(bytes: Uint8Array): PictureHeader | undefined 
   }
 }
 
+/**
+ * The type of a picture and the size it shows at: the size its header gives,
+ * with the width and the height swapped for a JPEG or a PNG whose EXIF
+ * orientation (`pictureOrientation`) is 5 to 8, which turns it a quarter as
+ * browsers show it. A WebP shows as it is stored whatever its EXIF says, and
+ * a GIF has no orientation. Undefined when `readPictureHeader` is. Never
+ * throws.
+ */
+export function pictureShownSize(bytes: Uint8Array): PictureHeader | undefined {
+  const header = readPictureHeader(bytes);
+  if (header === undefined || (header.type !== 'image/jpeg' && header.type !== 'image/png')) return header;
+  return pictureOrientation(bytes) >= 5 ? { type: header.type, width: header.height, height: header.width } : header;
+}
+
 /** The plain name of a type, for messages: PNG, JPEG, WebP, GIF. */
 export function pictureTypeName(type: AssetType): string {
   return type === 'image/png' ? 'PNG' : type === 'image/jpeg' ? 'JPEG' : type === 'image/webp' ? 'WebP' : 'GIF';
@@ -319,8 +334,9 @@ function ownMember(value: unknown, key: string): unknown {
  * keeps (core.md, section "Assets"): canonical base64, the digest of its bytes
  * equal to `digest`, a picture of the type `type` says recognized from the
  * bytes, at most `ASSET_MAX_SIDE` pixels on each side, and `width` and
- * `height`, where given, the picture's own. Gives the first problem found, the
- * bytes when there is none, and undefined when the entry carries no `data`.
+ * `height`, where given, the size the picture shows at (`pictureShownSize`).
+ * Gives the first problem found, the bytes when there is none, and undefined
+ * when the entry carries no `data`.
  */
 export function checkAssetData(entry: unknown): { ok: true; asset: AssetBytes } | { ok: false; problem: AssetDataProblem } | undefined {
   if (!isRecord(entry) || !Object.hasOwn(entry, 'data')) return undefined;
@@ -330,7 +346,7 @@ export function checkAssetData(entry: unknown): { ok: true; asset: AssetBytes } 
   if (bytes === undefined) return fail('asset.dataInvalid', 'data', 'data is not canonical base64: the standard alphabet with padding, no line breaks and no other characters, and zero bits where padding leaves bits unused');
   const actual = assetDigest(bytes);
   if (ownMember(entry, 'digest') !== actual) return fail('asset.digestMismatch', 'digest', `the bytes of data have the digest ${actual}, not the one digest gives`);
-  const picture = readPictureHeader(bytes);
+  const picture = pictureShownSize(bytes);
   const declared = ownMember(entry, 'type');
   if (picture === undefined) return fail('asset.unrecognized', 'data', 'data is not a PNG, JPEG, WebP or GIF picture whose header can be read');
   if (declared !== picture.type) return fail('asset.typeMismatch', 'type', `data is a ${pictureTypeName(picture.type)} picture, so type is ${picture.type}`);
@@ -339,7 +355,10 @@ export function checkAssetData(entry: unknown): { ok: true; asset: AssetBytes } 
   }
   for (const side of ['width', 'height'] as const) {
     const given = ownMember(entry, side);
-    if (given !== undefined && given !== picture[side]) return fail('asset.sizeMismatch', side, `the picture is ${picture[side]} pixels ${side === 'width' ? 'wide' : 'high'}, which ${side} does not say`);
+    if (given === undefined || given === picture[side]) continue;
+    const turned = readPictureHeader(bytes)?.[side] !== picture[side];
+    const shown = `${picture[side]} pixels ${side === 'width' ? 'wide' : 'high'}`;
+    return fail('asset.sizeMismatch', side, turned ? `the picture shows ${shown} (its EXIF orientation turns it a quarter), which ${side} does not say` : `the picture is ${shown}, which ${side} does not say`);
   }
   return { ok: true, asset: { bytes, picture } };
 }
@@ -348,14 +367,15 @@ export function checkAssetData(entry: unknown): { ok: true; asset: AssetBytes } 
 export type AssetEntryProblemCode = 'asset.unrecognized' | 'asset.tooLarge' | 'asset.dataBeyondFloor';
 
 /**
- * An entry for a picture: its `type`, `digest`, `width` and `height` read from
- * the bytes, and `data` too when `withData` is true. Refuses bytes that are not
- * a PNG, JPEG, WebP or GIF picture whose header can be read, a picture wider or
- * higher than `ASSET_MAX_SIDE`, and more bytes than `FLOOR_ASSET_BYTES`, whose
- * `data` would be longer than every host accepts.
+ * An entry for a picture: its `type`, `digest`, and the `width` and `height`
+ * it shows at (`pictureShownSize`), read from the bytes, and `data` too when
+ * `withData` is true. Refuses bytes that are not a PNG, JPEG, WebP or GIF
+ * picture whose header can be read, a picture wider or higher than
+ * `ASSET_MAX_SIDE`, and more bytes than `FLOOR_ASSET_BYTES`, whose `data`
+ * would be longer than every host accepts.
  */
 export function makeAssetEntry(bytes: Uint8Array, options: { withData?: boolean } = {}): { ok: true; entry: AssetEntry } | { ok: false; code: AssetEntryProblemCode; message: string } {
-  const picture = readPictureHeader(bytes);
+  const picture = pictureShownSize(bytes);
   if (picture === undefined) return { ok: false, code: 'asset.unrecognized', message: 'the bytes are not a PNG, JPEG, WebP or GIF picture whose header can be read' };
   if (picture.width > ASSET_MAX_SIDE || picture.height > ASSET_MAX_SIDE) {
     return { ok: false, code: 'asset.tooLarge', message: `the picture is ${picture.width} by ${picture.height} pixels; neither side may be more than ${ASSET_MAX_SIDE}` };
@@ -592,4 +612,21 @@ export function beyondFloor(definition: unknown): FloorExcess[] {
 export function assetByteLength(entry: unknown): number | undefined {
   const data = ownMember(entry, 'data');
   return typeof data === 'string' ? decodedLength(data) : undefined;
+}
+
+/**
+ * The names of the assets of a definition whose carried picture says where it
+ * was taken (`pictureHasLocation`), in the order of `assets`. Only an entry
+ * whose `data` keeps the rules of a carried picture (`checkAssetData`) is
+ * read. Empty for any other value.
+ */
+export function assetsWithLocation(definition: unknown): string[] {
+  const assets = ownMember(definition, 'assets');
+  if (!isRecord(assets)) return [];
+  const out: string[] = [];
+  for (const name of Object.keys(assets)) {
+    const checked = checkAssetData(assets[name]);
+    if (checked?.ok === true && pictureHasLocation(checked.asset.bytes)) out.push(name);
+  }
+  return out;
 }

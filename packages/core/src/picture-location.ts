@@ -1,47 +1,66 @@
 /**
  * Where a picture was taken: the location a camera or a phone writes into
- * the metadata of a picture. This module finds it and removes it, reading
- * only the containers of PNG, JPEG, WebP and GIF pictures and never decoding
- * a pixel.
+ * the metadata of a picture, as coordinates, and the place a photo manager
+ * writes as words. This module finds it and removes it, reading only the
+ * containers of PNG, JPEG, WebP and GIF pictures and never decoding a pixel.
  *
  * A location is
  *
  * - the GPS directory of EXIF data: a JPEG `APP1` segment that starts with
- *   `Exif`, a PNG `eXIf` chunk, a WebP `EXIF` chunk;
- * - a GPS property of XMP data (any property whose local name starts with
- *   `GPS`, such as `exif:GPSLatitude`, in any letter case): a JPEG `APP1`
- *   segment of XMP and the `APP1` segments of extended XMP, a PNG `iTXt`
- *   chunk with the keyword `XML:com.adobe.xmp`, a WebP `XMP ` chunk, the XMP
- *   application extension of a GIF.
+ *   `Exif`, a PNG `eXIf` chunk, a WebP `EXIF` chunk, the EXIF resource
+ *   (0x0422) of a JPEG's Photoshop resources;
+ * - in XMP data, a GPS property (any property whose local name starts with
+ *   `GPS`, such as `exif:GPSLatitude`, in any letter case) and a property
+ *   that names a place: `photoshop:City`, `photoshop:State`,
+ *   `photoshop:Country`, `Iptc4xmpCore:Location`, `Iptc4xmpCore:CountryCode`,
+ *   and the structures `Iptc4xmpExt:LocationCreated` and
+ *   `Iptc4xmpExt:LocationShown` with everything inside them, known by their
+ *   usual prefixes or by the namespaces their prefixes are bound to. XMP is
+ *   read in a JPEG `APP1` segment of XMP and the `APP1` segments of extended
+ *   XMP, the XMP resource (0x0424) of a JPEG's Photoshop resources, a PNG
+ *   `iTXt` chunk with the keyword `XML:com.adobe.xmp`, a WebP `XMP ` chunk,
+ *   the XMP application extension of a GIF;
+ * - in IPTC data of the older kind (IPTC-NAA, the IPTC resource 0x0404 of
+ *   the Photoshop resources in a JPEG `APP13` segment), the datasets of
+ *   record 2 that name a place: 2:26 content location code, 2:27 content
+ *   location name, 2:90 city, 2:92 sublocation, 2:95 province or state,
+ *   2:100 country code and 2:101 country name.
  *
  * Everything else stays as it was: the pixel data, the orientation, the
- * color profile, notices of author and copyright, and every other property.
- * The edits keep every other byte where it was: in EXIF data the GPS
- * directory's entry is taken out of its directory (the entries after it move
- * up by one) and the bytes of the GPS directory and of its values are set to
- * zero; in XMP data each GPS property is overwritten with spaces, which XML
- * reads as the white space between attributes and elements. The length of
- * every segment and chunk is kept, so offsets that point into the file, such
- * as those of a JPEG's MPF data, still hold. A PNG chunk that changes gets
- * its new CRC.
+ * color profile, the title, caption, keywords, credit, author and copyright,
+ * and every other property. A caption or a keyword that names a place in its
+ * own words is the author's writing and is kept. The edits keep every other
+ * byte where it was: in EXIF data the GPS directory's entry is taken out of
+ * its directory (the entries after it move up by one) and the bytes of the
+ * GPS directory and of its values are set to zero; in XMP data each location
+ * property is overwritten with spaces, which XML reads as the white space
+ * between attributes and elements; in IPTC data the value of each place
+ * dataset is overwritten with as many spaces. The length of every segment,
+ * chunk, resource and dataset is kept, so offsets that point into the file,
+ * such as those of a JPEG's MPF data, still hold. A PNG chunk that changes
+ * gets its new CRC. The IPTC digest of Photoshop resources (0x0425), which
+ * says whether the IPTC data was changed by a program that did not update
+ * it, is written anew when it was the MD5 digest of the IPTC data before,
+ * and left as it was otherwise.
  *
  * A metadata block whose structure cannot be read, so that nobody can say
  * whether it holds a location, is removed whole, and the result says how
  * many were: an EXIF block whose header or first directory lies outside it,
- * an XMP packet that is not well-formed XML and holds the letters "GPS"
+ * an XMP packet that is not well-formed XML and holds, in any letter case,
+ * one of the words "GPS", "city", "state", "country" or "location"
  * somewhere, XMP in a PNG `iTXt` chunk that is compressed, a PNG text chunk
- * of the "Raw profile type" kind that holds EXIF or XMP data as text, the
- * parts of extended XMP that do not make up a whole, and a GIF application
- * extension of XMP without its closing bytes. Removing such a block costs
- * whatever else it held; for EXIF that includes the orientation.
+ * of the "Raw profile type" kind that holds EXIF, XMP, IPTC or Photoshop data
+ * as text, the parts of extended XMP that do not make up a whole, a GIF
+ * application extension of XMP without its closing bytes, and an `APP13`
+ * segment of Photoshop resources whose resources, or whose IPTC data, cannot
+ * be read as such within their bounds. Removing such a block costs whatever else it held; for EXIF
+ * that includes the orientation.
  *
  * The functions never throw and never loop: every walk moves forward through
  * the bytes, a directory is read only within its block, offsets that point
  * backwards or at each other are not followed more than once, and the work
  * is bounded by a small multiple of the length of the bytes.
  */
-
-import { checkAssetData } from './assets.ts';
 
 /** What `removePictureLocation` did. */
 export interface PictureLocationRemoval {
@@ -218,10 +237,22 @@ function tiffLocation(b: Uint8Array, start: number, end: number, edit: boolean, 
 
 // XMP: XML text.
 
-/** True when the bytes from `start` to `end` hold the letters GPS in any case. */
-function mentionsGps(b: Uint8Array, start: number, end: number): boolean {
-  for (let i = start; i + 2 < end; i++) {
-    if ((b[i]! | 0x20) === 0x67 && (b[i + 1]! | 0x20) === 0x70 && (b[i + 2]! | 0x20) === 0x73) return true;
+/**
+ * The words, in lower case, that the name of every property this module
+ * removes from XMP holds: text without any of them, in any letter case, holds
+ * no such property.
+ */
+const XMP_NAME_WORDS = ['gps', 'city', 'state', 'country', 'location'].map(ascii);
+
+/** True when the bytes from `start` to `end` hold one of `XMP_NAME_WORDS` in any letter case. */
+function mentionsLocation(b: Uint8Array, start: number, end: number): boolean {
+  for (let i = start; i < end; i++) {
+    const c = b[i]! | 0x20;
+    words: for (const word of XMP_NAME_WORDS) {
+      if (c !== word[0] || i + word.length > end) continue;
+      for (let k = 1; k < word.length; k++) if ((b[i + k]! | 0x20) !== word[k]) continue words;
+      return true;
+    }
   }
   return false;
 }
@@ -235,6 +266,44 @@ function isGpsName(name: string): boolean {
 /** True when a qualified name is a GPS property at all, the version included. */
 function isAnyGpsName(name: string): boolean {
   return name.slice(name.indexOf(':') + 1).toLowerCase().startsWith('gps') && !name.toLowerCase().startsWith('xmlns');
+}
+
+/**
+ * The XMP properties that name a place in words, by namespace: the namespace
+ * URI, the prefix writers use for it, and the local names, in lower case.
+ * `Iptc4xmpExt:LocationCreated` and `Iptc4xmpExt:LocationShown` are
+ * structures, removed with everything inside them.
+ */
+const PLACE_PROPERTIES: readonly { uri: string; prefix: string; names: readonly string[] }[] = [
+  { uri: 'http://ns.adobe.com/photoshop/1.0/', prefix: 'photoshop', names: ['city', 'state', 'country'] },
+  { uri: 'http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/', prefix: 'iptc4xmpcore', names: ['location', 'countrycode'] },
+  { uri: 'http://iptc.org/std/Iptc4xmpExt/2008-02-29/', prefix: 'iptc4xmpext', names: ['locationcreated', 'locationshown'] },
+];
+
+/**
+ * True when a qualified name is a property that names a place: its local
+ * name is one of `PLACE_PROPERTIES`, and its prefix is the usual one for that
+ * namespace or is bound to that namespace where the name stands. `resolve`
+ * gives the namespace a prefix is bound to; an element's name without a
+ * prefix is in the default namespace, an attribute's in none.
+ */
+function isPlaceName(name: string, resolve: (prefix: string) => string | undefined, element: boolean): boolean {
+  const colon = name.indexOf(':');
+  if (colon < 0 && !element) return false;
+  const prefix = colon < 0 ? '' : name.slice(0, colon);
+  const local = name.slice(colon + 1).toLowerCase();
+  if (prefix.toLowerCase() === 'xmlns') return false;
+  for (const p of PLACE_PROPERTIES) {
+    if (!p.names.includes(local)) continue;
+    if (prefix.toLowerCase() === p.prefix || resolve(prefix) === p.uri) return true;
+  }
+  return false;
+}
+
+/** True when the bytes from `start` to `end` hold something other than white space and NUL. */
+function holdsText(b: Uint8Array, start: number, end: number): boolean {
+  for (let i = start; i < end; i++) if (!isSpace(b[i]) && b[i] !== 0) return true;
+  return false;
 }
 
 function isSpace(c: number | undefined): boolean {
@@ -260,22 +329,32 @@ const CDATA_START = ascii('<![CDATA[');
 const CDATA_END = ascii(']]>');
 
 /**
- * The GPS properties of the XMP text from `start` to `end`, as ranges to
- * overwrite with spaces: each attribute and each element whose name is a GPS
- * property. `location` is true when one of them is more than the version;
- * `unreadable` when the text holds the letters GPS and is not well-formed
- * enough to find them.
+ * The location properties of the XMP text from `start` to `end`, as ranges
+ * to overwrite with spaces: each attribute and each element whose name is a
+ * GPS property or a property that names a place (`PLACE_PROPERTIES`), an
+ * element with everything inside it. `location` is true when one of them is
+ * a GPS property other than the version, or a place property that holds
+ * more than white space; `unreadable` when the text holds one of the words
+ * of those names and is not well-formed enough to find them.
  */
-function xmpGps(b: Uint8Array, start: number, end: number): { ranges: Range[]; location: boolean; unreadable: boolean } {
+function xmpLocation(b: Uint8Array, start: number, end: number): { ranges: Range[]; location: boolean; unreadable: boolean } {
   const none = { ranges: [], location: false, unreadable: false };
-  // A property's name holds the letters GPS; text without them holds no such property.
-  if (!mentionsGps(b, start, end)) return none;
+  if (!mentionsLocation(b, start, end)) return none;
   const ranges: Range[] = [];
   let location = false;
   const bad = { ranges: [], location: false, unreadable: true };
-  // Open elements: their name and, for a GPS property, where it starts.
-  const stack: { name: string; from: number }[] = [];
-  let gpsOpen = 0;
+  // Open elements: their name, where a removed one starts, whether it names a place, whether its own attributes say something, where its content starts, and the prefixes it binds.
+  const stack: { name: string; from: number; place: boolean; says: boolean; content: number; binds: string[] }[] = [];
+  let removing = 0;
+  // The namespaces bound to each prefix by the open elements, innermost last: each lookup and each change costs the same however deep the elements are.
+  const bound = new Map<string, string[]>();
+  const resolve = (prefix: string): string | undefined => {
+    const uris = bound.get(prefix);
+    return uris === undefined ? undefined : uris[uris.length - 1];
+  };
+  const unbind = (prefixes: readonly string[]): void => {
+    for (const p of prefixes) bound.get(p)?.pop();
+  };
   const nameAt = (at: number): number => {
     let i = at;
     while (i < end && !isNameEnd(b[i])) i++;
@@ -322,10 +401,14 @@ function xmpGps(b: Uint8Array, start: number, end: number): { ranges: Range[]; l
       while (k >= 0 && stack[k]!.name !== name) k--;
       if (k < 0) return bad;
       const open = stack[k]!;
+      for (let j = k; j < stack.length; j++) unbind(stack[j]!.binds);
       stack.length = k;
       if (open.from >= 0) {
-        ranges.push([open.from, close + 1]);
-        gpsOpen--;
+        // A place property with nothing in it, and nothing said in its own attributes, says nothing, and stays.
+        const told = open.says || holdsText(b, open.content, i);
+        if (!open.place || told) ranges.push([open.from, close + 1]);
+        if (open.place && told) location = true;
+        removing--;
       }
       i = close + 1;
       continue;
@@ -335,6 +418,7 @@ function xmpGps(b: Uint8Array, start: number, end: number): { ranges: Range[]; l
     const nameEnd = nameAt(i + 1);
     if (nameEnd === i + 1) return bad;
     const name = text(i + 1, nameEnd);
+    const attributes: { from: number; nameEnd: number; value: number; valueEnd: number }[] = [];
     let at = nameEnd;
     let selfClosing = false;
     for (;;) {
@@ -361,24 +445,49 @@ function xmpGps(b: Uint8Array, start: number, end: number): { ranges: Range[]; l
       if (quote !== 0x22 && quote !== 0x27) return bad;
       const valueEnd = indexOf(b, [quote], q + 1, end);
       if (valueEnd < 0) return bad;
-      const attr = text(attrStart, attrEnd);
-      if (isAnyGpsName(attr)) {
-        ranges.push([attrStart, valueEnd + 1]);
-        if (isGpsName(attr)) location = true;
-      }
+      attributes.push({ from: attrStart, nameEnd: attrEnd, value: q + 1, valueEnd });
       at = valueEnd + 1;
     }
-    const gps = gpsOpen === 0 && isAnyGpsName(name);
+    // The tag's own namespace declarations hold for its name and its attributes.
+    const binds: string[] = [];
+    for (const a of attributes) {
+      const attr = text(a.from, a.nameEnd);
+      if (attr !== 'xmlns' && !attr.startsWith('xmlns:')) continue;
+      const prefix = attr.slice(6);
+      const uris = bound.get(prefix);
+      const uri = text(a.value, a.valueEnd);
+      if (uris === undefined) bound.set(prefix, [uri]);
+      else uris.push(uri);
+      binds.push(prefix);
+    }
+    // Something other than a namespace declaration or an RDF attribute, such as the fields of a structure written as attributes.
+    let says = false;
+    for (const a of attributes) {
+      const attr = text(a.from, a.nameEnd);
+      if (attr === 'xmlns' || attr.startsWith('xmlns:')) continue;
+      if (!attr.startsWith('rdf:') && holdsText(b, a.value, a.valueEnd)) says = true;
+      if (isAnyGpsName(attr)) {
+        ranges.push([a.from, a.valueEnd + 1]);
+        if (isGpsName(attr)) location = true;
+      } else if (isPlaceName(attr, resolve, false) && holdsText(b, a.value, a.valueEnd)) {
+        ranges.push([a.from, a.valueEnd + 1]);
+        location = true;
+      }
+    }
+    const gps = removing === 0 && isAnyGpsName(name);
+    const place = removing === 0 && !gps && isPlaceName(name, resolve, true);
     if (gps && isGpsName(name)) location = true;
     if (selfClosing) {
-      if (gps) ranges.push([tagStart, at]);
+      unbind(binds);
+      if (gps || (place && says)) ranges.push([tagStart, at]);
+      if (place && says) location = true;
     } else {
-      stack.push({ name, from: gps ? tagStart : -1 });
-      if (gps) gpsOpen++;
+      stack.push({ name, from: gps || place ? tagStart : -1, place, says, content: at, binds });
+      if (gps || place) removing++;
     }
     i = at;
   }
-  if (gpsOpen > 0) return bad;
+  if (removing > 0) return bad;
   return { ranges, location, unreadable: false };
 }
 
@@ -405,9 +514,9 @@ function noteFinding(plan: Plan, finding: Finding, block: Range): void {
   }
 }
 
-/** An XMP text in place: its GPS properties overwritten with spaces. */
+/** An XMP text in place: its location properties overwritten with spaces. */
 function xmpInPlace(plan: Plan, start: number, end: number, block: Range): boolean {
-  const found = xmpGps(plan.out, start, end);
+  const found = xmpLocation(plan.out, start, end);
   if (found.unreadable) {
     noteFinding(plan, 'unreadable', block);
     return false;
@@ -423,6 +532,154 @@ function xmpInPlace(plan: Plan, start: number, end: number, block: Range): boole
 const EXIF_ID = [...ascii('Exif'), 0, 0];
 const XMP_ID = [...ascii('http://ns.adobe.com/xap/1.0/'), 0];
 const XMP_EXTENSION_ID = [...ascii('http://ns.adobe.com/xmp/extension/'), 0];
+
+// IPTC data of the older kind (IPTC-NAA), in the Photoshop resources of a JPEG's APP13 segment.
+
+/** The identifiers an APP13 segment of Photoshop resources starts with. */
+const PHOTOSHOP_IDS = [[...ascii('Photoshop 3.0'), 0], ascii('Adobe_Photoshop2.5:')];
+/** The signatures a Photoshop resource starts with. */
+const RESOURCE_SIGNATURES = ['8BIM', 'PHUT', 'AgHg', 'DCSR'].map(ascii);
+const RESOURCE_IPTC = 0x0404;
+const RESOURCE_EXIF = 0x0422;
+const RESOURCE_XMP = 0x0424;
+const RESOURCE_IPTC_DIGEST = 0x0425;
+/**
+ * The datasets of IPTC record 2 that name a place: 26 content location code,
+ * 27 content location name, 90 city, 92 sublocation, 95 province or state,
+ * 100 country code, 101 country name.
+ */
+const IPTC_PLACE_DATASETS = new Set([26, 27, 90, 92, 95, 100, 101]);
+
+/**
+ * The place datasets of the IPTC data from `start` to `end` whose values hold
+ * more than white space, as the ranges of their values; 'unreadable' when
+ * the data is not a run of datasets within its bounds (zero bytes after the
+ * last dataset are padding). A dataset is the tag marker 1C, its record, its
+ * number and a 16-bit length, or, with the top bit of that length set, the
+ * number of bytes of a longer length that follows (the extended kind).
+ */
+function iptcPlaces(b: Uint8Array, start: number, end: number): Range[] | 'unreadable' {
+  const ranges: Range[] = [];
+  let at = start;
+  while (at < end) {
+    if (b[at] !== 0x1c) {
+      for (let k = at; k < end; k++) if (b[k] !== 0) return 'unreadable';
+      break;
+    }
+    if (at + 5 > end) return 'unreadable';
+    const record = b[at + 1]!;
+    const dataset = b[at + 2]!;
+    let length = u16be(b, at + 3);
+    let data = at + 5;
+    if (length & 0x8000) {
+      const bytes = length & 0x7fff;
+      if (bytes < 1 || bytes > 4 || data + bytes > end) return 'unreadable';
+      length = 0;
+      for (let k = 0; k < bytes; k++) length = length * 256 + b[data + k]!;
+      data += bytes;
+    }
+    if (data + length > end) return 'unreadable';
+    if (record === 2 && IPTC_PLACE_DATASETS.has(dataset) && holdsText(b, data, data + length)) ranges.push([data, data + length]);
+    at = data + length;
+  }
+  return ranges;
+}
+
+/**
+ * The Photoshop resources from `start` to `end` of one APP13 segment: the
+ * place datasets of IPTC data overwritten with spaces, the location of XMP
+ * and EXIF data that a resource holds removed as everywhere else, and the
+ * IPTC digest written anew when it was the digest of the IPTC data before.
+ * A segment whose resources or IPTC data cannot be read is removed whole.
+ */
+function photoshopResources(plan: Plan, start: number, end: number, block: Range): void {
+  const b = plan.out;
+  const iptc: Range[] = [];
+  let digestAt = -1;
+  let at = start;
+  while (at < end) {
+    if (!RESOURCE_SIGNATURES.some((s) => startsWith(b, at, s, end))) {
+      for (let k = at; k < end; k++) if (b[k] !== 0) return noteFinding(plan, 'unreadable', block);
+      break;
+    }
+    if (at + 7 > end) return noteFinding(plan, 'unreadable', block);
+    const id = u16be(b, at + 4);
+    // A name as a Pascal string, its length byte included, padded to an even length; then the size of the data, and the data padded to an even length.
+    const nameLength = b[at + 6]!;
+    const sizeAt = at + 7 + nameLength + ((nameLength + 1) & 1);
+    if (sizeAt + 4 > end) return noteFinding(plan, 'unreadable', block);
+    const size = u32be(b, sizeAt);
+    const dataStart = sizeAt + 4;
+    const dataEnd = dataStart + size;
+    if (dataEnd > end) return noteFinding(plan, 'unreadable', block);
+    if (id === RESOURCE_IPTC) iptc.push([dataStart, dataEnd]);
+    else if (id === RESOURCE_IPTC_DIGEST && size === 16) digestAt = dataStart;
+    else if (id === RESOURCE_XMP) {
+      if (!xmpInPlace(plan, dataStart, dataEnd, block) && plan.cuts.includes(block)) return;
+    } else if (id === RESOURCE_EXIF) {
+      const finding = tiffLocation(b, dataStart, dataEnd, plan.edit);
+      noteFinding(plan, finding, block);
+      if (finding === 'unreadable') return;
+    }
+    at = dataEnd + (size & 1);
+  }
+  const places: Range[] = [];
+  for (const [from, to] of iptc) {
+    const found = iptcPlaces(b, from, to);
+    if (found === 'unreadable') return noteFinding(plan, 'unreadable', block);
+    places.push(...found);
+  }
+  if (places.length === 0) return;
+  plan.location = true;
+  if (!plan.edit) return;
+  // The digest is of the IPTC data as one resource holds it; with more than one, nobody can say which it was of, and it is left as it is.
+  const before = digestAt >= 0 && iptc.length === 1 ? md5(b, iptc[0]![0], iptc[0]![1]) : undefined;
+  fill(b, places, SPACE, start, end);
+  if (before !== undefined && startsWith(b, digestAt, [...before], end)) b.set(md5(b, iptc[0]![0], iptc[0]![1]), digestAt);
+}
+
+// MD5 (RFC 1321), for the IPTC digest of Photoshop resources.
+
+const MD5_SHIFTS = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+const MD5_CONSTANTS = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0);
+
+/** The MD5 digest of the bytes from `start` to `end`. */
+function md5(b: Uint8Array, start: number, end: number): Uint8Array {
+  const length = end - start;
+  const padded = new Uint8Array(Math.ceil((length + 9) / 64) * 64);
+  padded.set(b.subarray(start, end));
+  padded[length] = 0x80;
+  put32le(padded, padded.length - 8, (length * 8) >>> 0);
+  put32le(padded, padded.length - 4, Math.floor((length * 8) / 0x100000000));
+  const state = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476];
+  const words = new Array<number>(16);
+  for (let chunk = 0; chunk < padded.length; chunk += 64) {
+    for (let k = 0; k < 16; k++) words[k] = u32le(padded, chunk + k * 4) | 0;
+    let [a, b2, c, d] = state as [number, number, number, number];
+    for (let i = 0; i < 64; i++) {
+      const round = i >> 4;
+      let f: number;
+      let g: number;
+      if (round === 0) [f, g] = [(b2 & c) | (~b2 & d), i];
+      else if (round === 1) [f, g] = [(d & b2) | (~d & c), (5 * i + 1) & 15];
+      else if (round === 2) [f, g] = [b2 ^ c ^ d, (3 * i + 5) & 15];
+      else [f, g] = [c ^ (b2 | ~d), (7 * i) & 15];
+      const sum = (f + a + MD5_CONSTANTS[i]! + words[g]!) | 0;
+      const s = MD5_SHIFTS[round * 4 + (i & 3)]!;
+      a = d;
+      d = c;
+      c = b2;
+      b2 = (b2 + ((sum << s) | (sum >>> (32 - s)))) | 0;
+    }
+    state[0] = (state[0]! + a) | 0;
+    state[1] = (state[1]! + b2) | 0;
+    state[2] = (state[2]! + c) | 0;
+    state[3] = (state[3]! + d) | 0;
+  }
+  const out = new Uint8Array(16);
+  state.forEach((v, k) => put32le(out, k * 4, v >>> 0));
+  return out;
+}
 
 interface ExtensionPart {
   segment: Range;
@@ -469,6 +726,10 @@ function jpeg(plan: Plan): void {
         if (known === undefined) extensions.set(guid, [part]);
         else known.push(part);
       }
+    } else if (marker === 0xed) {
+      // Photoshop resources, among them IPTC data; an APP13 segment of any other kind is not read.
+      const id = PHOTOSHOP_IDS.find((p) => startsWith(b, dataStart, p, segmentEnd));
+      if (id !== undefined) photoshopResources(plan, dataStart + id.length, segmentEnd, [segmentStart, segmentEnd]);
     }
     at = segmentEnd;
     if (marker === 0xda) {
@@ -496,7 +757,7 @@ function extendedXmp(plan: Plan, parts: ExtensionPart[]): void {
   }
   const whole = new Uint8Array(full);
   for (const p of sorted) whole.set(plan.out.subarray(p.data[0], p.data[1]), p.offset);
-  const found = xmpGps(whole, 0, full);
+  const found = xmpLocation(whole, 0, full);
   if (found.unreadable) {
     plan.unreadable++;
     for (const p of parts) plan.cuts.push(p.segment);
@@ -525,8 +786,8 @@ function crc32(b: Uint8Array, start: number, end: number): number {
 }
 
 const XMP_KEYWORD = ascii('XML:com.adobe.xmp');
-/** The keywords, in lower case, of the PNG text chunks that hold EXIF or XMP data written out as hexadecimal text. */
-const RAW_PROFILES = new Set(['raw profile type exif', 'raw profile type app1', 'raw profile type xmp']);
+/** The keywords, in lower case, of the PNG text chunks that hold EXIF, XMP, IPTC or Photoshop data written out as hexadecimal text. */
+const RAW_PROFILES = new Set(['raw profile type exif', 'raw profile type app1', 'raw profile type xmp', 'raw profile type iptc', 'raw profile type 8bim']);
 
 function png(plan: Plan): void {
   const b = plan.out;
@@ -666,9 +927,11 @@ function walk(bytes: Uint8Array, edit: boolean): Plan {
 
 /**
  * True when the picture says where it was taken: its EXIF data has a GPS
- * directory with more than a version in it, or its XMP data has a GPS
- * property other than the version. Reads PNG, JPEG, WebP and GIF; any other
- * bytes carry none. Never throws.
+ * directory with more than a version in it, its XMP data has a GPS property
+ * other than the version or a property that names a place, or its IPTC data
+ * has a place dataset with more than white space in it, as this module's
+ * description sets out. Reads PNG, JPEG, WebP and GIF; any other bytes carry
+ * none. Never throws.
  */
 export function pictureHasLocation(bytes: Uint8Array): boolean {
   try {
@@ -681,9 +944,11 @@ export function pictureHasLocation(bytes: Uint8Array): boolean {
 
 /**
  * The EXIF orientation of a picture, 1 to 8, from the directory of the
- * picture itself in its EXIF data: 1 is the plain one, and 5 to 8 turn it a
- * quarter, so that it shows with its width and height swapped. 1 when the
- * picture gives none. Never throws.
+ * picture itself in the first EXIF data of its container (a JPEG `APP1`
+ * segment, a PNG `eXIf` chunk, a WebP `EXIF` chunk): 1 is the plain one, and
+ * 5 to 8 turn it a quarter. 1 when the picture gives none. Browsers turn a
+ * JPEG or a PNG by it and show a WebP as it is stored; `pictureShownSize`
+ * gives the size that follows. Never throws.
  */
 export function pictureOrientation(bytes: Uint8Array): number {
   try {
@@ -696,8 +961,9 @@ export function pictureOrientation(bytes: Uint8Array): number {
 
 /**
  * The picture without the place where it was taken: the GPS directory of its
- * EXIF data and the GPS properties of its XMP data removed, and every other
- * byte where it was, as this module's description sets out. A metadata block
+ * EXIF data, the GPS and place properties of its XMP data and the place
+ * datasets of its IPTC data removed, and every other byte where it was, as
+ * this module's description sets out. A metadata block
  * that cannot be read is removed whole and counted in `unreadable`. When
  * nothing is removed, `bytes` is the array given. Never throws: bytes that
  * are not a picture it reads come back as they are.
@@ -733,23 +999,6 @@ export function removePictureLocation(bytes: Uint8Array): PictureLocationRemoval
 }
 
 /**
- * The names of the assets of a definition whose carried picture says where it
- * was taken (`pictureHasLocation`), in the order of `assets`. Only an entry
- * whose `data` keeps the rules of a carried picture (`checkAssetData`) is
- * read. Empty for any other value.
- */
-export function assetsWithLocation(definition: unknown): string[] {
-  const assets = isRecord(definition) && Object.hasOwn(definition, 'assets') ? definition['assets'] : undefined;
-  if (!isRecord(assets)) return [];
-  const out: string[] = [];
-  for (const name of Object.keys(assets)) {
-    const checked = checkAssetData(assets[name]);
-    if (checked?.ok === true && pictureHasLocation(checked.asset.bytes)) out.push(name);
-  }
-  return out;
-}
-
-/**
  * The warning about a carried picture that says where it was taken, for one
  * asset: `name` as the caller shows it, already made safe to print. Hosts
  * show the picture as it is; the warning says what anyone who has the file
@@ -770,8 +1019,4 @@ export function locationRemovalSentence(removal: Pick<PictureLocationRemoval, 'l
   if (removal.location) return 'The place where the picture was taken was removed from it, and so was hidden data in it that could not be read, since that might have said the same.';
   if (unread) return 'Hidden data in the picture that could not be read was removed from it, since it might have said where the picture was taken.';
   return undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
