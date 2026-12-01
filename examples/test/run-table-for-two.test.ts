@@ -11,7 +11,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { check, definitionDigestSync, digestBytesSync, decodeBase64, readPictureHeader, withoutAssetData } from '@openappdefinition/core';
+import { Readable } from 'node:stream';
+import { assetsWithLocation, check, definitionDigestSync, digestBytesSync, decodeBase64, pictureHasLocation, readPictureHeader, removePictureLocation, withoutAssetData } from '@openappdefinition/core';
+import { main } from '@openappdefinition/cli';
 import { loadRegistryFromDirectory } from '@openappdefinition/core/node';
 import { exampleDefinition, start } from './drive.ts';
 import type { Page } from './drive.ts';
@@ -58,6 +60,24 @@ test('the photo travels inside the file: a JPEG of 1280 by 720 pixels, with its 
   assert.deepEqual([hero['type'], hero['width'], hero['height']], ['image/jpeg', 1280, 720]);
   assert.equal(hero['credit'], 'Photo: Mattes Boch, public domain, via Wikimedia Commons');
   assert.equal(hero['source'], 'https://commons.wikimedia.org/wiki/File:Spaghetti_alla_Carbonara.jpg');
+});
+
+test('the photo says nothing of where it was taken, so oad validate and oad asset list pass it with no warning', async () => {
+  const bytes = decodeBase64(DEFINITION.assets['hero']!['data'])!;
+  assert.equal(pictureHasLocation(bytes), false);
+  assert.equal(removePictureLocation(bytes).bytes, bytes, 'there is nothing to remove');
+  assert.deepEqual(assetsWithLocation(DEFINITION), []);
+  const said = async (...argv: string[]): Promise<{ code: number; out: string }> => {
+    let out = '';
+    const code = await main(argv, { stdout: (t) => { out += t; }, stderr: (t) => { out += t; }, stdin: Readable.from([]), cwd: process.cwd(), isTTY: {}, env: {} });
+    return { code, out };
+  };
+  const validated = await said('validate', '--strict', PATH);
+  assert.equal(validated.code, 0, validated.out);
+  assert.match(validated.out, /definition passes \(0 errors, 0 warnings\)/);
+  const listed = await said('asset', 'list', PATH);
+  assert.equal(listed.code, 0, listed.out);
+  assert.doesNotMatch(listed.out, /warning/);
 });
 
 test('it opens on one card asking for nothing: the photo, the restaurant, today at 7:30 PM for two people, and nothing asked for yet', async (t) => {
