@@ -11,7 +11,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FLOOR_ASSET_DATA_CHARS, FLOOR_ASSETS_DATA_CHARS, definitionDigestSync, digestBytesSync, encodeBase64, makeAssetEntry } from '@openappdefinition/core';
 import { carriesWords, hasPictureData, pastedWords, pictureFindings, sizeWords, withoutDataText } from '../playground/pictures.ts';
-import { beyondHosts, pictureSource, takePictures, withPictures } from '../playground/picture-bytes.ts';
+import { beyondHosts, locatedPictures, pictureSource, takePictures, withPictures } from '../playground/picture-bytes.ts';
+import { jpegWith } from '../../core/test/located-pictures.ts';
 import { png } from '../../core/test/pictures.ts';
 import { repo } from './helpers.ts';
 
@@ -139,4 +140,18 @@ test('a definition with more assets than every host accepts, or larger than ever
   assert.match(String(beyondHosts(padded(2_621_440 - base + 1))), /^Without the data of its assets the definition is 2621441 bytes, 1 more than the 2621440 every host accepts$/);
   assert.equal(sizeWords(133_557), '134 KB');
   assert.equal(sizeWords(2_400_000), '2.4 MB');
+});
+
+test('a held picture that tells where it was taken is a warning among the findings, never an error; the sample has none', () => {
+  const photo = jpegWith({ exif: { gps: 'full' }, xmp: true });
+  const taken = takePictures(doc({ trip: entry(photo), logo: entry(png(4, 4)) }));
+  assert.deepEqual(taken.problems, []);
+  const located = locatedPictures(taken.bytes);
+  assert.deepEqual([...located], [digestBytesSync(photo)]);
+  const findings = pictureFindings(taken.definition, taken.bytes, new Map(), located);
+  assert.deepEqual(findings.map((f) => [f.code, f.severity, f.pointer]), [['asset.location', 'warning', '/assets/trip']]);
+  assert.match(findings[0]!.message, /^The picture "trip" tells where it was taken: .*oad asset clean removes it\.$/);
+  assert.deepEqual(pictureFindings(taken.definition, new Map(), new Map(), located), [], 'a picture that is not held is not read');
+  const sample = takePictures(SAMPLE);
+  assert.deepEqual([...locatedPictures(sample.bytes)], [], 'the sample photo tells nothing of where it was taken');
 });

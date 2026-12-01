@@ -6,7 +6,7 @@
  * saved. The engine (`engine.ts`) offers these to the rest of the
  * playground, so that the core package arrives with the engine.
  */
-import { beyondFloor, encodeBase64, readPictureHeader, splitAssets } from '@openappdefinition/core';
+import { beyondFloor, encodeBase64, pictureHasLocation, readPictureHeader, splitAssets } from '@openappdefinition/core';
 import type { AssetSource } from '@openappdefinition/core';
 import type { PictureProblem } from './pictures.ts';
 
@@ -77,6 +77,28 @@ export function beyondHosts(definition: unknown): string | undefined {
 }
 
 /** The pictures held beside the editor, as `mountLocalApp` takes bytes held elsewhere: by digest, with the type their header gives. */
+/** Whether each picture read so far tells where it was taken, by digest: a picture is read once however often the document is checked. */
+const locationByDigest = new Map<string, boolean>();
+
+/**
+ * The digests of the held pictures that tell where they were taken: their
+ * EXIF or XMP data holds a location. The pictures are the document's own and
+ * are kept as they are; the playground warns about them.
+ */
+export function locatedPictures(held: ReadonlyMap<string, Uint8Array>): Set<string> {
+  const out = new Set<string>();
+  for (const [digest, bytes] of held) {
+    let located = locationByDigest.get(digest);
+    if (located === undefined) {
+      located = pictureHasLocation(bytes);
+      if (locationByDigest.size >= 256) locationByDigest.clear();
+      locationByDigest.set(digest, located);
+    }
+    if (located) out.add(digest);
+  }
+  return out;
+}
+
 export function pictureSource(held: ReadonlyMap<string, Uint8Array>): AssetSource {
   return {
     get: (digest: string) => {

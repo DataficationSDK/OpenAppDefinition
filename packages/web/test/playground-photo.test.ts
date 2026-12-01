@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { definitionDigestSync, digestBytesSync, encodeBase64 } from '@openappdefinition/core';
 import { MAX_FILE } from '../playground/reading.ts';
 import { png } from '../../core/test/pictures.ts';
+import { jpegWith } from '../../core/test/located-pictures.ts';
 import { Browser, CHROME, SKIP, buildInto, elsewhere, serve } from './playground-browser.ts';
 import type { Served } from './playground-browser.ts';
 import { repo } from './helpers.ts';
@@ -252,6 +253,32 @@ test('a file with a broken picture: said as a finding in words that never repeat
   await paste(b, JSON.stringify(fixed, null, 2));
   await checked(b, 'passes');
   await runsWithoutAsking(b);
+});
+
+test('a file whose photo tells where it was taken: a warning among the findings, the photo kept as it is, and the app runs', { skip: SKIP }, async () => {
+  const b = browser as Browser;
+  await own(b);
+  const photo = jpegWith({ exif: { gps: 'full' }, xmp: true });
+  const located = JSON.parse(SAMPLE_TEXT) as typeof SAMPLE;
+  located.assets.hero = { ...located.assets.hero, data: encodeBase64(photo), digest: digestBytesSync(photo), type: 'image/jpeg', width: 9, height: 7 } as typeof HERO;
+  const path = join(files, 'located.oad.json');
+  writeFileSync(path, JSON.stringify(located, null, 2));
+  await openFile(b, path);
+  assert.match(await checked(b, 'warnings'), /^Passes the check, with 1 warning\./);
+  const findings = (await b.value('window.__pg.findings()')) as { code: string; line: number; text: string }[];
+  const warning = findings.filter((f) => f.code === 'asset.location');
+  assert.equal(warning.length, 1, JSON.stringify(findings));
+  assert.match(warning[0]!.text, /The picture "hero" tells where it was taken: .*oad asset clean removes it\./);
+  await runsWithoutAsking(b);
+  await b.waitFor('the photo', `${PHOTO} !== null`, 20_000);
+  const shown = (await b.value(PHOTO)) as { width: number; height: number };
+  // The photo is 9 by 7 pixels and says it is turned a quarter (EXIF orientation 6), which the browser follows.
+  assert.deepEqual([shown.width, shown.height], [7, 9], 'the photo is shown as it is, turned as it says');
+  // The sample's own photo tells nothing: no such warning.
+  await paste(b, SAMPLE_TEXT);
+  await checked(b, 'passes');
+  const plain = (await b.value('window.__pg.findings()')) as { code: string }[];
+  assert.deepEqual(plain.filter((f) => f.code === 'asset.location'), []);
 });
 
 test('each size every host accepts, at its edge: the file, the definition, the number of assets, one picture and all of them together', { skip: SKIP }, async () => {

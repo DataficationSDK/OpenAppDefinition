@@ -25,7 +25,7 @@ import type { ResolvedSurface } from '@openappdefinition/view';
 import { createShellRouter, createWorkerCodeRunner, hasIcon, installFontData, mountLocalApp, pagePlace, webControls } from '../src/index.ts';
 import type { LocalApp, WorkerCodeRunner } from '../src/index.ts';
 import { HELD_DOCUMENTS, OWN, fontData } from './common.ts';
-export { beyondHosts, pictureSource, takePictures, withPictures } from './picture-bytes.ts';
+export { beyondHosts, locatedPictures, pictureSource, takePictures, withPictures } from './picture-bytes.ts';
 export type { TakenPictures } from './picture-bytes.ts';
 import { samplePlace } from './samples.ts';
 import type { SamplePerson } from './samples.ts';

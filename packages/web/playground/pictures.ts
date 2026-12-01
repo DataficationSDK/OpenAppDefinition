@@ -141,12 +141,24 @@ function quoted(name: string): string {
  * document whose `data` breaks a rule, so the playground does not run it
  * either; taking the entry out, or bringing the document in again with a
  * picture that can be used, clears it.
+ *
+ * And a warning for each entry whose held picture tells where it was taken
+ * (its digest is in `located`): the app runs and shows the picture as it is,
+ * and the warning says what anyone who has the file can read.
  */
-export function pictureFindings(doc: unknown, held: ReadonlyMap<string, Uint8Array>, refused: ReadonlyMap<string, PictureProblem>): Diagnostic[] {
+export function pictureFindings(doc: unknown, held: ReadonlyMap<string, Uint8Array>, refused: ReadonlyMap<string, PictureProblem>, located: ReadonlySet<string> = new Set()): Diagnostic[] {
   const out: Diagnostic[] = [];
   for (const [name, entry] of assetEntries(doc)) {
-    const problem = refused.get(name);
     const digest = entry['digest'];
+    if (typeof digest === 'string' && held.has(digest) && located.has(digest)) {
+      out.push({
+        code: 'asset.location',
+        severity: 'warning',
+        pointer: assetPointer(name),
+        message: `The picture ${quoted(name)} tells where it was taken: its hidden data holds the location, which anyone who has the app's file can read; oad asset clean removes it.`,
+      });
+    }
+    const problem = refused.get(name);
     if (problem === undefined || problem.digest !== digest) continue;
     if (typeof digest === 'string' && held.has(digest)) continue;
     out.push({

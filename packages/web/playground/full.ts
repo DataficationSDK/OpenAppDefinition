@@ -974,10 +974,13 @@ function bringIn(m: typeof EngineModule, text: string, parsed: unknown, fresh: b
   return { text: out, kept: taken.bytes.size, refused: taken.problems.length };
 }
 
-/** The check's findings with those of the pictures that came in and were not kept: a document with such a picture does not run, as no host would run it. */
+/** The check's findings with those of the pictures: a document with a picture that came in and was not kept does not run, as no host would run it; one whose picture tells where it was taken runs, with a warning. */
 function withPictureFindings(checked: Checked, doc: unknown): Checked {
-  const extra = pictureFindings(doc, held, refused);
-  return extra.length === 0 ? checked : { ...checked, ok: false, diagnostics: [...extra, ...checked.diagnostics] };
+  const extra = pictureFindings(doc, held, refused, engineNow?.locatedPictures(held));
+  if (extra.length === 0) return checked;
+  // A warning leaves the app running; an error does not.
+  const ok = checked.ok && extra.every((d) => d.severity !== 'error');
+  return { ...checked, ok, diagnostics: [...extra, ...checked.diagnostics] };
 }
 
 /** Says what the document carries, under the editor. */
