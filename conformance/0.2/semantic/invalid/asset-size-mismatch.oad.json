@@ -1,0 +1,43 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "An asset's width is 8, but the picture in its data is 4 pixels wide."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "assets": {
+    "logo": {
+      "type": "image/png",
+      "digest": "sha256-8juTU7xZrlOSWueoW7YJtA9lKY3n_FfM4WhiEMG5id4",
+      "width": 8,
+      "height": 4,
+      "data": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAP0lEQVR4AQE0AMv/AMgoKMgoKMgoKMgoKADIKCjIKCjIKCjIKCgAyCgoyCgoyCgoyCgoAMgoKMgoKMgoKMgoKNFDEYHkM25HAAAAAElFTkSuQmCC"
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "core:image",
+            "props": {
+              "source": "asset:logo",
+              "alt": "The app logo"
+            }
+          },
+          "title": "Home"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-assets",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Shows a logo it carries and draws a sprite it names by digest."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "assets": {
+    "logo": {
+      "type": "image/png",
+      "digest": "sha256-8juTU7xZrlOSWueoW7YJtA9lKY3n_FfM4WhiEMG5id4",
+      "width": 4,
+      "height": 4,
+      "data": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAP0lEQVR4AQE0AMv/AMgoKMgoKMgoKMgoKADIKCjIKCjIKCjIKCgAyCgoyCgoyCgoyCgoAMgoKMgoKMgoKMgoKNFDEYHkM25HAAAAAElFTkSuQmCC",
+      "credit": "Logo made for the conformance fixtures, CC0 1.0."
+    },
+    "sprite": {
+      "type": "image/gif",
+      "digest": "sha256-EzEbLh-Q69-0hxhgVbUmowpD9J56OPc7PbAX6RzHSrg",
+      "width": 2,
+      "height": 2,
+      "source": "https://pictures.example/sprite.gif"
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:image",
+                "props": {
+                  "source": "asset:logo",
+                  "alt": "The app logo"
+                }
+              },
+              {
+                "control": "core:canvas",
+                "props": {
+                  "label": "Board",
+                  "scene": [
+                    {
+                      "kind": "image",
+                      "x": 0.25,
+                      "y": 0.25,
+                      "width": 0.5,
+                      "height": 0.5,
+                      "source": "asset:sprite"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "title": "Home"
+        }
+      }
+    }
+  }
+}

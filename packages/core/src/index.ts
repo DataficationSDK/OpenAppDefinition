@@ -9,6 +9,36 @@ export * from './canonical.ts';
 export * from './patch.ts';
 export * from './history.ts';
 export { digestSync, digestBytesSync, sha256, base64url } from './sha256.ts';
+export {
+  ASSET_TYPES,
+  ASSET_REFERENCE_PREFIX,
+  ASSET_NAME_MAX_CHARS,
+  ASSET_CREDIT_MAX_CHARS,
+  ASSET_MAX_SIDE,
+  FLOOR_DEFINITION_BYTES,
+  FLOOR_ASSET_COUNT,
+  FLOOR_ASSET_DATA_CHARS,
+  FLOOR_ASSETS_DATA_CHARS,
+  FLOOR_ASSET_BYTES,
+  encodeBase64,
+  decodeBase64,
+  definitionDigest,
+  definitionDigestSync,
+  readPictureHeader,
+  pictureTypeName,
+  checkAssetData,
+  makeAssetEntry,
+  isAssetName,
+  parseAssetRef,
+  looksLikeAssetRef,
+  splitAssets,
+  joinAssets,
+  withoutAssetData,
+  definitionSize,
+  beyondFloor,
+  assetByteLength,
+} from './assets.ts';
+export type { PictureHeader, AssetDataCode, AssetDataProblem, AssetProblem, AssetBytes, AssetEntryProblemCode, SplitAssets, FloorExcess, AssetSource } from './assets.ts';
 export { signatureSidecarName, historySidecarName } from './sidecars.ts';
 export { escapePointerToken, unescapePointerToken, formatPointer, joinPointer, parsePointer, pointerWithin } from './pointer.ts';
 export { isDate, isDateTime, isDuration, isUri, parseDuration, originOf } from './formats.ts';

@@ -1,0 +1,131 @@
+{
+  "oad": "0.2",
+  "id": "com.example.assets",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Pictures of every kind",
+    "description": "Shows one picture of each type the format carries."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "assets": {
+    "photo": {
+      "type": "image/jpeg",
+      "digest": "sha256-axEQQ_bwiuj3mIrHzqBB79A0KfUC-X1ythAR3jZ5h_8",
+      "width": 16,
+      "height": 8,
+      "data": "/9j/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAALCAAIABABAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AD//Z",
+      "credit": "Photo made for the conformance fixtures, CC BY 4.0.",
+      "source": "https://pictures.example/photo.jpg"
+    },
+    "badge": {
+      "type": "image/png",
+      "digest": "sha256-x-5saaxSWWxEfYlGPYuLel5JR6zM2yWqlS_2LNjDnrw",
+      "width": 3,
+      "height": 3,
+      "data": "iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAKUlEQVR4AQEeAOH/AMgoKMgoKMgoKADIKCjIKCjIKCgAyCgoyCgoyCgomWYJ2WC0tWUAAAAASUVORK5CYII="
+    },
+    "wave": {
+      "type": "image/gif",
+      "digest": "sha256-b6bRlQ4yf_vDsDFSITNDpnt640IXRYz291Ktn6gpSUA",
+      "width": 4,
+      "height": 1,
+      "data": "R0lGODlhBAABAIAAACh4yAAAACwAAAAABAABAAACBARBEAUAOw=="
+    },
+    "tile": {
+      "type": "image/webp",
+      "digest": "sha256-ZQ88hlvA1StH6TZh_dxjpHsYxUhpRcyo_N0eIWVQluU",
+      "width": 16,
+      "height": 16,
+      "data": "UklGRiYAAABXRUJQVlA4IBoAAAAQAgCdASoQABAAAAAAAAAAAAAAAAAAAAAAAA=="
+    },
+    "glyph": {
+      "type": "image/webp",
+      "digest": "sha256-_srR081gfYOvGXgHXuDYuytzjQpDGsDPa-xVreAuO1U",
+      "width": 2,
+      "height": 2,
+      "data": "UklGRhgAAABXRUJQVlA4TAwAAAAvAUAAAChoParV/wA="
+    },
+    "halo": {
+      "type": "image/webp",
+      "digest": "sha256-45AbkbV44L7kZI4ukj94-LxrIZtsNWsECfdarzfh8k8",
+      "width": 3,
+      "height": 3,
+      "data": "UklGRioAAABXRUJQVlA4WAoAAAAQAAAAAgAAAgAAVlA4TAwAAAAvAoAAEChoPapVwAA="
+    },
+    "remote": {
+      "type": "image/png",
+      "digest": "sha256-8juTU7xZrlOSWueoW7YJtA9lKY3n_FfM4WhiEMG5id4"
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Home",
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:image",
+                "props": {
+                  "source": "asset:photo",
+                  "alt": "Picture photo"
+                }
+              },
+              {
+                "control": "core:image",
+                "props": {
+                  "source": "asset:badge",
+                  "alt": "Picture badge"
+                }
+              },
+              {
+                "control": "core:image",
+                "props": {
+                  "source": "asset:wave",
+                  "alt": "Picture wave"
+                }
+              },
+              {
+                "control": "core:image",
+                "props": {
+                  "source": "asset:tile",
+                  "alt": "Picture tile"
+                }
+              },
+              {
+                "control": "core:image",
+                "props": {
+                  "source": "asset:glyph",
+                  "alt": "Picture glyph"
+                }
+              },
+              {
+                "control": "core:image",
+                "props": {
+                  "source": "asset:halo",
+                  "alt": "Picture halo"
+                }
+              },
+              {
+                "control": "core:image",
+                "props": {
+                  "source": "asset:remote",
+                  "alt": "Picture remote"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

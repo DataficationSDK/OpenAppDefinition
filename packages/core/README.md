@@ -118,6 +118,20 @@ The main entry is `@openappdefinition/core`. `@openappdefinition/core/node` expo
 - `digest(value): Promise<string>` is `sha256-` and the unpadded base64url SHA-256 of the canonical form; `digestSync(value)` gives the same synchronously. `verifyDigest(value, expected)` never rejects.
 - For resources that are not JSON (a code module, a control's implementation): `digestBytes(resource)`, `digestBytesSync(resource)` and `verifyDigestBytes(resource, expected)`, over raw bytes or text as UTF-8 (`ResourceBytes`, with `resourceBytes` doing the conversion; text with a lone surrogate is refused rather than encoded). `sha256(bytes)`, `sha256Base64url(bytes)` and `base64url(bytes)` are the primitives.
 
+- The digest of a definition leaves out the `data` member of each entry of its `assets` (core.md section 16). `digest`, `digestSync` and `verifyDigest` do so for any value `isDefinitionDocument` takes for a definition (an object with an `oad` member and no other document kind's marker); `definitionDigest` and `definitionDigestSync` do so for any value. `canonicalizeDefinition` and `canonicalizeForDigest` give the text those digests are taken of. Pins of parts and of `meta.derivedFrom`, and the digests of a history, are taken this way.
+
+### Assets
+
+The pictures a definition carries in `assets` (core.md section 12.5). Everything here runs in a page as well as in Node.
+
+- `readPictureHeader(bytes): PictureHeader | undefined` reads `{ type, width, height }` from the header of a PNG, JPEG, WebP (lossy, lossless or extended) or GIF picture without decoding it. It reads only within the bytes, never throws, and takes time linear in their length.
+- `checkAssetData(entry)` checks the `data` of one entry: canonical base64, its digest, its type, at most `ASSET_MAX_SIDE` pixels on a side, and `width` and `height`. It gives `{ ok: true, asset: { bytes, picture } }`, `{ ok: false, problem: { code, member, message } }`, or undefined for an entry without `data`.
+- `makeAssetEntry(bytes, { withData? })` makes an entry, or refuses with `asset.unrecognized`, `asset.tooLarge` or `asset.dataBeyondFloor`.
+- `splitAssets(definition)` gives `{ definition, bytes, problems }`: the definition without any `data`, the good bytes by digest, and what was wrong with the rest. `joinAssets(definition, source)` puts `data` back from an `AssetSource` (`{ get(digest) }`, synchronous or not) or a map from digest to bytes, using only bytes whose digest matches, and names the entries it could not fill. `withoutAssetData(definition)` only takes the `data` out.
+- `parseAssetRef(value)` gives the name in `asset:<name>`, and is the one grammar of the reference; `isAssetName` and `looksLikeAssetRef` go with it.
+- `beyondFloor(definition)` lists the sizes beyond what every host accepts (core.md section 18.1), each with its diagnostic code, pointer, size and floor; `definitionSize` measures a definition as those sizes do. `encodeBase64` and `decodeBase64` write and read the one base64 form `data` takes. The numbers are exported: `ASSET_MAX_SIDE`, `ASSET_NAME_MAX_CHARS`, `ASSET_CREDIT_MAX_CHARS`, `FLOOR_DEFINITION_BYTES`, `FLOOR_ASSET_COUNT`, `FLOOR_ASSET_DATA_CHARS`, `FLOOR_ASSETS_DATA_CHARS` and `FLOOR_ASSET_BYTES`.
+- No message any of these gives quotes a value of the document.
+
 ### Patches and history
 
 - `PatchOperation` is an RFC 6902 operation (`add`, `remove`, `replace`, `move`, `copy`, `test`). `applyPatch(doc, ops)` returns a new document and changes neither input, sharing unchanged parts; it throws `PatchError` with `code` (`patch.invalidOperation`, `patch.pathNotFound`, `patch.testFailed` or `patch.invalidTarget`) and `index`, the failing operation. `diff(a, b)` gives a patch that turns `a` into `b`; `invertPatch(doc, ops)` gives the patch that undoes `ops`. `deepEqualJson(a, b)` compares JSON values.

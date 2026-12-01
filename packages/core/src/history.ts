@@ -3,7 +3,7 @@
  * ordered list of patches that produced a definition, each with who made it,
  * who agreed to it, why, and the digest of the document after it.
  */
-import { digest } from './canonical.ts';
+import { definitionDigest as digest } from './assets.ts';
 import { PatchError, applyPatch, deepEqualJson, diff, invertPatch } from './patch.ts';
 import type { PatchOperation } from './patch.ts';
 

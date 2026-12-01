@@ -2028,6 +2028,54 @@
     "violates": "A filter keeps the elements for which a number holds."
   },
   {
+    "file": "asset-digest-mismatch.oad.json",
+    "code": "asset.digestMismatch",
+    "pointer": "/assets/logo/digest",
+    "violates": "The digest of the bytes of an asset's data is not the digest its entry gives."
+  },
+  {
+    "file": "asset-unrecognized.oad.json",
+    "code": "asset.unrecognized",
+    "pointer": "/assets/logo/data",
+    "violates": "The bytes of an asset's data are text, not a PNG, JPEG, WebP or GIF picture."
+  },
+  {
+    "file": "asset-type-mismatch.oad.json",
+    "code": "asset.typeMismatch",
+    "pointer": "/assets/logo/type",
+    "violates": "The bytes of an asset's data are a GIF picture, but its type says image/png."
+  },
+  {
+    "file": "asset-too-large.oad.json",
+    "code": "asset.tooLarge",
+    "pointer": "/assets/logo/data",
+    "violates": "The header of the picture in an asset's data gives a width of 5000 pixels, more than 4096."
+  },
+  {
+    "file": "asset-size-mismatch.oad.json",
+    "code": "asset.sizeMismatch",
+    "pointer": "/assets/logo/width",
+    "violates": "An asset's width is 8, but the picture in its data is 4 pixels wide."
+  },
+  {
+    "file": "asset-unknown.oad.json",
+    "code": "asset.unknown",
+    "pointer": "/surfaces/visual/views/home/body/props/source",
+    "violates": "An image names asset:logo, but the definition has no asset of that name."
+  },
+  {
+    "file": "asset-unused.oad.json",
+    "code": "asset.unused",
+    "pointer": "/assets/spare",
+    "violates": "No remote prop names asset:spare, and none holds an expression that could."
+  },
+  {
+    "file": "asset-count-beyond-floor.oad.json",
+    "code": "asset.countBeyondFloor",
+    "pointer": "/assets",
+    "violates": "The definition has 65 assets, one more than every host accepts; it is valid, and the check warns."
+  },
+  {
     "file": "design-unknown-contract.oaddesign.json",
     "code": "design.unknownContract",
     "pointer": "/variants/com.example.semantic-test:slider",

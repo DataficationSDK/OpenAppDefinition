@@ -1,0 +1,26 @@
+{
+  "oad": "0.2",
+  "id": "com.example.asset-type-svg",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Pictures",
+    "description": "Shows a logo."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "assets": {
+    "logo": {
+      "type": "image/svg+xml",
+      "digest": "sha256-8juTU7xZrlOSWueoW7YJtA9lKY3n_FfM4WhiEMG5id4",
+      "width": 4,
+      "height": 4,
+      "data": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAP0lEQVR4AQE0AMv/AMgoKMgoKMgoKMgoKADIKCjIKCjIKCjIKCgAyCgoyCgoyCgoyCgoAMgoKMgoKMgoKMgoKNFDEYHkM25HAAAAAElFTkSuQmCC"
+    }
+  }
+}

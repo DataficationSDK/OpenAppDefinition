@@ -253,7 +253,8 @@ test('a hostile literal under a heavy pattern is checked in bounded time', () =>
   const result = check(doc, registry);
   assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
   assert.ok(result.diagnostics.length > 0);
-  assert.ok(result.diagnostics.every((d) => d.code === 'value.typeMismatch'));
+  // Five megabytes of text is also more than every host accepts, which is a warning at the document.
+  assert.deepEqual(result.diagnostics.filter((d) => d.code !== 'value.typeMismatch').map((d) => `${d.code} ${d.pointer}`), ['document.beyondFloor ']);
 });
 
 test('long paths with many selectors are checked without failing', () => {

@@ -128,6 +128,20 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
   'view.headingRepeatsTitle': { severity: 'warning', applies: 'definition', rule: 'The first thing a view\'s body draws is not a core:heading that says what the view\'s title says, which the host already draws as the page\'s heading.' },
   'view.tabUnnamed': { severity: 'warning', applies: 'definition', rule: 'Every child of core:tabs names its tab: its control\'s label prop is set, such as a group\'s title, or it is a part view with a title.' },
 
+  // Assets
+  'asset.dataInvalid': { severity: 'error', applies: 'definition', rule: 'An asset\'s data is canonical base64: the standard alphabet with padding, no line breaks and no other characters, and zero bits where padding leaves bits unused.', schemaEnforced: true },
+  'asset.digestMismatch': { severity: 'error', applies: 'definition', rule: 'The digest of the bytes of an asset\'s data equals its digest.' },
+  'asset.unrecognized': { severity: 'error', applies: 'definition', rule: 'The bytes of an asset\'s data are a PNG, JPEG, WebP or GIF picture whose header can be read.' },
+  'asset.typeMismatch': { severity: 'error', applies: 'definition', rule: 'The bytes of an asset\'s data are a picture of the type its type gives.' },
+  'asset.tooLarge': { severity: 'error', applies: 'definition', rule: 'The picture an asset\'s data holds is at most 4096 pixels wide and at most 4096 pixels high, as its header gives it.' },
+  'asset.sizeMismatch': { severity: 'error', applies: 'definition', rule: 'An asset\'s width and height, where given, are those of the picture its data holds.' },
+  'asset.unknown': { severity: 'error', applies: 'definition', rule: 'A literal asset: value in a prop marked remote names an entry of the definition\'s assets.' },
+  'asset.unused': { severity: 'warning', applies: 'definition', rule: 'Every asset is named by a literal asset: value in a prop marked remote, unless an expression in such a prop could name it.' },
+  'document.beyondFloor': { severity: 'warning', applies: 'definition', rule: 'Without the data of its assets, a definition as JSON without insignificant white space is at most 2,621,440 bytes in UTF-8, which every host accepts.' },
+  'asset.countBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'A definition has at most 64 assets, which every host accepts.' },
+  'asset.dataBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'The data of one asset is at most 1,048,576 characters, which every host accepts.' },
+  'asset.totalBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'The data of all assets together is at most 2,621,440 characters, which every host accepts.' },
+
   // Flows, exports and surfaces
   'flow.unknown': { severity: 'error', applies: 'definition', rule: 'send steps and canSend calls name a declared flow.' },
   'flow.unknownState': { severity: 'error', applies: 'definition', rule: 'A flow initial state and every transition target are declared states.' },

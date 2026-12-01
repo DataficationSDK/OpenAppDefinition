@@ -1,7 +1,10 @@
 /**
  * Canonical JSON (RFC 8785, the JSON Canonicalization Scheme) and content
  * digests: `sha256-` followed by the unpadded base64url SHA-256 of the UTF-8
- * bytes of the canonical form.
+ * bytes of the canonical form. The digest of a definition is taken of the
+ * definition without the `data` member of each of its assets (core.md,
+ * section "Versioning, identity and history"), so a definition that carries
+ * its pictures and the same definition without them have one digest.
  */
 import { formatPointer } from './pointer.ts';
 
@@ -51,7 +54,12 @@ function isPlainObject(v: object): boolean {
   return proto === Object.prototype || proto === null;
 }
 
-function serialize(value: unknown, path: (string | number)[], ancestors: Set<object>): string {
+/**
+ * `assetData` is true while serializing a definition whose assets' `data`
+ * members are left out: a member named `data` of an object at
+ * `/assets/<name>` is skipped.
+ */
+function serialize(value: unknown, path: (string | number)[], ancestors: Set<object>, assetData = false): string {
   switch (typeof value) {
     case 'string':
       return serializeString(value, path);
@@ -74,7 +82,7 @@ function serialize(value: unknown, path: (string | number)[], ancestors: Set<obj
           for (let i = 0; i < value.length; i++) {
             if (!Object.hasOwn(value, i)) throw new CanonicalizationError('array has a hole', formatPointer([...path, i]));
             path.push(i);
-            parts.push(serialize(value[i], path, ancestors));
+            parts.push(serialize(value[i], path, ancestors, assetData));
             path.pop();
           }
           return `[${parts.join(',')}]`;
@@ -83,14 +91,16 @@ function serialize(value: unknown, path: (string | number)[], ancestors: Set<obj
         // Default string sort compares UTF-16 code units, as RFC 8785 requires.
         const keys = Object.keys(value).sort();
         const parts: string[] = [];
+        const skipData = assetData && path.length === 2 && path[0] === 'assets' && typeof path[1] === 'string';
         for (const key of keys) {
+          if (skipData && key === 'data') continue;
           const desc = Object.getOwnPropertyDescriptor(value, key);
           if (desc === undefined || !('value' in desc)) {
             throw new CanonicalizationError('object member is an accessor', formatPointer([...path, key]));
           }
           path.push(key);
           const k = serializeString(key, path);
-          parts.push(`${k}:${serialize(desc.value, path, ancestors)}`);
+          parts.push(`${k}:${serialize(desc.value, path, ancestors, assetData)}`);
           path.pop();
         }
         return `{${parts.join(',')}}`;
@@ -112,6 +122,43 @@ function serialize(value: unknown, path: (string | number)[], ancestors: Set<obj
  */
 export function canonicalize(value: unknown): string {
   return serialize(value, [], new Set());
+}
+
+/** The version markers of the document kinds that are not definitions. */
+const OTHER_MARKERS = ['oadCatalog', 'oadDesign', 'oadHistory', 'oadSignature'];
+
+/**
+ * True when `value` is taken for a definition when it is digested: a plain
+ * object with an own `oad` member and none of the version markers of the
+ * other document kinds (`oadCatalog`, `oadDesign`, `oadHistory`,
+ * `oadSignature`). Never throws.
+ */
+export function isDefinitionDocument(value: unknown): boolean {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    return Object.hasOwn(value, 'oad') && !OTHER_MARKERS.some((m) => Object.hasOwn(value, m));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The canonical form of a definition without the `data` member of each
+ * entry of its `assets`: the text the digest of a definition is taken of.
+ * Every other member is serialized as `canonicalize` serializes it, and the
+ * same values are refused. The value is read as a definition whatever its
+ * members say.
+ */
+export function canonicalizeDefinition(value: unknown): string {
+  return serialize(value, [], new Set(), true);
+}
+
+/**
+ * The text a digest of `value` is taken of: `canonicalizeDefinition` for a
+ * definition (`isDefinitionDocument`), and `canonicalize` for any other value.
+ */
+export function canonicalizeForDigest(value: unknown): string {
+  return isDefinitionDocument(value) ? canonicalizeDefinition(value) : canonicalize(value);
 }
 
 const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -144,11 +191,13 @@ export async function sha256Base64url(bytes: Uint8Array): Promise<string> {
 
 /**
  * The digest of a JSON value: `sha256-` and the unpadded base64url SHA-256
- * of the UTF-8 bytes of its canonical form. Rejects with
- * `CanonicalizationError` when the value is not JSON.
+ * of the UTF-8 bytes of its canonical form. For a definition
+ * (`isDefinitionDocument`) the canonical form leaves out the `data` of its
+ * assets (`canonicalizeForDigest`). Rejects with `CanonicalizationError` when
+ * the value is not JSON.
  */
 export async function digest(value: unknown): Promise<string> {
-  const text = canonicalize(value);
+  const text = canonicalizeForDigest(value);
   return `sha256-${await sha256Base64url(new TextEncoder().encode(text))}`;
 }
 
@@ -190,7 +239,7 @@ export async function verifyDigestBytes(resource: ResourceBytes, expected: strin
   }
 }
 
-/** True when `expected` is a well-formed digest equal to the digest of `value`. Never rejects. */
+/** True when `expected` is a well-formed digest equal to the digest of `value` (as `digest` takes it). Never rejects. */
 export async function verifyDigest(value: unknown, expected: string): Promise<boolean> {
   if (typeof expected !== 'string' || !DIGEST_RE.test(expected)) return false;
   try {

@@ -59,7 +59,8 @@ test('semantic manifest lists every invalid fixture once, with known codes', () 
 
 test('every code that a schema-valid document can break has an invalid fixture', () => {
   const covered = new Set(manifest.map((m) => m.code));
-  const exempt = new Set(['document.invalid', 'schema.invalid']);
+  // The size warnings other than the count of assets need documents of megabytes; the tests of core build them in memory.
+  const exempt = new Set(['document.invalid', 'schema.invalid', 'document.beyondFloor', 'asset.dataBeyondFloor', 'asset.totalBeyondFloor']);
   const missing = Object.entries(DIAGNOSTIC_CODES)
     .filter(([code, info]) => !covered.has(code) && !exempt.has(code) && info.schemaEnforced !== true)
     .map(([code]) => code);
@@ -183,6 +184,7 @@ test('schema-enforced codes are still rejected by the schema', () => {
       oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: { name: 'x', description: 'x' },
       contracts: { web: { kind: 'capability', intent: 'x', interface: { config: {}, traits: ['egress'] } } },
     }],
+    'asset.dataInvalid': ['definition', { ...base, assets: { logo: { type: 'image/png', digest: `sha256-${'A'.repeat(43)}`, data: 'QR==' } } }],
     'design.missingToken': ['design', { oadDesign: '0.2', id: 'com.example.d', version: '1.0.0', meta: { name: 'x', description: 'x' }, tokens: { color: {}, space: {} } }],
   };
   for (const [code, info] of Object.entries(DIAGNOSTIC_CODES)) {

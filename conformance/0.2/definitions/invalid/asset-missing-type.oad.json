@@ -1,0 +1,22 @@
+{
+  "oad": "0.2",
+  "id": "com.example.asset-missing-type",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Pictures",
+    "description": "Shows a logo."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "assets": {
+    "logo": {
+      "digest": "sha256-8juTU7xZrlOSWueoW7YJtA9lKY3n_FfM4WhiEMG5id4"
+    }
+  }
+}

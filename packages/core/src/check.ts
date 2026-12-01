@@ -27,6 +27,7 @@ import {
 import type { CallExpr, Expr, MapType, PathSegment, StaticType, TypeProblem, TypedCall } from '@openappdefinition/expr';
 import { specVersion, validateDocument, versionMarkers } from '@openappdefinition/schema';
 import type { DocumentKind } from '@openappdefinition/schema';
+import { beyondFloor, checkAssetData, looksLikeAssetRef, parseAssetRef } from './assets.ts';
 import { Diagnostics, sortDiagnostics } from './diagnostics.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { DONE_MAX_CHARS, oneLineMessage } from './done.ts';
@@ -737,6 +738,7 @@ class DefinitionChecker {
     this.coverage();
     this.requiresCoverage();
     this.egress();
+    this.assets();
     this.background();
     checkPersonWaits(this.linked, (pointer, message) => this.add('action.waitsOnPerson', pointer, message));
     this.includedDefinitions();
@@ -745,7 +747,7 @@ class DefinitionChecker {
   // Names
 
   private names(): void {
-    const keyed = ['state', 'actions', 'rules', 'flows', 'code', 'capabilities', 'grants', 'parts', 'roles'];
+    const keyed = ['state', 'actions', 'rules', 'flows', 'code', 'capabilities', 'grants', 'parts', 'roles', 'assets'];
     for (const section of keyed) {
       for (const name of keysOf(own(this.def, section))) checkReservedName(name, joinPointer(`/${section}`, name), this.diags);
     }
@@ -2306,6 +2308,8 @@ class DefinitionChecker {
       // loads it: without a matching grant the host refuses the request.
       const s = staticValue(use.value);
       if (s === undefined || typeof s.value !== 'string') continue;
+      // An asset the definition carries is loaded from the definition itself: no address, no egress.
+      if (looksLikeAssetRef(s.value)) continue;
       const origin = originOf(s.value);
       if (origin === undefined) continue;
       if (egress.length === 0) {
@@ -2317,6 +2321,51 @@ class DefinitionChecker {
         this.add('egress.originMismatch', use.pointer, `${origin} is not the origin of a granted egress capability (${listNames([...origins]) || 'none configured'})`);
       }
     }
+  }
+
+  /**
+   * The assets: the bytes each entry carries, the asset references in remote
+   * props, the assets no literal names, and the sizes every host accepts.
+   */
+  private assets(): void {
+    const assets = own(this.def, 'assets');
+    const entries = isObject(assets) ? assets : {};
+    for (const [name, entry] of entriesOf(entries)) {
+      const checked = checkAssetData(entry);
+      if (checked !== undefined && !checked.ok) this.add(checked.problem.code, joinPointer('/assets', name, checked.problem.member), checked.problem.message);
+    }
+    // A literal `asset:` value anywhere in a remote prop names an asset; an expression there could name any.
+    const named = new Set<string>();
+    let computed = false;
+    const visit = (value: unknown, pointer: string, depth: number): void => {
+      if (depth > MAX_DOCUMENT_DEPTH) return;
+      if (typeof value === 'string') {
+        if (isExpressionString(value)) {
+          computed = true;
+          return;
+        }
+        if (!looksLikeAssetRef(value)) return;
+        const name = parseAssetRef(value);
+        if (name !== undefined && Object.hasOwn(entries, name)) {
+          named.add(name);
+          return;
+        }
+        // The message names no part of the value: only the definition's own asset names.
+        const names = Object.keys(entries);
+        const which = name === undefined ? 'what follows asset: here is not an asset name' : 'this asset: value names no entry of assets';
+        this.add('asset.unknown', pointer, names.length === 0 ? `${which}, and the definition has no assets` : `${which}; the nearest asset names are ${listNames(nearestBySpelling(names, name ?? ''))}`);
+        return;
+      }
+      if (Array.isArray(value)) value.forEach((item, i) => visit(item, joinPointer(pointer, i), depth + 1));
+      else if (isObject(value)) for (const [key, item] of entriesOf(value)) visit(item, joinPointer(pointer, key), depth + 1);
+    };
+    for (const use of this.remoteUses) visit(use.value, use.pointer, 0);
+    if (!computed) {
+      for (const name of Object.keys(entries)) {
+        if (!named.has(name)) this.add('asset.unused', joinPointer('/assets', name), `no remote prop names asset:${name}, so the app never shows it`);
+      }
+    }
+    for (const excess of beyondFloor(this.def)) this.add(excess.code, excess.pointer, `${excess.message}; a host may refuse it`);
   }
 
   private background(): void {

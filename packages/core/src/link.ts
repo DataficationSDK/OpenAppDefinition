@@ -24,7 +24,7 @@ import type {
 import { joinPointer } from './pointer.ts';
 import type { Registry } from './registry.ts';
 import { satisfies } from './semver.ts';
-import { digestSync } from './sha256.ts';
+import { definitionDigestSync } from './assets.ts';
 import { catalogTypeContext } from './types.ts';
 import type { CatalogLink, TypeContext } from './types.ts';
 import { asObject, asString, dict, entriesOf, isObject, own } from './util.ts';
@@ -153,9 +153,10 @@ function safeLookup<T>(fn: () => T | undefined): T | undefined {
   }
 }
 
+/** The digest of an included definition, as pins of parts and of `derivedFrom` take it: without the `data` of its assets. */
 function digestOf(value: unknown): string | undefined {
   try {
-    return digestSync(value);
+    return definitionDigestSync(value);
   } catch {
     return undefined;
   }

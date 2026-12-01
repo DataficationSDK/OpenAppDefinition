@@ -1,0 +1,49 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "No remote prop names asset:spare, and none holds an expression that could."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "assets": {
+    "logo": {
+      "type": "image/png",
+      "digest": "sha256-8juTU7xZrlOSWueoW7YJtA9lKY3n_FfM4WhiEMG5id4",
+      "width": 4,
+      "height": 4,
+      "data": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAP0lEQVR4AQE0AMv/AMgoKMgoKMgoKMgoKADIKCjIKCjIKCjIKCgAyCgoyCgoyCgoyCgoAMgoKMgoKMgoKMgoKNFDEYHkM25HAAAAAElFTkSuQmCC"
+    },
+    "spare": {
+      "type": "image/jpeg",
+      "digest": "sha256-qHakJVpVw_ptznb_WCt5-80pGI0-ND3_178Ep18EpwM",
+      "width": 8,
+      "height": 8
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "core:image",
+            "props": {
+              "source": "asset:logo",
+              "alt": "The app logo"
+            }
+          },
+          "title": "Home"
+        }
+      }
+    }
+  }
+}

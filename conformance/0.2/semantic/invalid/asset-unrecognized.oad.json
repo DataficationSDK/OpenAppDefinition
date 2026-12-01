@@ -1,0 +1,41 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "The bytes of an asset's data are text, not a PNG, JPEG, WebP or GIF picture."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "assets": {
+    "logo": {
+      "type": "image/png",
+      "digest": "sha256-SGpuQzcI_gwJTr35PLHPrwN-dED0NlOV7CjZDj0lfcg",
+      "data": "VGhpcyB0ZXh0IGlzIG5vdCBhIHBpY3R1cmUu"
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "core:image",
+            "props": {
+              "source": "asset:logo",
+              "alt": "The app logo"
+            }
+          },
+          "title": "Home"
+        }
+      }
+    }
+  }
+}

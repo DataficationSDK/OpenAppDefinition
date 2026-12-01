@@ -1,0 +1,41 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "The header of the picture in an asset's data gives a width of 5000 pixels, more than 4096."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "assets": {
+    "logo": {
+      "type": "image/png",
+      "digest": "sha256-eD6x9llF1lyoQqgCDD5ttpMhPyKtg900aVTcJLER4A8",
+      "data": "iVBORw0KGgoAAAANSUhEUgAAE4gAAAAKCAIAAACQd1Pe"
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "core:image",
+            "props": {
+              "source": "asset:logo",
+              "alt": "The app logo"
+            }
+          },
+          "title": "Home"
+        }
+      }
+    }
+  }
+}

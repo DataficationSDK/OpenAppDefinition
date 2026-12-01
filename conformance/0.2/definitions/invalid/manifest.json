@@ -858,5 +858,85 @@
     "file": "navigation-group-and-section.oad.json",
     "violates": "A navigation entry is a section or a group, not both.",
     "pointer": "/surfaces/visual/navigation/0"
+  },
+  {
+    "file": "asset-type-svg.oad.json",
+    "violates": "An asset is a PNG, JPEG, WebP or GIF picture; SVG is not an asset type.",
+    "pointer": "/assets/logo/type"
+  },
+  {
+    "file": "asset-unknown-member.oad.json",
+    "violates": "An asset entry has no member alt.",
+    "pointer": "/assets/logo"
+  },
+  {
+    "file": "asset-missing-digest.oad.json",
+    "violates": "An asset entry requires digest.",
+    "pointer": "/assets/logo"
+  },
+  {
+    "file": "asset-missing-type.oad.json",
+    "violates": "An asset entry requires type.",
+    "pointer": "/assets/logo"
+  },
+  {
+    "file": "asset-name-uppercase.oad.json",
+    "violates": "An asset name starts with a lowercase letter.",
+    "pointer": "/assets"
+  },
+  {
+    "file": "asset-name-too-long.oad.json",
+    "violates": "An asset name is at most 64 characters.",
+    "pointer": "/assets"
+  },
+  {
+    "file": "asset-name-reserved.oad.json",
+    "violates": "An asset name is not a reserved word.",
+    "pointer": "/assets"
+  },
+  {
+    "file": "asset-data-not-canonical.oad.json",
+    "violates": "data is base64 whose bits left over by padding are zero; QR== is not.",
+    "pointer": "/assets/logo/data"
+  },
+  {
+    "file": "asset-data-line-break.oad.json",
+    "violates": "data has no line breaks.",
+    "pointer": "/assets/logo/data"
+  },
+  {
+    "file": "asset-data-url-alphabet.oad.json",
+    "violates": "data uses the standard base64 alphabet, not the URL alphabet.",
+    "pointer": "/assets/logo/data"
+  },
+  {
+    "file": "asset-width-zero.oad.json",
+    "violates": "width is at least 1.",
+    "pointer": "/assets/logo/width"
+  },
+  {
+    "file": "asset-height-over-4096.oad.json",
+    "violates": "height is at most 4096.",
+    "pointer": "/assets/logo/height"
+  },
+  {
+    "file": "asset-credit-two-lines.oad.json",
+    "violates": "credit is one line.",
+    "pointer": "/assets/logo/credit"
+  },
+  {
+    "file": "asset-credit-too-long.oad.json",
+    "violates": "credit is at most 300 characters.",
+    "pointer": "/assets/logo/credit"
+  },
+  {
+    "file": "asset-source-not-http.oad.json",
+    "violates": "source is an absolute http or https address.",
+    "pointer": "/assets/logo/source"
+  },
+  {
+    "file": "assets-not-object.oad.json",
+    "violates": "assets is an object keyed by asset name.",
+    "pointer": "/assets"
   }
 ]

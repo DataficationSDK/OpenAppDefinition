@@ -14,6 +14,8 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { digestBytesSync, encodeBase64, makeAssetEntry } from '../src/index.ts';
+import { gif, jpeg, png, pngHeaderOnly, webpLossless } from '../test/pictures.ts';
 
 type Doc = Record<string, unknown>;
 
@@ -479,6 +481,39 @@ function reorderBoard(): Doc {
   });
 }
 
+const CORE_USES = { uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } } };
+
+/** An asset entry for a picture built byte by byte, with or without its data. */
+function asset(bytes: Uint8Array, withData = true): Doc {
+  const made = makeAssetEntry(bytes, { withData });
+  if (!made.ok) throw new Error(made.message);
+  return { ...made.entry };
+}
+
+/** An entry written out from bytes as they are, picture or not. */
+function rawAsset(type: string, bytes: Uint8Array): Doc {
+  return { type, digest: digestBytesSync(bytes), data: encodeBase64(bytes) };
+}
+
+const LOGO = asset(png(4, 4));
+
+const showsImage = (source: string, alt = 'The app logo'): Doc => ({ control: 'core:image', props: { source, alt } });
+
+/** A definition that carries a logo and draws a sprite it names only by digest. */
+function assetsCarried(): Doc {
+  return definition('com.example.semantic-assets', 'Shows a logo it carries and draws a sprite it names by digest.', {
+    ...CORE_USES,
+    assets: {
+      logo: { ...LOGO, credit: 'Logo made for the conformance fixtures, CC0 1.0.' },
+      sprite: { ...asset(gif(2, 2), false), source: 'https://pictures.example/sprite.gif' },
+    },
+    surfaces: view({ control: 'core:stack', children: [
+      showsImage('asset:logo'),
+      { control: 'core:canvas', props: { label: 'Board', scene: [{ kind: 'image', x: 0.25, y: 0.25, width: 0.5, height: 0.5, source: 'asset:sprite' }] } },
+    ] }, { title: 'Home' }),
+  });
+}
+
 function valid(): Record<string, Doc> {
   return {
     'minimal.oad.json': {
@@ -511,6 +546,7 @@ function valid(): Record<string, Doc> {
     'action-says-done.oad.json': saysDone(),
     'list-move-board.oad.json': moveBoard(),
     'list-reorder-board.oad.json': reorderBoard(),
+    'assets-carried.oad.json': assetsCarried(),
   };
 }
 
@@ -2632,6 +2668,22 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   }));
   bad('types-macro-mismatch.oad.json', 'expression.typeMismatch', '/state/count/derive', ledger('A filter keeps the elements for which a number holds.', {
     state: { count: { type: 'number', derive: 'size(state.deposits.filter(d, d.amount))' } },
+  }));
+
+  // Assets
+  const shows = (description: string, assets: Doc): Doc => fixture(description, { ...CORE_USES, assets, surfaces: view(showsImage('asset:logo'), { title: 'Home' }) });
+  bad('asset-digest-mismatch.oad.json', 'asset.digestMismatch', '/assets/logo/digest', shows('The digest of the bytes of an asset\'s data is not the digest its entry gives.', { logo: { ...LOGO, digest: digestBytesSync(png(5, 5)) } }));
+  bad('asset-unrecognized.oad.json', 'asset.unrecognized', '/assets/logo/data', shows('The bytes of an asset\'s data are text, not a PNG, JPEG, WebP or GIF picture.', { logo: rawAsset('image/png', new TextEncoder().encode('This text is not a picture.')) }));
+  bad('asset-type-mismatch.oad.json', 'asset.typeMismatch', '/assets/logo/type', shows('The bytes of an asset\'s data are a GIF picture, but its type says image/png.', { logo: { ...asset(gif(2, 2)), type: 'image/png' } }));
+  bad('asset-too-large.oad.json', 'asset.tooLarge', '/assets/logo/data', shows('The header of the picture in an asset\'s data gives a width of 5000 pixels, more than 4096.', { logo: rawAsset('image/png', pngHeaderOnly(5000, 10)) }));
+  bad('asset-size-mismatch.oad.json', 'asset.sizeMismatch', '/assets/logo/width', shows('An asset\'s width is 8, but the picture in its data is 4 pixels wide.', { logo: { ...LOGO, width: 8 } }));
+  bad('asset-unknown.oad.json', 'asset.unknown', '/surfaces/visual/views/home/body/props/source', fixture('An image names asset:logo, but the definition has no asset of that name.', { ...CORE_USES, surfaces: view(showsImage('asset:logo'), { title: 'Home' }) }));
+  bad('asset-unused.oad.json', 'asset.unused', '/assets/spare', shows('No remote prop names asset:spare, and none holds an expression that could.', { logo: LOGO, spare: asset(jpeg(8, 8), false) }));
+  bad('asset-count-beyond-floor.oad.json', 'asset.countBeyondFloor', '/assets', fixture('The definition has 65 assets, one more than every host accepts; it is valid, and the check warns.', {
+    ...CORE_USES,
+    assets: Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`frame${i}`, asset(webpLossless(2, 2 + i), false)])),
+    state: { frame: { type: 'integer', initial: 0 } },
+    surfaces: view(showsImage('=`asset:frame${state.frame}`', 'The current frame'), { title: 'Home' }),
   }));
 
   // Design systems, checked against the registry

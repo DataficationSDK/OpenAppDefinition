@@ -514,7 +514,28 @@ export interface Definition {
   parts?: Record<string, Part>;
   exports?: Exports;
   surfaces?: Surfaces;
+  assets?: Record<string, AssetEntry>;
   extensions?: Record<string, Record<string, unknown>>;
+}
+
+/** The media types an asset may have. */
+export type AssetType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+
+/**
+ * A picture that is part of the app, named in `assets`. `digest` says which
+ * bytes the asset is; `data`, when present, carries those bytes as canonical
+ * base64. A remote prop refers to it as `asset:<name>`.
+ */
+export interface AssetEntry {
+  type: AssetType;
+  digest: string;
+  data?: string;
+  width?: number;
+  height?: number;
+  /** The absolute http or https address the bytes came from, for people. A host never loads it. */
+  source?: string;
+  /** One line that credits the author and the license. */
+  credit?: string;
 }
 
 // Catalogs and contracts
