@@ -95,7 +95,7 @@ test('every control item says what is drawn: the control, its fallback, the decl
                 { control: 'core:progress', props: { value: '=state.v', label: 'P' } },
                 { control: 'core:chart', props: { kind: 'bar', items: '=state.xs', category: 'date', series: [{ field: 'amount', label: 'A' }], label: 'C' }, fallback: { control: 'core:text', props: { value: 'no chart' } } },
                 { control: 'w:slider', props: { label: 'S' }, bind: { value: 'state.v' } },
-                { control: 'core:image', props: { source: 'asset:x', alt: 'I' } },
+                { control: 'core:image', props: { source: 'picture-x', alt: 'I' } },
               ],
             },
           },
