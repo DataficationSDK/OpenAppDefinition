@@ -72,7 +72,7 @@ import type { Place } from './place.ts';
 import { PageViews } from './shown.ts';
 import type { PageView } from './shown.ts';
 import { HostRequests } from './requests.ts';
-import { loadSource } from './source.ts';
+import { DEFAULT_DEFINITION_BYTES, loadSource } from './source.ts';
 import type { AppSource, LoadedSource, Person } from './source.ts';
 import { terminalText } from './text.ts';
 
@@ -116,6 +116,13 @@ export interface RunLimits {
   uploadsPerAddress: number;
   /** Uploads under way at once across the addresses of everyone but the owner. Default 4. */
   uploads: number;
+  /**
+   * Largest app definition the host takes, in bytes as compact JSON in
+   * UTF-8. Default 16 MiB. Its file may be three times as large, room for
+   * indentation, with 3 MiB more for the pictures it carries. Every host
+   * takes at least 2621440 (2.5 MiB); a lower number refuses more.
+   */
+  definitionBytes: number;
 }
 
 export interface RunTimeouts {
@@ -339,6 +346,7 @@ export const DEFAULT_LIMITS: Readonly<RunLimits> = Object.freeze({
   waitingUploadBytes: 16 * 1024 * 1024,
   uploadsPerAddress: 2,
   uploads: 4,
+  definitionBytes: DEFAULT_DEFINITION_BYTES,
 });
 
 /**
@@ -2295,7 +2303,7 @@ async function startApp(options: RunOptions, old: AppServer | undefined): Promis
   if (options.clipboard !== undefined && options.clipboard !== 'device' && options.clipboard !== 'memory') throw new HostError('host.options', 'clipboard must be "device" or "memory".');
   if (options.keptInside !== undefined && typeof options.keptInside !== 'boolean') throw new HostError('host.options', 'keptInside must be true or false.');
   const log = safeLog(options.log);
-  const loaded = await loadSource(options);
+  const loaded = await loadSource(options, { definitionBytes: limits.definitionBytes });
   if (old !== undefined) {
     const was = old.served;
     if (loaded.linked.definition.id !== was.linked.definition.id) {

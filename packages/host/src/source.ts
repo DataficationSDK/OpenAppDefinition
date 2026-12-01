@@ -36,6 +36,7 @@ import type { SampleProblem, TreeBinding } from '@openappdefinition/providers';
 import type { SampleDocument } from '@openappdefinition/providers';
 import type { Principal } from '@openappdefinition/runtime';
 import { HostError, messageOf } from './errors.ts';
+import { limitWords, sizeWords } from './text.ts';
 import { readConfig } from './assemble.ts';
 
 export interface AppSource {
@@ -230,7 +231,49 @@ function sampleWarnings(linked: Linked, sample: unknown): string[] {
   }
   return problems.map((p) => `sample document: ${p.path === '' ? '' : `${q(p.path)}: `}${sampleWords(p, at.get(p.path) ?? [], bindings)}`);
 }
+/** The largest sample document, catalog or other document read beside a definition, in bytes. */
 const MAX_DOCUMENT_BYTES = 16 * 1024 * 1024;
+/**
+ * The largest definition a host takes by default, in bytes as compact JSON
+ * in UTF-8: 16 MiB, as large as a definition file could be before the limit
+ * was a setting (`RunLimits.definitionBytes`). Every host takes at least
+ * 2.5 MiB.
+ */
+export const DEFAULT_DEFINITION_BYTES = 16 * 1024 * 1024;
+/** The room a definition file keeps for the pictures an app may carry, in bytes: 2.5 MiB of picture text, with the names of 64 entries, rounded up. */
+const PICTURE_ROOM_BYTES = 3 * 1024 * 1024;
+
+/**
+ * The largest definition file read for a limit of `definitionBytes`: three
+ * times the definition, room for it written with indentation, with the room
+ * for pictures.
+ */
+export function definitionFileBytes(definitionBytes: number): number {
+  return 3 * definitionBytes + PICTURE_ROOM_BYTES;
+}
+
+/** How large a definition a load takes. */
+export interface LoadBounds {
+  /** The largest definition, in bytes as compact JSON in UTF-8. Default `DEFAULT_DEFINITION_BYTES`. */
+  definitionBytes?: number;
+}
+
+/**
+ * Refuses a definition larger than `limit` as compact JSON, in words that
+ * say its size and the limit. The pictures an app carries, its top-level
+ * `assets` member, are not counted: they have bounds of their own, and the
+ * file bound keeps room for them.
+ */
+function checkDefinitionSize(definition: object, limit: number, name: string): void {
+  let bytes: number;
+  try {
+    const { assets: _pictures, ...counted } = definition as Record<string, unknown>;
+    bytes = Buffer.byteLength(JSON.stringify(counted), 'utf8');
+  } catch {
+    return;
+  }
+  if (bytes > limit) throw new HostError('host.definition', `The definition ${name} is ${sizeWords(bytes)} as compact JSON, more than the ${limitWords(limit)} this host takes.`);
+}
 const MAX_SOURCE_HINTS = 32;
 
 export const DEFAULT_PERSON = Object.freeze({ id: 'local-user', name: 'You' });
@@ -302,7 +345,7 @@ export function personOf(person: AppSource['person']): Principal {
   return { id: p.id, kind: 'person', ...(p.name === undefined ? {} : { name: p.name }), roles: [], onBehalfOf: null };
 }
 
-async function readJsonFile(path: string, what: string, code: 'host.definition' | 'host.sample'): Promise<unknown> {
+async function readJsonFile(path: string, what: string, code: 'host.definition' | 'host.sample', maxBytes = MAX_DOCUMENT_BYTES): Promise<unknown> {
   let s;
   try {
     s = await stat(path);
@@ -311,7 +354,7 @@ async function readJsonFile(path: string, what: string, code: 'host.definition' 
     throw new HostError(code, missing ? `The ${what} ${path} does not exist.` : `The ${what} ${path} could not be read: ${messageOf(e)}`, { cause: e });
   }
   if (!s.isFile()) throw new HostError(code, `The ${what} ${path} is not a file.`);
-  if (s.size > MAX_DOCUMENT_BYTES) throw new HostError(code, `The ${what} ${path} is larger than ${MAX_DOCUMENT_BYTES} bytes.`);
+  if (s.size > maxBytes) throw new HostError(code, `The ${what} ${path} is ${sizeWords(s.size)}, more than the ${limitWords(maxBytes)} this host reads.`);
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path));
@@ -499,14 +542,14 @@ async function keptIn(written: string, homes: readonly string[]): Promise<{ writ
   return { written: at, real };
 }
 
-type Inside = { bytes: Buffer } | { problem: 'missing' | 'not a file' | 'too large' | 'unreadable' };
+type Inside = { bytes: Buffer } | { problem: 'missing' | 'not a file' | 'too large' | 'unreadable'; size?: number };
 
-/** Reads a regular file by its real path, at most `MAX_DOCUMENT_BYTES`; a link, a pipe, a device or a folder is not read. */
-async function readInside(real: string): Promise<Inside> {
+/** Reads a regular file by its real path, at most `maxBytes`; a link, a pipe, a device or a folder is not read. */
+async function readInside(real: string, maxBytes = MAX_DOCUMENT_BYTES): Promise<Inside> {
   try {
     const s = await lstat(real);
     if (!s.isFile()) return { problem: 'not a file' };
-    if (s.size > MAX_DOCUMENT_BYTES) return { problem: 'too large' };
+    if (s.size > maxBytes) return { problem: 'too large', size: s.size };
   } catch (e) {
     return { problem: isMissing(e) ? 'missing' : 'unreadable' };
   }
@@ -525,7 +568,7 @@ async function readInside(real: string): Promise<Inside> {
       const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
       if (bytesRead === 0) break;
       total += bytesRead;
-      if (total > MAX_DOCUMENT_BYTES) return { problem: 'too large' };
+      if (total > maxBytes) return { problem: 'too large' };
       chunks.push(Buffer.from(chunk.subarray(0, bytesRead)));
     }
     return { bytes: Buffer.concat(chunks, total) };
@@ -537,10 +580,11 @@ async function readInside(real: string): Promise<Inside> {
 }
 
 /** The definition or the sample of a confined load, by its real path, named `name` in every message. */
-async function readConfinedJson(real: string, what: string, name: string, code: 'host.definition' | 'host.sample'): Promise<unknown> {
-  const read = await readInside(real);
+async function readConfinedJson(real: string, what: string, name: string, code: 'host.definition' | 'host.sample', maxBytes = MAX_DOCUMENT_BYTES): Promise<unknown> {
+  const read = await readInside(real, maxBytes);
   if ('problem' in read) {
-    const why = { missing: 'does not exist', 'not a file': 'is not a file', 'too large': `is larger than ${MAX_DOCUMENT_BYTES} bytes`, unreadable: 'could not be read' }[read.problem];
+    const large = `is ${read.size === undefined ? `more than the ${limitWords(maxBytes)}` : `${sizeWords(read.size)}, more than the ${limitWords(maxBytes)}`} this host reads`;
+    const why = { missing: 'does not exist', 'not a file': 'is not a file', 'too large': large, unreadable: 'could not be read' }[read.problem];
     throw new HostError(code, `The ${what} ${name} ${why}.`);
   }
   let text: string;
@@ -560,7 +604,7 @@ async function readConfinedJson(real: string, what: string, name: string, code: 
 async function addConfinedDocument(registry: MemoryRegistry, real: string, name: string, kind: string, warnings: string[]): Promise<unknown> {
   const read = await readInside(real);
   if ('problem' in read) {
-    if (read.problem === 'too large') warnings.push(`${q(name)} is larger than ${MAX_DOCUMENT_BYTES} bytes and was not read`);
+    if (read.problem === 'too large') warnings.push(`${q(name)} is more than the ${limitWords(MAX_DOCUMENT_BYTES)} this host reads and was not read`);
     else if (read.problem !== 'not a file') warnings.push(`${q(name)} could not be read`);
     return undefined;
   }
@@ -825,9 +869,10 @@ interface Read {
 }
 
 /** Reads the definition, its registry and its sample as a load that is not confined does. */
-async function readOpen(source: AppSource, path: string): Promise<Read> {
-  const definition = await readJsonFile(path, 'definition file', 'host.definition');
+async function readOpen(source: AppSource, path: string, limit: number): Promise<Read> {
+  const definition = await readJsonFile(path, 'definition file', 'host.definition', definitionFileBytes(limit));
   if (definition === null || typeof definition !== 'object' || Array.isArray(definition)) throw new HostError('host.definition', `The definition file ${path} does not hold a definition object.`);
+  checkDefinitionSize(definition, limit, `file ${path}`);
   const warnings: string[] = [];
   const registry = await buildRegistry(path, definition, source.registry ?? [], warnings, source.included === undefined);
 
@@ -851,7 +896,7 @@ async function readOpen(source: AppSource, path: string): Promise<Read> {
 }
 
 /** Reads the definition, its registry and its sample as a confined load does. */
-async function readConfined(source: AppSource, path: string): Promise<Read> {
+async function readConfined(source: AppSource, path: string, limit: number): Promise<Read> {
   const homes = await homeFolders();
   const name = source.definition;
   const kept = source.within === undefined ? undefined : await keptIn(source.within, homes);
@@ -897,8 +942,9 @@ async function readConfined(source: AppSource, path: string): Promise<Read> {
   if (kept !== undefined && folder !== kept.real && !within(folder, kept.real)) {
     throw new HostError('host.options', `The definition file ${name} leads outside the folder the apps are kept in (within), so it was not opened.`);
   }
-  const definition = await readConfinedJson(real, 'definition file', name, 'host.definition');
+  const definition = await readConfinedJson(real, 'definition file', name, 'host.definition', definitionFileBytes(limit));
   if (definition === null || typeof definition !== 'object' || Array.isArray(definition)) throw new HostError('host.definition', `The definition file ${name} does not hold a definition object.`);
+  checkDefinitionSize(definition, limit, `file ${name}`);
   // The checks of a document that is not a definition would repeat what it holds.
   if ((definition as { oad?: unknown }).oad !== OAD_VERSION) throw new HostError('host.definition', `The definition file ${name} is not an OAD ${OAD_VERSION} definition: its oad field is not "${OAD_VERSION}".`);
   const warnings: string[] = [];
@@ -935,7 +981,9 @@ async function readConfined(source: AppSource, path: string): Promise<Read> {
 }
 
 /** Reads and checks an app from disk. Every failure is a `HostError` with a message a person can act on. */
-export async function loadSource(source: AppSource): Promise<LoadedSource> {
+export async function loadSource(source: AppSource, bounds: LoadBounds = {}): Promise<LoadedSource> {
+  const limit = bounds.definitionBytes ?? DEFAULT_DEFINITION_BYTES;
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new HostError('host.options', 'definitionBytes must be a whole number of bytes of at least 1.');
   if (source === null || typeof source !== 'object' || typeof source.definition !== 'string' || source.definition === '') {
     throw new HostError('host.options', 'Name the definition file to run.');
   }
@@ -969,7 +1017,7 @@ export async function loadSource(source: AppSource): Promise<LoadedSource> {
   const config = readConfig(source.config);
   const path = resolve(source.definition);
   const confined = source.confined === true;
-  const { definition, registry, warnings, sample, samplePath, name: named } = confined ? await readConfined(source, path) : await readOpen(source, path);
+  const { definition, registry, warnings, sample, samplePath, name: named } = confined ? await readConfined(source, path, limit) : await readOpen(source, path, limit);
   for (const doc of included ?? []) {
     if (!registry.tryAdd(doc)) throw withWarnings(new HostError('host.options', `An included definition, ${q(String((doc as { id: string }).id))}, has no semantic version.`), warnings);
   }

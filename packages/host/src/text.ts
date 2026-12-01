@@ -52,3 +52,28 @@ export function terminalText(value: unknown, max = 2000): string {
   const chars = [...s];
   return chars.length <= max ? s : `${chars.slice(0, Math.max(1, max - 1)).join('')}...`;
 }
+
+/** One decimal at most, without a trailing zero. */
+function decimal(n: number): string {
+  return String(Number(n.toFixed(1)));
+}
+
+/**
+ * A number of bytes in a person's words, in KB or MB with one decimal at
+ * most (a KB is 1024 bytes, an MB 1024 KB). A size is rounded up and a limit
+ * (`limitWords`) rounded down, so that a size one byte over a limit never
+ * reads as the limit itself.
+ */
+export function sizeWords(bytes: number, round: 'up' | 'down' = 'up'): string {
+  const step = round === 'up' ? Math.ceil : Math.floor;
+  if (bytes < 1024 * 1024) {
+    const kb = step((bytes / 1024) * 10) / 10;
+    return kb >= 1024 ? '1 MB' : `${decimal(kb)} KB`;
+  }
+  return `${decimal(step((bytes / (1024 * 1024)) * 10) / 10)} MB`;
+}
+
+/** A limit in a person's words, rounded down: see `sizeWords`. */
+export function limitWords(bytes: number): string {
+  return sizeWords(bytes, 'down');
+}

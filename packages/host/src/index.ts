@@ -14,8 +14,8 @@ export { HostError } from './errors.ts';
 export type { HostErrorCode } from './errors.ts';
 
 // Building blocks for other hosts.
-export { DEFAULT_PERSON, MAX_DEVICES, MAX_INCLUDED_DEFINITIONS, MAX_PEOPLE, buildRegistry, loadSource, peopleOf, personOf } from './source.ts';
-export type { AppSource, LoadedSource, Person, PersonSpec } from './source.ts';
+export { DEFAULT_DEFINITION_BYTES, DEFAULT_PERSON, MAX_DEVICES, MAX_INCLUDED_DEFINITIONS, MAX_PEOPLE, buildRegistry, definitionFileBytes, loadSource, peopleOf, personOf } from './source.ts';
+export type { AppSource, LoadBounds, LoadedSource, Person, PersonSpec } from './source.ts';
 export { AppData, ObservedAuditLog, openAppData } from './data.ts';
 export type { AppDataOptions } from './data.ts';
 export { FileFolder } from './files.ts';
@@ -42,7 +42,7 @@ export type { KeptNotification, NotificationBounds, PageNotification } from './n
 export { INFO_PARTS, answerInfo } from './info.ts';
 export type { InfoOptions, InfoPart } from './info.ts';
 export { validateDecisions } from './decisions.ts';
-export { terminalText } from './text.ts';
+export { limitWords, sizeWords, terminalText } from './text.ts';
 export { writeFileAtomic } from './fsutil.ts';
 export { FILE_CSP, bundleScript, codeFromStrings, iconSvg, manifestJson, pageCsp, pageHtml } from './page.ts';
 export type { BundleOptions, PageData, ScriptBundle } from './page.ts';
