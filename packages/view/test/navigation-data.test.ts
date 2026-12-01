@@ -47,8 +47,9 @@ function chat(extra: { channels?: unknown[]; navigation?: unknown[]; scope?: str
           ] } },
           channel: { title: '=view.id', input: { id: { type: 'string' } }, body: { control: 'core:stack', children: [
             { control: 'core:textInput', id: 'draft', props: { label: 'Draft' } },
-            { control: 'core:button', id: 'deeper', props: { label: 'Deeper' }, on: { press: { navigate: 'newChannel' } } },
+            { control: 'core:button', id: 'deeper', props: { label: 'Deeper' }, on: { press: { navigate: 'members', with: { id: '=view.id' } } } },
           ] } },
+          members: { title: '=`Members of ${view.id}`', input: { id: { type: 'string' } }, body: { control: 'core:text', props: { value: 'Members' } } },
           newChannel: { title: 'New channel', body: { control: 'core:text', props: { value: 'Name it' } } },
         },
       },
@@ -88,7 +89,7 @@ test('resolution: sections in order, one for each element, with labels, counts a
   assert.match(renderText(t), /^sections: \*"Activity" \(activity, icon bell\), \["Channels": "General" \(channel, count 2\), "Random" \(channel\), "New channel" \(newChannel, icon add\)\], "General again" \(channel\), \["Leads": "Lead activity" \(activity\)\]$/m, 'a group in brackets, so that a section after it is plainly not in it');
 });
 
-test('choosing: by key, the section\'s view opens with its input; a section and a navigate step to the same view and input mark the first section that equals it; choosing the open one returns to it', async () => {
+test('choosing: by key, the section\'s view opens with its input; a section and a navigate step to the same view and input choose and mark the first section that equals it; choosing the open one returns to it', async () => {
   const { session } = await open(chat());
   assert.equal(code(await session.chooseSection('@1.0["c2"]')), 'ok');
   let t = session.current();
@@ -109,10 +110,13 @@ test('choosing: by key, the section\'s view opens with its input; a section and 
   t = session.current();
   assert.equal(t.depth, 1);
   assert.equal(find(t, 'draft').props['value'], 'kept');
-  // A plain section is chosen by its view's name; a navigate step to a view and input marks its section.
+  // A plain section is chosen by its view's name; a navigate step to a section's view and input chooses that section, which is then marked.
   assert.equal(code(await session.chooseSection('activity')), 'ok');
   assert.equal(code(await session.event(find(session.current(), 'toC2').key, 'press', {})), 'ok');
-  assert.deepEqual(shown(session.current()), ['*Activity', 'General(2)', 'Random(0)', 'New channel', 'General again', 'Lead activity'], 'only the bottom of the stack is marked');
+  t = session.current();
+  assert.equal(t.depth, 1);
+  assert.equal(t.views[0]!.title, 'c2');
+  assert.deepEqual(shown(t), ['Activity', 'General(2)', '*Random(0)', 'New channel', 'General again', 'Lead activity']);
 });
 
 test('a key that is no longer offered changes nothing; the painter is sent the navigation as it is now', async () => {

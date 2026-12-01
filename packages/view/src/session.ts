@@ -10,14 +10,14 @@ import type { App, ConfirmPrompt } from '@openappdefinition/runtime';
 import { coreModels } from './core-models.ts';
 import { DesignContext } from './design.ts';
 import { checkFields, typeProblem } from './fields.ts';
-import { cutToFit, deepFreeze, isObject, jsonText, messageOf, own, sharedValues, toJson } from './json.ts';
+import { cutToFit, deepFreeze, isObject, jsonEqual, jsonText, messageOf, own, sharedValues, toJson } from './json.ts';
 import type { ControlModel, EventContext, EventNode, EventOutcome, ModelServices } from './model.ts';
 import { Evaluator, bindingContext, errorText, inputDefaults, resolveView } from './resolver.ts';
 import type { NodeRecord, OutputWrite } from './resolver.ts';
 import { surfaceForm } from './form.ts';
 import type { SurfaceForm } from './types.ts';
 import { resolveNavigation } from './navigation.ts';
-import type { NavigationResult } from './navigation.ts';
+import type { NavigationResult, SectionTarget } from './navigation.ts';
 import { NavigationStack } from './stack.ts';
 import type { StackEntry } from './stack.ts';
 import { SupportDecider } from './support.ts';
@@ -328,9 +328,11 @@ export class LocalSession implements ViewSession {
 
   /**
    * For a host that opens a view for the person (a notification they
-   * opened): shows `view` with `input` on top of what is open, as a
-   * `navigate` step of a handler would. Refused when the app has no such
-   * view or the input does not fit it.
+   * opened): goes to `view` with `input` as a `navigate` step of a handler
+   * would. A view the navigation offers as a section, with the input that
+   * section opens with, is that section chosen; any other view is shown on
+   * top of what is open. Refused when the app has no such view or the input
+   * does not fit it.
    */
   navigate(view: string, input?: unknown): Promise<SessionResult> {
     return this.serialize(true, async () => {
@@ -342,7 +344,8 @@ export class LocalSession implements ViewSession {
         this.notes = kept;
         return refuse(checked.message, 'action.invalidInput');
       }
-      this.stack.go(view, checked.input);
+      if (this.offersSection(view, checked.input, this.offeredSections())) this.stack.choose(view, checked.input);
+      else this.stack.go(view, checked.input);
       // The notes about the new view's input are kept; those about the view before go.
       this.viewChanged(this.notes);
       this.resolveNow();
@@ -811,7 +814,10 @@ export class LocalSession implements ViewSession {
   }
 
   /**
-   * The navigation one handler asked for, in order. A named view returns to
+   * The navigation one handler asked for, in order. A named view that the
+   * navigation offers now as a section, with the input that section opens
+   * with, is that section chosen: the stack is replaced with it, or returns
+   * to it when it is already at the bottom. Any other named view returns to
    * the visit on the stack with that view and equal input, or is pushed;
    * `back` closes the current view; `back` and then a named view replaces
    * the current one, also when it is the only one.
@@ -821,6 +827,8 @@ export class LocalSession implements ViewSession {
     this.notes = [];
     let backAtBottom = false;
     let changed = false;
+    // The offered sections are looked at once, when a named view first needs them; the handler's writes are already in.
+    let offered: readonly SectionTarget[] | undefined;
     for (const n of list) {
       if (!isObject(n) || typeof n.target !== 'string') continue;
       if (n.target === 'back') {
@@ -833,7 +841,9 @@ export class LocalSession implements ViewSession {
         this.note('view.navigate', checked.message, checked.detail);
         continue;
       }
-      if (backAtBottom) this.stack.replaceBottom(n.target, checked.input);
+      offered ??= this.offeredSections();
+      if (this.offersSection(n.target, checked.input, offered)) this.stack.choose(n.target, checked.input);
+      else if (backAtBottom) this.stack.replaceBottom(n.target, checked.input);
       else this.stack.go(n.target, checked.input);
       backAtBottom = false;
       changed = true;
@@ -868,6 +878,25 @@ export class LocalSession implements ViewSession {
     } catch {
       this.scheduled = false;
     }
+  }
+
+  /**
+   * The sections the navigation offers now, each with the input its view
+   * opens with after that view's defaults: none when the app declares no
+   * navigation or it cannot be resolved.
+   */
+  private offeredSections(): readonly SectionTarget[] {
+    try {
+      const nav = this.navigation();
+      return nav === null ? [] : [...nav.targets.values()];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Whether one of `offered` opens `view` with an input equal to `input`. */
+  private offersSection(view: string, input: Record<string, Json>, offered: readonly SectionTarget[]): boolean {
+    return offered.some((t) => t.view === view && jsonEqual(t.input, input));
   }
 
   /** The main navigation as it is now, or `null` when the app declares none. */
