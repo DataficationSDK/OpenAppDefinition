@@ -964,6 +964,8 @@ A picture is recognized from its header alone, read without decoding the picture
 | `image/webp` | `RIFF`, four bytes, `WEBP`, then a first chunk whose 32-bit little-endian size (offset 16) is at least 10 for `VP8 ` and `VP8X` and at least 5 for `VP8L`, and whose header lies within the bytes: for `VP8 `, a key frame (bit 0 of the byte at offset 20 is 0) with the start code `9D 01 2A` at offset 23; for `VP8L`, the byte `2F` at offset 20 and 0 in the top three bits of the 32-bit little-endian integer at offset 21; for `VP8X`, 30 bytes in all. | `VP8 `: the low 14 bits of the 16-bit little-endian integers at offsets 26 and 28. `VP8L`: bits 0 to 13 and bits 14 to 27 of the integer at offset 21, each plus one. `VP8X`: the 24-bit little-endian integers at offsets 24 and 27, each plus one. |
 | `image/gif` | `GIF87a` or `GIF89a`, at least 13 bytes. | The 16-bit little-endian integers at offsets 6 and 8. |
 
+**Where a picture was taken.** A photo's metadata often says where it was taken: the GPS directory of its EXIF data, or GPS properties of its XMP data. Carried in an asset, that place travels to everyone who receives the definition, though nothing shows it. A tool that adds a picture to a definition for its author SHOULD remove that location from the picture first, and leave the rest of the picture as it is, so that the `digest` is of the bytes without it. A validator SHOULD warn about a carried picture that holds a location, naming the asset; a definition that has one is still valid. A host shows a picture as it is: it MUST NOT change the bytes of an asset, since they must keep their digest.
+
 The sizes of a definition and of its assets that every host accepts are given in section 18.1.
 
 ## 13. Parts: building apps from apps

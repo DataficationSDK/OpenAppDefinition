@@ -216,6 +216,8 @@ Why: in 0.1 a definition with a misspelled field inside an expression validated 
 
 **Sizes every host accepts.** `core.md` section 18.1 names the sizes every host MUST accept: 2,621,440 bytes for a definition without the `data` of its assets, 64 assets, and 1,048,576 characters of `data` for one asset and 2,621,440 for all of them. A larger definition is valid, and a validator warns about it. Why: 0.1 named no size, so an author could not know what every host would load. *No change.*
 
+**Where a carried picture was taken.** A tool that adds a picture to a definition removes the location its metadata holds (EXIF GPS data and XMP GPS properties) before the digest is taken; a validator warns about a carried picture that still holds one; a host shows pictures as they are (`core.md` section 12.5). Why: a photo from a phone says where it was taken, and carried in an app that place went to everyone who received the file, unseen. *No change.*
+
 ## 9. Expressions
 
 These are defined in `expressions.md`.
