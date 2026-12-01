@@ -29,7 +29,7 @@ test('oad asset add removes the place where a photo was taken before its digest 
     const r = await s.oad('asset', 'add', 'app.oad.json', 'hero', 'photo.jpg');
     assert.equal(r.code, 0, r.stderr);
     const lines = r.stdout.split('\n');
-    assert.match(lines[0]!, /^Added the picture hero to app\.oad\.json: a JPEG picture of 9 by 7 pixels/);
+    assert.match(lines[0]!, /^Added the picture hero to app\.oad\.json: a JPEG picture of 7 by 9 pixels/);
     assert.equal(lines[1], SENTENCE);
     assertNoPictureData(r.stdout + r.stderr, photo);
     const def = JSON.parse(readFileSync(s.app, 'utf8'));

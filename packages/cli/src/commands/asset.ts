@@ -42,7 +42,7 @@ import {
   isAssetName,
   locationRemovalSentence,
   makeAssetEntry,
-  readPictureHeader,
+  pictureShownSize,
   removePictureLocation,
   splitAssets,
   withoutAssetData,
@@ -233,11 +233,11 @@ async function addAsset(argv: readonly string[], ctx: Context): Promise<number> 
   }
   const pictureLabel = shown(picture);
   // A picture that does not fit (too many bytes or pixels, or a HEIC) is made to fit on a Mac, so a larger file is read there.
-  const fitting: FitSettings = { enabled: !parsed.flags.has('no-shrink'), ...(ctx.io.testOnlyFit === undefined ? {} : { testOnly: ctx.io.testOnlyFit }) };
+  const fitting: FitSettings = { enabled: !parsed.flags.has('no-shrink'), count, ...(ctx.io.testOnlyFit === undefined ? {} : { testOnly: ctx.io.testOnlyFit }) };
   const available = await fitAvailable(fitting);
   const read = await readBounded(ctx.path(picture), pictureLabel, available === 'ok' ? MAX_FIT_INPUT_BYTES : FLOOR_ASSET_BYTES, (size) => new InputError('asset.dataBeyondFloor', size === undefined
     ? `${pictureLabel}: the picture is larger than the ${bytesWords(FLOOR_ASSET_BYTES)} every host accepts for one picture, whose base64 is ${count(FLOOR_ASSET_DATA_CHARS)} characters; nothing was written`
-    : refusalWords(pictureLabel, fitRefusal(size, { heif: false }, available === 'ok' ? 'input-too-large' : available))));
+    : refusalWords(pictureLabel, fitRefusal(size, { heif: false }, available === 'ok' ? 'input-too-large' : available, count))));
   const fit = await fitPicture(read, fitting);
   if (fit.kind === 'refused') throw new InputError(fit.code === 'not-carried' ? 'asset.unrecognized' : read.length > FLOOR_ASSET_BYTES ? 'asset.dataBeyondFloor' : 'asset.tooLarge', refusalWords(pictureLabel, fit));
   // The place where the picture was taken does not go into the app: it is removed before the digest is taken.
@@ -246,7 +246,7 @@ async function addAsset(argv: readonly string[], ctx: Context): Promise<number> 
   const removedSentence = locationRemovalSentence(cleaned);
   const made = makeAssetEntry(bytes);
   if (!made.ok) {
-    const header = readPictureHeader(bytes);
+    const header = pictureShownSize(bytes);
     const why = made.code === 'asset.tooLarge' && header !== undefined
       ? `the picture is ${count(header.width)} by ${count(header.height)} pixels; every host accepts at most ${count(ASSET_MAX_SIDE)} pixels on each side`
       : made.code === 'asset.unrecognized' ? 'this is not a PNG, JPEG, WebP or GIF picture whose header can be read' : made.message;

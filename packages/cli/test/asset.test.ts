@@ -131,10 +131,10 @@ test('oad asset add refuses a picture beyond what every host accepts, at each ed
     s.put('higher.png', pngHeaderOnly(1, 4097));
     assert.equal((await s.oad('asset', 'add', 'app.oad.json', 'wide', 'wide.png')).code, 0);
     // Making a picture fit is off here, so the edges are the same on any system.
-    for (const [file, size] of [['wider.png', '4097 by 1'], ['higher.png', '1 by 4097']] as const) {
+    for (const [file, size] of [['wider.png', '4,097 by 1'], ['higher.png', '1 by 4,097']] as const) {
       const r = await s.oad('asset', 'add', 'app.oad.json', 'big', file, '--no-shrink');
       assert.equal(r.code, 1, file);
-      assert.equal(r.stderr, `oad: ${file}: the picture is 0.1 KB and ${size} pixels, more than the 4096 pixels a side one picture may have; making pictures smaller is turned off for these tools; nothing was written: make it smaller first, such as 2048 pixels on its longer side as a JPEG, which fits\n`);
+      assert.equal(r.stderr, `oad: ${file}: the picture is 0.1 KB and ${size} pixels, more than the 4,096 pixels a side one picture may have; making pictures smaller is turned off for these tools; nothing was written: make it smaller first, such as 2,048 pixels on its longer side as a JPEG, which fits\n`);
     }
     // Bytes: the largest picture every host accepts goes in; one byte more does not.
     s.put('largest.png', pngOfLength(FLOOR_ASSET_BYTES, 3, 3));
@@ -144,7 +144,7 @@ test('oad asset add refuses a picture beyond what every host accepts, at each ed
     assert.match(largest.stdout, /786,432 bytes \(768 KB\)/);
     const over = await s.oad('asset', 'add', 'app.oad.json', 'over', 'over.png', '--no-shrink');
     assert.equal(over.code, 1);
-    assert.equal(over.stderr, 'oad: over.png: the picture is 768.1 KB, more than the 768 KB (786432 bytes) one picture may have; making pictures smaller is turned off for these tools; nothing was written: make it smaller first, such as 2048 pixels on its longer side as a JPEG, which fits\n');
+    assert.equal(over.stderr, 'oad: over.png: the picture is 768.1 KB, more than the 768 KB (786,432 bytes) one picture may have; making pictures smaller is turned off for these tools; nothing was written: make it smaller first, such as 2,048 pixels on its longer side as a JPEG, which fits\n');
     assert.deepEqual(Object.keys(readJson(s.app).assets), ['wide', 'largest']);
   } finally {
     s.done();

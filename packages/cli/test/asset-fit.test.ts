@@ -29,7 +29,7 @@ test('oad asset add makes a photo over the limit fit on a Mac, says how in its f
     const r = await run(['asset', 'add', 'app.oad.json', 'hero', 'photo.jpg'], { cwd: s.dir, testOnlyFit: { tempRoot: s.tempRoot } });
     assert.equal(r.code, 0, r.stderr);
     const lines = r.stdout.split('\n');
-    assert.match(lines[0]!, /^The photo was made smaller to fit in the app: from 1800 by 1200 pixels \([\d.]+ MB\) to (\d+) by (\d+) \([\d.]+ KB\)\.$/);
+    assert.match(lines[0]!, /^The photo was made smaller to fit in the app: from 1,800 by 1,200 pixels \([\d.]+ MB\) to ([\d,]+) by ([\d,]+) \([\d.]+ KB\)\.$/);
     assert.match(lines[1]!, /^Added the picture hero to app\.oad\.json: a JPEG picture of /);
     assert.equal(lines[2], 'The place where the picture was taken was removed from it.');
     const def = JSON.parse(readFileSync(s.app, 'utf8')) as Def;
@@ -58,13 +58,13 @@ test('oad asset add --no-shrink, another system and a tool that fails: refused w
     writeFileSync(join(s.dir, 'big.png'), big);
     const off = await run(['asset', 'add', 'app.oad.json', 'hero', 'big.png', '--no-shrink'], { cwd: s.dir });
     assert.equal(off.code, 1);
-    assert.equal(off.stderr, `oad: big.png: the picture is ${(Math.ceil((big.length / 1024) * 10) / 10).toString()} KB, more than the 768 KB (786432 bytes) one picture may have; making pictures smaller is turned off for these tools; nothing was written: make it smaller first, such as 2048 pixels on its longer side as a JPEG, which fits\n`);
+    assert.equal(off.stderr, `oad: big.png: the picture is ${(Math.ceil((big.length / 1024) * 10) / 10).toString()} KB, more than the 768 KB (786,432 bytes) one picture may have; making pictures smaller is turned off for these tools; nothing was written: make it smaller first, such as 2,048 pixels on its longer side as a JPEG, which fits\n`);
     const linux = await run(['asset', 'add', 'app.oad.json', 'hero', 'big.png'], { cwd: s.dir, testOnlyFit: { platform: 'linux' } });
     assert.match(linux.stderr, /; these tools make a picture smaller only on a Mac; nothing was written: make it smaller first/);
     const fails = join(s.dir, 'tool');
     writeFileSync(fails, '#!/bin/sh\nexit 3\n', { mode: 0o755 });
     const failed = await run(['asset', 'add', 'app.oad.json', 'hero', 'big.png'], { cwd: s.dir, testOnlyFit: { platform: 'darwin', tool: fails, tempRoot: s.tempRoot } });
-    assert.match(failed.stderr, /: the picture is [\d.]+ KB and 600 by 500 pixels, more than the 768 KB \(786432 bytes\) one picture may have; the picture tool of this Mac could not make it smaller; nothing was written/);
+    assert.match(failed.stderr, /: the picture is [\d.]+ KB and 600 by 500 pixels, more than the 768 KB \(786,432 bytes\) one picture may have; the picture tool of this Mac could not make it smaller; nothing was written/);
     assert.deepEqual(readdirSync(s.tempRoot), []);
     assert.equal(JSON.parse(readFileSync(s.app, 'utf8')).assets, undefined, 'nothing was written');
     rmSync(fails);
