@@ -140,7 +140,7 @@ An `add` at a language's path REPLACES that whole table. To add or change one te
 
 ## Adding a key
 
-Add the key to the default table first, then to every other table, and use it, in one patch. This one also chooses a text by a true or false value:
+Add the key to the default table first, then to every other table, and use it, in one patch. It also chooses a text by a true or false value:
 
 ```json patch=guests consent=no
 [
@@ -155,11 +155,11 @@ A key only in a translation is never shown: every key the app names is in the de
 
 ## A language may stay partial
 
-A language may lack texts: a person shown it reads those in another of the app's languages, along a chain that ends at the default. The checks warn once per language with the count (`localization.untranslated`), and the tools count each language in their results. A regional table holds only what differs: a table `"es-MX"` beside `"es"` gives a reader in Mexico its own words and takes the rest from `"es"`.
+A language may lack texts: a person shown it reads those in another of the app's languages, along a chain that ends at the default. The checks and tools count what each language lacks (`localization.untranslated`). A regional table holds only what differs: a table `"es-MX"` beside `"es"` gives a reader in Mexico its own words and takes the rest from `"es"`.
 
 ## Direction, numbers and dates
 
-The language shown decides everything else: Arabic, Hebrew, Persian and Urdu read right to left, and numbers, dates and plural forms follow the language with the person's region. Nothing sets direction apart from language, and nothing needs to. A chart's plot, a diagram's layout and a canvas never turn. `"=env.language"` names the language shown and `"=env.direction"` its direction, for the rare rule that needs them.
+The language shown decides everything else: Arabic, Hebrew, Persian and Urdu read right to left, and numbers, dates and plural forms follow the language with the person's region. A chart's plot, a diagram's layout and a canvas never turn. `"=env.language"` names the language shown and `"=env.direction"` its direction, for the rare rule that needs them.
 
 ## Looking as a reader of a language
 
@@ -195,3 +195,4 @@ Look as a reader of each language the app carries. A whole read of the app shows
 ## Next
 
 - `views` and `controls` for the places a text is shown; `changing` for patches; `mistakes` for the errors met most.
+- The example Front desk (`front-desk.oad.json`, a playground sample): a whole app in English, Arabic and Japanese.
