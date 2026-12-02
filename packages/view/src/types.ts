@@ -114,6 +114,15 @@ export interface ViewNode {
   display: Json;
   children: ViewNode[];
   slots: Record<string, SlotInstance[]>;
+  /**
+   * For each text prop whose language is known, its JSON Pointer within
+   * `props` (such as `/label` or `/options/0/label`) and the direction of
+   * that language. Absent when no text of the node has a known language,
+   * which is always so for a definition without `localization`. A painter
+   * orders a text it finds here by this direction, and any other text by its
+   * own first strong character.
+   */
+  texts?: Record<string, 'ltr' | 'rtl'>;
 }
 
 export interface TypeStyle {
@@ -250,6 +259,8 @@ export interface ShownView {
   position: number;
   view: string;
   title: string | null;
+  /** The direction of the language of `title` when it is known, as `ViewNode.texts` gives it for a prop; absent or `null` when it is not. */
+  titleDirection?: 'ltr' | 'rtl' | null;
   root: ViewNode | null;
   /** The key of the open dialog that makes the rest of this view unavailable, or `null`. */
   modal: string | null;
@@ -333,6 +344,14 @@ export interface ResolvedSurface {
   questions: Question[];
   design: ResolvedDesign;
   diagnostics: ViewDiagnostic[];
+  /**
+   * The language the app is shown in, or `null` for an app that declares no
+   * language. When present (`null` included) it decides for the painter;
+   * when absent the painter uses what its host told it.
+   */
+  language?: string | null;
+  /** The writing direction of `language`. When present it decides for the painter; when absent the painter uses what its host told it. */
+  direction?: 'ltr' | 'rtl';
 }
 
 export interface ViewError {
