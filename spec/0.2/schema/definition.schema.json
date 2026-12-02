@@ -104,6 +104,10 @@
       "propertyNames": { "$ref": "#/$defs/assetName" },
       "additionalProperties": { "$ref": "#/$defs/asset" }
     },
+    "localization": {
+      "description": "The app's own texts in several languages, and the language of its plain texts.",
+      "$ref": "#/$defs/localization"
+    },
     "extensions": {
       "description": "Vendor extensions keyed by reverse-DNS namespace. Hosts ignore namespaces they do not understand.",
       "$ref": "common.schema.json#/$defs/extensions"
@@ -111,6 +115,68 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "localization": {
+      "title": "localization",
+      "description": "The app's own texts in several languages. default is the language of every plain text of the document and the last table a text is looked for in; strings maps a language tag to its table of key to entry; notes says, for whoever translates, what a key's text is for. A language tag is written language[-Script][-REGION]; the semantic checks, not this schema, hold a tag to that spelling.",
+      "type": "object",
+      "required": ["default"],
+      "properties": {
+        "default": {
+          "title": "language tag",
+          "description": "The language of every plain text of the document, as a language tag. When strings is present it has a member for this tag.",
+          "type": "string"
+        },
+        "strings": {
+          "description": "Language tag to the table of that language: key to entry.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "propertyNames": { "$ref": "#/$defs/localizationKey" },
+            "additionalProperties": { "$ref": "#/$defs/localizationEntry" }
+          }
+        },
+        "notes": {
+          "description": "Key to a note for whoever translates the key's text: what it is for and what each blank holds. Never shown to a person using the app.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/localizationKey" },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "localizationKey": {
+      "title": "text key",
+      "description": "The key of a text: an ASCII letter, then ASCII letters, digits, _ or ., at most 80 characters in all. Case matters; dots only group names for a reader.",
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.]{0,79}$"
+    },
+    "localizationEntry": {
+      "title": "text entry",
+      "description": "A text, which may hold blanks written {name}, or forms: the text chosen by the value of the blank named by.",
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "required": ["by", "forms"],
+          "properties": {
+            "by": {
+              "description": "The name of the blank whose value chooses the form.",
+              "type": "string"
+            },
+            "forms": {
+              "description": "Form key to text: other, a plural category name, = and a number, or an exact text.",
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
     "assetName": {
       "title": "asset name",
       "description": "The name of an asset: a name, at most 64 characters.",

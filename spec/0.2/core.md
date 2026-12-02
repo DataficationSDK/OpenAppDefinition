@@ -73,11 +73,12 @@ Two consequences follow, and both are deliberate:
   "exports": {},
   "surfaces": {},
   "assets": {},
+  "localization": { "default": "en" },
   "extensions": {}
 }
 ```
 
-Only `oad`, `id`, `version` and `meta` are required. Every other key defaults to empty.
+Only `oad`, `id`, `version` and `meta` are required. Every other key defaults to empty, except `localization`: a definition without it declares no language (section 12.6).
 
 | Key | Meaning |
 | --- | --- |
@@ -161,7 +162,9 @@ Local names bound by `as` (on `call`, `run`, `code` and `each` steps, on a node'
 | `env.now` | Current UTC datetime. Fixed for the duration of an action. For derived values and view bindings the host refreshes it at least once a minute in each active session (section 6.4), and while an agent is connected. A refresh while no session is active tests no trigger and causes no source read (section 6.4.4). |
 | `env.today` | Current calendar date in `env.timezone`. |
 | `env.timezone` | IANA time zone name. |
-| `env.locale` | BCP 47 language tag. |
+| `env.locale` | BCP 47 language tag of the locale that formats numbers, dates, relative times and plural categories. For a definition with `localization`, the formatting locale of `env.language` for the person (section 12.7), so that formats agree with the words beside them. For a definition without it, the locale the host gives for the person. |
+| `env.language` | The shown language (section 12.7): one of the app's own language tags. `null` when the definition has no `localization`. |
+| `env.direction` | `'ltr'` or `'rtl'`: the direction of `env.language` (section 12.7); `'ltr'` when that is `null`. |
 | `env.currency` | ISO 4217 code of the user's default currency, or `null`. |
 | `env.online` | Whether the host currently has network connectivity. |
 | `env.surface` | The surface the current invocation came from, or that is evaluating the expression for display (a view title, a prop, a node's `when`): `visual`, `voice` or `agent`. `null` for rules, timers and derived values. |
@@ -169,6 +172,8 @@ Local names bound by `as` (on `call`, `run`, `code` and `each` steps, on a node'
 | `env.host` | `{ "name", "version" }` of the host. |
 
 When an `env` field changes (`online`, `today`, or `now` when the host refreshes it), the host re-evaluates the derived values, bindings, `becomes` triggers and source `with` values that read it, as it does when state changes. A source whose `with` reads `env.now` is therefore read again each time `now` is refreshed, when its `refresh.on` includes `change`.
+
+A definition without `localization` behaves as if these languages did not exist: `env.language` is `null`, `env.direction` is `'ltr'`, and `env.locale` is the person's locale as the host gives it. When the person's languages or the kept choice of language (section 12.7) change while the app runs, `env.language`, `env.direction` and `env.locale` change like any other `env` field. The host then treats `env.language` and `env.locale` as changed even where a value stays the same, because a text taken from another table of the text chain follows the person's languages directly.
 
 ## 4. Uses: catalogs, definitions, design
 
@@ -283,7 +288,7 @@ Enforcement rules:
 2. A host MUST refuse to run a code module without an issued grant naming it. When it runs a module, it MUST refuse to run it unless the module's text is the text the grant was issued for.
 3. The definition's requests are an upper bound. A host MUST NOT issue the app more than it requested.
 4. Issued grants are scoped, time-limited and revocable. An instance grant is revoked by the owner; a personal grant by its person or by the owner. Revocation takes effect before the next operation, and leaves the request declined: it is not asked again, and nothing is issued for it, until a person entitled to answer allows it.
-5. A grant answers one request as it was put to the approver. A host that keeps grants between runs MUST treat a kept grant as covering a request only while what the approver would be asked now is what they were asked then: the request itself, the capability it names (its contract, its `config`, including values the host supplied when binding it, the origin it reaches, and whether its provider keeps the request inside the app) and, for a code request, the module's text. When any of these has changed the host MUST withdraw the kept grant and ask again, and SHOULD tell the approver that the request replaces one they answered before. For a request that needs no answer ("When a request is asked", below), the host withdraws the kept grant and issues a new one without asking. A kept grant for a request the definition no longer makes MUST be withdrawn. Narrowing chosen by the approver is not a change: a grant issued narrower than its request stays in force while the request is unchanged. Section 6.4.1 applies this rule to updates.
+5. A grant answers one request as it was put to the approver. A host that keeps grants between runs MUST treat a kept grant as covering a request only while what the approver would be asked now is what they were asked then: the request itself, the capability it names (its contract, its `config`, including values the host supplied when binding it, the origin it reaches, and whether its provider keeps the request inside the app) and, for a code request, the module's text. When any of these has changed the host MUST withdraw the kept grant and ask again, and SHOULD tell the approver that the request replaces one they answered before. For a request that needs no answer ("When a request is asked", below), the host withdraws the kept grant and issues a new one without asking. A kept grant for a request the definition no longer makes MUST be withdrawn. Narrowing chosen by the approver is not a change: a grant issued narrower than its request stays in force while the request is unchanged. A `reason` written as a reference to a text (section 12.6) counts as the text the approver was shown: the host keeps, with a kept grant, the language whose text it showed, and the grant holds while the reason's text in that language is unchanged. Adding a language, or editing another language's text, does not ask again; editing the text the approver read does. A reason written as plain text is compared as it is. Section 6.4.1 applies this rule to updates.
 6. A request that needs an answer ("When a request is asked", below) is answered by a person entitled to answer it (section 6.4.2) who can see it. A host MAY hold the review until such a person is present. When nobody entitled is present to answer (an agent served on its own, a run without a screen), a request that was not answered earlier is declined; a host MUST NOT approve it on that person's behalf. A request declined because nobody entitled was present is declined for that use only, and is asked again when such a person is present.
 
 **When a request is asked.** Every question costs a person attention, and a person asked too often stops reading. A host asks where an answer protects something, once, and in plain words.
@@ -441,6 +446,8 @@ Common fields:
 | `key` | Stored entries with `conflict: "merge"` only. The field that identifies elements when a list value is merged. |
 
 **Ownership.** State belongs to the instance and the people who use it, never to the definition's author: a `user` value to its person, a `shared` value to the instance and so to its owner. The host stores it. A definition file carries no user data; `initial` is seed data and SHOULD be small.
+
+**Texts keep their language.** A text in the app's languages (section 12.6) that is written into state, sent, as in a notification, or recorded in the audit log is a plain string in the language of the moment it was made, and stays in that language when the shown language changes later.
 
 ### 7.1 Sources
 
@@ -970,6 +977,142 @@ A picture is recognized from its header alone, read without decoding the picture
 
 The sizes of a definition and of its assets that every host accepts are given in section 18.1.
 
+### 12.6 Localization
+
+A definition MAY carry its own texts in several languages, in its top-level `localization` member: the language its plain texts are written in, and for each language a table from key to text. A host shows the app in one of these languages, chosen for the person (section 12.7).
+
+```json
+"localization": {
+  "default": "en",
+  "strings": {
+    "en": {
+      "appName": "Trip planner",
+      "welcome": "Welcome back, {name}",
+      "nights": { "by": "count", "forms": { "one": "{count} night", "other": "{count} nights" } }
+    },
+    "ar": { "appName": "مخطط الرحلات", "welcome": "مرحبًا بعودتك يا {name}" }
+  },
+  "notes": { "welcome": "Top of the home page. {name} is the traveler's first name." }
+}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `default` | Required. A language tag: the language of every plain text of the document, and the last table a text is looked for in. `"localization": { "default": "ar" }` alone is valid: it declares the language of an app that carries no table. |
+| `strings` | Optional. An object from language tag to that language's table, an object from key to entry. When present it MUST have a member for `default`. The default language is complete: every key the definition uses is in its table. The other languages MAY be partial. |
+| `notes` | Optional. An object from key to a note of 1 to 300 characters for whoever translates the app later: what the text is for, what each blank holds. A host never shows a note to a person using the app. |
+
+`localization` has no other member. The app's own tags are the keys of `strings`, or `default` alone when there is no `strings`.
+
+**Language tags.** `default` and every key of `strings` is a language tag written `language[-Script][-REGION]` exactly, in ASCII. It matches
+
+`^[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|[0-9]{3}))?$`
+
+that is: 2 or 3 lower-case letters; then optionally a hyphen and 4 letters, the first upper-case and the other three lower-case (the script, an ISO 15924 code); then optionally a hyphen and 2 upper-case letters or 3 digits (the region, an ISO 3166 code or a UN M49 area). Nothing else: no variant, no extension, no private use. The language MUST NOT be `und`, and MUST NOT be one of the old codes of table `aliases` (Appendix A): an app writes `he`, never `iw`. A tag has this one spelling, so `en-us`, `en_US` and `EN` are not tags (`validation.md` reports them with their valid spelling). A bare `zh` or `sr` is read by its region (section 12.7); an app SHOULD write the script of these two (`zh-Hans`, `zh-Hant`, `sr-Cyrl`, `sr-Latn`).
+
+**Keys.** A key matches `^[A-Za-z][A-Za-z0-9_.]{0,79}$`: an ASCII letter, then ASCII letters, digits, `_` or `.`, at most 80 characters in all. Case matters. Dots only group names for a reader: a table is flat, and `home.title` is one key.
+
+**Entries.** An entry is a text or forms.
+
+- A **text** holds blanks, written `{name}`, where the name is an ASCII letter or `_` followed by ASCII letters, digits or `_`. `{{` writes one `{` and `}}` writes one `}`; any other brace makes the text malformed. The empty text is a text.
+- **Forms** are `{ "by": "<blank name>", "forms": { "<form key>": "<text>" } }`, with no other member: the text used is chosen by the value given for the blank `by`. The form `other` is required; the other form keys are the plural category names `zero`, `one`, `two`, `few` and `many`, `=` followed by a number (`=0`, `=12`), and any other text that does not begin with `=`, matched exactly.
+- Each language writes its own entry: a text in one language MAY be forms in another, and the reverse.
+
+`expressions.md` section 8.7, "Texts of the app", gives the syntax of a text exactly, how a form is chosen, how blanks are filled, and the function `t` that shows an entry from an expression: `t('welcome', { name: user.name })`.
+
+**Fixed-text references.** Some places of a definition hold text that is never an expression: a leading `=` is a character there. In these places one value is read differently. A value that is exactly `=t('key')` (the characters `=t('`, a key, then `')`, with single quotes, no space and no second argument) is a reference to that key, and the place shows the key's text. Any other value is the literal text, as it is elsewhere.
+
+- The entry of a referenced key MUST be, in every language that has it, a text without blanks that is not empty.
+- The text shown is the entry with `{{` read as `{` and `}}` read as `}`, the same text `t('key')` gives. Every check on the place, such as its length, being one line, or holding no Markdown, reads that text.
+- The places are: `meta.name` and `meta.description`; a grant request's `reason`; the `description` of a capability, a role, a state entry (a view's own state entries too), an action, an input field, a type, a rule, a flow, a flow state and a code module; a type's `title`; an asset's `credit`; and the agent surface's `instructions` and the descriptions of its tools.
+- The reference does not apply to `meta.tags`, `meta.authors`, `meta.license`, icon names, the `source` of code, or voice `examples` (phrases a person says, which stay as written).
+- **Which language.** Where a person in a session reads the text, as in a list of apps, the title of a page, the heading of an app of one view, a permission sheet or a confirmation, the text is read in that person's shown language, along its text chain (section 12.7). Where no person in a session reads it, as in an agent's manifest and tool schemas, the explanation of section 15 and everything else that must be the same on every machine, and the `user.name` of the app's own principal, it is read in the default language.
+
+**Sizes.** Section 18.1 gives the number of languages, keys, characters and forms every host accepts.
+
+### 12.7 Language, formats and direction
+
+A host shows a definition that has `localization` in one of the app's own languages, the **shown language**, chosen from the languages the person reads. From the shown language it derives the app's direction, left-to-right or right-to-left, and the locale that formats numbers and dates beside its words. A definition without `localization` has no shown language: it is shown left-to-right, and its `env.locale` is the locale the host gives for the person (section 3.5). This version says nothing of the words of the host itself, such as its hints, sheets and messages.
+
+The rules of this section use the five tables of Appendix A and nothing else: `aliases` (old codes), `sameLanguage` (languages compared as one), `scripts` (the script of a language), `parents` (regional parents) and `rtlScripts` (scripts written right to left). A host MUST apply them as written and MUST NOT consult other locale data, such as the likely subtags of Unicode CLDR, to choose the shown language or to work out its direction, its text chain or its formatting locale, so that every host gives the same answers for the same person. How a locale then writes a number or a date is not part of these rules. The rows of `conformance/0.2/languages/` hold a host to these rules.
+
+#### What a host is given
+
+- **The person's languages**, in order of preference: a list of BCP 47 tags as the platform gives them, such as a browser's `navigator.languages`, the locale a chat gives a frame and then the page's languages, or a command's flag and else the locale of the process. The list may be empty.
+- **A kept choice** for this app and this person, or none: one of the app's own tags, which the person chose through the host's language switch and the host remembers.
+
+#### Reading a person's tag
+
+A tag from the person's list is read as follows. A tag that cannot be read so is skipped.
+
+1. It is at most 64 characters, and splitting it at each hyphen gives subtags of 1 to 8 ASCII letters or digits. Case is ignored.
+2. The first subtag is the language: 2 or 3 letters, read in lower case, not `und`.
+3. A subtag of 4 letters right after the language is the script, read with its first letter in upper case and the others in lower case.
+4. A subtag of 2 letters or 3 digits right after the language, or right after the script when there is one, is the region, read in upper case.
+5. A language that table `aliases` lists is replaced by the tag the table gives: its language becomes the language, and its script, when it has one, becomes the script when the person's tag wrote none. `iw-IL` is read as `he-IL` and `sh` as `sr-Latn`.
+6. The **Unicode keywords** are the first subtag `u` after the language, script and region, with the subtags that follow it up to the next subtag of one character or the end, joined with hyphens in lower case. There are none when there is no such `u`, or when the subtag after it is missing or has one character. They are kept for the formatting locale.
+7. Every other subtag is not used.
+
+An app's own tags are read by their one spelling (section 12.6), without these allowances.
+
+#### Comparing tags
+
+- **The language as compared.** Table `sameLanguage` gives, for a language it lists, the language it is compared as: `no` is compared as `nb`. Every other language is compared as itself.
+- **The row of a language** in table `scripts` is the row of the language as compared, or, when that has none, the row of the language itself. A language with a row is a language the table lists.
+- **The script of a tag**, for a language the table lists, is the script the tag writes; else, when the tag has a region that the row names for another script, that script; else the row's usual script. A tag of a language the table does not list has no script for comparing.
+- **The same language and script.** Two tags have the same language and script when their languages are compared as the same language and, in addition: when the table lists the language of either, the scripts of the two tags are equal; when it lists neither, they do not both write a script that differs. So `zh-TW` and `zh-Hant` have the same language and script, `zh` and `zh-TW` do not, and for a language the table lacks, `xyz-Latn` and `xyz-Arab` differ while `xyz` goes with either.
+- **The regions of a tag**, in order: its own region; then the parent of that region; then the parent of that one; and so on, at most 8 regions in all; then, last, no region. A tag without a region has only that last step. The parent is looked up in table `parents` under `language-Script-REGION`, with the tag's language as written and its script for comparing, for a language the table of scripts lists, and under `language-REGION` for any other language, whatever script the tag writes. The region of the parent is its last subtag. `es-MX` has the regions `MX`, `419`, then none; `en-AT` has `AT`, `150`, `001`, then none; `zh-MO` and `zh-Hant-MO` have `MO`, `HK`, then none.
+- **Shortest first.** Of several tags, the one with fewer characters comes first, and of tags of equal length the one that comes first in ascending order of code points.
+
+Table `scripts` lists the languages written in more than one script and the languages whose usual script runs right to left. Two of its rows differ from the likely subtags of Unicode CLDR on purpose, so that the table stays small and stable: a bare `zh` is Traditional only in `TW`, `HK` and `MO`, and a bare `sr` is Latin only in `ME`. In every other region the two keep their usual scripts, Simplified and Cyrillic.
+
+#### Choosing the shown language
+
+1. A kept choice that is one of the app's tags is the shown language. A kept choice that is not one of them is ignored.
+2. Otherwise the person's tags are taken in order. For each tag that can be read, the **candidates** are the app's tags that have the same language and script as it. A tag with no candidate passes to the next.
+3. With candidates, the regions of the person's tag are walked in order. At each step the candidates whose region is exactly that region are hits, and at the last step the candidates without a region. Of several hits, the shortest first. The first hit is the shown language.
+4. When no step has a hit, the shortest candidate is the shown language.
+5. When no tag of the person has a candidate, `default` is the shown language.
+
+A script is never crossed: a reader of Traditional Chinese is not given `zh`, and a reader of Latin Serbian is not given `sr`. The first of the person's tags that has a candidate decides, even when a later tag would match more closely: for `["de-AT", "fr"]` an app with `de` and `fr` shows `de`.
+
+#### Direction
+
+The direction of an app's tag is right-to-left when its script is in table `rtlScripts` and left-to-right otherwise. Its script is the one the tag writes, else its script for comparing. A tag of a language the table of scripts does not list, with no script written, is left-to-right. An app in such a language that is written right to left states its direction by writing the script in its tag: `xyz-Arab`.
+
+`env.direction` is the direction of the shown language. Direction comes from the shown language only: never from the person's region, and never from a setting. A definition cannot set its direction apart from its language.
+
+#### The text chain
+
+A text of a key is looked for in these tables, in order:
+
+1. the table of the shown language;
+2. the tables of the app's other tags that have the same language and script as the shown language, met along the regions of the shown language: at each step, the tags whose region is exactly that region, and at the last step those without a region; several tags at one step in the order shortest first. For `es-MX` these are `es-419`, then `es`; for `nb-NO` among `en`, `no`, `nb` and `nb-NO` they are `nb`, then `no`;
+3. the table of `default`.
+
+A tag is in the chain once, where it is first met. The first table that has the key gives its entry, whole: the forms of one table are never mixed with those of another. The language of that table is the language of the text.
+
+#### The formatting locale
+
+Numbers, dates, relative times and plural categories follow the words they stand beside, written for the person's region. The formatting locale of an app's tag T for the person is made as follows.
+
+- P is the first of the person's tags that can be read and has the same language and script as T; else the first of the person's tags that can be read; else there is none.
+- The region is P's region; else T's region; else there is none.
+- The script is the script T writes. When T writes none and there is a region, it is T's script for comparing when the table lists T's language and the script for comparing of a tag of T's language with that region and no script is another; otherwise there is none.
+- The locale is T's language, then the script, then the region, joined with hyphens, leaving out what there is none of, then, when P has Unicode keywords, a hyphen and those keywords.
+
+| Shown language | The person's languages | Formatting locale |
+| --- | --- | --- |
+| `en` | `ja-JP` | `en-JP` |
+| `ar` | `ar-EG-u-nu-latn` | `ar-EG-u-nu-latn` |
+| `ar` | `en-US` | `ar-US` |
+| `zh` | `zh-Hans-HK` | `zh-Hans-HK` |
+| `pa` | `ur-PK` | `pa-Guru-PK` |
+| `no` | `en-GB`, `nb-NO` | `no-NO` |
+| `xyz-Arab` | `en-US`, `xyz-Latn-MA` | `xyz-Arab-US` |
+
+`env.locale` is the formatting locale of the shown language. A text taken from another table of the chain is formatted with the formatting locale of that table's tag. `formatNumber`, `formatDate`, `relativeTime` and `plural` read `env.locale`, and so agree with the words of the app.
+
 ## 13. Parts: building apps from apps
 
 ```json
@@ -1001,6 +1144,7 @@ The included definition declares what it offers in its own `exports`:
 - **State.** Each part instance has its own isolated state. Nothing is shared implicitly. A definition MAY be included more than once under different part names. A host MAY let a person start a part from the state of an instance of that definition the person owns. Only `shared` entries and the person's own `user` entries are copied; other people's values, `device` and `session` values, flow bookkeeping, grants, `once` records and the audit log are not. The copy is recorded in the source instance's audit log, and the two instances are independent afterwards.
 - **Capabilities.** `parts.<name>.capabilities` maps each of the part's capability aliases to one of the parent's. Contracts MUST be compatible: the same catalog id and contract name, at the same major version. Unmapped part capabilities are bound by the host as if the part were standalone.
 - **Grants.** A part's grant requests become part of the parent's and are shown to the approver as such, attributed to the part. `parts.<name>.grants` MAY attenuate a request (an additional `where`, which is combined with the part's own by logical and, a lower `rate`, a shorter `duration`, fewer `scopes`, a shorter `operations` list) or decline it with `false`. A parent can never widen what a part requested, and a part can never exercise more than the parent holds. A call made by a part's steps is covered only by that part's requests, as the parent attenuated them; a call made by the parent's steps is covered only by the parent's requests. Each request has its own rate, also when the part's capability is mapped to the parent's. A part's request that the parent declines with `false` is not put to the approver.
+- **Language.** A part is its own definition with its own `localization`. The host applies the same person's languages, and the kept choice of the app that includes the part, to the part's own tags by the rules of section 12.7, so a part can show another language than its parent. A part's `env.language`, `env.direction` and `env.locale` are its own.
 - **Versions.** A part is resolved by its semver range, and by `digest` when given. Two parts MAY resolve to different versions of the same definition; instances are independent.
 - **Limits.** The include graph MUST be acyclic and MUST NOT be more than 8 levels deep, a depth every host supports.
 
@@ -1102,6 +1246,123 @@ A host MUST accept a definition that is within all of these sizes:
 
 - the definition, as JSON without insignificant white space and without the `data` of its assets, is at most 2,621,440 bytes in UTF-8;
 - it has at most 64 assets;
-- the `data` of each asset is at most 1,048,576 characters, and the `data` of all its assets together at most 2,621,440 characters.
+- the `data` of each asset is at most 1,048,576 characters, and the `data` of all its assets together at most 2,621,440 characters;
+- its `localization` (section 12.6) has at most 64 languages, at most 2,000 keys in one language, at most 2,000 code points in one text (each form of an entry counts alone), and at most 24 forms in one entry. All of it counts toward the size of the definition like any other member.
 
 A host MAY accept more. A host that refuses a document for its size SHOULD say which of these sizes the document passed and by how much. A definition beyond these sizes is still valid; a validator warns that not every host accepts it (`validation.md`, section 9.1). Section 13 gives the deepest include graph every host supports.
+
+## Appendix A. Language tables
+
+The five tables that section 12.7 uses, in full. Script codes are those of ISO 15924; region codes are those of ISO 3166 and the areas of UN M49. Table `scripts` follows the likely subtags of Unicode CLDR, with the two differences that section 12.7 names.
+
+### A.1 Old codes (`aliases`)
+
+The old language codes a person's device may still send, and the tag each is read as (section 12.7, "Reading a person's tag"). They apply to a person's tags only: an app's own tag never uses one.
+
+| Old code | Read as |
+| --- | --- |
+| `iw` | `he` |
+| `in` | `id` |
+| `ji` | `yi` |
+| `jw` | `jv` |
+| `mo` | `ro` |
+| `tl` | `fil` |
+| `sh` | `sr-Latn` |
+| `cmn` | `zh` |
+
+### A.2 One language (`sameLanguage`)
+
+Languages that are one language when tags are compared. Both are valid tags of an app.
+
+| Language | Compared as |
+| --- | --- |
+| `no` | `nb` |
+
+### A.3 Scripts (`scripts`)
+
+For each language listed, its usual script and the regions where another script is usual. Listed are the languages written in more than one script and the languages whose usual script runs right to left; for any other language, script is not compared.
+
+| Language | Usual script | Another script, and the regions where it is usual |
+| --- | --- | --- |
+| `acm` | `Arab` | |
+| `aeb` | `Arab` | |
+| `afb` | `Arab` | |
+| `apc` | `Arab` | |
+| `ar` | `Arab` | |
+| `arq` | `Arab` | |
+| `ars` | `Arab` | |
+| `ary` | `Arab` | |
+| `arz` | `Arab` | |
+| `az` | `Latn` | `Arab`: `IQ`, `IR`; `Cyrl`: `RU` |
+| `azb` | `Arab` | |
+| `bal` | `Arab` | |
+| `bgn` | `Arab` | |
+| `bm` | `Latn` | |
+| `bqi` | `Arab` | |
+| `brh` | `Arab` | |
+| `bs` | `Latn` | |
+| `ckb` | `Arab` | |
+| `dv` | `Thaa` | |
+| `fa` | `Arab` | |
+| `ff` | `Latn` | |
+| `glk` | `Arab` | |
+| `ha` | `Latn` | `Arab`: `CM`, `SD` |
+| `hak` | `Hans` | `Hant`: `TW` |
+| `haz` | `Arab` | |
+| `he` | `Hebr` | |
+| `hi` | `Deva` | |
+| `iu` | `Cans` | |
+| `khw` | `Arab` | |
+| `kk` | `Cyrl` | `Arab`: `AF`, `CN`, `IR`, `MN` |
+| `kok` | `Deva` | |
+| `ks` | `Arab` | |
+| `ku` | `Latn` | `Arab`: `IQ`, `IR`, `LB`; `Cyrl`: `AM`, `AZ`, `GE`, `TM` |
+| `ky` | `Cyrl` | `Arab`: `CN`; `Latn`: `TR` |
+| `lah` | `Arab` | |
+| `lrc` | `Arab` | |
+| `mn` | `Cyrl` | `Mong`: `CN` |
+| `mni` | `Beng` | |
+| `ms` | `Latn` | |
+| `mzn` | `Arab` | |
+| `nan` | `Hans` | `Hant`: `MO`, `TW` |
+| `nqo` | `Nkoo` | |
+| `pa` | `Guru` | `Arab`: `PK` |
+| `pnb` | `Arab` | |
+| `ps` | `Arab` | |
+| `rhg` | `Rohg` | |
+| `sat` | `Olck` | |
+| `sd` | `Arab` | `Deva`: `IN` |
+| `sdh` | `Arab` | |
+| `shi` | `Tfng` | |
+| `skr` | `Arab` | |
+| `sr` | `Cyrl` | `Latn`: `ME` |
+| `syr` | `Syrc` | |
+| `tg` | `Cyrl` | `Arab`: `PK` |
+| `ug` | `Arab` | `Cyrl`: `KZ`, `MN` |
+| `ur` | `Arab` | |
+| `uz` | `Latn` | `Arab`: `AF`; `Cyrl`: `CN` |
+| `vai` | `Vaii` | |
+| `yi` | `Hebr` | |
+| `yue` | `Hant` | `Hans`: `CN` |
+| `zh` | `Hans` | `Hant`: `HK`, `MO`, `TW` |
+
+### A.4 Regional parents (`parents`)
+
+For `en`, `es`, `pt` and `zh-Hant`, the regions whose texts fall back to a wider regional form before the plain language, taken from Unicode CLDR 49. Every tag is written `language-Script-REGION` for a language that table `scripts` lists and `language-REGION` for any other, and a parent has the language and the script of the tags whose parent it is.
+
+| Parent | The tags whose parent it is |
+| --- | --- |
+| `en-001` | `en-150`, `en-AG`, `en-AI`, `en-AU`, `en-BB`, `en-BM`, `en-BS`, `en-BW`, `en-BZ`, `en-CC`, `en-CK`, `en-CM`, `en-CX`, `en-CY`, `en-DG`, `en-DM`, `en-ER`, `en-FJ`, `en-FK`, `en-FM`, `en-GB`, `en-GD`, `en-GG`, `en-GH`, `en-GI`, `en-GM`, `en-GS`, `en-GY`, `en-HK`, `en-ID`, `en-IE`, `en-IL`, `en-IM`, `en-IN`, `en-IO`, `en-JE`, `en-JM`, `en-KE`, `en-KI`, `en-KN`, `en-KY`, `en-LC`, `en-LR`, `en-LS`, `en-MG`, `en-MO`, `en-MS`, `en-MT`, `en-MU`, `en-MV`, `en-MW`, `en-MY`, `en-NA`, `en-NF`, `en-NG`, `en-NR`, `en-NU`, `en-NZ`, `en-PG`, `en-PK`, `en-PN`, `en-PW`, `en-RW`, `en-SB`, `en-SC`, `en-SD`, `en-SG`, `en-SH`, `en-SL`, `en-SS`, `en-SX`, `en-SZ`, `en-TC`, `en-TK`, `en-TO`, `en-TT`, `en-TV`, `en-TZ`, `en-UG`, `en-VC`, `en-VG`, `en-VU`, `en-WS`, `en-ZA`, `en-ZM`, `en-ZW` |
+| `en-150` | `en-AT`, `en-BE`, `en-CH`, `en-CZ`, `en-DE`, `en-DK`, `en-EE`, `en-ES`, `en-FI`, `en-FR`, `en-GE`, `en-HU`, `en-IT`, `en-LT`, `en-LV`, `en-NL`, `en-NO`, `en-PL`, `en-PT`, `en-RO`, `en-SE`, `en-SI`, `en-SK`, `en-UA` |
+| `es-419` | `es-AR`, `es-BO`, `es-BR`, `es-BZ`, `es-CL`, `es-CO`, `es-CR`, `es-CU`, `es-DO`, `es-EC`, `es-GT`, `es-HN`, `es-JP`, `es-MX`, `es-NI`, `es-PA`, `es-PE`, `es-PR`, `es-PY`, `es-SV`, `es-US`, `es-UY`, `es-VE` |
+| `pt-PT` | `pt-AO`, `pt-CH`, `pt-CV`, `pt-FR`, `pt-GQ`, `pt-GW`, `pt-LU`, `pt-MO`, `pt-MZ`, `pt-ST`, `pt-TL` |
+| `zh-Hant-HK` | `zh-Hant-MO` |
+
+### A.5 Right-to-left scripts (`rtlScripts`)
+
+The scripts written right to left, those in use and the historic ones.
+
+| Kind | Scripts |
+| --- | --- |
+| In use | `Adlm`, `Arab`, `Aran`, `Hebr`, `Mand`, `Nkoo`, `Rohg`, `Syrc`, `Syre`, `Syrj`, `Syrn`, `Thaa` |
+| Historic | `Armi`, `Avst`, `Chrs`, `Cprt`, `Elym`, `Gara`, `Hatr`, `Hung`, `Khar`, `Lydi`, `Mani`, `Mend`, `Merc`, `Mero`, `Narb`, `Nbat`, `Orkh`, `Ougr`, `Palm`, `Phli`, `Phlp`, `Phnx`, `Prti`, `Samr`, `Sarb`, `Sidt`, `Sogd`, `Sogo`, `Yezi` |

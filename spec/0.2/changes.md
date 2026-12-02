@@ -238,7 +238,7 @@ These are defined in `expressions.md`.
 - **Typical costs** are tabulated so authors can judge what fits the budget.
 - **Long strings are paid for.** A function call costs 1 for every 1,024 code points of each string argument, comparing or ordering two strings costs the same for the shorter of them, and a pattern that is not a string literal costs a fixed 40 to compile. In 0.1 reading a long string cost nothing, so an expression within its budget could still keep a host busy for a long time. *0.1 definitions* are affected only where they work on strings of 1,024 code points or more.
 - **Macros in method form.** `x.has(...)`, `x.default(...)` and `x.let(...)` are syntax errors, as `x.can(...)` and `x.canSend(...)` are. In 0.1 the first two parsed and always failed when evaluated.
-- **`t(key, values?)`** gives the app's own text named `key` in the language the host shows, with its blanks filled from the map `values` (section 8.7). A text holds blanks written `{name}`, with `{{` and `}}` for the braces themselves. An entry may instead be forms chosen by the value of one blank: `=N` for an exact number, a plural category, an exact text, `true` or `false`, and otherwise `other`. A number is written as `formatNumber` writes it, and an inserted value is kept in one piece inside text that reads the other way. `t` is only a global call with a string literal key and an optional map literal, so every use can be found without running the app; anything else is `expression.syntax`, and a variable or member named `t` is unaffected. It reads `env.language` and `env.locale`, and its result is for display only. New in 0.2.
+- **`t(key, values?)`** gives the app's own text named `key` in the language the host shows, with its blanks filled from the map `values` (section 8.7). A text holds blanks written `{name}`, with `{{` and `}}` for the braces themselves. An entry may instead be forms chosen by the value of one blank: `=N` for an exact number, a plural category, an exact text, `true` or `false`, and otherwise `other`. A number is written as `formatNumber` writes it, and an inserted value is kept in one piece inside text that reads the other way. `t` is only a global call with a string literal key and an optional map literal, so every use can be found without running the app; anything else is `expression.syntax`, and a variable or member named `t` is unaffected. It reads `env.language` and `env.locale`, and its result is for display only. Section 12 below describes the table of texts. New in 0.2.
 - **`can`** and **`canSend`** (section 3 above).
 
 *0.1 definitions* that use any of these names as local names in list macros are unaffected; a macro variable may shadow anything.
@@ -280,11 +280,29 @@ The voice surface is now fully described (`core.md` section 12.3), though still 
 
 Why: 0.1 gave one example and a sentence, so replies could not see results, questions needed dummy actions and nothing could be announced. *0.1 definitions* need no change, though actions that existed only to answer a question can become intents without `action`, and replies can read `output`.
 
-## 12. Reference tools
+## 12. An app's texts in several languages
+
+**A `localization` table.** A definition may carry its own texts in several languages in a top-level `localization` member: `default`, the language its plain texts are written in; `strings`, for each language a table from key to entry; and `notes` for whoever translates later (`core.md` section 12.6). An entry is a text with blanks written `{name}`, or forms chosen by the value of one blank. An expression shows an entry with `t('key', { name: value })` (section 9 above). The default language is complete; the other languages may be partial, and a text one of them lacks is taken from a wider regional form of the same language and then from the default.
+
+**References in fixed places.** In the places that hold plain text and never an expression (`meta.name`, `meta.description`, a grant request's `reason`, the descriptions, and the other places `core.md` section 12.6 lists), a value that is exactly `=t('key')` shows that key's text. Any other value is the literal text, as before.
+
+**The host chooses the language; direction and formats follow.** A host shows the app in one of the app's own languages, chosen from the person's languages and from a choice the host keeps for the person. The rules use only five small tables printed in `core.md` Appendix A, so every host chooses alike (section 12.7). A script is never crossed: a reader of Traditional Chinese is not shown Simplified. The direction of the app, left-to-right or right-to-left, comes from the shown language and from nothing else: a definition cannot set it apart. `env.language` and `env.direction` are new, and `env.locale` is now the locale that formats numbers and dates beside the words shown, the shown language written for the person's region (section 3.5).
+
+**Kept grants.** A kept grant whose reason is a reference holds while the reason's text, in the language the approver read, is unchanged (section 6, rule 5). Adding a language does not ask again.
+
+**Parts.** A part has its own table and its own shown language (section 13).
+
+**Sizes.** Every host accepts 64 languages, 2,000 keys in one language, 2,000 code points in one text and 24 forms in one entry (section 18.1).
+
+**Conformance.** `conformance/0.2/languages/` holds rows for choosing the language, the formatting locale, direction, the tables a text is looked for in, and tags. `conformance/0.2/expressions/texts.json` holds vectors for `t`.
+
+Why: a 0.1 app was written in one language and could not say which, so a host could neither show it to a reader of another language nor know which way it reads. *0.1 definitions* need no change: a definition without `localization` behaves as before, shown left-to-right with `env.locale` as the host gives it.
+
+## 13. Reference tools
 
 These are not part of the standard, but they help with the move to 0.2. The reference implementation reads 0.2 only. `oad upgrade <file>` rewrites a 0.1 document to 0.2 where the change is mechanical and lists what needs a decision. `oad catalog <file> [contract]` prints a readable summary of a catalog or one contract. `run`, `approve` and `serve-mcp` accept `--roles` and `--config alias.field=value`. A sample document can give the records a `core:records` collection starts with, under `$records`; the reference records provider then answers every read of it, with its filters, sorting, paging, counts and aggregates, and keeps what the app writes. A sample cannot script a failure or an offline host: `run` takes `--without <alias>` to leave a capability unbound and `--offline` to start with no network connection. `explain` mentions the flow guards an action is subject to, `require` messages, the schedules of sourced entries and effective sensitivity.
 
-## 13. Not in 0.2
+## 14. Not in 0.2
 
 These were considered and left out of 0.2. They remain open.
 
@@ -306,3 +324,4 @@ These were considered and left out of 0.2. They remain open.
 - Currency conversion.
 - Which of an app's capabilities a control's `requires` is wired to, and whose rate its calls use.
 - How a signature's `keyId` leads to a key.
+- The words of a host itself in other languages: its hints, its sheets and its messages.
