@@ -289,6 +289,14 @@ test('the functions of version 0.2 read as words', () => {
   says("dateIn(env.now, 'Asia/Tokyo')", 'the calendar date of the current time in the time zone “Asia/Tokyo”');
 });
 
+test("a text of the app reads as the app's text in the user's language", () => {
+  says("t('appName')", "the app's text “appName” in the user's language");
+  says("t('welcome', {name: user.name})", "the app's text “welcome” in the user's language, with name set to the user's name");
+  says("t('nights', {count: state.nights, place: 'Lisbon'})", "the app's text “nights” in the user's language, with count set to nights and place set to “Lisbon”");
+  says("t('home.title', {})", "the app's text “home.title” in the user's language");
+  says('state.tasks.count(t, t.done)', 'the number of entries of tasks where its done is true');
+});
+
 test('asking in advance reads as whether an action could be run or an event sent', () => {
   says("can('setGoal', {amount: 5})", 'whether the action set goal could be run now with amount set to 5', { condition: false });
   says("can('setGoal')", 'the action set goal could be run now', condition);

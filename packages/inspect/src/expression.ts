@@ -207,7 +207,7 @@ const FUNCTION_KINDS: Record<string, Kind> = {
   replace: 'string', substring: 'string', indexOf: 'number', padStart: 'string', padEnd: 'string', addDays: 'date', addMonths: 'date',
   addDuration: 'date', daysBetween: 'number', durationBetween: 'number', datePart: 'number', startOf: 'date', toDate: 'date', seconds: 'number',
   random: 'number', uuid: 'string', merge: 'map', compact: 'map', enumerate: 'list', matches: 'boolean', atTime: 'date', dateIn: 'date',
-  formatNumber: 'string', formatDate: 'string', relativeTime: 'string', plural: 'string', can: 'boolean', canSend: 'boolean',
+  formatNumber: 'string', formatDate: 'string', relativeTime: 'string', plural: 'string', can: 'boolean', canSend: 'boolean', t: 'string',
 };
 
 const MACRO_KINDS: Record<string, Kind> = {
@@ -1372,6 +1372,8 @@ class Phraser {
       case 'can':
       case 'canSend':
         return this.question(name, args, false);
+      case 't':
+        return this.appText(args);
       default:
         break;
     }
@@ -1409,6 +1411,19 @@ class Phraser {
     if (style === 'currency') extra.push(currency !== undefined ? cat('in the currency ', currency) : [t("in the user's currency")]);
     if (digits !== undefined) extra.push(cat('with ', digits));
     return ph(cat(this.closed(n), base, extra.length > 0 ? cat(' ', joinList(extra)) : [], ' for display'), COMPOUND);
+  }
+
+  /** `t(...)`: a text of the app's table in the language shown, with its blanks filled. */
+  private appText(args: Expr[]): Phrase {
+    const [a0, a1] = args;
+    if (a0 === undefined || !isStringLit(a0) || args.length > 2) throw new Unphraseable();
+    let values: Text = [];
+    if (a1 !== undefined) {
+      if (a1.kind === 'map' && a1.entries.length === 0) values = [];
+      else if (a1.kind === 'map' && a1.entries.length <= 12) values = cat(', with ', joinList(a1.entries.map((en) => cat(nm(en.key), ' set to ', fit(this.value(en.value), ATOM)))));
+      else values = cat(', with the values ', this.closed(a1));
+    }
+    return ph(cat("the app's text ", [lit(a0.value)], " in the user's language", values), COMPOUND);
   }
 
   /** `can(...)` and `canSend(...)`: whether an action could be run, or a flow event sent, now. */
