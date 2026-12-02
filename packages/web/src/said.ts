@@ -22,7 +22,8 @@
  *   focus. It fades in and out, briefly, unless the person asks for reduced
  *   motion.
  */
-import { displayText, elements } from './dom.ts';
+import { displayText, elements, exactString } from './dom.ts';
+import { ordered } from './text-order.ts';
 import type { HostRoot } from './root.ts';
 
 /** How long a message stays in view, in milliseconds, before it leaves by itself. */
@@ -62,6 +63,8 @@ export interface SaidOptions {
   /** The clock of the message's time. Default `setTimeout` and `clearTimeout`. */
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
+  /** The language the app is shown in, set as `lang` on the app's words. Default: none. */
+  language?: () => string | null;
 }
 
 export interface Said {
@@ -93,7 +96,8 @@ function rectOf(el: Element | null | undefined): Box | null {
 export function createSaid(root: HostRoot, options: SaidOptions = {}): Said {
   const doc = root.document;
   const win = doc.defaultView as (Window & typeof globalThis) | null;
-  const { h } = elements(doc);
+  const e = elements(doc);
+  const { h } = e;
   const stayMs = options.stayMs ?? SAID_STAY_MS;
   const setTimer = options.setTimer ?? ((fn: () => void, ms: number) => (win ?? globalThis).setTimeout(fn, ms));
   const clearTimer = options.clearTimer ?? ((handle: unknown) => (win ?? globalThis).clearTimeout(handle as ReturnType<typeof setTimeout>));
@@ -110,7 +114,7 @@ export function createSaid(root: HostRoot, options: SaidOptions = {}): Said {
 
   const live = h('div', { class: 'oad-visually-hidden', attrs: { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' } });
   // The app's words: plain text in the app's quiet frame, as a notice sets them, so that they cannot read as the host's.
-  const text = h('p', { class: 'oad-toast-title oad-said-text', attrs: { dir: 'auto' } });
+  const text = h('p', { class: 'oad-toast-title oad-said-text' });
   const words = h('div', { class: 'oad-toast-words oad-said-words', attrs: { 'data-source': 'app' } }, text);
   const dismiss = h('button', { class: 'oad-btn oad-btn--quiet oad-icon-btn oad-said-dismiss', attrs: { type: 'button', 'aria-label': SAID_WORDS.dismiss, 'data-action': 'dismiss-said' } }, '✕');
   const box = h('div', { class: 'oad-said', attrs: { hidden: true } }, words, dismiss);
@@ -245,8 +249,14 @@ export function createSaid(root: HostRoot, options: SaidOptions = {}): Said {
       box.removeAttribute('data-leaving');
       current = line;
       near = pressed ?? null;
-      text.textContent = line;
-      box.setAttribute('title', line);
+      let lang: string | null = null;
+      try {
+        lang = options.language?.() ?? null;
+      } catch {
+        lang = null;
+      }
+      text.replaceChildren(ordered(e, line, undefined, lang));
+      box.setAttribute('title', exactString(line, 2000));
       box.hidden = false;
       place();
       // Said again even when the words are the same as last time's.

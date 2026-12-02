@@ -33,6 +33,7 @@
  *   draws, the menu stays inside that region. Right to left it is mirrored.
  */
 import { elements, setAttr, uniqueId } from '../dom.ts';
+import { directionOf, hostWords, ordered } from '../text-order.ts';
 import { iconElement } from '../controls/icons.ts';
 import { framed } from './drag.ts';
 import type { Board, ItemEntry, PlaceEntry } from './move.ts';
@@ -167,14 +168,14 @@ export function moveMenus(board: Board): Menus {
     o.sig = sig;
     o.menu.replaceChildren(
       ...order.map((x) => {
-        const b = e.h('button', { class: 'oad-move-entry', attrs: { type: 'button', role: 'menuitem', tabindex: -1, dir: 'auto', 'data-order': x.kind } }, x.word);
+        const b = e.h('button', { class: 'oad-move-entry', attrs: { type: 'button', role: 'menuitem', tabindex: -1, 'data-order': x.kind } }, hostWords(e, x.word));
         b.addEventListener('click', () => choose(o, o.place, x.index));
         return b;
       }),
       // A thin rule between the entries that order the place and those that name other places.
       ...(order.length > 0 && targets.length > 0 ? [e.h('div', { class: 'oad-move-rule', attrs: { role: 'separator' } })] : []),
       ...targets.map((t) => {
-        const b = e.h('button', { class: 'oad-move-entry', attrs: { type: 'button', role: 'menuitem', tabindex: -1, dir: 'auto', 'data-place': t.place.key } }, MOVE_WORDS.entry(t.label));
+        const b = e.h('button', { class: 'oad-move-entry', attrs: { type: 'button', role: 'menuitem', tabindex: -1, 'data-place': t.place.key } }, hostWords(e, 'Move to ', ordered(e, t.label)));
         b.addEventListener('click', () => choose(o, t.place));
         return b;
       }),
@@ -264,7 +265,7 @@ export function moveMenus(board: Board): Menus {
     const height = Math.min(max ?? h, Math.max(0, area.bottom - area.top - 2 * MARGIN));
     if (height < h) max = height;
     top = Math.max(area.top + MARGIN, Math.min(top, area.bottom - MARGIN - height));
-    const rtl = (win?.getComputedStyle(o.control).direction ?? 'ltr') === 'rtl';
+    const rtl = directionOf(o.control) === 'rtl';
     let left = rtl ? r.left : r.right - w;
     left = Math.max(area.left + MARGIN, Math.min(left, area.right - MARGIN - w));
     if (w < origin.width) menu.style.width = `${Math.floor(w)}px`;

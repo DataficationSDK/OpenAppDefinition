@@ -84,7 +84,7 @@ const HOST_ICONS: Readonly<Record<string, string>> = Object.freeze({
 });
 
 /** Icons that point along the reading direction and are mirrored in right-to-left text. */
-const DIRECTIONAL = new Set(['back', 'forward', 'external', 'undo', 'redo']);
+const DIRECTIONAL = new Set(['back', 'forward', 'external', 'undo', 'redo', 'list', 'chat']);
 
 /** The icon names every host should know: the icon vocabulary. */
 export const ICON_NAMES: readonly string[] = Object.freeze(Object.keys(ICONS));

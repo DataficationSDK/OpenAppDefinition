@@ -599,7 +599,7 @@ test('"Through" names the provider by the name the host gives it, with its ident
   const name = row.querySelector('[data-fact="provider"] .oad-request-provider') as HTMLElement;
   assert.equal(name.querySelector('b'), null);
   assert.equal(name.textContent, '<b>This computer</b> checked it Allow');
-  assert.equal(name.getAttribute('dir'), 'auto');
+  assert.equal(name.querySelector('bdi')?.getAttribute('dir'), 'ltr', 'the name reads in its own order');
   assert.equal(row.querySelectorAll('h1, h2, h3, button[data-action="confirm"]').length, 0);
   key(d.window, sheet(root).dialog, 'Escape');
   await hostile;

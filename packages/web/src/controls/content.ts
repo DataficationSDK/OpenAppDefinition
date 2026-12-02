@@ -5,6 +5,8 @@
  * symbol as well, never shown by colour alone.
  */
 import { clean, safeUrl, setAttr } from '../dom.ts';
+import { textDirection } from '../direction.ts';
+import { hostWords, knownDirection, ordered, showElement, showHostWords, showOrdered } from '../text-order.ts';
 import type { ControlRenderer, RenderContext } from '../paint/types.ts';
 import { bool, fieldStr, int, isPlain, num, obj, oneOf, str } from '../paint/tree.ts';
 import { isIsoDate, isIsoStamp } from '../paint/format.ts';
@@ -46,33 +48,6 @@ function addressesOf(b: unknown, links: readonly unknown[], out: unknown[]): unk
   return out;
 }
 
-const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u;
-const LETTER = /\p{L}/u;
-
-/**
- * The direction of a block that holds other blocks (a list, a quotation, a
- * table), from the first letter of its words, as `dir="auto"` finds it for
- * a paragraph. The blocks inside keep `dir="auto"` each; this places the
- * list's markers, the quotation's rule and the table's first column.
- */
-function directionOf(block: unknown): 'ltr' | 'rtl' | 'auto' {
-  const stack: unknown[] = [block];
-  let seen = 0;
-  while (stack.length > 0 && seen < 2000) {
-    const x = stack.pop();
-    seen++;
-    if (Array.isArray(x)) for (let i = x.length - 1; i >= 0; i--) stack.push(x[i]);
-    else if (isPlain(x)) {
-      if (typeof x['text'] === 'string' && x['code'] !== true) {
-        const m = LETTER.exec(x['text'].slice(0, 400));
-        if (m !== null) return RTL.test(m[0]) ? 'rtl' : 'ltr';
-      }
-      for (const k of ['rows', 'header', 'blocks', 'items', 'runs']) if (k in x) stack.push(x[k]);
-    }
-  }
-  return 'auto';
-}
-
 /**
  * Draws a formatted text from the blocks and runs the presenter read; the
  * value itself is never read here. Everything is built as elements and
@@ -82,7 +57,9 @@ function directionOf(block: unknown): 'ltr' | 'rtl' | 'auto' {
  */
 function drawFormatted(ctx: RenderContext, block: Rec, links: readonly unknown[], disabled: boolean): HTMLElement {
   const { h } = ctx.e;
-  const runs = (list: unknown, into: HTMLElement): HTMLElement => {
+  // The runs of a block in one element of their own, ordered by the direction of their words together; the block takes the app's.
+  const runs = (list: unknown, block: HTMLElement): HTMLElement => {
+    const into = h('bdi');
     let anchor: { at: number; label: HTMLElement } | undefined;
     for (const r of recs(list)) {
       const words = clean(typeof r['text'] === 'string' ? r['text'] : '', 20000);
@@ -104,7 +81,9 @@ function drawFormatted(ctx: RenderContext, block: Rec, links: readonly unknown[]
       }
       anchor.label.append(piece);
     }
-    return into;
+    into.setAttribute('dir', textDirection(into.textContent ?? ''));
+    if (into.firstChild !== null) block.append(into);
+    return block;
   };
   const blocks = (list: unknown, into: HTMLElement): HTMLElement => {
     for (const b of recs(list)) into.append(drawFormatted(ctx, b, links, disabled));
@@ -113,12 +92,12 @@ function drawFormatted(ctx: RenderContext, block: Rec, links: readonly unknown[]
   switch (block['kind']) {
     case 'heading': {
       const level = block['level'] === 2 || block['level'] === 3 ? block['level'] : 1;
-      return runs(block['runs'], h(TEXT_HEADINGS[level], { class: `oad-c-text-h oad-c-text-h${level}`, attrs: { dir: 'auto' } }));
+      return runs(block['runs'], h(TEXT_HEADINGS[level], { class: `oad-c-text-h oad-c-text-h${level}` }));
     }
     case 'list': {
       const ordered = block['ordered'] === true;
       const start = typeof block['start'] === 'number' && Number.isInteger(block['start']) ? block['start'] : 1;
-      const list = h(ordered ? 'ol' : 'ul', { class: 'oad-c-text-list', attrs: { dir: directionOf(block), ...(ordered && start !== 1 ? { start } : {}) } });
+      const list = h(ordered ? 'ol' : 'ul', { class: 'oad-c-text-list', attrs: { ...(ordered && start !== 1 ? { start } : {}) } });
       for (const item of Array.isArray(block['items']) ? block['items'] : []) list.append(blocks(item, h('li', null)));
       return list;
     }
@@ -126,27 +105,27 @@ function drawFormatted(ctx: RenderContext, block: Rec, links: readonly unknown[]
       // Code reads left to right whatever the text around it, and scrolls sideways inside itself.
       return h('pre', { class: 'oad-c-text-block', attrs: { dir: 'ltr' } }, h('code', null, clean(typeof block['text'] === 'string' ? block['text'] : '', 20000)));
     case 'quote':
-      return blocks(block['blocks'], h('blockquote', { class: 'oad-c-text-quote', attrs: { dir: directionOf(block) } }));
+      return blocks(block['blocks'], h('blockquote', { class: 'oad-c-text-quote' }));
     case 'rule':
       return h('hr', { class: 'oad-c-text-rule' });
     case 'table': {
       const align = Array.isArray(block['align']) ? block['align'] : [];
       const cell = (tag: 'th' | 'td', c: unknown, i: number): HTMLElement => {
         const a = align[i];
-        return runs(c, h(tag, { attrs: { dir: 'auto', ...(tag === 'th' ? { scope: 'col' } : {}), ...(a === 'center' || a === 'end' ? { 'data-align': a } : {}) } }));
+        return runs(c, h(tag, { attrs: { ...(tag === 'th' ? { scope: 'col' } : {}), ...(a === 'center' || a === 'end' ? { 'data-align': a } : {}) } }));
       };
       const header = Array.isArray(block['header']) ? block['header'] : [];
       const rows = Array.isArray(block['rows']) ? block['rows'] : [];
       const table = h(
         'table',
-        { class: 'oad-c-table-grid', attrs: { dir: directionOf(block) } },
+        { class: 'oad-c-table-grid' },
         h('thead', null, h('tr', null, header.map((c, i) => cell('th', c, i)))),
         h('tbody', null, rows.map((row) => h('tr', null, (Array.isArray(row) ? row : []).map((c, i) => cell('td', c, i))))),
       );
       return h('div', { class: 'oad-c-table-box oad-c-text-table' }, h('div', { class: 'oad-c-table-wrap' }, table));
     }
     default:
-      return runs(block['runs'], h('p', { class: 'oad-c-text-p', attrs: { dir: 'auto' } }));
+      return runs(block['runs'], h('p', { class: 'oad-c-text-p' }));
   }
 }
 
@@ -160,7 +139,7 @@ function drawFormatted(ctx: RenderContext, block: Rec, links: readonly unknown[]
  */
 export const textControl: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
-  const plain = h('p', { class: 'oad-c-text', attrs: { dir: 'auto' } });
+  const plain = h('p', { class: 'oad-c-text' });
   let formatted: HTMLElement | undefined;
   let more: HTMLElement | undefined;
   let current: HTMLElement = plain;
@@ -183,7 +162,7 @@ export const textControl: ControlRenderer = (ctx) => {
           drawn = [];
           formatted?.replaceChildren();
         }
-        setText(plain, text(node, 'value', 20000));
+        showOrdered(ctx.e, plain, text(node, 'value', 20000), knownDirection(node, '/value'));
         setAttr(plain, 'data-style', style);
         return;
       }
@@ -230,12 +209,13 @@ export const heading: ControlRenderer = (ctx) => {
       const l = Math.min(3, Math.max(1, int(node.props, 'level') ?? 2));
       if (l !== level || el === undefined) {
         level = l;
-        const next = h(`h${l + 1}` as 'h2', { class: `oad-h${l}`, attrs: { dir: 'auto' } });
+        const next = h(`h${l + 1}` as 'h2', { class: `oad-h${l}` });
         if (el !== undefined) el.replaceWith(next);
         else element.append(next);
         el = next;
+        el.textContent = '';
       }
-      setText(el, text(node, 'value', 500));
+      showOrdered(ctx.e, el, text(node, 'value', 500), knownDirection(node, '/value'));
     },
   };
 };
@@ -245,7 +225,7 @@ const HOST_SCHEMES = ['https', 'http', 'blob', 'data'] as const;
 
 export const image: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
-  const altText = h('span', { class: 'oad-c-image-alt-text', attrs: { dir: 'auto' } });
+  const altText = h('span', { class: 'oad-c-image-alt-text' });
   const alt = h('div', { class: 'oad-c-image-alt', attrs: { role: 'img', hidden: true } }, ctx.icon('image'), altText);
   const element = h('div', { class: 'oad-c-image' }, alt);
   let img: HTMLImageElement | undefined;
@@ -257,7 +237,7 @@ export const image: ControlRenderer = (ctx) => {
     img = undefined;
     const a = str(ctx.node().props, 'alt') ?? '';
     const t = clean(a, 500);
-    setText(altText, t === '' ? '' : t);
+    showOrdered(ctx.e, altText, t, knownDirection(ctx.node(), '/alt'));
     setAttr(alt, 'aria-label', t === '' ? null : t);
     // A decorative image that cannot load leaves nothing behind.
     setAttr(alt, 'hidden', t === '');
@@ -372,7 +352,7 @@ export const icon: ControlRenderer = (ctx) => {
 export const badge: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const mark = h('span', { class: 'oad-badge-mark', attrs: { 'aria-hidden': 'true' } });
-  const label = h('span', { attrs: { dir: 'auto' } });
+  const label = h('span');
   const element = h('span', { class: 'oad-badge oad-c-badge', attrs: { role: 'note' } }, mark, label);
   return {
     element,
@@ -383,7 +363,7 @@ export const badge: ControlRenderer = (ctx) => {
       setText(mark, '');
       setAttr(mark, 'hidden', true);
       setAttr(element, 'aria-description', TONE_WORDS[tone] === '' ? null : TONE_WORDS[tone]);
-      setText(label, text(node, 'label', 200));
+      showOrdered(ctx.e, label, text(node, 'label', 200), knownDirection(node, '/label'));
     },
   };
 };
@@ -395,32 +375,34 @@ const SENTIMENT_WORDS: Record<string, string> = { positive: 'good news', negativ
 export const stat: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const labelId = ctx.id('stat');
-  const label = h('span', { class: 'oad-c-stat-label', attrs: { id: labelId, dir: 'auto' } });
-  const value = h('span', { class: 'oad-c-stat-value oad-figure', attrs: { dir: 'auto' } });
+  const label = h('span', { class: 'oad-c-stat-label', attrs: { id: labelId } });
+  const value = h('span', { class: 'oad-c-stat-value oad-figure' });
   const arrow = h('span', { class: 'oad-c-stat-arrow', attrs: { 'aria-hidden': 'true' } });
-  const trendText = h('span', { attrs: { dir: 'auto' } });
+  const trendText = h('span');
   const trendWords = h('span', { class: 'oad-visually-hidden' });
   const trend = h('span', { class: 'oad-c-stat-trend', attrs: { hidden: true } }, arrow, trendWords, trendText);
   const element = h('div', { class: 'oad-c-stat', attrs: { role: 'group', 'aria-labelledby': labelId } }, label, value, trend);
   return {
     element,
     update(node) {
-      setText(label, labelOf(node));
+      showOrdered(ctx.e, label, labelOf(node), knownDirection(node, '/label'));
       const v = node.props['value'];
       // A whole amount is shown whole, as a figure reads best; an amount with cents keeps them.
       const digits = typeof v === 'number' && Number.isInteger(v) ? 0 : 2;
       // A date or a date and time given as such is shown for people.
       const shown = typeof v === 'number' && Number.isFinite(v) ? ctx.format.number(v, node.props['format'], node.props['currency'], { maximumFractionDigits: digits }) : typeof v === 'string' ? (isIsoDate(v) ? ctx.format.date(v, 'date') : isIsoStamp(v) ? ctx.format.date(v, 'datetime') : clean(v, 200)) : '';
-      setText(value, shown);
+      // A figure the host formatted keeps its sign and its symbol with its digits; a text of the app reads in its own order.
+      showOrdered(ctx.e, value, shown, typeof v === 'string' && !isIsoDate(v) && !isIsoStamp(v) ? knownDirection(node, '/value') : undefined);
       const t = obj(node.props, 'trend');
       const direction = oneOf(t?.['direction'], ['up', 'down', 'flat'], 'flat');
       const sentiment = oneOf(t?.['sentiment'], ['positive', 'negative', 'neutral'], 'neutral');
       setAttr(trend, 'hidden', t === undefined);
       setAttr(trend, 'data-sentiment', sentiment);
       setText(arrow, TREND_ARROW[direction] ?? '');
+      setAttr(arrow, 'data-direction', direction);
       const words = [`Trend ${TREND_WORDS[direction] ?? ''}`, SENTIMENT_WORDS[sentiment] ?? ''].filter((x) => x !== '').join(', ');
-      setText(trendWords, `${words}. `);
-      setText(trendText, clean(fieldStr(t, 'label') ?? '', 200));
+      showHostWords(ctx.e, trendWords, `${words}. `);
+      showOrdered(ctx.e, trendText, clean(fieldStr(t, 'label') ?? '', 200), knownDirection(node, '/trend/label'));
     },
   };
 };
@@ -428,21 +410,21 @@ export const stat: ControlRenderer = (ctx) => {
 export const progress: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const id = ctx.id('progress');
-  const label = h('label', { class: 'oad-c-progress-label', attrs: { for: id, dir: 'auto' } });
+  const label = h('label', { class: 'oad-c-progress-label', attrs: { for: id } });
   const amount = h('span', { class: 'oad-c-progress-amount oad-muted' });
   const bar = h('progress', { class: 'oad-c-progress-bar', attrs: { id } });
   const element = h('div', { class: 'oad-c-progress' }, h('div', { class: 'oad-c-progress-head' }, label, amount), bar);
   return {
     element,
     update(node) {
-      setText(label, labelOf(node));
+      showOrdered(ctx.e, label, labelOf(node), knownDirection(node, '/label'));
       const max = num(node.props, 'max');
       const m = max !== undefined && max > 0 ? max : 100;
       const v = num(node.props, 'value');
       setAttr(bar, 'max', m);
       if (v === undefined) {
         bar.removeAttribute('value');
-        setText(amount, 'In progress');
+        showHostWords(ctx.e, amount, 'In progress');
         setAttr(bar, 'aria-valuetext', 'In progress');
         return;
       }
@@ -452,8 +434,10 @@ export const progress: ControlRenderer = (ctx) => {
       const fmt = node.props['format'] === 'currency' ? 'currency' : 'plain';
       const money = (x: number): string => ctx.format.number(x, fmt, node.props['currency'], { maximumFractionDigits: fmt === 'currency' && Number.isInteger(v) && Number.isInteger(m) ? 0 : 2 });
       // A percent format reads as the share alone: 0.62 of 1 is 62%, never 0.62 of 1 (62%).
-      const words = (m === 100 && fmt === 'plain') || node.props['format'] === 'percent' ? pct : `${money(v)} of ${money(m)} (${pct})`;
-      setText(amount, words);
+      const share = (m === 100 && fmt === 'plain') || node.props['format'] === 'percent';
+      const words = share ? pct : `${money(v)} of ${money(m)} (${pct})`;
+      // The host's sentence reads left to right in English, each figure kept in one piece.
+      showElement(amount, share ? ordered(ctx.e, pct) : hostWords(ctx.e, ordered(ctx.e, money(v)), ' of ', ordered(ctx.e, money(m)), ' (', ordered(ctx.e, pct), ')'));
       setAttr(bar, 'aria-valuetext', words);
     },
   };
@@ -463,8 +447,8 @@ export const alert: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const iconSlot = h('span', { class: 'oad-c-alert-icon' });
   const toneWords = h('span', { class: 'oad-visually-hidden' });
-  const title = h('span', { attrs: { dir: 'auto' } });
-  const message = h('p', { class: 'oad-c-alert-message', attrs: { dir: 'auto' } });
+  const title = h('span');
+  const message = h('p', { class: 'oad-c-alert-message' });
   const dismiss = h('button', { class: 'oad-btn oad-btn--quiet oad-btn--small oad-icon-btn', attrs: { type: 'button', 'aria-label': 'Dismiss' } }, ctx.icon('close'));
   const strong = h('p', { class: 'oad-strong' }, toneWords, title);
   const grow = h('div', { class: 'oad-grow' }, strong, message);
@@ -489,11 +473,11 @@ export const alert: ControlRenderer = (ctx) => {
         if (svg !== null) iconSlot.append(svg);
         // Warnings and problems are announced at once; other tones wait for a pause.
         setAttr(element, 'role', t === 'warning' || t === 'danger' ? 'alert' : 'status');
-        setText(toneWords, TONE_WORDS[t] === '' ? '' : `${TONE_WORDS[t]}: `);
+        showHostWords(ctx.e, toneWords, TONE_WORDS[t] === '' ? '' : `${TONE_WORDS[t]}: `);
       }
-      setText(title, labelOf(node));
+      showOrdered(ctx.e, title, labelOf(node), knownDirection(node, '/label'));
       const m = text(node, 'message', 4000);
-      setText(message, m);
+      showOrdered(ctx.e, message, m, knownDirection(node, '/message'));
       setAttr(message, 'hidden', m === '');
       setAttr(dismiss, 'hidden', !(bool(node.props, 'dismissible') && ctx.can('dismiss')));
       const has = actionNodes(node).length > 0;

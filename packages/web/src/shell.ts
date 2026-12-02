@@ -22,7 +22,8 @@ import type { LocalSession, NavigationSectionItem, Question, ResolvedNavigation,
 import { link, looksLikeAssetRef } from '@openappdefinition/core';
 import type { AssetSource, Definition, Linked, Registry } from '@openappdefinition/core';
 import { AssetBytes, assetEntryAt, takeApartAssets } from './assets.ts';
-import { clean, elements, setAttr, uniqueId } from './dom.ts';
+import { clean, elements, exactString, setAttr, uniqueId } from './dom.ts';
+import { appLanguage, directionOf, hostWords, ordered, quotedNameParts, setAppLanguage, showOrdered } from './text-order.ts';
 import { applyAppDesign } from './theme.ts';
 import { createApprover } from './approver.ts';
 import type { WebApprover } from './approver.ts';
@@ -41,7 +42,7 @@ import { installFonts } from './paint/fonts.ts';
 import type { FileAccess, FileRefLike, MountOptions, Mounted, SimplifiedPart } from './paint/types.ts';
 import { ACTIVATION_DELAY_MS, createHostRoot } from './root.ts';
 import type { AnchorRect, HostRoot, HostRootOptions } from './root.ts';
-import { CONNECTION_LOST_WORDS, RETURNING_WORDS, STOPPED_LOOKING_WORDS, endedWords, quotedName, titleCase } from './words.ts';
+import { CONNECTION_LOST_WORDS, RETURNING_WORDS, STOPPED_LOOKING_WORDS, endedWords, nameText, quotedName, titleCase } from './words.ts';
 import { NAVIGATION_WORDS } from './words.ts';
 
 /** The app's own name and semantic icon, for the shell and for the page's title and icon. */
@@ -235,27 +236,30 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   if (options.paint?.assets !== undefined) installFonts(root.document, options.paint.assets);
   const e = elements(root.document);
   const { h } = e;
+  // The app's language and direction as the host told them: the frame turns with the app from the first moment.
+  const told = appLanguage(undefined, options.paint ?? {});
+  setAppLanguage(root.app, told);
   let identity: AppIdentity = { name: clean(options.app?.name ?? '', 120) || 'App', icon: typeof options.app?.icon === 'string' ? options.app.icon : null };
   const developer = options.developer === true;
   const delay = options.activationDelayMs;
 
   // The app's frame: its icon and name, its sections and the one host button; then the views.
   const icon = h('span', { class: 'oad-shell-icon', attrs: { 'aria-hidden': 'true' } });
-  const name = h('span', { class: 'oad-shell-name', attrs: { dir: 'auto' } });
+  const name = h('span', { class: 'oad-shell-name' });
   // The navigation's own controls: one folds the sidebar to a strip of icons, one opens the sections as a panel on a narrow window.
   const foldButton = h('button', { class: 'oad-shell-fold', attrs: { type: 'button', 'data-action': 'fold-navigation' } }, iconElement(e, 'menu') ?? '') as HTMLButtonElement;
   const menuButton = h('button', { class: 'oad-shell-menu', attrs: { type: 'button', 'data-action': 'sections', 'aria-expanded': 'false' } }) as HTMLButtonElement;
   const brand = h('div', { class: 'oad-shell-brand' }, icon, name, foldButton);
   const sections = h('ul', { class: 'oad-shell-sections', attrs: { hidden: true } });
   const infoMark = h('span', { class: 'oad-shell-info-mark', attrs: { hidden: true } }, h('span', { class: 'oad-visually-hidden' }, ', with notes about this computer'));
-  const infoButton = h('button', { class: 'oad-shell-info oad-hosted', attrs: { type: 'button', 'data-action': 'app-info', 'aria-haspopup': 'dialog' } }, iconElement(e, 'shield', undefined, true) ?? '', h('span', null, 'App info'), infoMark) as HTMLButtonElement;
+  const infoButton = h('button', { class: 'oad-shell-info oad-hosted', attrs: { type: 'button', 'data-action': 'app-info', 'aria-haspopup': 'dialog' } }, iconElement(e, 'shield', undefined, true) ?? '', hostWords(e, 'App info'), infoMark) as HTMLButtonElement;
   const withInfo = options.appInfo !== false;
   const barOnlyForSections = options.bar === 'sections';
   const nav = h('nav', { class: 'oad-shell-nav' }, brand, menuButton, sections, withInfo ? infoButton : null);
   const main = h('div', { class: 'oad-shell-main' });
   // Under an app drawn as a card, in place of the bar: the app's icon and name at the start, App info at the end.
   const footIcon = h('span', { class: 'oad-shell-foot-icon', attrs: { 'aria-hidden': 'true' } });
-  const footName = h('span', { class: 'oad-shell-foot-name', attrs: { dir: 'auto' } });
+  const footName = h('span', { class: 'oad-shell-foot-name' });
   const foot = h('div', { class: 'oad-shell-foot oad-hosted', attrs: { hidden: true } }, h('span', { class: 'oad-shell-foot-app' }, footIcon, footName));
   let form: 'card' | 'page' = options.form === 'card' ? 'card' : 'page';
   const frame = h('div', { class: 'oad-shell', attrs: { 'data-nav': 'top', 'data-state': 'loading', 'data-bar': barOnlyForSections ? 'sections' : null, 'data-form': form === 'card' ? 'card' : null } }, nav, main);
@@ -295,11 +299,11 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   const drawIdentity = (): void => {
     const glyph = iconElement(e, identity.icon ?? 'app') ?? iconElement(e, 'app', undefined, true);
     icon.replaceChildren(glyph ?? '');
-    name.textContent = identity.name;
+    showOrdered(e, name, identity.name);
     footIcon.replaceChildren(iconElement(e, identity.icon ?? 'app') ?? iconElement(e, 'app', undefined, true) ?? '');
-    footName.textContent = identity.name;
+    showOrdered(e, footName, identity.name);
     // A long name is cut with an ellipsis in the frame; the whole of it is a hover away and in App info.
-    name.setAttribute('title', identity.name);
+    name.setAttribute('title', exactString(identity.name, 120));
     nav.setAttribute('aria-label', identity.name);
     try {
       options.onIdentity?.({ ...identity });
@@ -330,7 +334,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   };
 
   const approver = createApprover(root, {
-    describeApp: () => ({ name: identity.name, description: '' }),
+    describeApp: () => ({ name: identity.name, description: '', language: told.language }),
     anchor: anchorRect,
     ...(delay === undefined ? {} : { activationDelayMs: delay }),
   });
@@ -446,7 +450,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   const showTip = (target: HTMLElement): void => {
     const text = tipText(target);
     if (text === null || text === '' || !target.isConnected) return;
-    tip.textContent = text;
+    showOrdered(e, tip, text);
     tip.hidden = false;
     try {
       const n = nav.getBoundingClientRect();
@@ -454,7 +458,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       const side = !narrow();
       setAttr(tip, 'data-place', side ? 'side' : 'below');
       tip.style.setProperty('--oad-tip-top', `${Math.round(side ? r.top - n.top + r.height / 2 : r.bottom - n.top + 4)}px`);
-      tip.style.setProperty('--oad-tip-start', `${Math.round(side ? 0 : root.document.dir === 'rtl' ? n.right - r.right : r.left - n.left)}px`);
+      tip.style.setProperty('--oad-tip-start', `${Math.round(side ? 0 : directionOf(nav) === 'rtl' ? n.right - r.right : r.left - n.left)}px`);
     } catch {
       // Placing it is best effort.
     }
@@ -594,7 +598,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       'button',
       { class: 'oad-shell-section', attrs: { type: 'button', 'data-view': clean(s.view, 120), 'data-key': clean(key, 600), 'aria-current': current ? 'page' : null, 'data-initial': glyph === null ? initialOf(label) : null, 'data-mark': shownCount === null ? null : (count as number) > 99 ? '99+' : shownCount } },
       glyph ?? '',
-      h('span', { class: 'oad-shell-label', attrs: { dir: 'auto' } }, label),
+      h('span', { class: 'oad-shell-label' }, ordered(e, label)),
       // The count is part of the section's name: "Random, 3". Folded, the strip shows it as a mark, at most 99+.
       shownCount === null ? '' : h('span', { class: 'oad-visually-hidden' }, ', '),
       shownCount === null ? '' : h('span', { class: 'oad-badge', attrs: { 'data-count': shownCount } }, shownCount),
@@ -635,11 +639,11 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       const inside = rows(Array.isArray(item.items) ? item.items : []);
       if (inside.length === 0) continue;
       const id = uniqueId('oad-nav-group');
-      const heading = h('span', { class: ['oad-help', 'oad-shell-group'], attrs: { id, dir: 'auto' } }, clean(item.heading, 80));
+      const heading = h('span', { class: ['oad-help', 'oad-shell-group'], attrs: { id } }, ordered(e, clean(item.heading, 80)));
       out.push(h('li', { attrs: { 'data-group': '' } }, heading, h('ul', { class: 'oad-shell-sections', attrs: { role: 'group', 'aria-labelledby': id } }, ...inside)));
     }
     const more = navigation.leftOut;
-    if (typeof more === 'number' && Number.isSafeInteger(more) && more > 0) out.push(h('li', { attrs: { 'data-more': NAVIGATION_WORDS.moreShort(more) } }, h('span', { class: 'oad-help' }, NAVIGATION_WORDS.more(more))));
+    if (typeof more === 'number' && Number.isSafeInteger(more) && more > 0) out.push(h('li', { attrs: { 'data-more': NAVIGATION_WORDS.moreShort(more) } }, h('span', { class: 'oad-help' }, hostWords(e, NAVIGATION_WORDS.more(more)))));
     return out;
   };
 
@@ -666,7 +670,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   const drawMenu = (): void => {
     const chosen = currentRow();
     const parts: (Node | string)[] = [h('span', { class: 'oad-visually-hidden' }, `${NAVIGATION_WORDS.sections} `)];
-    if (chosen === null) parts.push(h('span', { class: 'oad-shell-label', attrs: { dir: 'auto' } }, identity.name));
+    if (chosen === null) parts.push(h('span', { class: 'oad-shell-label' }, ordered(e, identity.name)));
     else for (const c of Array.from(chosen.childNodes)) parts.push(c.cloneNode(true));
     parts.push(h('span', { class: 'oad-shell-menu-mark', attrs: { 'aria-hidden': 'true' } }, iconElement(e, 'down') ?? ''));
     menuButton.replaceChildren(...parts);
@@ -812,7 +816,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     agentQuestions.clear();
     notice.replaceChildren(
       hostLine(e, 'Shown by this computer'),
-      h('h2', { class: 'oad-h3' }, `${quotedName(identity.name)} is no longer available to you`),
+      h('h2', { class: 'oad-h3' }, ...quotedNameParts(e, nameText(identity.name), told.language), ' is no longer available to you'),
       h('p', null, `${endedWords(reason)} Nothing you do here is sent any more.`),
     );
     notice.hidden = false;
@@ -939,7 +943,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     if (disposed) return;
     frame.setAttribute('data-state', 'closed');
     release();
-    main.replaceChildren(h('div', { class: 'oad-shell-closed oad-hosted' }, hostLine(e, 'Shown by this computer'), h('p', { class: 'oad-shell-closed-text' }, clean(text, 600))));
+    main.replaceChildren(h('div', { class: 'oad-shell-closed oad-hosted', attrs: { dir: 'ltr', lang: 'en' } }, hostLine(e, 'Shown by this computer'), h('p', { class: 'oad-shell-closed-text' }, exactString(text, 600))));
   };
 
   const showTurnedOff = (needed: readonly TurnedOffPermission[], turnOn?: (keys: string[]) => void | Promise<void>, others = false): void => {
@@ -955,8 +959,8 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       : turnOn === undefined
         ? `${app} did not open because ${one ? 'something it needs is' : 'things it needs are'} turned off, and ${one ? 'it' : 'they'} could not be turned on here:`
         : `${app} did not open because ${one ? 'something it needs is' : 'things it needs are'} turned off:`;
-    const items = list.length === 0 ? null : h('ul', { class: 'oad-lines oad-shell-closed-list' }, ...list.map((n) => h('li', { attrs: { dir: 'auto', 'data-permission': clean(n.key, 120) } }, clean(n.title, 200).trim() || titleCase(clean(n.key, 120)))));
-    const box = h('div', { class: 'oad-shell-closed oad-hosted', attrs: { 'data-closed': 'turned-off' } }, hostLine(e, 'Shown by this computer'), h('p', { class: 'oad-shell-closed-text' }, lead), items, list.length > 0 && elsewhere !== null ? h('p', { class: 'oad-shell-closed-text', attrs: { 'data-note': 'others' } }, elsewhere) : null);
+    const items = list.length === 0 ? null : h('ul', { class: 'oad-lines oad-shell-closed-list' }, ...list.map((n) => h('li', { attrs: { 'data-permission': clean(n.key, 120) } }, ordered(e, clean(n.title, 200).trim() || titleCase(clean(n.key, 120))))));
+    const box = h('div', { class: 'oad-shell-closed oad-hosted', attrs: { 'data-closed': 'turned-off', dir: 'ltr', lang: 'en' } }, hostLine(e, 'Shown by this computer'), h('p', { class: 'oad-shell-closed-text' }, lead), items, list.length > 0 && elsewhere !== null ? h('p', { class: 'oad-shell-closed-text', attrs: { 'data-note': 'others' } }, elsewhere) : null);
     let keep: HTMLButtonElement | undefined;
     if (turnOn !== undefined && list.length > 0) {
       const keys = list.map((n) => n.key);
@@ -1095,7 +1099,8 @@ export function createShell(container: Element, options: ShellOptions = {}): She
 
 /** What the notices are given: where the notifications are kept, the app's name and icon, and the way to the list. */
 function notifyOptions(options: ShellOptions, identity: () => AppIdentity, openInfo: (part: InfoPart) => void): Parameters<typeof createNotices>[1] {
-  return { ...(options.notifications === undefined ? {} : { source: options.notifications }), identity: () => ({ ...identity() }), openList: () => openInfo('notifications') };
+  const language = appLanguage(undefined, options.paint ?? {}).language;
+  return { ...(options.notifications === undefined ? {} : { source: options.notifications }), identity: () => ({ ...identity(), language }), openList: () => openInfo('notifications') };
 }
 
 /** The person whose App info this is, when the source says. */

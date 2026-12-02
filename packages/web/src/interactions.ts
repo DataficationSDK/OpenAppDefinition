@@ -16,7 +16,7 @@
  */
 import type { FileKind, InteractionHost, InteractionRequest, InteractionResult } from '@openappdefinition/providers';
 import type { FileContent } from '@openappdefinition/providers';
-import { clean, displayText, elements, safeUrl, uniqueId } from './dom.ts';
+import { clean, displayText, elements, exactString, safeUrl, uniqueId } from './dom.ts';
 import type { Elements } from './dom.ts';
 import { ACTIVATION_DELAY_MS } from './root.ts';
 import type { DialogControl, HostRoot } from './root.ts';
@@ -267,7 +267,7 @@ export function createInteractionHost(root: HostRoot, options: InteractionOption
     const interaction = request?.interaction;
     const name = quotedName(typeof request?.app?.name === 'string' ? request.app.name : options.appName);
     const agent = request?.agent !== null && typeof request?.agent === 'object' && typeof request.agent.id === 'string' ? request.agent : undefined;
-    const agentLine = agent === undefined ? null : h('p', { class: 'oad-small oad-muted' }, `An agent acting for you started this: ${clean(typeof agent.name === 'string' && agent.name !== '' ? agent.name : agent.id, 80)}.`);
+    const agentLine = agent === undefined ? null : h('p', { class: 'oad-small oad-muted' }, `An agent acting for you started this: ${exactString(typeof agent.name === 'string' && agent.name !== '' ? agent.name : agent.id, 80)}.`);
 
     const frame = (control: DialogControl<InteractionResult>): Frame | undefined => {
       if (interaction === null || typeof interaction !== 'object') return undefined;
@@ -367,7 +367,7 @@ export function createInteractionHost(root: HostRoot, options: InteractionOption
           // What is shared or copied is exactly the cleaned text shown, character for character.
           const title = rawTitle === undefined ? undefined : displayText(rawTitle, SHARE_TITLE).text;
           const text = rawText === undefined ? undefined : displayText(rawText, SHARE_TEXT).text;
-          const url = rawUrl === undefined ? undefined : displayText(rawUrl, SHARE_URL).text;
+          const url = rawUrl === undefined ? undefined : exactString(rawUrl, SHARE_URL);
           const changed = title !== rawTitle || text !== rawText || url !== rawUrl;
           const files = Array.isArray(interaction.files) ? interaction.files.length : 0;
           const nav = navigatorOf(root);

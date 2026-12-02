@@ -202,7 +202,7 @@ test('a long label wraps inside its button, which grows in height, and nothing o
     assert.ok(l.right <= width, `${width}: the button stays inside`);
     assert.ok(gl.right <= g.right, `${width}: the button stays inside its card`);
     assert.equal(s.height, 44, `${width}: a label that fits keeps one line`);
-    const clipped = await evaluate<boolean>(`(() => { const b = window.__q('/l'); const span = b.querySelector('span[dir]'); return span.scrollWidth > span.clientWidth + 1 || span.getBoundingClientRect().right > b.getBoundingClientRect().right + 0.5; })()`);
+    const clipped = await evaluate<boolean>(`(() => { const b = window.__q('/l'); const span = b.querySelector('.oad-c-button-icon + span'); return span.scrollWidth > span.clientWidth + 1 || span.getBoundingClientRect().right > b.getBoundingClientRect().right + 0.5; })()`);
     assert.equal(clipped, false, `${width}: the label is not cut`);
     if (width === 390) assert.ok(l.height > 44 && gl.height > 44, 'the buttons grow in height');
     else assert.equal(l.height, 44, 'at 1280 it fits on one line');

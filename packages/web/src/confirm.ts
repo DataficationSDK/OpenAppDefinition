@@ -12,7 +12,8 @@
  * button.
  */
 import type { Principal } from '@openappdefinition/grants';
-import { clean, elements, uniqueId } from './dom.ts';
+import { clean, elements, exactString, uniqueId } from './dom.ts';
+import { ordered } from './text-order.ts';
 import type { Elements } from './dom.ts';
 import { PRESS_AGAIN, claimBlock, idText, tellPressAgain } from './approver.ts';
 import { hostLine } from './interactions.ts';
@@ -83,8 +84,14 @@ function pointerPart(key: string): string {
   return key.replace(/~/g, '~0').replace(/\//g, '~1');
 }
 
-/** Characters that change how text reads without being seen: invisible, direction-changing and control characters (a line break and a tab stay). */
-const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2028\u2029\u2060-\u2069\ufeff]/gu;
+/**
+ * Characters that change how text reads without being seen: invisible,
+ * direction-changing and control characters (a line break and a tab stay).
+ * The joiners U+200C and U+200D stay, because Persian spelling and joined
+ * emoji need them. The direction marks do not: a person approves this value,
+ * and a mark would show its parts in another order than the value has.
+ */
+const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2069\ufeff]/gu;
 
 /**
  * A text value exactly as it is, cleaned only of characters that cannot be
@@ -144,7 +151,7 @@ export function valueNode(e: Elements, value: unknown, depth = 0, cut?: CutValue
     if (date !== undefined) return h('time', { class: 'oad-value-text', attrs: { datetime: value, title: value } }, date);
     const { text, cleaned, shortened } = exactText(value);
     if (text === '') return e.fragment(h('span', { class: 'oad-muted' }, 'Empty text'), ...notes(cleaned, shortened));
-    return e.fragment(h('span', { class: 'oad-value-text', attrs: { dir: 'auto' } }, text), ...notes(cleaned, shortened));
+    return e.fragment(h('span', { class: 'oad-value-text' }, ordered(e, text)), ...notes(cleaned, shortened));
   }
   if (typeof value === 'number') return h('span', { class: 'oad-value-number' }, Number.isFinite(value) ? new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 }).format(value) : String(value));
   if (typeof value === 'boolean') return e.text(value ? 'Yes' : 'No');
@@ -162,7 +169,7 @@ export function valueNode(e: Elements, value: unknown, depth = 0, cut?: CutValue
     const dl = h('dl', { class: depth === 0 ? 'oad-values' : 'oad-values oad-values--nested' });
     for (const key of keys.slice(0, MAX_FIELDS)) {
       const d = Object.getOwnPropertyDescriptor(value, key);
-      dl.append(h('dt', { attrs: { dir: 'auto', 'data-key': clean(key, 80) } }, labelWords(key)), h('dd', null, d !== undefined && 'value' in d ? valueNode(e, d.value, depth + 1, cut, `${at}/${pointerPart(key)}`) : h('span', { class: 'oad-muted' }, 'Not shown')));
+      dl.append(h('dt', { attrs: { 'data-key': clean(key, 80) } }, ordered(e, labelWords(key))), h('dd', null, d !== undefined && 'value' in d ? valueNode(e, d.value, depth + 1, cut, `${at}/${pointerPart(key)}`) : h('span', { class: 'oad-muted' }, 'Not shown')));
     }
     if (keys.length > MAX_FIELDS) dl.append(h('dt', null, '…'), h('dd', { class: 'oad-muted' }, `and ${keys.length - MAX_FIELDS} more, not shown here`));
     return dl;
@@ -243,7 +250,7 @@ export function createConfirm(root: HostRoot, options: ConfirmOptions = {}): Con
           let title: string;
           let lead: string;
           if (agent !== undefined) {
-            const name = typeof agent.name === 'string' && agent.name.trim() !== '' ? clean(agent.name, 80) : clean(agent.id, 80);
+            const name = typeof agent.name === 'string' && agent.name.trim() !== '' ? exactString(agent.name, 80) : exactString(agent.id, 80);
             title = 'An agent asks to run this for you';
             lead = `${name}, an agent working for you, wants to run this in ${app}. It runs only if you say so.`;
           } else if (elsewhere) {
@@ -261,7 +268,7 @@ export function createConfirm(root: HostRoot, options: ConfirmOptions = {}): Con
               'div',
               { class: 'oad-dialog-body oad-confirm' },
               hostLine(e),
-              h('div', { class: 'oad-confirm-head' }, h('h2', { class: 'oad-confirm-title', attrs: { id: titleId } }, title), h('p', { class: 'oad-confirm-lead', attrs: { id: descId, dir: 'auto' } }, lead)),
+              h('div', { class: 'oad-confirm-head' }, h('h2', { class: 'oad-confirm-title', attrs: { id: titleId } }, title), h('p', { class: 'oad-confirm-lead', attrs: { id: descId } }, lead)),
               h(
                 'div',
                 { class: 'oad-confirm-action' },

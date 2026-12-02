@@ -18,6 +18,7 @@ import type { AuditEntry, AuditTombstone, AuditView } from '@openappdefinition/g
 import type { Explanation, Line, Text } from '@openappdefinition/inspect';
 import type { ApprovalRequest, ResolutionReport } from '@openappdefinition/runtime';
 import { clean, elements, setAttr, uniqueId } from './dom.ts';
+import { ordered } from './text-order.ts';
 import type { Elements } from './dom.ts';
 import { claimBlock, idText } from './approver.ts';
 import { renderSegments } from './segments.ts';
@@ -466,7 +467,7 @@ export function infoPanel(
       'div',
       { class: 'oad-info-notes' },
       h('h3', { class: 'oad-h4' }, 'On this computer'),
-      h('ul', { class: 'oad-lines' }, ...ctx.missing.map((m) => h('li', null, m)), ...ctx.simplified.slice(0, 20).map((s) => h('li', null, h('span', { attrs: { dir: 'auto' } }, s.label), ` ${s.note}`))),
+      h('ul', { class: 'oad-lines' }, ...ctx.missing.map((m) => h('li', null, m)), ...ctx.simplified.slice(0, 20).map((s) => h('li', null, ordered(e, s.label), ` ${s.note}`))),
     );
     fill('what', summary, simpler, full, await downloadBlock());
   };
@@ -549,7 +550,7 @@ export function infoPanel(
         h(
           'li',
           { class: 'oad-info-row', attrs: { 'data-key': clean(p.key, 120), 'data-status': p.byUse ? 'byUse' : p.status } },
-          h('div', { class: 'oad-info-row-text' }, h('span', { class: 'oad-info-row-title', attrs: { dir: 'auto' } }, permissionTitle(p.request, p.name)), status, limits.length > 0 ? h('span', { class: 'oad-info-row-note' }, `${limits.join('. ')}.`) : null),
+          h('div', { class: 'oad-info-row-text' }, h('span', { class: 'oad-info-row-title' }, ordered(e, permissionTitle(p.request, p.name))), status, limits.length > 0 ? h('span', { class: 'oad-info-row-note' }, `${limits.join('. ')}.`) : null),
           control,
         ),
       );
@@ -583,7 +584,7 @@ export function infoPanel(
     fill(
       'people',
       h('p', { class: 'oad-muted oad-small' }, lead),
-      h('ul', { class: 'oad-info-rows' }, ...sorted.map((p) => h('li', { class: 'oad-info-row' }, h('div', { class: 'oad-info-row-text' }, h('span', { class: 'oad-info-row-title', attrs: { dir: 'auto' } }, isYou(p) ? `${name(p)} (you)` : name(p)), h('span', { class: 'oad-info-row-note' }, p.owner === true ? 'Owner' : 'Member'))))),
+      h('ul', { class: 'oad-info-rows' }, ...sorted.map((p) => h('li', { class: 'oad-info-row' }, h('div', { class: 'oad-info-row-text' }, h('span', { class: 'oad-info-row-title' }, ordered(e, name(p)), isYou(p) ? ' (you)' : ''), h('span', { class: 'oad-info-row-note' }, p.owner === true ? 'Owner' : 'Member'))))),
     );
     if (tabs.get('people') !== undefined) tabs.get('people')!.panel.hidden = current !== 'people';
     return true;

@@ -33,7 +33,7 @@
  * Everything is held by key, never by element, so redrawing at any moment,
  * during a drag or while a menu is open, is safe.
  */
-import { elements, setAttr } from '../dom.ts';
+import { elements, exactString, setAttr } from '../dom.ts';
 import { dragging } from './drag.ts';
 import type { Drag } from './drag.ts';
 import { moveMenus } from './move-menu.ts';
@@ -119,14 +119,14 @@ export interface MovesOptions {
 
 /** The words the host says about moving, in its own voice. */
 export const MOVE_WORDS = Object.freeze({
-  /** The Move control's name: "Move" and the item's name. */
-  control: (name: string): string => `Move ${name}`,
+  /** The Move control's name: "Move" and the item's name. An app's text inside these strings keeps no direction marks. */
+  control: (name: string): string => `Move ${exactString(name, 200)}`,
   /** An item without a name of its own, by its position in its place, counting from 1. */
   unnamed: (position: number): string => `item ${position}`,
   /** One entry of the menu. */
-  entry: (label: string): string => `Move to ${label}`,
+  entry: (label: string): string => `Move to ${exactString(label, 200)}`,
   /** Said politely once a move made with the menu is done. A refusal is shown and said by the caller, as any refused act is. */
-  moved: (label: string): string => `Moved to ${label}.`,
+  moved: (label: string): string => `Moved to ${exactString(label, 200)}.`,
   /** The entries of the menu that put an item elsewhere in its own place. */
   up: 'Move up',
   down: 'Move down',

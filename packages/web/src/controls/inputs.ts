@@ -6,7 +6,8 @@
  * choices at once. When a request is refused the control shows the tree's
  * value again.
  */
-import { clean, setAttr, setStyle } from '../dom.ts';
+import { clean, exactString, setAttr, setStyle } from '../dom.ts';
+import { hostWords, knownDirection, showHostWords, showOrdered } from '../text-order.ts';
 import { contrastRatio } from '../theme.ts';
 import { PALETTE_LIMIT, choiceForm, choiceKey, choiceOptions, optionMark as markOf } from '@openappdefinition/view';
 import type { ChoiceForm, ChoiceValue, Json, SessionResult, ViewNode } from '@openappdefinition/view';
@@ -114,7 +115,7 @@ export const textInput: ControlRenderer = (ctx) => {
       const ml = bool(node.props, 'multiline');
       if (ml !== multiline) {
         multiline = ml;
-        const next = ml ? h('textarea', { class: 'oad-input', attrs: { id, dir: 'auto' } }) : h('input', { class: 'oad-input', attrs: { id, dir: 'auto' } });
+        const next = ml ? h('textarea', { class: 'oad-input', attrs: { id } }) : h('input', { class: 'oad-input', attrs: { id } });
         attach(next);
         if (control !== undefined) {
           next.value = control.value;
@@ -126,6 +127,8 @@ export const textInput: ControlRenderer = (ctx) => {
       const kind = oneOf(node.props['kind'], ['text', 'email', 'phone', 'url', 'secret'], 'text');
       if (c.localName === 'input') {
         setAttr(c, 'type', TEXT_TYPES[kind] ?? 'text');
+        // A telephone number, an email address and a web address read left to right in an app of either direction.
+        setAttr(c, 'dir', kind === 'email' || kind === 'phone' || kind === 'url' ? 'ltr' : null);
         setAttr(c, 'inputmode', INPUT_MODES[kind] ?? null);
         setAttr(c, 'autocomplete', kind === 'secret' ? 'off' : kind === 'email' ? 'email' : kind === 'phone' ? 'tel' : kind === 'url' ? 'url' : null);
         setAttr(c, 'enterkeyhint', ctx.ancestor('org.openappdefinition.core:form') !== undefined ? 'send' : null);
@@ -196,7 +199,7 @@ export const numberInput: ControlRenderer = (ctx) => {
   const before = h('span', { class: 'oad-c-adorn', attrs: { 'aria-hidden': 'true' } });
   const after = h('span', { class: 'oad-c-adorn', attrs: { 'aria-hidden': 'true' } });
   const unitWords = h('span', { class: 'oad-visually-hidden', attrs: { id: unitId } });
-  const input = h('input', { class: 'oad-input oad-c-number', attrs: { id, type: 'text', inputmode: 'decimal', role: 'spinbutton', autocomplete: 'off', spellcheck: 'false' } });
+  const input = h('input', { class: 'oad-input oad-c-number', attrs: { id, dir: 'ltr', type: 'text', inputmode: 'decimal', role: 'spinbutton', autocomplete: 'off', spellcheck: 'false' } });
   const box = h('div', { class: 'oad-c-input-box' }, before, input, after, unitWords);
   shell.wrapper.insertBefore(box, shell.hint.nextSibling);
   const touch = new Touched();
@@ -309,15 +312,15 @@ export const numberInput: ControlRenderer = (ctx) => {
         const c = ctx.format.currencySymbol(node.props['currency']);
         setText(c.before ? before : after, c.symbol);
         setText(c.before ? after : before, '');
-        setText(unitWords, `Amount in ${c.code}`);
+        showHostWords(ctx.e, unitWords, `Amount in ${c.code}`);
       } else if (fmt === 'percent') {
         setText(before, '');
         setText(after, '%');
-        setText(unitWords, 'Percent');
+        showHostWords(ctx.e, unitWords, 'Percent');
       } else {
         setText(before, '');
         setText(after, '');
-        setText(unitWords, '');
+        showHostWords(ctx.e, unitWords, '');
       }
       setAttr(before, 'hidden', before.textContent === '');
       setAttr(after, 'hidden', after.textContent === '');
@@ -390,7 +393,8 @@ export const dateInput: ControlRenderer = (ctx) => {
     touch.observe(v ?? null, false);
     const want = fieldValue(v);
     if (!isFocused(input) && input.value !== want) input.value = want;
-    let hint = clean(str(node.props, 'hint') ?? '', 500);
+    const hint = clean(str(node.props, 'hint') ?? '', 500);
+    let note = '';
     if (mode === 'datetime') {
       const zone = ctx.format.timeZone ?? (() => {
         try {
@@ -399,9 +403,9 @@ export const dateInput: ControlRenderer = (ctx) => {
           return undefined;
         }
       })();
-      if (typeof zone === 'string' && zone !== '') hint = `${hint}${hint === '' ? '' : ' '}Times are in your time zone (${clean(zone, 64)}).`;
+      if (typeof zone === 'string' && zone !== '') note = `Times are in your time zone (${exactString(zone, 64)}).`;
     }
-    const invalid = shell.update(node, { label: labelOf(node), hint, touched: touch.value, required: bool(node.props, 'required') });
+    const invalid = shell.update(node, { label: labelOf(node), hint, note, touched: touch.value, required: bool(node.props, 'required') });
     describe(input, shell, invalid);
   };
 
@@ -428,17 +432,17 @@ export const toggle: ControlRenderer = (ctx) => {
   const hintId = ctx.id('toggle-hint');
   // Named by its label alone and described by its hint, though both sit inside the label element that makes all of it a target.
   const input = h('input', { class: 'oad-c-switch-input', attrs: { id, type: 'checkbox', role: 'switch', 'aria-labelledby': labelId } });
-  const labelText = h('span', { class: 'oad-c-switch-label', attrs: { id: labelId, dir: 'auto' } });
-  const hint = h('span', { class: 'oad-help oad-c-switch-hint', attrs: { id: hintId, hidden: true, dir: 'auto' } });
+  const labelText = h('span', { class: 'oad-c-switch-label', attrs: { id: labelId } });
+  const hint = h('span', { class: 'oad-help oad-c-switch-hint', attrs: { id: hintId, hidden: true } });
   const state = h('span', { class: 'oad-c-switch-state oad-small oad-muted', attrs: { 'aria-hidden': 'true' } });
   const element = h('label', { class: 'oad-c-switch', attrs: { for: id } }, input, h('span', { class: 'oad-c-switch-track', attrs: { 'aria-hidden': 'true' } }), h('span', { class: 'oad-c-switch-text' }, labelText, hint), state);
   const sync = (node: ViewNode): void => {
     const on = node.props['value'] === true;
     input.checked = on;
-    setText(state, on ? 'On' : 'Off');
+    showHostWords(ctx.e, state, on ? 'On' : 'Off');
   };
   input.addEventListener('change', () => {
-    setText(state, input.checked ? 'On' : 'Off');
+    showHostWords(ctx.e, state, input.checked ? 'On' : 'Off');
     resyncOnRefusal(sendValue(ctx, input.checked), () => sync(ctx.node()));
   });
   input.addEventListener('keydown', (event) => {
@@ -450,9 +454,9 @@ export const toggle: ControlRenderer = (ctx) => {
   return {
     element,
     update(node) {
-      setText(labelText, labelOf(node));
+      showOrdered(ctx.e, labelText, labelOf(node), knownDirection(node, '/label'));
       const hintText = clean(str(node.props, 'hint') ?? '', 500);
-      setText(hint, hintText);
+      showOrdered(ctx.e, hint, hintText, knownDirection(node, '/hint'));
       setAttr(input, 'aria-describedby', hintText === '' ? null : hintId);
       // In a cell under a header the switch alone is shown; its label and hint stay for assistive technology.
       const cell = inHeadedCell(ctx);
@@ -709,8 +713,8 @@ export const choice: ControlRenderer = (ctx) => {
             { class: 'oad-c-palette-item', attrs: { for: rid } },
             input,
             h('span', { class: 'oad-c-palette-mark' }),
-            h('span', { class: 'oad-c-button-tip oad-c-palette-tip', attrs: { dir: 'auto' } }),
-            h('span', { class: 'oad-help', attrs: { id: descId, hidden: true, dir: 'auto' } }),
+            h('span', { class: 'oad-c-button-tip oad-c-palette-tip' }),
+            h('span', { class: 'oad-help', attrs: { id: descId, hidden: true } }),
           );
         },
         (el, o) => {
@@ -719,8 +723,8 @@ export const choice: ControlRenderer = (ctx) => {
           const desc = el.querySelector('.oad-help') as HTMLElement;
           const drawn = optionMark(ctx, o, kind);
           if (drawn !== null) mark.replaceChildren(drawn);
-          setText(el.querySelector('.oad-c-palette-tip') as HTMLElement, o.label);
-          setText(desc, o.description);
+          showOrdered(ctx.e, el.querySelector('.oad-c-palette-tip') as HTMLElement, o.label);
+          showOrdered(ctx.e, desc, o.description);
           setAttr(input, 'aria-describedby', o.description === '' ? null : desc.id);
           input.checked = o.key === value;
           input.disabled = node.disabled;
@@ -755,7 +759,7 @@ export const choice: ControlRenderer = (ctx) => {
             'label',
             { class: 'oad-check oad-c-option', attrs: { for: rid } },
             input,
-            h('span', { class: 'oad-c-option-text' }, h('span', { class: 'oad-c-option-label', attrs: { dir: 'auto' } }), h('span', { class: 'oad-help', attrs: { id: descId, hidden: true, dir: 'auto' } })),
+            h('span', { class: 'oad-c-option-text' }, h('span', { class: 'oad-c-option-label' }), h('span', { class: 'oad-help', attrs: { id: descId, hidden: true } })),
           );
         },
         (el, o) => {
@@ -768,8 +772,8 @@ export const choice: ControlRenderer = (ctx) => {
           if (mark === null) had?.remove();
           else if (had !== null) had.replaceChildren(mark);
           else input.after(ctx.e.h('span', { class: 'oad-c-option-mark' }, mark));
-          setText(labelEl, o.label);
-          setText(desc, o.description);
+          showOrdered(ctx.e, labelEl, o.label);
+          showOrdered(ctx.e, desc, o.description);
           setAttr(desc, 'hidden', o.description === '');
           setAttr(input, 'aria-describedby', o.description === '' ? null : desc.id);
           input.checked = o.key === value;
@@ -827,14 +831,14 @@ export const multiChoice: ControlRenderer = (ctx) => {
           'label',
           { class: 'oad-check oad-c-option', attrs: { for: cid } },
           input,
-          h('span', { class: 'oad-c-option-text' }, h('span', { class: 'oad-c-option-label', attrs: { dir: 'auto' } }), h('span', { class: 'oad-help', attrs: { id: ctx.id('check-desc'), hidden: true, dir: 'auto' } })),
+          h('span', { class: 'oad-c-option-text' }, h('span', { class: 'oad-c-option-label' }), h('span', { class: 'oad-help', attrs: { id: ctx.id('check-desc'), hidden: true } })),
         );
       },
       (el, o) => {
         const input = el.querySelector('input') as HTMLInputElement;
         const desc = el.querySelector('.oad-help') as HTMLElement;
-        setText(el.querySelector('.oad-c-option-label') as HTMLElement, o.label);
-        setText(desc, o.description);
+        showOrdered(ctx.e, el.querySelector('.oad-c-option-label') as HTMLElement, o.label);
+        showOrdered(ctx.e, desc, o.description);
         setAttr(desc, 'hidden', o.description === '');
         setAttr(input, 'aria-describedby', o.description === '' ? null : desc.id);
         input.checked = values.has(o.key);
@@ -871,7 +875,7 @@ export const slider: ControlRenderer = (ctx) => {
     // A browser snaps a range to its step by itself; this does the same where one does not, so only a value the presenter takes is sent.
     const min = num(node.props, 'min') ?? 0;
     const v = snapToStep(raw, num(node.props, 'step'), min, min, num(node.props, 'max') ?? 100);
-    setText(output, words(ctx.node(), v));
+    showOrdered(ctx.e, output, words(ctx.node(), v));
     setAttr(input, 'aria-valuetext', words(ctx.node(), v));
     pacer.set(v);
   });
@@ -886,7 +890,7 @@ export const slider: ControlRenderer = (ctx) => {
     const v = num(node.props, 'value') ?? min;
     if (!pacer.busy) {
       input.value = String(v);
-      setText(output, words(node, v));
+      showOrdered(ctx.e, output, words(node, v));
       setAttr(input, 'aria-valuetext', words(node, v));
     }
     input.disabled = node.disabled;
@@ -973,10 +977,10 @@ export const fileInput: ControlRenderer = (ctx) => {
     touch.observe(list_, false);
     const multiple = bool(node.props, 'multiple');
     const canAdd = ctx.files?.add !== undefined && (ctx.can('change') || ctx.canWrite('value'));
-    setText(chooserText, list_.length === 0 ? (multiple ? 'Choose files' : 'Choose a file') : multiple ? 'Add more files' : 'Replace the file');
+    showHostWords(ctx.e, chooserText, list_.length === 0 ? (multiple ? 'Choose files' : 'Choose a file') : multiple ? 'Add more files' : 'Replace the file');
     setAttr(button, 'aria-labelledby', `${shell.label.id} ${chooserText.id}`);
     button.disabled = node.disabled || !canAdd;
-    setText(note, ctx.files?.add === undefined ? 'This host cannot take new files here. Files already attached can be removed.' : '');
+    showHostWords(ctx.e, note, ctx.files?.add === undefined ? 'This host cannot take new files here. Files already attached can be removed.' : '');
     setAttr(note, 'hidden', ctx.files?.add !== undefined);
     const kinds = list(node.props, 'accept').filter((k): k is string => typeof k === 'string');
     const accept = kinds.includes('any') || kinds.length === 0 ? null : kinds.map((k) => ACCEPT[k]).filter((x) => x !== undefined).join(',');
@@ -989,9 +993,9 @@ export const fileInput: ControlRenderer = (ctx) => {
       items,
       list_.map((f, i) => ({ id: `${fieldStr(f, 'id')}#${i}`, item: f })),
       () => {
-        const name = h('span', { class: 'oad-c-file-name', attrs: { dir: 'auto' } });
+        const name = h('span', { class: 'oad-c-file-name' });
         const size = h('span', { class: 'oad-small oad-muted' });
-        const remove = h('button', { class: 'oad-btn oad-btn--quiet oad-btn--small', attrs: { type: 'button' } }, ctx.icon('close'), h('span', null, 'Remove'));
+        const remove = h('button', { class: 'oad-btn oad-btn--quiet oad-btn--small', attrs: { type: 'button' } }, ctx.icon('close'), hostWords(ctx.e, 'Remove'));
         const li = h('li', { class: 'oad-c-file' }, ctx.icon('file'), h('span', { class: 'oad-grow' }, name, ' ', size), remove);
         remove.addEventListener('click', () => {
           const target = li.getAttribute('data-file') ?? '';
@@ -1003,10 +1007,10 @@ export const fileInput: ControlRenderer = (ctx) => {
       (li, f) => {
         const fileName = clean(fieldStr(f, 'name') ?? 'file', 200);
         setAttr(li, 'data-file', fieldStr(f, 'id') ?? '');
-        setText(li.querySelector('.oad-c-file-name') as HTMLElement, fileName);
-        setText(li.querySelector('.oad-small') as HTMLElement, sizeWords(ctx, fieldNum(f, 'size')));
+        showOrdered(ctx.e, li.querySelector('.oad-c-file-name') as HTMLElement, fileName);
+        showOrdered(ctx.e, li.querySelector('.oad-small') as HTMLElement, sizeWords(ctx, fieldNum(f, 'size')));
         const remove = li.querySelector('button') as HTMLButtonElement;
-        setAttr(remove, 'aria-label', `Remove ${fileName}`);
+        setAttr(remove, 'aria-label', `Remove ${exactString(fieldStr(f, 'name') ?? 'file', 200)}`);
         remove.disabled = node.disabled || !(ctx.can('change') || ctx.canWrite('value'));
       },
       () => {},

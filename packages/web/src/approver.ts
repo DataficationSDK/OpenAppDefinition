@@ -32,19 +32,22 @@ import { durationNoLonger, rateNoLooser } from '@openappdefinition/grants';
 import type { AppRef, Decision, Principal } from '@openappdefinition/grants';
 import { phraseExpression } from '@openappdefinition/inspect';
 import type { ApprovalContext, ApprovalRequest, Approver } from '@openappdefinition/runtime';
-import { clean, displayText, elements, safeUrl, setAttr, uniqueId } from './dom.ts';
+import { clean, displayText, elements, exactString, safeUrl, setAttr, uniqueId } from './dom.ts';
+import { ordered, quotedNameParts } from './text-order.ts';
 import { iconElement } from './controls/icons.ts';
 import type { Elements } from './dom.ts';
 import { ACTIVATION_DELAY_MS } from './root.ts';
 import type { AnchorRect, DialogContent, DialogControl, HostRoot } from './root.ts';
 import { renderSegments } from './segments.ts';
-import { CODE_LINE, CODE_TITLE, durationWords, pricingWords, quotedName, quotedText, rateWords, sensitivityOf, shortTitle, splitContract, titleCase } from './words.ts';
+import { CODE_LINE, CODE_TITLE, durationWords, nameText, pricingWords, quotedName, rateWords, sensitivityOf, shortTitle, splitContract, titleCase, unquoted } from './words.ts';
 import type { Sensitivity } from './words.ts';
 
 /** What the app says about itself. Shown only as the app's own words. */
 export interface AppDescription {
   name?: string;
   description?: string;
+  /** The language the app is shown in, set as `lang` on the app's own words the sheet shows; `null` or absent when none is known. */
+  language?: string | null;
 }
 
 export interface ApproverOptions {
@@ -319,7 +322,7 @@ export function changeWords(r: ApprovalRequest): string[] {
 function placeOf(r: ApprovalRequest): string | undefined {
   const origin = (r as { origin?: unknown }).origin;
   if (typeof origin !== 'string') return undefined;
-  const shown = clean(origin, 200).trim();
+  const shown = exactString(origin, 200).trim();
   return shown === '' ? undefined : shown;
 }
 
@@ -413,6 +416,8 @@ type RowMode = 'card' | 'row' | 'prompt';
 
 interface RowContext {
   ladder: readonly string[];
+  /** The app's language, for the app's own words in the row. */
+  language?: string | null;
   /** Draw an optional request's switch. */
   optionalSwitch: boolean;
   changed: () => void;
@@ -456,14 +461,14 @@ function requestRow(e: Elements, entry: Entry, ctx: RowContext): HTMLElement {
   };
 
   const linesBlock = (clamped: boolean): HTMLElement | null =>
-    words.lines.length === 0 ? null : h('p', { class: clamped ? 'oad-request-lines oad-request-lines--clamped' : 'oad-request-lines', attrs: { dir: 'auto' } }, words.lines.join(' '));
-  const reason = (): HTMLElement => claimBlock(e, 'Why, in the app’s own words', r.reason);
+    words.lines.length === 0 ? null : h('p', { class: clamped ? 'oad-request-lines oad-request-lines--clamped' : 'oad-request-lines' }, ordered(e, words.lines.join(' '), undefined, ctx.language));
+  const reason = (): HTMLElement => claimBlock(e, 'Why, in the app’s own words', r.reason, 1200, ctx.language);
   const through = (): HTMLElement | null => {
     if (r.provider === undefined) return null;
     const pricing = pricingWords(r.provider.pricing);
     // The provider's name for people where the host gives one (its identifier is in the details), its identifier otherwise.
     const named = providerName(r);
-    const served = h('div', { class: 'oad-request-fact', attrs: { 'data-fact': 'provider' } }, h('span', { class: 'oad-request-fact-label' }, 'Through'), named === undefined ? h('span', null, idText(e, r.provider.id, 160)) : h('span', { class: 'oad-request-provider', attrs: { dir: 'auto' } }, named));
+    const served = h('div', { class: 'oad-request-fact', attrs: { 'data-fact': 'provider' } }, h('span', { class: 'oad-request-fact-label' }, 'Through'), named === undefined ? h('span', null, idText(e, r.provider.id, 160)) : h('span', { class: 'oad-request-provider' }, ordered(e, named)));
     if (pricing !== undefined) {
       served.append(h('span', { class: pricing.model === 'free' ? 'oad-request-fact-note' : 'oad-request-fact-note oad-strong' }, pricing.text));
       const href = safeUrl((r.provider.pricing as { terms?: unknown } | undefined)?.terms, ['https', 'http']);
@@ -538,8 +543,8 @@ function requestRow(e: Elements, entry: Entry, ctx: RowContext): HTMLElement {
     control = h('label', { class: 'oad-request-switch' }, input, h('span', { class: 'oad-switch-track', attrs: { 'aria-hidden': 'true' } }), h('span', { class: 'oad-visually-hidden' }, 'Allow'));
   }
 
-  const about = words.about === undefined ? null : h('span', { class: 'oad-request-about' }, h('span', { class: 'oad-app-word', attrs: { 'data-by': 'app', dir: 'auto' } }, quotedText(words.about, 80)), ', as the app calls it');
-  const title = h('span', { class: 'oad-request-title', attrs: { id: titleId, dir: 'auto' } }, words.title);
+  const about = words.about === undefined ? null : h('span', { class: 'oad-request-about' }, h('span', { class: 'oad-app-word', attrs: { 'data-by': 'app' } }, '“', ordered(e, unquoted(exactString(words.about, 80)), undefined, ctx.language), '”'), ', as the app calls it');
+  const title = h('span', { class: 'oad-request-title', attrs: { id: titleId } }, ordered(e, words.title, undefined, ctx.language));
   const locked = entry.locked === undefined ? null : h('span', { class: 'oad-request-locked' }, entry.locked);
   const optionalNote = entry.required || !ctx.optionalSwitch ? null : h('span', { class: 'oad-request-note' }, 'Optional. The app works without it.');
   const icon = h('span', { class: 'oad-request-icon', attrs: { 'aria-hidden': 'true' } }, iconElement(e, iconFor(entry)) ?? '');
@@ -584,6 +589,10 @@ type Answer = { decisions: Record<string, Decision> };
 interface SheetContext {
   /** The app's name for the heading, quoted and shortened. */
   name: string;
+  /** The same name without its quotation marks, `null` when it is empty, for the heading's element of its own. */
+  shownName: string | null;
+  /** The app's language, for the app's own words on the sheet. */
+  language: string | null;
   /** The app's whole name, quoted, when the heading may cut it. */
   fullName: string | undefined;
   moment: 'load' | 'update' | 'ask' | 'call' | undefined;
@@ -608,7 +617,7 @@ function buildSheet(e: Elements, entries: Entry[], ctx: SheetContext, control: D
   const optional = entries.filter((x) => !x.required);
   const opening = ctx.moment === 'load' || ctx.moment === 'update' || ctx.moment === undefined;
   const headingText = opening ? `Open ${ctx.name}?` : `Allow more for ${ctx.name}?`;
-  const heading = h('h2', { class: 'oad-sheet-title', attrs: { id: titleId, tabindex: -1, title: headingText } }, headingText);
+  const heading = h('h2', { class: 'oad-sheet-title', attrs: { id: titleId, tabindex: -1, title: headingText } }, opening ? 'Open ' : 'Allow more for ', ...quotedNameParts(e, ctx.shownName, ctx.language), '?');
   const count = required.length === 0 ? optional.length : required.length;
   const lead =
     ctx.moment === 'update'
@@ -629,7 +638,7 @@ function buildSheet(e: Elements, entries: Entry[], ctx: SheetContext, control: D
     status.textContent = parts.join(' ');
   };
   const mode: RowMode = entries.length === 1 ? 'card' : 'row';
-  for (const entry of [...required, ...optional]) rows.append(requestRow(e, entry, { ladder: ctx.ladder, optionalSwitch: true, changed: update, mode, ...(ctx.fullName === undefined ? {} : { fullName: ctx.fullName }) }));
+  for (const entry of [...required, ...optional]) rows.append(requestRow(e, entry, { ladder: ctx.ladder, language: ctx.language, optionalSwitch: true, changed: update, mode, ...(ctx.fullName === undefined ? {} : { fullName: ctx.fullName }) }));
   update();
 
   const finish = (allow: boolean): void => {
@@ -680,8 +689,8 @@ function buildSheet(e: Elements, entries: Entry[], ctx: SheetContext, control: D
 function buildPrompt(e: Elements, entries: Entry[], ctx: SheetContext, control: DialogControl<Answer | null>): DialogContent {
   const { h } = e;
   const titleId = uniqueId('oad-prompt-title');
-  const heading = h('h2', { class: 'oad-prompt-title', attrs: { id: titleId, tabindex: -1 } }, `Allow this for ${ctx.name}?`);
-  const rows = h('div', { class: 'oad-sheet-rows' }, ...entries.map((x) => requestRow(e, x, { ladder: ctx.ladder, optionalSwitch: false, changed: () => {}, mode: 'prompt', ...(ctx.fullName === undefined ? {} : { fullName: ctx.fullName }) })));
+  const heading = h('h2', { class: 'oad-prompt-title', attrs: { id: titleId, tabindex: -1 } }, 'Allow this for ', ...quotedNameParts(e, ctx.shownName, ctx.language), '?');
+  const rows = h('div', { class: 'oad-sheet-rows' }, ...entries.map((x) => requestRow(e, x, { ladder: ctx.ladder, language: ctx.language, optionalSwitch: false, changed: () => {}, mode: 'prompt', ...(ctx.fullName === undefined ? {} : { fullName: ctx.fullName }) })));
   const blocked = entries.some((x) => x.locked !== undefined);
   const allow = h('button', { class: 'oad-btn oad-btn--primary', attrs: { type: 'button', 'data-action': 'confirm' }, props: { disabled: blocked } }, 'Allow');
   // Empty and hidden until a press of the person's own comes too soon.
@@ -746,7 +755,7 @@ export function createApprover(root: HostRoot, options: ApproverOptions = {}): W
       const fullName = quotedName(rawName, 200);
       // The heading stays on one line and may cut a long name, so the whole name is also in each request's details.
       const inBrowser = ctx?.appInfoInBrowser ?? options.appInfoInBrowser ?? false;
-      const sheet: SheetContext = { name: quotedName(rawName), fullName: Array.from(fullName).length > 26 ? fullName : undefined, moment, unshown, ladder, activationDelayMs: options.activationDelayMs ?? ACTIVATION_DELAY_MS, appInfo: inBrowser === true ? 'in App info, in your browser' : 'in App info' };
+      const sheet: SheetContext = { name: quotedName(rawName), shownName: nameText(rawName), language: typeof app?.language === 'string' && app.language !== '' ? app.language : null, fullName: Array.from(fullName).length > 26 ? fullName : undefined, moment, unshown, ladder, activationDelayMs: options.activationDelayMs ?? ACTIVATION_DELAY_MS, appInfo: inBrowser === true ? 'in App info, in your browser' : 'in App info' };
       const shown = ctx?.shown;
       const later = moment === 'call';
       const handle = root.openDialog<Answer | null>({
@@ -802,18 +811,18 @@ export function createApprover(root: HostRoot, options: ApproverOptions = {}): W
 }
 
 /** An app's own words: labelled, quoted, isolated for direction, and marked as not checked by the host. */
-export function claimBlock(e: Elements, label: string, value: unknown, max = 1200): HTMLElement {
+export function claimBlock(e: Elements, label: string, value: unknown, max = 1200, lang?: string | null): HTMLElement {
   const { text, shortened } = displayText(value, max);
   return e.h(
     'figure',
     { class: 'oad-claim', attrs: { 'data-source': 'app' } },
     e.h('figcaption', { class: 'oad-claim-label' }, label),
-    e.h('blockquote', { class: 'oad-claim-text', attrs: { dir: 'auto' } }, `“${text.trim() === '' ? '(nothing written)' : text}”`),
+    e.h('blockquote', { class: 'oad-claim-text' }, '“', text.trim() === '' ? '(nothing written)' : ordered(e, text, undefined, lang), '”'),
     shortened ? e.h('span', { class: 'oad-claim-note' }, 'Shortened here because it is very long.') : null,
   );
 }
 
-/** An identifier from a definition or registry, shown as code so it never reads as host wording. */
+/** An identifier or an address, shown as code so it never reads as host wording. No direction mark stays in it: its parts are shown in the order they have. */
 export function idText(e: Elements, value: unknown, max = 120): HTMLElement {
-  return e.h('code', { class: 'oad-id', attrs: { dir: 'ltr' } }, clean(value, max));
+  return e.h('code', { class: 'oad-id', attrs: { dir: 'ltr' } }, exactString(value, max));
 }

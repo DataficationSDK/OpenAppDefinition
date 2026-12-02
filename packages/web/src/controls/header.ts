@@ -20,7 +20,8 @@
  * title and the `element` here as siblings in one line container that has
  * the class `oad-c-headline`, and calling `update` with its node and title.
  */
-import { clean, setAttr } from '../dom.ts';
+import { exactString, setAttr } from '../dom.ts';
+import { showOrdered } from '../text-order.ts';
 import type { ViewNode } from '@openappdefinition/view';
 import type { RenderContext } from '../paint/types.ts';
 import { slot } from '../paint/tree.ts';
@@ -102,7 +103,7 @@ export function headerActions(ctx: RenderContext, title: () => Element | null): 
       const nodes = actionNodes(node);
       ctx.children(element, nodes);
       const shown = nodes.length > 0;
-      const name = clean(titleText, 200);
+      const name = exactString(titleText, 200);
       setAttr(element, 'aria-label', name === '' ? 'Actions' : `Actions for ${name}`);
       setAttr(element, 'data-alone', title() === null);
       if (shown) {
@@ -178,13 +179,13 @@ export interface Headline {
  */
 export function labelHeadline(ctx: RenderContext): Headline {
   const { h } = ctx.e;
-  const titleEl = h('div', { class: 'oad-c-head-title', attrs: { dir: 'auto' } });
+  const titleEl = h('div', { class: 'oad-c-head-title' });
   const line = h('div', { class: 'oad-c-head oad-c-headline' }, titleEl);
   const actions = headerActions(ctx, () => (titleEl.hidden ? null : titleEl));
   return {
     update(node, title, container, card = false) {
       const has = actionNodes(node).length > 0 || card;
-      if (titleEl.textContent !== title) titleEl.textContent = title;
+      showOrdered(ctx.e, titleEl, title);
       setAttr(titleEl, 'hidden', title === '');
       cardHeading(titleEl, card);
       if (has && line.parentNode !== container) container.insertBefore(line, container.firstChild);

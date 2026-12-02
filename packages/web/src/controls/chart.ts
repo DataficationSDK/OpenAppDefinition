@@ -208,7 +208,7 @@ function drawnGoal(label: string, value: string): string {
 export const chart: ControlRenderer = (ctx) => {
   const { h, s } = ctx.e;
   const captionId = ctx.id('chart');
-  const caption = h('figcaption', { class: 'oad-c-chart-title', attrs: { id: captionId, dir: 'auto' } });
+  const caption = h('figcaption', { class: ['oad-c-chart-title', 'oad-own-order'], attrs: { id: captionId } });
   const legend = h('ul', { class: 'oad-c-legend', attrs: { 'aria-label': 'Legend' } });
   const hintId = ctx.id('chart-hint');
   // How to use the plot's keys is read with it, and shown only while the plot has keyboard focus: it is the host's help, not the app's content.
@@ -232,7 +232,7 @@ export const chart: ControlRenderer = (ctx) => {
   const element = h('figure', { class: 'oad-c-chart' }, caption, legend, plot, note, empty, live, desc, hint, details);
   // With actions the caption holds the title and the actions on one line; the chart and its plot are named by the title alone.
   const titleId = ctx.id('chart-title');
-  const titleText = h('span', { class: 'oad-c-chart-name', attrs: { id: titleId, dir: 'auto' } });
+  const titleText = h('span', { class: ['oad-c-chart-name', 'oad-own-order'], attrs: { id: titleId } });
   const actions = headerActions(ctx, () => (titleText.parentNode === caption && titleText.textContent !== '' ? titleText : null));
   let data: Data | undefined;
   let active: { i: number; s: number } | undefined;
@@ -945,7 +945,7 @@ export const chart: ControlRenderer = (ctx) => {
       const total = data.values.reduce((a, row) => a + Math.max(0, row[0] ?? 0), 0);
       data.categories.forEach((c, i) => {
         const v = data!.values[i]?.[0];
-        legend.append(h('li', null, h('span', { class: 'oad-c-swatch', styles: { 'background-color': pieColor(i) }, attrs: { 'aria-hidden': 'true' } }), h('span', { attrs: { dir: 'auto' } }, c), ' ', h('span', { class: 'oad-muted' }, total > 0 && v !== undefined ? ctx.format.number(Math.max(0, v) / total, 'percent', undefined, { maximumFractionDigits: 0 }) : '')));
+        legend.append(h('li', null, h('span', { class: 'oad-c-swatch', styles: { 'background-color': pieColor(i) }, attrs: { 'aria-hidden': 'true' } }), ctx.ordered(c), ' ', h('span', { class: 'oad-muted' }, total > 0 && v !== undefined ? ctx.ordered(ctx.format.number(Math.max(0, v) / total, 'percent', undefined, { maximumFractionDigits: 0 })) : '')));
       });
       return;
     }
@@ -953,7 +953,7 @@ export const chart: ControlRenderer = (ctx) => {
     if (data.series.length < 2 || data.categories.length === 0) return;
     data.series.forEach((series, si) => {
       const shape = SHAPES[si % SHAPES.length] as string;
-      legend.append(h('li', null, h('span', { class: ['oad-c-swatch', `oad-c-swatch--${data!.kind === 'bar' ? 'square' : shape}`], styles: { 'background-color': colorOf(si) }, attrs: { 'aria-hidden': 'true' } }), h('span', { attrs: { dir: 'auto' } }, series.label)));
+      legend.append(h('li', null, h('span', { class: ['oad-c-swatch', `oad-c-swatch--${data!.kind === 'bar' ? 'square' : shape}`], styles: { 'background-color': colorOf(si) }, attrs: { 'aria-hidden': 'true' } }), ctx.ordered(series.label)));
     });
   };
 
@@ -963,10 +963,10 @@ export const chart: ControlRenderer = (ctx) => {
     if (data === undefined) return;
     const d = data;
     // What the categories are heads their column; a series' unit is said once, in its heading.
-    tableHead.append(h('th', { attrs: { scope: 'col', dir: 'auto' } }, d.categoryLabel !== '' ? d.categoryLabel : d.kind === 'scatter' ? 'Horizontal value' : 'Category'));
-    for (const series of d.series) tableHead.append(h('th', { attrs: { scope: 'col', 'data-numeric': true, dir: 'auto' } }, series.unit === undefined ? series.label : `${series.label} (${series.unit})`));
+    tableHead.append(h('th', { attrs: { scope: 'col' } }, d.categoryLabel !== '' ? ctx.ordered(d.categoryLabel) : ctx.hostWords(d.kind === 'scatter' ? 'Horizontal value' : 'Category')));
+    for (const series of d.series) tableHead.append(h('th', { attrs: { scope: 'col', 'data-numeric': true } }, ctx.ordered(series.unit === undefined ? series.label : `${series.label} (${series.unit})`)));
     d.categories.forEach((c, i) => {
-      const tr = h('tr', null, h('th', { attrs: { scope: 'row', dir: 'auto' } }, d.kind === 'scatter' ? numberText(d.xs[i]) : c));
+      const tr = h('tr', null, h('th', { attrs: { scope: 'row' } }, ctx.ordered(d.kind === 'scatter' ? numberText(d.xs[i]) : c)));
       // The selected value's cell is marked, and says so to those who hear the table.
       d.series.forEach((_, si) => {
         const on = isChosen(i, si);

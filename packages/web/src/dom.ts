@@ -502,29 +502,83 @@ export function clear(node: Node): void {
   while (node.firstChild !== null) node.removeChild(node.firstChild);
 }
 
-// Bidirectional controls can reorder the text around them, so author text
-// could make a host label read differently. They and other invisible
-// formatting characters are removed; other controls become spaces.
+// Embeddings and overrides (U+202A to U+202E) can reorder the text around
+// them, so author text could make a host label read differently: they are
+// removed, with the other invisible formatting characters. Other controls
+// become spaces.
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]/gu;
-const INVISIBLE = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu;
+// Painted text keeps the joiners (U+200C, U+200D), the direction marks
+// (U+200E, U+200F, U+061C) and the isolates (U+2066 to U+2069) when they are
+// balanced: every place that puts painted text among words of its own holds
+// it in an element that isolates it.
+const PAINTED_REMOVED = /[\u200b\u202a-\u202e\u2060-\u2065\ufeff]/gu;
+// Text that is put into a string (an accessible name, a title) or that a
+// person approves or reads back keeps only the joiners: a direction mark
+// would show the parts of a value in another order than the value has.
+const EXACT_REMOVED = /[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu;
 
-/**
- * Untrusted text prepared for display: invisible and direction-changing
- * characters removed, control characters replaced by spaces, and the length
- * capped at `max` characters with an ellipsis. Returns the shown text and
- * whether it was shortened.
- */
-export function displayText(value: unknown, max = 2000): { text: string; shortened: boolean } {
-  let s = typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value);
-  s = s.replace(INVISIBLE, '').replace(CONTROL, ' ');
+function asText(value: unknown): string {
+  return typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value);
+}
+
+function shorten(s: string, max: number): { text: string; shortened: boolean } {
   const chars = [...s];
   if (chars.length <= max) return { text: s, shortened: false };
   return { text: `${chars.slice(0, Math.max(1, max - 1)).join('')}…`, shortened: true };
 }
 
+/**
+ * The text with only its balanced isolates: an opener (U+2066 to U+2068) is
+ * kept when a later U+2069 on the same line closes it, and a U+2069 only when
+ * it closes an open opener. A line break ends every open isolate.
+ */
+function balancedIsolates(s: string): string {
+  if (!/[\u2066-\u2069]/u.test(s)) return s;
+  const chars = [...s];
+  const keep = chars.map(() => true);
+  let open: number[] = [];
+  const endLine = (): void => {
+    for (const i of open) keep[i] = false;
+    open = [];
+  };
+  chars.forEach((ch, i) => {
+    if (ch === '\n' || ch === '\r') endLine();
+    else if (ch >= '\u2066' && ch <= '\u2068') open.push(i);
+    else if (ch === '\u2069') {
+      if (open.length > 0) open.pop();
+      else keep[i] = false;
+    }
+  });
+  endLine();
+  return chars.filter((_, i) => keep[i]).join('');
+}
+
+/**
+ * Untrusted text prepared for display in an element of the painter's own:
+ * embeddings, overrides and other invisible characters removed, control
+ * characters replaced by spaces, and the length capped at `max` characters
+ * with an ellipsis. The joiners and the direction marks stay, and so do the
+ * isolates that are balanced on their line once the text is shortened.
+ * Returns the shown text and whether it was shortened.
+ */
+export function displayText(value: unknown, max = 2000): { text: string; shortened: boolean } {
+  const { text, shortened } = shorten(asText(value).replace(PAINTED_REMOVED, '').replace(CONTROL, ' '), max);
+  return { text: balancedIsolates(text), shortened };
+}
+
 /** `displayText` without the flag. */
 export function clean(value: unknown, max = 2000): string {
   return displayText(value, max).text;
+}
+
+/**
+ * Untrusted text prepared for a string the painter builds (an accessible
+ * name, a title, a sentence written as text) or for a value a person approves
+ * or reads back: as `displayText`, except that the direction marks and the
+ * isolates are removed too. Only the joiners stay.
+ */
+export function exactString(value: unknown, max = 2000): string {
+  return shorten(asText(value).replace(EXACT_REMOVED, '').replace(CONTROL, ' '), max).text;
 }
 
 let idCounter = 0;

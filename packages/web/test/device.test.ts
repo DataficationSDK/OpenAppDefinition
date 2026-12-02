@@ -213,7 +213,7 @@ test('the dialog is the dialog of a step of the person’s own, with nothing of 
   const steps = createInteractionHost(root, { activationDelayMs: 500 });
   const photo = steps.ask({ app: { name: 'Notes' }, person: { id: 'alice', kind: 'person' }, interaction: { kind: 'capturePhoto', facing: 'back' } } as unknown as InteractionRequest);
   await settle();
-  const shape = (el: Element): string[] => Array.from(el.querySelectorAll('*'), (x) => `${x.tagName}.${x.getAttribute('class') ?? ''}`).filter((s) => !s.startsWith('INPUT') && !s.includes('oad-claim') && !s.startsWith('P.oad-small') && !s.startsWith('FIGURE') && !s.startsWith('BLOCKQUOTE') && !s.startsWith('FIGCAPTION'));
+  const shape = (el: Element): string[] => Array.from(el.querySelectorAll('*'), (x) => `${x.tagName}.${x.getAttribute('class') ?? ''}`).filter((s) => !s.startsWith('INPUT') && !s.includes('oad-claim') && !s.startsWith('P.oad-small') && !s.startsWith('FIGURE') && !s.startsWith('BLOCKQUOTE') && !s.startsWith('FIGCAPTION') && !s.startsWith('BDI'));
   const photoShape = shape(dialog()!);
   const photoClass = dialog()!.className;
   assert.match(dialog()!.textContent ?? '', /Take a photo…/);

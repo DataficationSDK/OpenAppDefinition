@@ -5,7 +5,8 @@
  * formulas are code. Every string becomes a text node.
  */
 import type { Segment, Text } from '@openappdefinition/inspect';
-import { clean } from './dom.ts';
+import { clean, exactString } from './dom.ts';
+import { textDirection } from './direction.ts';
 import type { Elements } from './dom.ts';
 import { quotedText } from './words.ts';
 
@@ -24,11 +25,12 @@ function segment(e: Elements, seg: Segment, capitalize: boolean): Node {
       return e.h('span', { class: 'oad-name' }, t);
     }
     case 'author':
-      return e.h('q', { class: 'oad-claim-inline', attrs: { dir: 'auto', 'data-source': 'author' } }, text);
+      // Inline, so the words keep their own order without moving the line they stand in.
+      return e.h('q', { class: 'oad-claim-inline', attrs: { dir: textDirection(text), 'data-source': 'author' } }, text);
     case 'literal':
       return seg.quoted === false
-        ? e.h('span', { class: 'oad-literal', attrs: { dir: 'auto' } }, text)
-        : e.h('q', { class: 'oad-literal', attrs: { dir: 'auto' } }, text);
+        ? e.h('span', { class: 'oad-literal', attrs: { dir: textDirection(text) } }, text)
+        : e.h('q', { class: 'oad-literal', attrs: { dir: textDirection(text) } }, text);
     case 'formula':
       return e.h('code', { class: 'oad-formula', attrs: { dir: 'ltr' } }, text);
     default:
@@ -50,5 +52,5 @@ export function renderSegments(e: Elements, text: Text | undefined, options: { s
 /** The plain text of segments, for accessible names. */
 export function segmentsText(text: Text | undefined): string {
   if (!Array.isArray(text)) return '';
-  return text.map((s) => (s.type === 'author' || (s.type === 'literal' && s.quoted !== false) ? quotedText(s.text, MAX_SEGMENT) : clean(s.text, MAX_SEGMENT))).join('');
+  return text.map((s) => (s.type === 'author' || (s.type === 'literal' && s.quoted !== false) ? quotedText(s.text, MAX_SEGMENT) : exactString(s.text, MAX_SEGMENT))).join('');
 }

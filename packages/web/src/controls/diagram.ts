@@ -57,9 +57,9 @@ export const diagram: ControlRenderer = (ctx) => {
   const titleId = ctx.id('diagram');
   const hintId = ctx.id('diagram-hint');
   const summaryId = ctx.id('diagram-summary');
-  const title = h('figcaption', { class: 'oad-c-chart-title oad-c-diagram-title', attrs: { id: titleId, dir: 'auto' } });
+  const title = h('figcaption', { class: 'oad-c-chart-title oad-c-diagram-title oad-own-order', attrs: { id: titleId } });
   // As the app's card, the title's words are the page's heading, inside the caption.
-  const heading = h('span', { attrs: { dir: 'auto' } });
+  const heading = h('span', { class: 'oad-own-order' });
   // The title's line: what a person can do with the diagram (its actions slot) is drawn at its trailing end.
   const head = h('div', { class: 'oad-c-diagram-top' }, title);
   const actions = headerActions(ctx, () => (title.hidden ? null : title));
@@ -263,16 +263,16 @@ export const diagram: ControlRenderer = (ctx) => {
       return h(
         'li',
         null,
-        h('span', { class: 'oad-strong', attrs: { dir: 'auto' } }, b.label),
-        b.detail === '' ? null : h('span', { class: 'oad-muted', attrs: { dir: 'auto' } }, ` ${b.detail}`),
-        kind === null ? null : h('span', { class: 'oad-muted' }, ` (${kind})`),
-        words.length === 0 ? null : h('ul', null, words.map((t) => h('li', { attrs: { dir: 'auto' } }, t))),
+        h('span', { class: 'oad-strong' }, ctx.ordered(b.label)),
+        b.detail === '' ? null : h('span', { class: 'oad-muted' }, ' ', ctx.ordered(b.detail)),
+        kind === null ? null : h('span', { class: 'oad-muted' }, ' (', ctx.hostWords(kind), ')'),
+        words.length === 0 ? null : h('ul', null, words.map((t) => h('li', null, ctx.ordered(t)))),
       );
     };
     if (l.bands.length > 0) {
       for (const band of l.bands) {
         const boxes = l.boxes.filter((b) => b.group === band.id);
-        listBody.append(h('h4', { class: 'oad-c-diagram-words-head', attrs: { dir: 'auto' } }, band.id === null ? 'Not in a group' : band.label), h('ul', null, boxes.map(item)));
+        listBody.append(h('h4', { class: 'oad-c-diagram-words-head' }, band.id === null ? ctx.hostWords('Not in a group') : ctx.ordered(band.label)), h('ul', null, boxes.map(item)));
       }
     } else listBody.append(h('ul', null, l.boxes.map(item)));
   };

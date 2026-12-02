@@ -68,7 +68,11 @@ test('each construct is drawn as the element that means it, and assistive techno
   assert.deepEqual(Array.from(t.querySelectorAll('thead th')).map((th) => [th.textContent, th.getAttribute('scope')]), [['Name', 'col'], ['Cost', 'col']]);
   assert.equal(t.querySelector('tbody td[data-align="end"]')!.textContent, '3');
   assert.ok(t.querySelector('.oad-c-table-wrap > table'), 'a table scrolls inside its own box');
-  for (const el of t.querySelectorAll('p, h5, h6')) assert.equal(el.getAttribute('dir'), 'auto');
+  // Each block takes the app's direction; its words read in their own order inside it.
+  for (const el of t.querySelectorAll('p, h5, h6')) {
+    assert.equal(el.getAttribute('dir'), null);
+    assert.equal(el.querySelector(':scope > bdi')?.getAttribute('dir'), 'ltr');
+  }
   await p.close();
 });
 
@@ -131,7 +135,7 @@ test('nothing in the value becomes markup, sets a handler or loads anything', as
   const p = paint(tree(textNode(value, { format: 'markdown' })));
   await settle();
   const t = p.el('/t');
-  const allowed = new Set(['p', 'h5', 'h6', 'strong', 'em', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote', 'hr', 'div', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'a', 'span', 'svg', 'path', 'br']);
+  const allowed = new Set(['p', 'h5', 'h6', 'bdi', 'strong', 'em', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote', 'hr', 'div', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'a', 'span', 'svg', 'path', 'br']);
   for (const el of t.querySelectorAll('*')) {
     assert.ok(allowed.has(el.localName), `no ${el.localName} element`);
     for (const attr of Array.from(el.attributes)) {
@@ -161,7 +165,8 @@ test('a plain text is drawn exactly as before', async () => {
   const t = p.el('/t');
   assert.equal(t.localName, 'p');
   assert.equal(t.getAttribute('class'), 'oad-c-text');
-  assert.equal(t.getAttribute('dir'), 'auto');
+  assert.equal(t.getAttribute('dir'), null, 'the paragraph takes the app\'s direction');
+  assert.equal(t.firstElementChild?.getAttribute('dir'), 'ltr', 'its words read in their own order');
   assert.equal(t.getAttribute('data-style'), 'caption');
   assert.equal(t.childNodes.length, 1);
   assert.equal(t.textContent, '# Not a heading\n**not strong**');

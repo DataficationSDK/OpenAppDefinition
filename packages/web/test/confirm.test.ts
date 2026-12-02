@@ -5,7 +5,7 @@ import { Host, ManualClock, MemoryStorage, SeededRandom } from '@openappdefiniti
 import type { Approver, Decision } from '@openappdefinition/runtime';
 import { createSession } from '@openappdefinition/view';
 import type { ResolvedSurface } from '@openappdefinition/view';
-import { NOT_CONFIRMED_WORDS, createApprover, createConfirm, createHostRoot, createShell, mount, webControls } from '../src/index.ts';
+import { NOT_CONFIRMED_WORDS, createApprover, createConfirm, createHostRoot, createShell, elements, exactText, mount, valuesBox, webControls } from '../src/index.ts';
 import type { HostRoot, Shell } from '../src/index.ts';
 import { alice, dom, example, helper, key, linked, loadFor, registry, askedProviders, sampleProviders, ticks } from './helpers.ts';
 import { ScriptedSession, node, question, settle, view } from './paint-helpers.ts';
@@ -479,4 +479,18 @@ test('the painter on its own: a no on this page clears the decline it ends in, b
   mounted.dispose();
   root.dispose();
   await w.close();
+});
+
+test('a value to approve shows its digits in its own order: a leading right-to-left mark is removed, and the person is told', () => {
+  const e = elements(d.document);
+  const phone = '\u200f555 123 4567';
+  assert.deepEqual(exactText(phone), { text: '555 123 4567', cleaned: true, shortened: false });
+  const box = valuesBox(e, { phone });
+  const shown = box.querySelector('.oad-value-text') as HTMLElement;
+  assert.equal(shown.textContent, '555 123 4567');
+  assert.equal(shown.querySelector('bdi')?.getAttribute('dir'), 'ltr', 'the digits read left to right, group by group as the value has them');
+  assert.ok(box.querySelector('[data-cleaned]'), 'the person is told that hidden characters were removed');
+  const persian = 'می\u200cخواهم';
+  assert.equal(exactText(persian).text, persian, 'a Persian word keeps its non-joiner');
+  assert.equal(exactText('\u{1F468}\u200d\u{1F469}').text, '\u{1F468}\u200d\u{1F469}', 'a joined emoji keeps its joiner');
 });

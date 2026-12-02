@@ -3,7 +3,8 @@
  * selection come from the node's `display`; the painter never sorts or
  * pages. A pick is sent as a position, and the presenter supplies the item.
  */
-import { clean, setAttr } from '../dom.ts';
+import { clean, exactString, setAttr } from '../dom.ts';
+import { knownDirection, ordered, showHostWords, showOrdered } from '../text-order.ts';
 import { listMove } from '@openappdefinition/view';
 import type { ViewNode } from '@openappdefinition/view';
 import { movesOf } from '../paint/move.ts';
@@ -59,7 +60,7 @@ export function listMoveOffer(node: ViewNode): ListMoveOffer | null {
 export const listControl: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const ul = h('ul', { class: 'oad-c-list-items', attrs: { role: 'list' } });
-  const empty = h('p', { class: 'oad-c-empty oad-muted', attrs: { hidden: true, dir: 'auto' } });
+  const empty = h('p', { class: 'oad-c-empty oad-muted', attrs: { hidden: true } });
   const element = h('div', { class: 'oad-c-list' }, ul, empty);
   const headline = labelHeadline(ctx);
   const items = new Map<string, HTMLElement>();
@@ -144,7 +145,7 @@ export const listControl: ControlRenderer = (ctx) => {
       );
       const count = fieldNum(node.display, 'count') ?? instances.length;
       const isEmpty = count === 0 || instances.length === 0;
-      setText(empty, text(node, 'empty', 500) || 'Nothing to show yet.');
+      showEmpty(ctx, empty, node, 'Nothing to show yet.');
       setAttr(empty, 'hidden', !isEmpty);
       setAttr(ul, 'hidden', isEmpty);
       moves(node, instances);
@@ -228,13 +229,13 @@ const LONG_CELL = 80;
  */
 export const table: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
-  const caption = h('caption', { class: 'oad-c-table-caption oad-visually-hidden', attrs: { dir: 'auto' } });
+  const caption = h('caption', { class: 'oad-c-table-caption oad-visually-hidden' });
   const headRow = h('tr', null);
   const thead = h('thead', null, headRow);
   const tbody = h('tbody', null);
   const tableEl = h('table', { class: 'oad-c-table-grid' }, caption, thead, tbody);
   const wrap = h('div', { class: 'oad-c-table-wrap' }, tableEl);
-  const empty = h('p', { class: 'oad-c-empty', attrs: { hidden: true, dir: 'auto' } });
+  const empty = h('p', { class: 'oad-c-empty', attrs: { hidden: true } });
   const prev = h('button', { class: 'oad-btn oad-icon-btn', attrs: { type: 'button', 'data-action': 'previous-page', 'aria-label': 'Previous page' } }, ctx.icon('back'));
   const next = h('button', { class: 'oad-btn oad-icon-btn', attrs: { type: 'button', 'data-action': 'next-page', 'aria-label': 'Next page' } }, ctx.icon('forward'));
   const pageText = h('span', { class: 'oad-c-pager-text', attrs: { 'aria-live': 'polite' } });
@@ -321,9 +322,9 @@ export const table: ControlRenderer = (ctx) => {
       const label = labelOf(node);
       // As the app's card, the head shows the view's title as the page's heading; the label stays the accessible name.
       const cardTitle = ctx.card?.() ?? null;
-      setText(caption, label);
+      showOrdered(ctx.e, caption, label, knownDirection(node, '/label'));
       setAttr(caption, 'hidden', ownName(label, cardTitle) === null);
-      setAttr(pager, 'aria-label', label === '' ? 'Pages' : `Pages of ${label}`);
+      setAttr(pager, 'aria-label', label === '' ? 'Pages' : `Pages of ${exactString(label, 300)}`);
       headline.update(node, cardTitle ?? label, element, cardTitle !== null);
       setAttr(element, 'data-app-card', cardTitle !== null);
       setAttr(element, 'data-selectable', selectable);
@@ -361,7 +362,7 @@ export const table: ControlRenderer = (ctx) => {
           // The heading's button is kept across updates, so focus stays on it after sorting.
           let b = th.querySelector<HTMLButtonElement>('button.oad-c-sort');
           if (canSort && b === null) {
-            b = h('button', { class: 'oad-c-sort', attrs: { type: 'button' } }, h('span', { class: 'oad-c-sort-label', attrs: { dir: 'auto' } }), h('span', { class: 'oad-c-sort-mark', attrs: { 'aria-hidden': 'true' } }));
+            b = h('button', { class: 'oad-c-sort', attrs: { type: 'button' } }, h('span', { class: 'oad-c-sort-label' }), h('span', { class: 'oad-c-sort-mark', attrs: { 'aria-hidden': 'true' } }));
             const button = b;
             button.addEventListener('click', () => {
               const f = th.getAttribute('data-field');
@@ -371,11 +372,11 @@ export const table: ControlRenderer = (ctx) => {
             th.replaceChildren(b);
           } else if (!canSort && (b !== null || th.firstElementChild === null)) {
             b = null;
-            th.replaceChildren(h('span', { attrs: { dir: 'auto' } }));
+            th.replaceChildren(h('span'));
           }
           setAttr(th, 'data-field', c.field);
           if (b !== null) {
-            setText(b.querySelector('.oad-c-sort-label') as HTMLElement, c.label);
+            showOrdered(ctx.e, b.querySelector('.oad-c-sort-label') as HTMLElement, c.label);
             const mark = b.querySelector('.oad-c-sort-mark') as HTMLElement;
             const shown = sorted === 'ascending' ? 'up' : sorted === 'descending' ? 'down' : 'none';
             if (mark.getAttribute('data-sort') !== shown) {
@@ -386,7 +387,7 @@ export const table: ControlRenderer = (ctx) => {
             }
             setAttr(b, 'data-next', sorted === 'ascending' ? 'desc' : 'asc');
             b.disabled = node.disabled;
-          } else setText(th.firstElementChild as HTMLElement, c.label);
+          } else showOrdered(ctx.e, th.firstElementChild as HTMLElement, c.label);
         },
         () => {},
       );
@@ -444,7 +445,7 @@ export const table: ControlRenderer = (ctx) => {
                 pickBox.checked = row.selected;
                 pickBox.disabled = node.disabled;
                 const name = firstText === undefined ? `row ${row.index + 1}` : formatCell(ctx, firstText.value, byField.get(firstText.field)?.format ?? 'text', byField.get(firstText.field)?.currency).slice(0, 80);
-                setAttr(pickBox, 'aria-label', `Select ${name}`);
+                setAttr(pickBox, 'aria-label', `Select ${exactString(name, 80)}`);
                 return;
               }
               const col = byField.get(cell.field) as Column;
@@ -476,7 +477,7 @@ export const table: ControlRenderer = (ctx) => {
 
       const count = fieldNum(d, 'count') ?? shown.length;
       const isEmpty = shown.length === 0;
-      setText(empty, text(node, 'empty', 500) || 'No rows to show.');
+      showEmpty(ctx, empty, node, 'No rows to show.');
       setAttr(empty, 'hidden', !isEmpty);
       setAttr(tbody, 'hidden', isEmpty);
 
@@ -488,7 +489,7 @@ export const table: ControlRenderer = (ctx) => {
       const paged = (known && (pageCount as number) > 1) || (pageCount === null && pageSize !== undefined);
       const canPage = ctx.can('page') || ctx.canWrite('page');
       setAttr(pager, 'hidden', !paged);
-      setText(pageText, pagerWords(ctx, page, pageSize, shown.length, total ?? (known && pageSize === undefined ? count : undefined)));
+      showHostWords(ctx.e, pageText, pagerWords(ctx, page, pageSize, shown.length, total ?? (known && pageSize === undefined ? count : undefined)));
       prev.disabled = !canPage || page <= 1;
       next.disabled = !canPage || (known ? page >= (pageCount as number) : pageSize === undefined || shown.length < pageSize);
       ctx.afterPaint(edges);
@@ -506,28 +507,36 @@ export const table: ControlRenderer = (ctx) => {
     drawn.set(td, sig);
     const t = formatCell(ctx, value, col.format, col.currency ?? ctx.currency, col.digits);
     if (t === '') {
-      td.replaceChildren(h('span', { class: 'oad-visually-hidden' }, 'none'));
+      td.replaceChildren(h('span', { class: 'oad-visually-hidden', attrs: { lang: 'en' } }, 'none'));
       return;
     }
     if (col.format === 'boolean' && (value === true || value === false)) {
       // A mark for yes and nothing for no, with the word for assistive technology.
-      td.replaceChildren(value ? h('span', { class: 'oad-c-cell-yes', attrs: { 'aria-hidden': 'true' } }, ctx.icon('check')) : '', h('span', { class: 'oad-visually-hidden' }, t));
+      td.replaceChildren(value ? h('span', { class: 'oad-c-cell-yes', attrs: { 'aria-hidden': 'true' } }, ctx.icon('check')) : '', h('span', { class: 'oad-visually-hidden', attrs: { lang: 'en' } }, t));
       return;
     }
     if ((col.format === 'date' || col.format === 'datetime') && typeof value === 'string') {
       const short = ctx.format.shortDate(value, col.format);
-      td.replaceChildren(h('time', { attrs: { datetime: value.slice(0, 40), title: t } }, short));
+      td.replaceChildren(h('time', { attrs: { datetime: value.slice(0, 40), title: t } }, ordered(ctx.e, short)));
       return;
     }
     if (col.format === 'text' || col.format === 'custom') {
       // Short text stays on one line; long text wraps to at most two.
       setAttr(td, 'data-long', [...t].length > 32);
-      td.replaceChildren(h('span', { class: 'oad-c-cell-text', attrs: { dir: 'auto', title: [...t].length > LONG_CELL ? t.slice(0, 1000) : null } }, t));
+      td.replaceChildren(h('span', { class: 'oad-c-cell-text', attrs: { title: [...t].length > LONG_CELL ? t.slice(0, 1000) : null } }, ordered(ctx.e, t)));
       return;
     }
-    td.replaceChildren(t);
+    // A number, an amount or a date the host formatted, in one piece.
+    td.replaceChildren(ordered(ctx.e, t));
   }
 };
+
+/** The text a list or table shows when it is empty: the app's own words, or the host's when it gives none. */
+function showEmpty(ctx: RenderContext, el: HTMLElement, node: ViewNode, fallback: string): void {
+  const own = text(node, 'empty', 500);
+  if (own === '') showHostWords(ctx.e, el, fallback);
+  else showOrdered(ctx.e, el, own, knownDirection(node, '/empty'));
+}
 
 /** "1 to 50 of 2,847", or "51 to 100" when the total is not known. */
 function pagerWords(ctx: RenderContext, page: number, pageSize: number | undefined, shown: number, total: number | undefined): string {

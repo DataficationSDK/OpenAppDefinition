@@ -131,6 +131,8 @@ const RULES = `
 .oad-root .oad-mono { font-family: var(--oad-ui-mono); font-size: 0.875em; }
 .oad-root .oad-id { font-family: var(--oad-ui-mono); font-size: 0.875em; padding: 0 0.3em; border-radius: var(--oad-ui-r-s); background: var(--oad-ui-ground); overflow-wrap: anywhere; }
 .oad-root .oad-visually-hidden { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+/* Right to left, a negative margin would put it one pixel past the end of a box that scrolls. */
+.oad-root .oad-visually-hidden:dir(rtl) { margin: 0; }
 
 /* Layout */
 .oad-root .oad-page { width: 100%; max-width: 60rem; margin: 0 auto; padding: var(--oad-ui-l) var(--oad-ui-m); }
@@ -184,6 +186,13 @@ const RULES = `
 .oad-root .oad-input:focus-visible, .oad-root .oad-select:focus-visible { border-color: var(--oad-ui-focus); }
 .oad-root .oad-input::placeholder { color: var(--oad-ui-muted); opacity: 1; }
 .oad-root textarea.oad-input { padding: 10px 12px; min-height: 6.5em; line-height: 1.5; resize: vertical; }
+/* Typed text reads in its own direction, line by line, and stays at the start edge of the app: an empty field takes the app's direction. */
+.oad-root .oad-input, .oad-root .oad-select, .oad-root .oad-own-order { unicode-bidi: plaintext; }
+.oad-root :is(.oad-input, .oad-select, .oad-own-order):dir(ltr) { text-align: left; }
+.oad-root :is(.oad-input, .oad-select, .oad-own-order):dir(rtl) { text-align: right; }
+/* A telephone number, an email address, a web address and a number read left to right, at the app's start edge. */
+.oad-root .oad-input[dir="ltr"] { unicode-bidi: isolate; }
+.oad-root .oad-field:dir(rtl) .oad-input[dir="ltr"] { text-align: right; }
 .oad-root .oad-input[aria-invalid="true"], .oad-root .oad-select[aria-invalid="true"] { border-color: var(--oad-ui-danger); box-shadow: inset 0 0 0 1px var(--oad-ui-danger); }
 .oad-root .oad-help { color: var(--oad-ui-muted); font-size: var(--oad-ui-small); line-height: 1.4; }
 .oad-root .oad-field > * { order: 1; }
@@ -421,6 +430,8 @@ const RULES = `
 .oad-root [data-oad-pending] { cursor: progress; }
 .oad-root .oad-icon { width: 1.25em; height: 1.25em; flex: none; vertical-align: -0.25em; }
 .oad-root .oad-icon--directional:dir(rtl) { transform: scaleX(-1); }
+/* The arrow of an unchanged trend points along the line, toward its end. */
+.oad-root .oad-c-stat-arrow[data-direction="flat"]:dir(rtl) { display: inline-block; transform: scaleX(-1); }
 .oad-root .oad-placeholder { display: flex; align-items: center; gap: 10px; padding: 12px 16px; min-height: 48px; border: 1px dashed var(--oad-ui-control); border-radius: var(--oad-ui-r-box); background: var(--oad-ui-hover); color: var(--oad-ui-muted); min-width: 0; }
 .oad-root .oad-placeholder > .oad-icon { color: var(--oad-ui-muted); }
 .oad-root .oad-placeholder-text { display: flex; flex-wrap: wrap; gap: 0 0.3em; }
@@ -501,7 +512,7 @@ const RULES = `
 .oad-root .oad-c-divider[data-labelled]::before, .oad-root .oad-c-divider[data-labelled]::after { content: ""; flex: 1 1 0; border-top: 1px solid var(--oad-ui-border); }
 .oad-root .oad-c-dialog-overlay { position: absolute; inset: 0; pointer-events: auto; padding: 48px var(--oad-ui-m); background: rgba(10, 14, 20, 0.4); }
 .oad-root .oad-c-dialog { position: sticky; top: var(--oad-ui-l); margin: 0 auto; width: min(32rem, 100%); max-height: calc(100vh - 96px); overflow: auto; display: flex; flex-direction: column; border: 1px solid var(--oad-ui-card-edge); border-radius: var(--oad-ui-r-l); background: var(--oad-ui-surface); color: var(--oad-ui-text); box-shadow: var(--oad-ui-shadow-high); }
-.oad-root .oad-c-dialog-head { display: flex; align-items: flex-start; gap: var(--oad-ui-s); padding: var(--oad-ui-l) var(--oad-ui-m) 0 calc(var(--oad-ui-l) + 4px); }
+.oad-root .oad-c-dialog-head { display: flex; align-items: flex-start; gap: var(--oad-ui-s); padding-block: var(--oad-ui-l) 0; padding-inline: calc(var(--oad-ui-l) + 4px) var(--oad-ui-m); }
 .oad-root .oad-c-dialog-head > h2 { padding-top: 8px; font-family: var(--oad-type-heading2-family, var(--oad-ui-display)); font-size: var(--oad-type-heading2-size, 20px); font-weight: 600; }
 .oad-root .oad-c-dialog-body { padding: 12px calc(var(--oad-ui-l) + 4px) calc(var(--oad-ui-l) + 4px); gap: var(--oad-ui-m); }
 
@@ -596,11 +607,15 @@ const RULES = `
 .oad-root .oad-c-progress-bar:indeterminate { --oad-progress-stripe: color-mix(in srgb, var(--oad-ui-accent) 22%, var(--oad-ui-track)); background: linear-gradient(-45deg, var(--oad-progress-stripe) 25%, transparent 25% 50%, var(--oad-progress-stripe) 50% 75%, transparent 75%) 0 0 / 22px 22px repeat, var(--oad-ui-track); }
 @media (prefers-reduced-motion: no-preference) { .oad-root .oad-c-progress-bar:indeterminate { animation: oad-progress-drift 1.4s linear infinite; } }
 @keyframes oad-progress-drift { to { background-position: 22px 0; } }
+/* Right to left, the stripes lean the other way and drift toward the inline end. */
+.oad-root .oad-c-progress-bar:indeterminate:dir(rtl) { background: linear-gradient(45deg, var(--oad-progress-stripe) 25%, transparent 25% 50%, var(--oad-progress-stripe) 50% 75%, transparent 75%) 0 0 / 22px 22px repeat, var(--oad-ui-track); }
+@media (prefers-reduced-motion: no-preference) { .oad-root .oad-c-progress-bar:indeterminate:dir(rtl) { animation-name: oad-progress-drift-back; } }
+@keyframes oad-progress-drift-back { to { background-position: -22px 0; } }
 .oad-root .oad-c-progress-bar:indeterminate::-webkit-progress-bar { background: transparent; }
 .oad-root .oad-c-alert { align-items: flex-start; }
 .oad-root .oad-c-alert-icon { display: inline-flex; padding-top: 1px; color: var(--oad-tone); }
 .oad-root .oad-c-alert-message { margin-top: 2px; color: var(--oad-ui-secondary); font-size: calc(var(--oad-ui-size) - 1px); }
-.oad-root .oad-c-alert > .oad-btn { margin: -10px -10px -10px 0; }
+.oad-root .oad-c-alert > .oad-btn { margin-block: -10px; margin-inline: 0 -10px; }
 /* An alert's actions follow its message on its line, centred on the words, or go under them when there is no room; the control to dismiss stays after both. */
 .oad-root .oad-c-alert-text { min-width: 0; }
 .oad-root .oad-c-alert .oad-c-headline { align-items: center; }
@@ -688,7 +703,7 @@ const RULES = `
 .oad-root .oad-c-range-value { min-width: 4ch; text-align: end; font-variant-numeric: tabular-nums; font-weight: var(--oad-ui-strong); }
 .oad-root .oad-c-file-row { display: flex; flex-wrap: wrap; gap: var(--oad-ui-s); align-items: center; }
 .oad-root .oad-c-files { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; }
-.oad-root .oad-c-file { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 0 0 2px; border-bottom: 1px solid var(--oad-ui-hairline); min-width: 0; }
+.oad-root .oad-c-file { display: flex; align-items: center; gap: 10px; min-height: 48px; padding-block: 0; padding-inline: 2px 0; border-bottom: 1px solid var(--oad-ui-hairline); min-width: 0; }
 .oad-root .oad-c-file:first-child { border-top: 1px solid var(--oad-ui-hairline); }
 .oad-root .oad-c-file > .oad-icon { color: var(--oad-ui-muted); }
 .oad-root .oad-c-file-name { font-weight: 500; }
@@ -842,6 +857,10 @@ const RULES = `
 /* On a dark page a shadow hardly darkens the surface, so the cue there is a faint light of the text color, as the canvas's tool strip shows it. */
 .oad-root[data-mode="dark"] .oad-c-table-box::after, .oad-root .oad-shell[data-mode="dark"] .oad-c-table-box::after, .oad-root .oad-surface[data-mode="dark"] .oad-c-table-box::after { background: linear-gradient(to left, color-mix(in srgb, var(--oad-ui-text) 10%, transparent), transparent); }
 .oad-root[data-mode="dark"] .oad-c-table-box[data-more-start] .oad-c-table-grid :is(th, td)[data-first]:not(.oad-c-pick-col), .oad-root .oad-shell[data-mode="dark"] .oad-c-table-box[data-more-start] .oad-c-table-grid :is(th, td)[data-first]:not(.oad-c-pick-col), .oad-root .oad-surface[data-mode="dark"] .oad-c-table-box[data-more-start] .oad-c-table-grid :is(th, td)[data-first]:not(.oad-c-pick-col) { box-shadow: 8px 0 12px -10px color-mix(in srgb, var(--oad-ui-text) 30%, transparent); }
+.oad-root .oad-c-table-box:dir(rtl)::after { background: linear-gradient(to right, rgba(16, 18, 22, 0.12), rgba(16, 18, 22, 0)); }
+.oad-root[data-mode="dark"] .oad-c-table-box:dir(rtl)::after, .oad-root .oad-shell[data-mode="dark"] .oad-c-table-box:dir(rtl)::after, .oad-root .oad-surface[data-mode="dark"] .oad-c-table-box:dir(rtl)::after { background: linear-gradient(to right, color-mix(in srgb, var(--oad-ui-text) 10%, transparent), transparent); }
+.oad-root .oad-c-table-box[data-more-start] .oad-c-table-grid :is(th, td)[data-first]:dir(rtl) { box-shadow: -8px 0 12px -10px rgba(16, 18, 22, 0.35); }
+.oad-root[data-mode="dark"] .oad-c-table-box[data-more-start] .oad-c-table-grid :is(th, td)[data-first]:not(.oad-c-pick-col):dir(rtl), .oad-root .oad-shell[data-mode="dark"] .oad-c-table-box[data-more-start] .oad-c-table-grid :is(th, td)[data-first]:not(.oad-c-pick-col):dir(rtl), .oad-root .oad-surface[data-mode="dark"] .oad-c-table-box[data-more-start] .oad-c-table-grid :is(th, td)[data-first]:not(.oad-c-pick-col):dir(rtl) { box-shadow: -8px 0 12px -10px color-mix(in srgb, var(--oad-ui-text) 30%, transparent); }
 .oad-root .oad-c-table-grid { width: 100%; border-collapse: separate; border-spacing: 0; font-size: calc(var(--oad-ui-size) - 1px); font-variant-numeric: tabular-nums; line-height: 1.4; }
 .oad-root .oad-c-table-caption { caption-side: top; }
 .oad-root .oad-c-table-grid :is(th, td) { padding: 0 16px; text-align: start; vertical-align: middle; background: var(--oad-ui-surface); }
@@ -882,6 +901,8 @@ const RULES = `
 .oad-root .oad-c-table-grid tbody tr:focus-visible > :is(th, td) { box-shadow: inset 0 2px 0 var(--oad-ui-focus), inset 0 -2px 0 var(--oad-ui-focus); }
 .oad-root .oad-c-table-grid tbody tr:focus-visible > :first-child { box-shadow: inset 2px 2px 0 var(--oad-ui-focus), inset 0 -2px 0 var(--oad-ui-focus); }
 .oad-root .oad-c-table-grid tbody tr:focus-visible > :last-child { box-shadow: inset -2px 2px 0 var(--oad-ui-focus), inset 0 -2px 0 var(--oad-ui-focus); }
+.oad-root .oad-c-table-grid tbody tr:focus-visible > :first-child:dir(rtl) { box-shadow: inset -2px 2px 0 var(--oad-ui-focus), inset 0 -2px 0 var(--oad-ui-focus); }
+.oad-root .oad-c-table-grid tbody tr:focus-visible > :last-child:dir(rtl) { box-shadow: inset 2px 2px 0 var(--oad-ui-focus), inset 0 -2px 0 var(--oad-ui-focus); }
 .oad-root .oad-c-table[data-disabled] tbody { color: var(--oad-ui-muted); }
 /* The first column stays in view when the grid scrolls sideways. */
 .oad-root .oad-c-table-grid :is(th, td)[data-first] { position: sticky; inset-inline-start: 0; z-index: 1; }
@@ -890,7 +911,7 @@ const RULES = `
 .oad-root .oad-c-table-grid thead .oad-c-pick-col { z-index: 3; }
 .oad-root .oad-c-table[data-multiple] .oad-c-table-grid :is(th, td)[data-first] { inset-inline-start: 48px; }
 /* One compact paging line under the grid. */
-.oad-root .oad-c-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 4px; min-height: 44px; padding: 0 4px 0 16px; border-top: 1px solid var(--oad-ui-border); background: var(--oad-ui-surface); }
+.oad-root .oad-c-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 4px; min-height: 44px; padding-block: 0; padding-inline: 16px 4px; border-top: 1px solid var(--oad-ui-border); background: var(--oad-ui-surface); }
 .oad-root .oad-c-pager-text { margin-inline-end: auto; color: var(--oad-ui-muted); font-size: var(--oad-ui-small); font-variant-numeric: tabular-nums; }
 .oad-root .oad-c-pager .oad-btn { min-height: 40px; min-width: 44px; padding: 0; border-color: transparent; background: transparent; color: var(--oad-ui-secondary); }
 .oad-root .oad-c-pager .oad-btn:hover:not(:disabled) { background: var(--oad-ui-hover); }
@@ -1252,6 +1273,10 @@ const RULES = `
   .oad-root .oad-shell-sections[data-more-end] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
   .oad-root .oad-shell-sections[data-more-start] { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent); }
   .oad-root .oad-shell-sections[data-more-start][data-more-end] { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
+  /* Right to left, the start is the right end: the fades are mirrored. */
+  .oad-root .oad-shell-sections[data-more-end]:dir(rtl) { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent); }
+  .oad-root .oad-shell-sections[data-more-start]:dir(rtl) { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
+  .oad-root .oad-shell-sections[data-more-start][data-more-end]:dir(rtl) { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
   .oad-root .oad-shell[data-nav="side"] .oad-shell-info, .oad-root .oad-shell[data-nav="top"] .oad-shell-info { grid-column: 2; grid-row: 1; border-radius: 999px; padding: 0 12px; }
   .oad-root .oad-shell[data-nav="top"] .oad-shell-nav { padding: 12px 16px 0; }
   /* A navigation of groups or many sections: one control shows the chosen section and opens the whole navigation as a panel under it. */
@@ -1276,7 +1301,7 @@ const RULES = `
 .oad-root .oad-view[data-panel] { flex: 0 0 clamp(20rem, 34%, 28rem); max-width: 28rem; padding: 24px; border-radius: 16px; background: var(--oad-ui-surface); border: 1px solid var(--oad-ui-card-edge); box-shadow: var(--oad-ui-shadow); position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow: auto; }
 .oad-root .oad-view[data-panel] .oad-surface-bar { align-items: flex-start; flex-wrap: nowrap; }
 .oad-root .oad-view[data-panel] .oad-surface-title { font-size: var(--oad-type-heading2-size, 22px); line-height: 1.25; }
-.oad-root .oad-surface-close { margin: -10px -12px 0 0; flex: none; }
+.oad-root .oad-surface-close { margin-block: -10px 0; margin-inline: 0 -12px; flex: none; }
 .oad-root .oad-view[data-panel] .oad-c-group[data-emphasis="high"] { padding: 0; border: 0; box-shadow: none; background: transparent; }
 .oad-root .oad-surface-asks:empty { display: none; }
 
@@ -1491,14 +1516,14 @@ const RULES = `
 .oad-root :is(.oad-c-canvas-card, .oad-c-table, .oad-c-list)[data-app-card] > .oad-c-head .oad-c-head-title, .oad-root .oad-c-chart[data-app-card] > .oad-c-chart-title, .oad-root .oad-c-diagram[data-app-card] > .oad-c-diagram-top > .oad-c-diagram-title { font-family: var(--oad-type-heading3-family, var(--oad-ui-display)); font-size: var(--oad-type-heading3-size, 17px); font-weight: var(--oad-type-heading3-weight, 600); line-height: var(--oad-type-heading3-line-height, 1.35); }
 .oad-root .oad-c-chart[data-app-card] { padding: 20px 24px 14px; gap: 16px; }
 .oad-root :is(.oad-c-table, .oad-c-list)[data-app-card] { overflow: clip; }
-.oad-root :is(.oad-c-table, .oad-c-list)[data-app-card] > .oad-c-head { margin: 0; min-height: 56px; padding: 4px 8px 4px 16px; align-items: center; border-bottom: 1px solid var(--oad-ui-hairline); }
+.oad-root :is(.oad-c-table, .oad-c-list)[data-app-card] > .oad-c-head { margin: 0; min-height: 56px; padding-block: 4px; padding-inline: 16px 8px; align-items: center; border-bottom: 1px solid var(--oad-ui-hairline); }
 .oad-root .oad-c-table[data-app-card] .oad-c-table-box, .oad-root .oad-c-list[data-app-card] .oad-c-list-items { border: 0; border-radius: 0; }
 .oad-root .oad-c-list[data-app-card] .oad-c-list-items { padding-inline: 0; }
 /* A frame whose height follows its content, as in a chat: the card alone with a small gutter, and no room taken from the window's height. */
 .oad-root .oad-shell[data-bar="sections"] .oad-surface[data-form="card"] .oad-surface-main { padding: 12px; width: 100%; max-width: calc(48rem + 26px); }
 .oad-root .oad-shell[data-form="card"] .oad-shell-loading { max-width: calc(48rem + 58px); padding-top: clamp(24px, 9vh, 88px); }
 .oad-root .oad-shell[data-bar="sections"][data-form="card"] .oad-shell-loading { max-width: calc(48rem + 26px); padding: 12px; }
-.oad-root .oad-shell-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 0 2px 0 6px; color: var(--oad-ui-secondary); font-size: var(--oad-ui-small); line-height: 1.3; }
+.oad-root .oad-shell-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding-block: 0; padding-inline: 6px 2px; color: var(--oad-ui-secondary); font-size: var(--oad-ui-small); line-height: 1.3; }
 .oad-root .oad-shell-foot[hidden] { display: none; }
 .oad-root .oad-shell-foot-app { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .oad-root .oad-shell-foot-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 6px; background: color-mix(in srgb, var(--oad-ui-accent) 14%, transparent); color: var(--oad-ui-accent); }

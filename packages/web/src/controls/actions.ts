@@ -12,6 +12,7 @@
  * for `WORKING_DELAY_MS` the button shows that it is working.
  */
 import { clean, safeUrl, setAttr } from '../dom.ts';
+import { knownDirection, showHostWords, showOrdered } from '../text-order.ts';
 import type { ControlRenderer, RenderContext } from '../paint/types.ts';
 import { bool, field, oneOf, str } from '../paint/tree.ts';
 import { iconElement } from './icons.ts';
@@ -148,9 +149,9 @@ export const form: ControlRenderer = (ctx) => {
     update(node) {
       const label = labelOf(node);
       setAttr(element, 'aria-label', label === '' ? null : label);
-      setText(submitText, text(node, 'submitLabel', 120) || 'Submit');
+      showOrdered(ctx.e, submitText, text(node, 'submitLabel', 120) || 'Submit', knownDirection(node, '/submitLabel'));
       const cancelLabel = str(node.props, 'cancelLabel');
-      setText(cancel, clean(cancelLabel ?? '', 120));
+      showOrdered(ctx.e, cancel, clean(cancelLabel ?? '', 120), knownDirection(node, '/cancelLabel'));
       setAttr(cancel, 'hidden', cancelLabel === undefined || !node.events.includes('cancel'));
       submit.disabled = node.disabled;
       cancel.disabled = node.disabled;
@@ -160,7 +161,7 @@ export const form: ControlRenderer = (ctx) => {
       const valid = field(d, 'valid') === true;
       const n = invalidKeys().length;
       const show = attempted && !valid;
-      setText(summary, show ? (n === 1 ? '1 field needs attention before you can continue.' : `${n === 0 ? 'Some' : n} fields need attention before you can continue.`) : '');
+      showHostWords(ctx.e, summary, show ? (n === 1 ? '1 field needs attention before you can continue.' : `${n === 0 ? 'Some' : n} fields need attention before you can continue.`) : '');
       setAttr(summary, 'hidden', !show);
       setAttr(submit, 'aria-describedby', show ? summary.id : null);
       setAttr(element, 'data-valid', valid);
@@ -180,7 +181,7 @@ const EMPHASIS = ['high', 'medium', 'low'] as const;
 export const button: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const iconSlot = h('span', { class: 'oad-c-button-icon', attrs: { hidden: true } });
-  const label = h('span', { attrs: { dir: 'auto' } });
+  const label = h('span');
   const element = h('button', { class: 'oad-btn oad-c-button', attrs: { type: 'button' } }, iconSlot, label);
   const press = onePress(ctx, element);
   let iconName: string | undefined;
@@ -197,7 +198,7 @@ export const button: ControlRenderer = (ctx) => {
       element.classList.toggle('oad-btn--quiet', emphasis === 'low');
       element.classList.toggle('oad-btn--caution', destructive && emphasis !== 'high');
       setAttr(element, 'data-destructive', destructive);
-      setText(label, labelOf(node, 'Button'));
+      showOrdered(ctx.e, label, labelOf(node, 'Button'), knownDirection(node, '/label'));
       const name = str(node.props, 'icon');
       if (name !== iconName) {
         iconName = name;
@@ -235,7 +236,7 @@ const LINK_SCHEMES = ['https', 'http', 'mailto', 'tel'] as const;
 export function addressLink(ctx: RenderContext, href: string | undefined): HTMLAnchorElement {
   const { h } = ctx.e;
   const safe = href === undefined ? undefined : safeUrl(href, LINK_SCHEMES);
-  if (safe === undefined) return h('a', { class: 'oad-link oad-link--none', attrs: { 'aria-disabled': 'true' } }, h('span', { class: 'oad-c-link-label', attrs: { dir: 'auto' } }), h('span', { class: 'oad-small oad-muted' }, ' (not available)'));
+  if (safe === undefined) return h('a', { class: 'oad-link oad-link--none', attrs: { 'aria-disabled': 'true' } }, h('span', { class: 'oad-c-link-label' }), h('span', { class: 'oad-small oad-muted', attrs: { dir: 'ltr', lang: 'en' } }, ' (not available)'));
   const url = new URL(safe);
   const where =
     url.protocol === 'mailto:'
@@ -249,11 +250,11 @@ export function addressLink(ctx: RenderContext, href: string | undefined): HTMLA
     const a = h(
       'a',
       { class: 'oad-link oad-link--external oad-link--held', attrs: { role: 'link', tabindex: 0 } },
-      h('span', { class: 'oad-c-link-label', attrs: { dir: 'auto' } }),
+      h('span', { class: 'oad-c-link-label' }),
       ' ',
       h('span', { class: 'oad-c-link-host', attrs: { dir: 'ltr' } }, `(${where})`),
       iconElement(ctx.e, 'external', undefined, true),
-      h('span', { class: 'oad-visually-hidden' }, ', not opened here'),
+      h('span', { class: 'oad-visually-hidden', attrs: { lang: 'en' } }, ', not opened here'),
     );
     const press = (event: Event): void => {
       event.preventDefault();
@@ -274,11 +275,11 @@ export function addressLink(ctx: RenderContext, href: string | undefined): HTMLA
   return h(
     'a',
     { class: 'oad-link oad-link--external', href: safe },
-    h('span', { class: 'oad-c-link-label', attrs: { dir: 'auto' } }),
+    h('span', { class: 'oad-c-link-label' }),
     ' ',
     h('span', { class: 'oad-c-link-host', attrs: { dir: 'ltr' } }, `(${where})`),
     iconElement(ctx.e, 'external', undefined, true),
-    h('span', { class: 'oad-visually-hidden' }, url.protocol === 'mailto:' || url.protocol === 'tel:' ? ', leaves the app' : ', opens in a new tab and leaves the app'),
+    h('span', { class: 'oad-visually-hidden', attrs: { lang: 'en' } }, url.protocol === 'mailto:' || url.protocol === 'tel:' ? ', leaves the app' : ', opens in a new tab and leaves the app'),
   );
 }
 
@@ -298,7 +299,7 @@ export const link: ControlRenderer = (ctx) => {
 
   const build = (kind: string, href: string | undefined): HTMLAnchorElement => {
     if (kind === 'view') {
-      const a = h('a', { class: 'oad-link', attrs: { role: 'link', tabindex: 0 } }, h('span', { class: 'oad-c-link-label', attrs: { dir: 'auto' } }));
+      const a = h('a', { class: 'oad-link', attrs: { role: 'link', tabindex: 0 } }, h('span', { class: 'oad-c-link-label' }));
       const go = (): void => {
         void ctx.event('activate', {});
       };
@@ -332,7 +333,7 @@ export const link: ControlRenderer = (ctx) => {
         else element.append(next);
         anchor = next;
       }
-      setText(anchor.querySelector('.oad-c-link-label') as HTMLElement, labelOf(node, 'Link'));
+      showOrdered(ctx.e, anchor.querySelector('.oad-c-link-label') as HTMLElement, labelOf(node, 'Link'), knownDirection(node, '/label'));
       if (kind === 'view') {
         setAttr(anchor, 'aria-disabled', node.disabled ? 'true' : null);
         setAttr(anchor, 'tabindex', node.disabled ? -1 : 0);

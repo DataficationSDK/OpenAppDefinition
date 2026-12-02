@@ -5,7 +5,7 @@
  */
 import { describePeriod } from '@openappdefinition/grants';
 import type { Principal } from '@openappdefinition/grants';
-import { clean } from './dom.ts';
+import { clean, exactString } from './dom.ts';
 
 const DURATION = /^P(?!$)(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?=\d)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/;
 const UNITS = ['year', 'month', 'week', 'day', 'hour', 'minute', 'second'] as const;
@@ -76,7 +76,7 @@ export function pricingWords(pricing: unknown): PricingWords | undefined {
 export function principalWords(p: Principal | { id: string; kind: string; name?: string; onBehalfOf?: unknown } | null | undefined, depth = 0): string {
   if (p === null || p === undefined || typeof p !== 'object') return 'no one recorded';
   if (depth > 4) return 'someone further along the chain';
-  const name = clean(typeof p.name === 'string' && p.name.trim() !== '' ? p.name : String(p.id), 120);
+  const name = exactString(typeof p.name === 'string' && p.name.trim() !== '' ? p.name : String(p.id), 120);
   const behalf = p.onBehalfOf as Principal | { id: string; kind: string; name?: string } | null | undefined;
   switch (p.kind) {
     case 'person':
@@ -157,9 +157,13 @@ export function unquoted(text: string): string {
   return text.replace(APOSTROPHE, '\u0000').replace(QUOTE_LIKE, '').replace(/\u0000/g, '\u2019');
 }
 
-/** Text of an app, an agent or a person as a quotation inside the host's own words: cleaned, with its quotation marks removed. */
+/**
+ * Text of an app, an agent or a person as a quotation inside the host's own
+ * words: cleaned as a string is (`exactString`: no direction marks), with its
+ * quotation marks removed.
+ */
 export function quotedText(text: unknown, max = 2000): string {
-  return `\u201c${unquoted(clean(text, max))}\u201d`;
+  return `\u201c${unquoted(exactString(text, max))}\u201d`;
 }
 
 /** The one line a page shows while its host stops in order to start again, until the page opens again by itself. */
@@ -211,14 +215,24 @@ export function endedWords(reason: unknown): string {
  * as a button label or an instruction.
  */
 export function quotedName(name: unknown, max = 40): string {
-  const one = unquoted(clean(typeof name === 'string' ? name : '', 400)).replace(/\s+/g, ' ').trim();
-  if (one === '') return 'this app';
+  const one = nameText(name, max);
+  return one === null ? 'this app' : `“${one}”`;
+}
+
+/**
+ * An app's name as `quotedName` shows it, without the quotation marks, for a
+ * sentence of the host that holds the name in an element of its own; `null`
+ * when the name is empty. Cleaned as a string is: no direction marks.
+ */
+export function nameText(name: unknown, max = 40): string | null {
+  const one = unquoted(exactString(typeof name === 'string' ? name : '', 400)).replace(/\s+/g, ' ').trim();
+  if (one === '') return null;
   const chars = Array.from(one);
-  if (chars.length <= max) return `“${one}”`;
+  if (chars.length <= max) return one;
   // Shortened at a word where one ends close to the limit.
   const cut = chars.slice(0, max - 1).join('');
   const space = cut.lastIndexOf(' ');
-  return `“${(space >= max - 12 ? cut.slice(0, space) : cut).trimEnd()}…”`;
+  return `${(space >= max - 12 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
 /** File sizes in plain words. */

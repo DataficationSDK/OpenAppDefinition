@@ -37,6 +37,7 @@ import { onAnsweredNo, valuesBox } from '../confirm.ts';
 import { createFormats } from './format.ts';
 import { MAX_DEPTH, isNode, isPlain } from './tree.ts';
 import { installFonts } from './fonts.ts';
+import { appLanguage, directionOf, hostWords as englishWords, ordered, setAppLanguage, showOrdered } from '../text-order.ts';
 import { DEFAULT_DESIGN as DEFAULT_TOKENS } from '../default-design.ts';
 import type { ControlRenderer, ControlView, Formats, MountOptions, Mounted, Pacer, RenderContext, RequestOptions, SimplifiedPart } from './types.ts';
 
@@ -79,7 +80,7 @@ export function askActWords(label: unknown): string {
 
 /** The host's own words inside the app's region: the host's mark, which an app cannot draw, and a lead for assistive technology. */
 function hostWords(e: ReturnType<typeof elements>, text: string): Node[] {
-  return [iconElement(e, 'shield', undefined, true) ?? e.text(''), e.h('span', null, e.h('span', { class: 'oad-visually-hidden' }, 'From this computer: '), text)];
+  return [iconElement(e, 'shield', undefined, true) ?? e.text(''), englishWords(e, e.h('span', { class: 'oad-visually-hidden' }, 'From this computer: '), text)];
 }
 
 interface NodeView {
@@ -328,6 +329,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   // The host's line under the views, at their width, when it gives one.
   if (options.foot !== undefined && options.foot !== null && typeof options.foot === 'object') main.append(options.foot);
   const surface = h('div', { class: 'oad-surface', attrs: { 'data-oad-surface': true } }, main, live, overlays);
+  // The app's language and direction, as the host told them, until a surface that carries its own arrives.
+  setAppLanguage(root.app, appLanguage(undefined, options));
   const into = options.container !== undefined && options.container !== null && root.app.contains(options.container) ? options.container : root.app;
   into.appendChild(surface);
 
@@ -427,7 +430,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       'div',
       { class: 'oad-notice oad-notice--danger oad-surface-message', attrs: { 'data-message': text, 'data-code': clean(error.code, 64) } },
       h('span', { class: 'oad-notice-mark', attrs: { 'aria-hidden': 'true' } }, '!'),
-      h('p', { class: 'oad-grow' }, h('span', { class: 'oad-strong' }, 'That did not work. '), text),
+      h('p', { class: 'oad-grow' }, englishWords(e, h('span', { class: 'oad-strong' }, 'That did not work. '), text)),
     );
     const dismiss = h('button', { class: 'oad-btn oad-btn--quiet oad-btn--small oad-icon-btn', attrs: { type: 'button', 'aria-label': 'Dismiss this message' }, on: { click: () => item.remove() } }, iconElement(e, 'close'));
     item.append(dismiss);
@@ -452,7 +455,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       }
       return;
     }
-    said ??= createSaid(root, { area: () => into });
+    said ??= createSaid(root, { area: () => into, language: () => appLanguage(current, options).language });
     said.show(done.message, pressed);
   };
 
@@ -615,8 +618,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       element,
       update(node) {
         const l = typeof node.accessibility?.label === 'string' && node.accessibility.label.trim() !== '' ? clean(node.accessibility.label, 200) : 'A part of this app';
-        label.textContent = l;
-        why.textContent = reason === 'failed' || reason === 'malformed' ? 'could not be drawn here.' : 'cannot be shown by this host.';
+        showOrdered(e, label, l);
+        why.replaceChildren(englishWords(e, reason === 'failed' || reason === 'malformed' ? 'could not be drawn here.' : 'cannot be shown by this host.'));
         setAttr(element, 'data-oad-placeholder', reason);
       },
     };
@@ -660,7 +663,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       }
       if (el.getAttribute('data-text') !== text) {
         el.setAttribute('data-text', text);
-        if (by === 'app') el.replaceChildren(iconElement(e, 'warning') ?? '', h('span', { attrs: { dir: 'auto' } }, text));
+        if (by === 'app') el.replaceChildren(iconElement(e, 'warning') ?? '', h('span', null, ordered(e, text)));
         else el.replaceChildren(...hostWords(e, text));
       }
       extras.push(el);
@@ -709,19 +712,19 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     };
     // The act keeps the tone of the control that asked: a destructive control asks with a destructive button.
     const destructive = target !== undefined && target.props['destructive'] === true;
-    const yes = h('button', { class: ['oad-btn', destructive ? 'oad-btn--danger' : 'oad-btn--primary'], attrs: { type: 'button', 'data-action': 'confirm' }, on: { click: () => answer(true) } }, act) as HTMLButtonElement;
-    const cancel = h('button', { class: 'oad-btn', attrs: { type: 'button', 'data-action': 'cancel' }, on: { click: () => answer(false) } }, 'Cancel') as HTMLButtonElement;
+    const yes = h('button', { class: ['oad-btn', destructive ? 'oad-btn--danger' : 'oad-btn--primary'], attrs: { type: 'button', 'data-action': 'confirm' }, on: { click: () => answer(true) } }, act === 'Yes' ? englishWords(e, act) : englishWords(e, 'Yes, ', ordered(e, act.slice('Yes, '.length)))) as HTMLButtonElement;
+    const cancel = h('button', { class: 'oad-btn', attrs: { type: 'button', 'data-action': 'cancel' }, on: { click: () => answer(false) } }, englishWords(e, 'Cancel')) as HTMLButtonElement;
     const text =
       message !== null
         ? message.by === 'app'
-          ? h('p', { class: 'oad-ask-message', attrs: { id: msgId, dir: 'auto', 'data-by': 'app' } }, clean(message.text, 500))
+          ? h('p', { class: 'oad-ask-message', attrs: { id: msgId, 'data-by': 'app' } }, ordered(e, clean(message.text, 500)))
           : h('p', { class: 'oad-ask-message oad-hosted', attrs: { id: msgId, 'data-by': 'host' } }, ...hostWords(e, clean(message.text, 500)))
         : description !== ''
-          ? h('p', { class: 'oad-ask-message', attrs: { id: msgId, dir: 'auto', 'data-by': 'app' } }, `${description.replace(/[.?!]+$/, '')}?`)
+          ? h('p', { class: 'oad-ask-message', attrs: { id: msgId, 'data-by': 'app' } }, ordered(e, description.replace(/[.?!]+$/, '')), '?')
           : h('p', { class: 'oad-ask-message oad-hosted', attrs: { id: msgId, 'data-by': 'host' } }, ...hostWords(e, 'Run this action?'));
     // The details, drawn only when the person opens them: the values are not repeated to them unasked.
     const region = h('div', { class: 'oad-ask-details', attrs: { id: detailsId, hidden: true } });
-    const toggle = h('button', { class: 'oad-btn oad-btn--quiet oad-btn--small oad-ask-toggle', attrs: { type: 'button', 'data-action': 'details', 'aria-expanded': 'false', 'aria-controls': detailsId } }, 'Details') as HTMLButtonElement;
+    const toggle = h('button', { class: 'oad-btn oad-btn--quiet oad-btn--small oad-ask-toggle', attrs: { type: 'button', 'data-action': 'details', 'aria-expanded': 'false', 'aria-controls': detailsId } }, englishWords(e, 'Details')) as HTMLButtonElement;
     toggle.addEventListener('click', () => {
       const open = region.hidden;
       if (open && region.firstChild === null) {
@@ -730,7 +733,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         const cut = Array.isArray((q as { cut?: unknown }).cut) ? ((q as { cut?: unknown }).cut as { pointer: string; length: number }[]) : undefined;
         const hasInput = !(q.input === null || q.input === undefined || (isPlain(q.input) && Object.keys(q.input).length === 0));
         region.append(
-          description === '' ? h('p', { class: 'oad-muted' }, 'The app does not say what this action does.') : h('div', { class: 'oad-ask-fact' }, h('span', { class: 'oad-ask-label' }, 'What it does, in the app’s words'), h('p', { class: 'oad-ask-app', attrs: { dir: 'auto', 'data-by': 'app' } }, description)),
+          description === '' ? h('p', { class: 'oad-muted' }, 'The app does not say what this action does.') : h('div', { class: 'oad-ask-fact' }, h('span', { class: 'oad-ask-label' }, 'What it does, in the app’s words'), h('p', { class: 'oad-ask-app', attrs: { 'data-by': 'app' } }, ordered(e, description))),
           h('p', { class: 'oad-ask-id' }, 'Action ', idText(e, name, 160)),
           h('div', { class: 'oad-ask-input' }, h('span', { class: 'oad-ask-label' }, hasInput ? 'With these values' : 'With no values'), hasInput ? valuesBox(e, q.input, cut) : null),
         );
@@ -909,9 +912,11 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       afterPaint: (fn) => {
         afterPaint.push(fn);
       },
+      ordered: (text, known) => ordered(e, text, known),
+      hostWords: (...children) => englishWords(e, ...children),
       direction() {
         try {
-          return doc.defaultView?.getComputedStyle(surface).direction === 'rtl' ? 'rtl' : 'ltr';
+          return directionOf(surface);
         } catch {
           return 'ltr';
         }
@@ -1044,8 +1049,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   /** A shown view's frame: its title (the page's `h1` for the first shown view, `h2` for a panel), its way back and its content. */
   const makeColumn = (visit: number): Column => {
     const titleId = uniqueId('oad-view-title');
-    const title = h('h1', { class: 'oad-surface-title', attrs: { tabindex: -1, dir: 'auto', id: titleId } });
-    const back = h('button', { class: 'oad-btn oad-btn--quiet oad-surface-back', attrs: { type: 'button', hidden: true, 'data-action': 'back' } }, iconElement(e, 'back'), h('span', null, 'Back')) as HTMLButtonElement;
+    const title = h('h1', { class: 'oad-surface-title', attrs: { tabindex: -1, id: titleId } });
+    const back = h('button', { class: 'oad-btn oad-btn--quiet oad-surface-back', attrs: { type: 'button', hidden: true, 'data-action': 'back' } }, iconElement(e, 'back'), englishWords(e, 'Back')) as HTMLButtonElement;
     const close = h('button', { class: 'oad-btn oad-btn--quiet oad-icon-btn oad-surface-close', attrs: { type: 'button', hidden: true, 'data-action': 'close', 'aria-label': 'Close this panel' } }, iconElement(e, 'close')) as HTMLButtonElement;
     const goBack = (): void => {
       if (disposed) return;
@@ -1257,6 +1262,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     if (disposed) return;
     if (!isPlain(s)) return;
     current = s;
+    setAppLanguage(root.app, appLanguage(s, options));
     seen = new Set();
     noteItems = [];
     placed = new Set();
@@ -1316,7 +1322,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       }
       const level: 1 | 2 = i === 0 ? 1 : 2;
       if (col.level !== level) {
-        const next = h(level === 1 ? 'h1' : 'h2', { class: 'oad-surface-title', attrs: { tabindex: -1, dir: 'auto', id: col.title.id } });
+        const next = h(level === 1 ? 'h1' : 'h2', { class: 'oad-surface-title', attrs: { tabindex: -1, id: col.title.id } });
         col.title.replaceWith(next);
         col.title = next;
         col.level = level;
@@ -1343,7 +1349,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         col.element.style.removeProperty('--oad-card-aspect');
         col.element.style.removeProperty('--oad-card-rest');
       }
-      if (col.title.textContent !== title) col.title.textContent = title;
+      showOrdered(e, col.title, title, title === viewTitle ? sv.titleDirection : undefined);
       setAttr(col.title, 'hidden', title === '' || own);
       const isTop = i === shown.length - 1;
       // One view shown: its way back is a back button. A panel beside its parent: a close button, which goes back too.

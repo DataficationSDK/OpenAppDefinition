@@ -25,8 +25,10 @@ import {
   createInteractionHost,
   createShell,
   createShellRouter,
+  elements,
   endedWords,
   fileAccessFor,
+  idText,
   mount,
   mountLocalApp,
   mountRemoteApp,
@@ -507,7 +509,8 @@ test('sharing sends exactly the cleaned text shown; when cleaning changed it the
   (dialog.querySelector('[data-action="approve"]') as HTMLButtonElement).click();
   assert.deepEqual(await asked, { done: true });
   assert.deepEqual(shared, [{ title: shownTitle, text: shownText }]);
-  assert.equal(shownText, 'Lunch on Friday? See you at gnp.ereh-kcilc');
+  // The non-joiner stays: Persian spelling needs it, and it changes the order of nothing around it.
+  assert.equal(shownText, 'Lunch on Friday?\u200c See you at gnp.ereh-kcilc');
   assert.ok(shownTitle.length < 400 && shownTitle.endsWith('…'));
   root.dispose();
 });
@@ -523,6 +526,13 @@ test('copying puts exactly the text shown on the clipboard', async () => {
   assert.deepEqual(await asked, { done: true });
   assert.deepEqual(copied, ['pay me\nhttps://example.com/x']);
   root.dispose();
+});
+
+test('an identifier or an address on a sheet of the host keeps no direction mark, so its parts stay in the order they have', () => {
+  const { doc } = win();
+  const e = elements(doc);
+  assert.equal(idText(e, '192.\u200f168.\u200f1.\u200f1').textContent, '192.168.1.1');
+  assert.equal(idText(e, 'a\u2067b\u2069c\u061c').textContent, 'abc');
 });
 
 test('a file is saved only under a name the person saw', async () => {

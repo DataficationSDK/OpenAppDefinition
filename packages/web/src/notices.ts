@@ -25,7 +25,8 @@
  *   asks the browser for that permission by itself: the Notifications part
  *   of App info has the one control that does (`notificationsPart`).
  */
-import { displayText, elements } from './dom.ts';
+import { displayText, elements, exactString } from './dom.ts';
+import { ordered } from './text-order.ts';
 import type { Elements } from './dom.ts';
 import { iconElement } from './controls/icons.ts';
 import type { HostRoot } from './root.ts';
@@ -82,8 +83,8 @@ export interface BrowserNotifications {
 
 export interface NoticeOptions {
   source?: NotificationSource;
-  /** The app's name and icon as the shell shows them now. */
-  identity(): { name: string; icon: string | null };
+  /** The app's name and icon as the shell shows them now, and the language it is shown in when one is known. */
+  identity(): { name: string; icon: string | null; language?: string | null };
   /** Opens the list in App info. */
   openList(): void;
   /** How long a notice stays in view before it leaves by itself. Default 10000 ms. */
@@ -199,14 +200,15 @@ export function pageBrowserNotifications(win: (Window & typeof globalThis) | nul
 }
 
 /** The parts of one notification as the host shows them: the app's words in their frame, and the host's notes about who started it. */
-function noticeParts(e: Elements, n: NoticeEntry): { words: HTMLElement; notes: HTMLElement[] } {
+function noticeParts(e: Elements, n: NoticeEntry, lang?: string | null): { words: HTMLElement; notes: HTMLElement[] } {
   const { h } = e;
   const title = oneLine(n.title, TITLE_CHARS);
   const body = n.body === undefined ? '' : oneLine(n.body, BODY_CHARS);
   // The app's words: plain text in the app's quiet frame, so that they cannot read as the host's.
-  const words = h('div', { class: 'oad-toast-words', attrs: { 'data-source': 'app' } }, h('p', { class: 'oad-toast-title', attrs: { dir: 'auto' } }, title), body === '' ? null : h('p', { class: 'oad-toast-body', attrs: { dir: 'auto' } }, body));
+  const words = h('div', { class: 'oad-toast-words', attrs: { 'data-source': 'app' } }, h('p', { class: 'oad-toast-title' }, ordered(e, title, undefined, lang)), body === '' ? null : h('p', { class: 'oad-toast-body' }, ordered(e, body, undefined, lang)));
   const notes: HTMLElement[] = [];
-  const from = typeof n.from === 'string' && n.from.trim() !== '' ? oneLine(n.from, 80) : null;
+  // Put into a sentence of the host as a string: no direction marks.
+  const from = typeof n.from === 'string' && n.from.trim() !== '' ? exactString(n.from.replace(/\s+/g, ' ').trim(), 80) : null;
   if (from !== null) notes.push(h('p', { class: 'oad-toast-note', attrs: { 'data-note': 'from' } }, NOTIFICATION_WORDS.sentBy(from)));
   if (n.agent !== null && n.agent !== undefined) {
     const who = typeof n.agent.name === 'string' && n.agent.name.trim() !== '' ? n.agent.name : n.agent.id;
@@ -343,8 +345,8 @@ export function createNotices(root: HostRoot, options: NoticeOptions): Notices {
     const glyph = iconElement(e, app.icon ?? 'app') ?? iconElement(e, 'app', undefined, true);
     const dismiss = h('button', { class: 'oad-btn oad-btn--quiet oad-icon-btn oad-toast-dismiss', attrs: { type: 'button', 'aria-label': NOTIFICATION_WORDS.dismiss, 'data-action': 'dismiss' } }, '✕');
     const time = h('time', { class: 'oad-toast-time', attrs: { datetime: oneLine(n.at, 40), title: timeWords(n.at) } }, noticeTime(n.at));
-    const head = h('div', { class: 'oad-toast-head' }, h('span', { class: 'oad-toast-icon', attrs: { 'aria-hidden': 'true' } }, glyph ?? ''), h('span', { class: 'oad-toast-app', attrs: { dir: 'auto' } }, oneLine(app.name, 60)), time, dismiss);
-    const { words, notes } = noticeParts(e, n);
+    const head = h('div', { class: 'oad-toast-head' }, h('span', { class: 'oad-toast-icon', attrs: { 'aria-hidden': 'true' } }, glyph ?? ''), h('span', { class: 'oad-toast-app' }, ordered(e, oneLine(app.name, 60), undefined, app.language)), time, dismiss);
+    const { words, notes } = noticeParts(e, n, app.language);
     const open = n.opens ? (h('button', { class: 'oad-btn oad-btn--small', attrs: { type: 'button', 'data-action': 'open' } }, NOTIFICATION_WORDS.open) as HTMLButtonElement) : null;
     const el = h('div', { class: 'oad-toast', attrs: { 'data-id': oneLine(n.id, 256), 'data-new': n.new === false ? null : '' } }, head, words, ...notes, open === null ? null : h('div', { class: 'oad-toast-actions' }, open));
     const s: Shown = { entry: n, el, pointer: false, focus: false };

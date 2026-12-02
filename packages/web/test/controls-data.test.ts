@@ -494,7 +494,7 @@ test('a control in a cell under a header shows no label of its own and keeps it 
   assert.ok(toggleLabel.classList.contains('oad-visually-hidden'), 'but is not shown in the cell');
   const remove = p.el('/c/remove');
   assert.equal(remove.textContent, 'Remove Flights to Lisbon');
-  assert.ok((remove.querySelector('span[dir]') as HTMLElement).classList.contains('oad-visually-hidden'), 'a button with an icon shows the icon alone');
+  assert.ok((remove.querySelector('.oad-c-button-icon + span') as HTMLElement).classList.contains('oad-visually-hidden'), 'a button with an icon shows the icon alone');
   await p.close();
   const outside = paint(view(node('toggle', { label: 'Notify me', value: false }, { key: '/t' })));
   assert.equal(outside.el('/t').querySelector('.oad-c-switch-label')?.classList.contains('oad-visually-hidden'), false, 'outside a table the label shows');

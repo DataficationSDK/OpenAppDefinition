@@ -1,6 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ElementError, clean, displayText, elements, safeStyleValue, safeUrl, setAttr } from '../src/index.ts';
+import { ElementError, clean, displayText, elements, exactString, safeStyleValue, safeUrl, setAttr } from '../src/index.ts';
 import type { SafeUrl } from '../src/index.ts';
 import { dom } from './helpers.ts';
 
@@ -107,12 +107,39 @@ test('links set only from safeUrl, opened apart from the host', () => {
 });
 
 test('displayText removes direction overrides and invisible characters and caps length', () => {
-  assert.equal(clean('a\u202eb\u202cc\u200bd\u2066e\u2069'), 'abcde');
+  assert.equal(clean('a\u202eb\u202cc\u200bd\u2066e\u2069'), 'abcd\u2066e\u2069');
   assert.equal(clean('line\u0000one\u2028two'), 'line one two');
   const long = displayText('x'.repeat(50), 10);
   assert.equal(long.shortened, true);
   assert.equal([...long.text].length, 10);
   assert.equal(displayText(undefined).text, '');
+});
+
+// The same rows stand in every package that cleans app text.
+const PERSIAN = 'می\u200cخواهم';
+const FAMILY = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}';
+
+test('painted text keeps the joiners, the marks and balanced isolates', () => {
+  assert.equal(clean(PERSIAN), PERSIAN, 'a Persian word keeps its non-joiner');
+  assert.equal(clean(FAMILY), FAMILY, 'a joined emoji keeps its joiners');
+  assert.equal(clean('a\u200eb\u200fc\u061cd'), 'a\u200eb\u200fc\u061cd', 'the direction marks stay');
+  assert.equal(clean('x\u2068y\u2069z'), 'x\u2068y\u2069z', 'a balanced isolate stays');
+  assert.equal(clean('\u2066a\u2067b\u2069c\u2069'), '\u2066a\u2067b\u2069c\u2069', 'nested isolates stay');
+  assert.equal(clean('x\u2068y'), 'xy', 'an isolate that is never closed goes');
+  assert.equal(clean('x\u2069y'), 'xy', 'a closer with nothing open goes');
+  assert.equal(clean('a\u2068b\nc\u2069'), 'ab\nc', 'a line break ends an open isolate');
+  assert.equal(clean('a\u202ab\u202bc\u202cd\u202de\u202ef'), 'abcdef', 'embeddings and overrides go');
+  assert.equal(clean('a\u200bb\u2060c\u2063d\ufeffe'), 'abcde', 'other invisible characters go');
+  assert.equal(clean('\u2068abcdef\u2069', 4), 'ab…', 'balance is judged after shortening');
+});
+
+test('exact strings keep the joiners and lose the marks and isolates', () => {
+  assert.equal(exactString(PERSIAN), PERSIAN);
+  assert.equal(exactString(FAMILY), FAMILY);
+  assert.equal(exactString('\u200f555 123 4567'), '555 123 4567');
+  assert.equal(exactString('a\u200eb\u061cc\u2068d\u2069e\u202ef'), 'abcdef');
+  assert.equal(exactString('line\u0000one\u2028two'), 'line one two');
+  assert.equal(exactString('x'.repeat(50), 10), `${'x'.repeat(9)}…`);
 });
 
 test('SVG: only allowlisted elements and attributes; geometry and presentation values are checked; strings stay text', () => {

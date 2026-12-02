@@ -40,6 +40,16 @@ export interface MountOptions {
   /** How host-issued file references become something the page can show, and how chosen files become references. */
   files?: FileAccess;
   locale?: string;
+  /**
+   * The language the app is shown in (a BCP 47 tag), or `null` for an app
+   * that declares none. The painter sets it as `lang` on the app's region,
+   * with `direction` as `dir`; with no language neither is set and the
+   * region follows the page around it. A surface that carries `language`
+   * and `direction` of its own decides instead.
+   */
+  language?: string | null;
+  /** The writing direction of `language`. Used only with a language. */
+  direction?: 'ltr' | 'rtl';
   timeZone?: string;
   /**
    * Called when a request the person made was refused or failed. Default: shown in the view as a dismissible message.
@@ -257,6 +267,15 @@ export interface RenderContext {
   modal(overlay: HTMLElement): () => void;
   /** Runs once the current paint is done, for focus moves. */
   afterPaint(fn: () => void): void;
+  /**
+   * Text in an inline element of its own, ordered by its own direction (or
+   * by `known`, the direction of its language when the view gives it), so
+   * it keeps its order and its place in an app of either direction. Also for
+   * a number, an amount or a date the painter formatted.
+   */
+  ordered(text: string, known?: 'ltr' | 'rtl' | null): HTMLElement;
+  /** The host's own English words inside the app, read left to right in an app of either direction. */
+  hostWords(...children: (Node | string)[]): HTMLElement;
   /**
    * The title the head of this node shows when the node is the app's card:
    * the app is drawn as a card (`ResolvedSurface.form`), the node is its

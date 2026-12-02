@@ -6,7 +6,7 @@
  * confirmation dialog, and views of explanations, resolution reports and
  * audit records); and a code runner backed by a Web Worker.
  */
-export { clean, clear, defaultDocument, displayText, elements, ElementError, safeStyleValue, safeUrl, setAttr, setProps, setStyle, setSvgAttr, uniqueId } from './dom.ts';
+export { clean, clear, defaultDocument, displayText, elements, ElementError, exactString, safeStyleValue, safeUrl, setAttr, setProps, setStyle, setSvgAttr, uniqueId } from './dom.ts';
 export type { Child, ElementProperties, Elements, Props, SafeUrl, SvgProps, UrlScheme } from './dom.ts';
 export { applyTokens, contrastRatio, familyValue, kebab, modesOf, readableMuted, resolveTokens, tokenDeclarations, tokenProperty, tokenVar } from './theme.ts';
 export type { DesignSystem, TokenGroup, TokenProblem, TokenResult, Tokens, TypeToken } from './theme.ts';

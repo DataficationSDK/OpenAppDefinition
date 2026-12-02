@@ -5,6 +5,7 @@
  * word lists.
  */
 import { setAttr, setStyle } from '../dom.ts';
+import { knownDirection, showHostWords, showOrdered } from '../text-order.ts';
 import type { ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer } from '../paint/types.ts';
 import { bool, field, fieldNum, int, oneOf } from '../paint/tree.ts';
@@ -67,8 +68,8 @@ export const group: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const level = Math.min(4, 2 + ctx.depth(`${CORE}group`) + ctx.depth(`${CORE}dialog`));
   const headingId = ctx.id('group');
-  const heading = h(`h${level}` as 'h2', { class: 'oad-c-group-title', attrs: { id: headingId, dir: 'auto' } });
-  const description = h('p', { class: 'oad-muted oad-c-group-description', attrs: { dir: 'auto' } });
+  const heading = h(`h${level}` as 'h2', { class: 'oad-c-group-title', attrs: { id: headingId } });
+  const description = h('p', { class: 'oad-muted oad-c-group-description' });
   const head = h('div', { class: 'oad-c-group-head' }, heading, description);
   const body = h('div', { class: 'oad-c-group-body' });
   const element = h('section', { class: 'oad-c-group' }, head, body);
@@ -84,8 +85,8 @@ export const group: ControlRenderer = (ctx) => {
       const own = text(node, 'title', 300);
       const title = cardTitle ?? own;
       const desc = text(node, 'description', 1000);
-      setText(heading, title);
-      setText(description, desc);
+      showOrdered(ctx.e, heading, title, cardTitle === undefined || cardTitle === null ? knownDirection(node, '/title') : undefined);
+      showOrdered(ctx.e, description, desc, knownDirection(node, '/description'));
       setAttr(heading, 'hidden', title === '');
       setAttr(description, 'hidden', desc === '');
       const acts = actions.update(node, title);
@@ -111,13 +112,13 @@ export const group: ControlRenderer = (ctx) => {
 
 export const divider: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
-  const labelEl = h('span', { class: 'oad-c-divider-label', attrs: { dir: 'auto' } });
+  const labelEl = h('span', { class: 'oad-c-divider-label' });
   const element = h('div', { class: 'oad-c-divider', attrs: { role: 'separator' } }, labelEl);
   return {
     element,
     update(node) {
       const label = text(node, 'label', 200);
-      setText(labelEl, label);
+      showOrdered(ctx.e, labelEl, label, knownDirection(node, '/label'));
       setAttr(labelEl, 'hidden', label === '');
       setAttr(element, 'aria-label', label === '' ? null : label);
       setAttr(element, 'data-labelled', label !== '');
@@ -181,7 +182,8 @@ export const tabs: ControlRenderer = (ctx) => {
           setAttr(b, 'aria-selected', on ? 'true' : 'false');
           setAttr(b, 'tabindex', on ? 0 : -1);
           (b as HTMLButtonElement).disabled = node.disabled;
-          setText(b, t.label.trim() === '' ? `Tab ${t.index + 1}` : t.label.slice(0, 120));
+          if (t.label.trim() === '') showHostWords(ctx.e, b, `Tab ${t.index + 1}`);
+          else showOrdered(ctx.e, b, t.label.slice(0, 120));
           if (on) setAttr(panel, 'aria-labelledby', b.id);
         },
         () => {},
@@ -201,7 +203,7 @@ export const tabs: ControlRenderer = (ctx) => {
 export const dialog: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const titleId = ctx.id('dialog-title');
-  const title = h('h2', { class: 'oad-h3 oad-grow', attrs: { id: titleId, tabindex: -1, dir: 'auto' } });
+  const title = h('h2', { class: 'oad-h3 oad-grow', attrs: { id: titleId, tabindex: -1 } });
   const close = h('button', { class: 'oad-btn oad-btn--quiet oad-icon-btn', attrs: { type: 'button', 'aria-label': 'Close' } }, ctx.icon('close'));
   const body = h('div', { class: 'oad-c-dialog-body oad-stack' });
   const panel = h('div', { class: 'oad-c-dialog', attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId } }, h('div', { class: 'oad-c-dialog-head' }, title, close), body);
@@ -235,7 +237,7 @@ export const dialog: ControlRenderer = (ctx) => {
     element,
     update(node) {
       const open = (bool(node.props, 'open') || field(node.display, 'open') === true) && !node.hidden;
-      setText(title, labelOf(node, 'Dialog'));
+      showOrdered(ctx.e, title, labelOf(node, 'Dialog'), knownDirection(node, '/title'));
       setAttr(close, 'hidden', !dismissible());
       ctx.children(body, open ? node.children : []);
       if (open && end === undefined) {

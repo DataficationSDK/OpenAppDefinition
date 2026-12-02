@@ -5,9 +5,10 @@
  */
 import type { AuditEntry, AuditRecord, AuditView } from '@openappdefinition/grants';
 import { REDACTED } from '@openappdefinition/grants';
-import { clean, defaultDocument, elements, uniqueId } from '../dom.ts';
+import { clean, defaultDocument, elements, exactString, uniqueId } from '../dom.ts';
+import { ordered } from '../text-order.ts';
 import type { Elements } from '../dom.ts';
-import { principalWords, quotedText, timeWords } from '../words.ts';
+import { principalWords, timeWords, unquoted } from '../words.ts';
 
 export interface AuditViewOptions {
   document?: Document;
@@ -91,12 +92,13 @@ function dataNode(e: Elements, value: unknown, depth: number): Node {
   const { h } = e;
   if (value === REDACTED) return h('span', { class: 'oad-redacted' }, 'Redacted');
   if (value === null) return e.text('none');
-  if (typeof value === 'string') return h('span', { attrs: { dir: 'auto' } }, quotedText(value, 400));
+  // A value is read back as it is: cleaned as a string is, so no direction mark reorders its parts.
+  if (typeof value === 'string') return h('span', null, '“', ordered(e, unquoted(exactString(value, 400))), '”');
   if (typeof value === 'number' || typeof value === 'boolean') return e.text(String(value));
   if (depth >= MAX_DEPTH) return h('span', { class: 'oad-muted' }, 'more nested values');
   if (Array.isArray(value)) {
     if (value.length === 0) return e.text('none');
-    if (value.every((v) => typeof v === 'string' && v !== REDACTED)) return e.text(value.slice(0, MAX_KEYS).map((v) => clean(v, 120)).join(', ') + (value.length > MAX_KEYS ? ', …' : ''));
+    if (value.every((v) => typeof v === 'string' && v !== REDACTED)) return e.text(value.slice(0, MAX_KEYS).map((v) => exactString(v, 120)).join(', ') + (value.length > MAX_KEYS ? ', …' : ''));
     const ol = h('ol', { class: 'oad-lines' });
     for (const v of value.slice(0, MAX_KEYS)) ol.append(h('li', null, dataNode(e, v, depth + 1)));
     return ol;
@@ -105,7 +107,7 @@ function dataNode(e: Elements, value: unknown, depth: number): Node {
     const keys = Object.keys(value);
     if (keys.length === 0) return e.text('none');
     const dl = h('dl', { class: 'oad-values' });
-    for (const k of keys.slice(0, MAX_KEYS)) dl.append(h('dt', null, k === '' ? '(no name)' : clean(k, 80)), h('dd', null, dataNode(e, (value as Record<string, unknown>)[k], depth + 1)));
+    for (const k of keys.slice(0, MAX_KEYS)) dl.append(h('dt', null, k === '' ? '(no name)' : ordered(e, exactString(k, 80))), h('dd', null, dataNode(e, (value as Record<string, unknown>)[k], depth + 1)));
     if (keys.length > MAX_KEYS) dl.append(h('dt', null, '…'), h('dd', { class: 'oad-muted' }, `${keys.length - MAX_KEYS} more`));
     return dl;
   }
@@ -121,7 +123,7 @@ function outcomeNode(e: Elements, entry: Shown): HTMLElement {
     e.h('span', { class: 'oad-status-mark', attrs: { 'aria-hidden': 'true' } }, ok ? '✓' : '✕'),
     ' ',
     e.h('span', { class: 'oad-strong' }, ok ? 'Succeeded' : 'Failed'),
-    error !== undefined && error !== null ? e.fragment(': ', e.h('code', { class: 'oad-id' }, clean(error.code, 80)), typeof error.message === 'string' ? e.fragment(' ', e.h('span', { attrs: { dir: 'auto' } }, clean(error.message, 400))) : null) : null,
+    error !== undefined && error !== null ? e.fragment(': ', e.h('code', { class: 'oad-id' }, clean(error.code, 80)), typeof error.message === 'string' ? e.fragment(' ', e.h('span', null, ordered(e, exactString(error.message, 400)))) : null) : null,
   );
 }
 

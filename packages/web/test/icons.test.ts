@@ -39,7 +39,7 @@ test('the symbols for drawing apps are in the vocabulary and drawn, and undo and
   for (const name of known) {
     const svg = iconElement(e, name)!;
     paths.add(svg.querySelector('path')!.getAttribute('d')!);
-    assert.equal(svg.classList.contains('oad-icon--directional'), ['back', 'forward', 'undo', 'redo'].includes(name), name);
+    assert.equal(svg.classList.contains('oad-icon--directional'), ['back', 'forward', 'undo', 'redo', 'list', 'chat'].includes(name), name);
   }
   assert.equal(paths.size, known.length, 'every symbol is a drawing of its own');
 });

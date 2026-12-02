@@ -23,7 +23,7 @@
  *   answer.
  */
 import { claimBlock } from './approver.ts';
-import { clean, elements } from './dom.ts';
+import { elements, exactString } from './dom.ts';
 import { askStep } from './interactions.ts';
 import type { HostRoot } from './root.ts';
 import { COPY_STEP_WORDS, PASTE_STEP_WORDS, quotedName } from './words.ts';
@@ -141,7 +141,7 @@ export function createDeviceHost(root: HostRoot, options: DeviceOptions = {}): D
     const agent = asker?.agent;
     if (!isObject(agent) || typeof agent['id'] !== 'string') return null;
     const who = typeof agent['name'] === 'string' && agent['name'] !== '' ? agent['name'] : agent['id'];
-    return elements(root.document).h('p', { class: 'oad-small oad-muted' }, `An agent acting for you started this: ${clean(who, 80)}.`);
+    return elements(root.document).h('p', { class: 'oad-small oad-muted' }, `An agent acting for you started this: ${exactString(who, 80)}.`);
   };
 
   const copy = async (text: string, asker: DeviceAsker | undefined): Promise<DeviceAnswer> => {

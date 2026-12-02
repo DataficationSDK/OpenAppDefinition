@@ -4,6 +4,7 @@
  * node is cleaned and becomes a text node.
  */
 import { clean, setAttr } from '../dom.ts';
+import { hostWords, knownDirection, ordered, showHostWords, showOrdered } from '../text-order.ts';
 import type { SessionResult, ViewNode } from '@openappdefinition/view';
 import type { RenderContext } from '../paint/types.ts';
 import { field, str } from '../paint/tree.ts';
@@ -77,7 +78,8 @@ export interface FieldShell {
   /** Ids the control should name in `aria-describedby`. */
   describedBy(): string | null;
   /** Brings label, hint and problems up to date; returns whether the input is shown as invalid. */
-  update(node: ViewNode, options: { label: string; hint?: string; touched: boolean; required?: boolean }): boolean;
+  /** `note` is a sentence of the host's own, shown after the app's hint. */
+  update(node: ViewNode, options: { label: string; hint?: string; note?: string; touched: boolean; required?: boolean }): boolean;
 }
 
 /**
@@ -111,17 +113,24 @@ export function fieldShell(ctx: RenderContext, controlId: string, labelTag: 'lab
     error,
     describedBy: () => [hasHint ? hintId : null, hasError ? errorId : null].filter((x) => x !== null).join(' ') || null,
     update(node, o) {
-      setText(labelText, o.label);
-      setText(requiredMark, requiredShown(ctx, o.required === true) ? ' (required)' : '');
+      showOrdered(ctx.e, labelText, o.label, knownDirection(node, '/label'));
+      // The space stays outside the host's words, so it parts them from the label in either direction.
+      const required = requiredShown(ctx, o.required === true);
+      if (required && requiredMark.childNodes.length === 0) requiredMark.replaceChildren(' ', hostWords(ctx.e, '(required)'));
+      else if (!required && requiredMark.firstChild !== null) requiredMark.replaceChildren();
       const hintText = o.hint ?? '';
-      hasHint = hintText !== '';
-      setText(hint, hintText);
+      const note = o.note ?? '';
+      hasHint = hintText !== '' || note !== '';
+      if (note === '') showOrdered(ctx.e, hint, hintText, knownDirection(node, '/hint'));
+      else hint.replaceChildren(...(hintText === '' ? [] : [ordered(ctx.e, hintText, knownDirection(node, '/hint')), ' ']), hostWords(ctx.e, note));
       setAttr(hint, 'hidden', !hasHint);
       const shown = node.problems.length > 0 && showProblems(ctx, node, o.touched);
       hasError = shown;
       error.replaceChildren();
       if (shown) {
-        error.append(h('span', { class: 'oad-error-mark', attrs: { 'aria-hidden': 'true' } }, '!'), ' ', node.problems.map((p) => clean(p.message, 300)).join(' '));
+        // The author's own message is the app's text; every other problem is said in the host's words.
+        const said = node.problems.map((p, i) => [i > 0 ? ' ' : '', p.code === 'error' ? ordered(ctx.e, clean(p.message, 300)) : hostWords(ctx.e, clean(p.message, 300))]);
+        error.append(h('span', { class: 'oad-error-mark', attrs: { 'aria-hidden': 'true' } }, '!'), ' ', ...said.flat());
       }
       setAttr(error, 'hidden', !shown);
       if (error.parentNode === null) wrapper.append(error);
