@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
-import { UsageError, all, expectPositionals, one, parseArgs } from '../args.ts';
+import { UsageError, all, expectPositionals, languagesOf, one, parseArgs } from '../args.ts';
 import type { OptionSpecs } from '../args.ts';
 import { EXIT_OK, EXIT_PROBLEM, EXIT_USAGE } from '../context.ts';
 import type { Context } from '../context.ts';
@@ -83,6 +83,7 @@ export const LOOK_OPTIONS: OptionSpecs = {
   section: { value: true, repeat: true },
   now: { value: true },
   show: { value: true },
+  language: { value: true },
   json: {},
 };
 
@@ -297,6 +298,8 @@ export async function lookCommand(argv: readonly string[], ctx: Context): Promis
   if (decline.length > 0) options.decline = decline;
   const now = one(parsed, 'now');
   if (now !== undefined) options.now = now;
+  const languages = languagesOf(parsed);
+  if (languages !== undefined) options.languages = languages;
   const show = one(parsed, 'show');
   if (show !== undefined) {
     if (show !== 'all' && show !== 'last') throw new UsageError('--show takes all or last');

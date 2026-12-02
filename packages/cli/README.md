@@ -659,7 +659,7 @@ on standard error, one line each.
 | `--dev` | show the developer part of App info: the resolution report and the log |
 | `--open` | open the owner's address in the default browser |
 | `--offline` | start with no network connection: `env.online` is false and every service the app reaches fails as unreachable, while device capabilities keep working |
-| `--language <tag,tag>` | the languages of the person who runs it, in order of preference (`ar-EG,en`): an app that carries its texts in several languages is shown in the one chosen from them in the terminal and on a page that says none of its own (default: this computer's locale). A page in a browser says its browser's languages; an agent always reads the app's default language. Also taken by `oad approve` |
+| `--language <tag,tag>` | the languages of the person who runs it, in order of preference (`ar-EG,en`): an app that carries its texts in several languages is shown in the one chosen from them in the terminal and on a page that says none of its own (default: this computer's locale). A page in a browser says its browser's languages; an agent always reads the app's default language. Also taken by `oad approve` and `oad look` |
 | `--watch` | watch the definition and the sample document, and start the new version at the same addresses when they change (see below) |
 
 The colour mode follows the system's setting; `--mode` is no longer taken,
@@ -877,7 +877,11 @@ reads it from standard input; the acts are `section`, `press`, `set`,
 README of the authoring package), `--press <name>` and `--section <name>`
 (shorthands that add one act each, after those of `--acts`, in the order
 given), `--now <time>`, `--show <all|last>` (every screen printed whole, the
-default, or only the last, each one before it as a line) and `--json`. The
+default, or only the last, each one before it as a line), `--language
+<tag,tag>` (the languages of the person looked as, in order of preference,
+read and refused as `run` reads them: an app that carries its texts in
+several languages is shown in the one chosen from them; by default in its
+language for the look's locale, `en-US`, else in its default) and `--json`. The
 status is 0 when the app opened and no screen had a problem line, and 1
 otherwise.
 

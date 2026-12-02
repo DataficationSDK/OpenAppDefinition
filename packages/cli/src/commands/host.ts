@@ -6,7 +6,7 @@
 import { Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { basename, dirname, join } from 'node:path';
-import { UsageError, all, expectPositionals, one, parseArgs } from '../args.ts';
+import { UsageError, all, expectPositionals, languagesOf, one, parseArgs } from '../args.ts';
 import type { OptionSpecs, Parsed } from '../args.ts';
 import { openInBrowser, openableUrl } from '../browser.ts';
 import { EXIT_OK, EXIT_PROBLEM, EXIT_USAGE, shown } from '../context.ts';
@@ -66,31 +66,6 @@ function plainId(value: string, option: string): string {
 /** Names separated by commas. An empty list item is passed on for the host to refuse. */
 function commaList(value: string): string[] {
   return value.split(',');
-}
-
-/** The most languages `--language` takes. */
-const MAX_LANGUAGES = 8;
-
-/**
- * `--language <tag>[,<tag>...]`: the languages of the person in front of
- * this host, in order of preference, each a BCP 47 tag in its canonical
- * form. Undefined when the flag is not given.
- */
-function languagesOf(parsed: ReturnType<typeof parseArgs>): string[] | undefined {
-  const value = one(parsed, 'language');
-  if (value === undefined) return undefined;
-  const tags = commaList(value).map((t) => t.trim());
-  const canonical = (t: string): boolean => {
-    try {
-      return t.length <= 35 && /^[A-Za-z0-9-]+$/.test(t) && Intl.getCanonicalLocales(t)[0] === t;
-    } catch {
-      return false;
-    }
-  };
-  if (tags.length === 0 || tags.length > MAX_LANGUAGES || !tags.every(canonical)) {
-    throw new UsageError(`--language takes 1 to ${MAX_LANGUAGES} language tags in their canonical form, separated by commas, such as ar or ar-EG,en`);
-  }
-  return [...new Set(tags)];
 }
 
 /**

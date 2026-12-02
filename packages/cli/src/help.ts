@@ -694,6 +694,11 @@ ${SOURCE_OPTIONS}
                           2026-11-24T09:00:00Z (default: now)
   --show <all|last>       print every screen whole (all, the default), or only
                           the last, each one before it as a line
+  --language <tag,tag>    the languages of the person looked as, in order of
+                          preference (such as ar-EG,ar): an app that carries
+                          its texts in several languages is shown in the one
+                          chosen from them (default: the app's language for
+                          the look's locale, en-US, else its default)
   --json                  print the result as JSON
 
 Exit status: 0 the app opened and no screen had a problem line, 1 otherwise,

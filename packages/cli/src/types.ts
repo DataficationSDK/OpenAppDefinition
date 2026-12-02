@@ -222,7 +222,7 @@ export interface LookResult {
 }
 
 export interface AuthoringModule {
-  look(source: { definition: string; sample?: string | false; registry?: string[] }, options?: { people?: { id: string; name?: string; roles?: string[] }[]; as?: string; decline?: string[]; acts?: LookAct[]; now?: string; show?: 'all' | 'last' }): Promise<LookResult>;
+  look(source: { definition: string; sample?: string | false; registry?: string[] }, options?: { people?: { id: string; name?: string; roles?: string[] }[]; as?: string; decline?: string[]; acts?: LookAct[]; now?: string; show?: 'all' | 'last'; languages?: string[] }): Promise<LookResult>;
   lookText(result: LookResult): string;
   guideTopics(): { id: string; title: string; summary: string }[];
   readGuide(id: string): string;

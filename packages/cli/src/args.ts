@@ -106,3 +106,29 @@ export function expectPositionals(parsed: Parsed, names: readonly string[], vari
   if (n < names.length) throw new UsageError(`missing ${names.slice(n).map((s) => `<${s}>`).join(' ')}`);
   if (!variadic && n > names.length) throw new UsageError(`unexpected argument ${JSON.stringify(parsed.positionals[names.length])}`);
 }
+
+/** The most languages `--language` takes. */
+const MAX_LANGUAGES = 8;
+
+/**
+ * `--language <tag>[,<tag>...]`: the languages of the person in front of
+ * the command, in order of preference, each a BCP 47 tag in its canonical
+ * form. Undefined when the flag is not given. The one reading of the flag
+ * for every command that takes it.
+ */
+export function languagesOf(parsed: Parsed): string[] | undefined {
+  const value = one(parsed, 'language');
+  if (value === undefined) return undefined;
+  const tags = value.split(',').map((t) => t.trim());
+  const canonical = (t: string): boolean => {
+    try {
+      return t.length <= 35 && /^[A-Za-z0-9-]+$/.test(t) && Intl.getCanonicalLocales(t)[0] === t;
+    } catch {
+      return false;
+    }
+  };
+  if (tags.length === 0 || tags.length > MAX_LANGUAGES || !tags.every(canonical)) {
+    throw new UsageError(`--language takes 1 to ${MAX_LANGUAGES} language tags in their canonical form, separated by commas, such as ar or ar-EG,en`);
+  }
+  return [...new Set(tags)];
+}

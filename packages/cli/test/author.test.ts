@@ -204,3 +204,36 @@ test('oad author --no-screen serves without the app\'s screen, keeps the flag in
   assert.match(help, /also show it in the chat\. Where the client\npasses on the calls of that page, the chat shows the app itself, running on\nthis computer, and what the app saves is kept in the drafts folder; where it\ndoes not, the chat shows a preview of the app on its sample data that keeps\nnothing\. The app is opened in the browser when the person asks for it\.\n/);
   assert.doesNotMatch(help, /started in the browser only when|\bserver\b|\bport\b|process|thread/);
 });
+
+test('look takes --language, the languages of the person looked as, read and refused as run reads them', async () => {
+  const frontDesk = join(repo, 'examples', 'front-desk', 'front-desk.oad.json');
+  const arabic = await run(['look', frontDesk, '--now', NOW, '--language', 'ar-EG,ar']);
+  assert.equal(arabic.code, 0, arabic.stderr);
+  assert.match(arabic.stdout, /^app com\.example\.front-desk 1\.0\.0 "مكتب الاستقبال"$/m);
+  assert.match(arabic.stdout, /^language: ar for a reader of ar-EG, ar, right to left, numbers and dates written for ar-EG;/m);
+  assert.match(arabic.stdout, /^sections: signIn "تسجيل الدخول", today "اليوم"$/m);
+
+  const japanese = await run(['look', frontDesk, '--now', NOW, '--language', 'ja']);
+  assert.equal(japanese.code, 0, japanese.stderr);
+  assert.match(japanese.stdout, /^language: ja for a reader of ja, left to right, numbers and dates written for ja;/m);
+  assert.match(japanese.stdout, /^sections: signIn "入館受付", today "本日"$/m);
+
+  // Without the flag: the app's language for the look's locale.
+  const plain = await run(['look', frontDesk, '--now', NOW]);
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.match(plain.stdout, /^language: en, left to right, numbers and dates written for en-US;/m);
+  assert.match(plain.stdout, /^sections: signIn "Sign in", today "Today"$/m);
+
+  // The JSON result carries the same choice.
+  const asJson = await run(['look', frontDesk, '--now', NOW, '--language', 'ja', '--json']);
+  assert.equal(asJson.code, 0, asJson.stderr);
+  assert.match(asJson.stdout, /"ja"/);
+
+  for (const bad of ['ar_EG', 'en-us', 'ar,', 'a,b,c,d,e,f,g,h,i'.replace(/[a-i]/g, (c) => `${c}${c}`)]) {
+    const refused = await run(['look', frontDesk, '--language', bad]);
+    assert.equal(refused.code, 2, bad);
+    assert.match(refused.stderr, /--language takes 1 to 8 language tags/, bad);
+  }
+  const help = await run(['look', '--help']);
+  assert.match(help.stdout, /--language <tag,tag>/);
+});
