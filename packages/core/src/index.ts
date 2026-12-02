@@ -100,8 +100,8 @@ export { check, staticValue, writeTargetType, MAX_DOCUMENT_DEPTH } from './check
 export type { CheckResult, TargetType, TargetPlace } from './check.ts';
 export { checkCatalog, checkDesign, REQUIRED_COLOR_TOKENS, REQUIRED_SPACE_TOKENS } from './check-catalog.ts';
 export { expressionSites, walkDefinition, ROOT_NAMES, BASE_ROOTS } from './sites.ts';
-export { fixedTextPlaces } from './check-localization.ts';
-export type { FixedTextPlace } from './check-localization.ts';
+export { fixedTextPlaces, languageCoverage } from './check-localization.ts';
+export type { FixedTextPlace, LanguageCoverage } from './check-localization.ts';
 export { TypeComparer, MAX_COMPARE_DEPTH, MAX_COMPARE_PAIRS, MAX_COMPARER_PAIRS, unionMany, ENV_TYPE, USER_TYPE, ERROR_TYPE, FLOW_EVENT_TYPE } from './typing.ts';
 export type { Compatibility } from './typing.ts';
 export type { ExpressionSite, SiteContext, SiteVisitor, SitePosition, LocalBinding, BindingKind, ElementSource } from './sites.ts';

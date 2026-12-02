@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { ENV_TYPE, MemoryRegistry, check, fixedTextPlaces } from '../src/index.ts';
+import { ENV_TYPE, MemoryRegistry, check, fixedTextPlaces, languageCoverage } from '../src/index.ts';
 import type { Definition, Diagnostic } from '../src/index.ts';
 import { CORE_CATALOG_DIRECTORY } from '../src/node.ts';
 
@@ -101,6 +101,49 @@ test('a regional table may stay partial: its other texts come from the same lang
   });
   assert.deepEqual(codes(doc), ['localization.untranslated /localization/strings/fr']);
   assert.match(found(doc)[0]!.message, /1 of the 2 keys .*: appDescription$/);
+});
+
+test('the coverage of each language counts by the rule of the untranslated warning, so a regional table counts what its language gives', () => {
+  const doc = app({
+    meta: { name: "=t('appName')", description: "=t('appDescription')" },
+    localization: {
+      default: 'en',
+      strings: {
+        en: { appName: 'Holiday planner', appDescription: 'Plans holidays.' },
+        'es-MX': { appName: 'Planeador de viajes' },
+        es: { appName: 'Planificador de viajes', appDescription: 'Planifica viajes.' },
+        'pt-BR': { appName: 'Planejador' },
+        pt: { appDescription: 'Planeja viagens.' },
+        fr: { appName: 'Planificateur de voyages' },
+        ja: {},
+      },
+    },
+  });
+  assert.deepEqual(languageCoverage(doc), [
+    { language: 'en', isDefault: true, texts: 2, of: 2, missing: [] },
+    { language: 'es-MX', isDefault: false, texts: 2, of: 2, missing: [] },
+    { language: 'es', isDefault: false, texts: 2, of: 2, missing: [] },
+    { language: 'pt-BR', isDefault: false, texts: 2, of: 2, missing: [] },
+    { language: 'pt', isDefault: false, texts: 1, of: 2, missing: ['appName'] },
+    { language: 'fr', isDefault: false, texts: 1, of: 2, missing: ['appDescription'] },
+    { language: 'ja', isDefault: false, texts: 0, of: 2, missing: ['appName', 'appDescription'] },
+  ]);
+  // Every language the coverage finds short is a language the warning names, with the same count.
+  const short = languageCoverage(doc).filter((c) => c.missing.length > 0);
+  const warned = found(doc).filter((d) => d.code === 'localization.untranslated');
+  assert.deepEqual(warned.map((d) => d.pointer).sort(), short.map((c) => `/localization/strings/${c.language}`).sort());
+  for (const c of short) {
+    const d = warned.find((w) => w.pointer === `/localization/strings/${c.language}`)!;
+    assert.ok(d.message.startsWith(`${c.language} has no text for ${c.missing.length} of the ${c.of} keys`), d.message);
+  }
+});
+
+test('the coverage is empty for a definition without a table of texts, or whose default has no table', () => {
+  assert.deepEqual(languageCoverage(app({})), []);
+  assert.deepEqual(languageCoverage(app({ localization: { default: 'ar' } })), []);
+  assert.deepEqual(languageCoverage(app({ localization: { default: 'en', strings: { fr: { a: 'b' } } } })), []);
+  assert.deepEqual(languageCoverage(null), []);
+  assert.deepEqual(languageCoverage(app({ localization: { default: 'en', strings: { en: { a: 'A' } } } })), [{ language: 'en', isDefault: true, texts: 1, of: 1, missing: [] }]);
 });
 
 test('env.language and env.direction are read without a diagnostic, and env.language may be null', () => {

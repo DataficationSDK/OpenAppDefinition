@@ -120,6 +120,60 @@ interface OwnText {
 
 type Add = (code: string, pointer: string, message: string) => void;
 
+/**
+ * Whether a table of the same language and script as `tag` gives `key` along
+ * the text chain of `tag`, so that a person shown `tag` reads that key in
+ * their language. The rule of `localization.untranslated` and of
+ * `languageCoverage`.
+ */
+function translatedFor(strings: Obj, tag: string, chain: readonly string[], key: string): boolean {
+  for (const other of chain) {
+    if (!Object.hasOwn(asObject(own(strings, other)), key)) continue;
+    return other === tag || chooseLanguage([tag], [other], other).matched;
+  }
+  return false;
+}
+
+/** How much of the default language one language of an app gives in its own language. */
+export interface LanguageCoverage {
+  /** The language tag, as `localization.strings` writes it. */
+  language: string;
+  /** Whether it is the default language. */
+  isDefault: boolean;
+  /** How many keys of the default language a person shown this language reads in it. */
+  texts: number;
+  /** How many keys the default language has. */
+  of: number;
+  /** The keys of the default language a person shown this language reads in another language, in the default table's order. */
+  missing: string[];
+}
+
+/**
+ * For each language of `localization.strings`, in the order they are
+ * written, how many keys of the default language it gives a text for in its
+ * own language (directly, or through a table of the same language and
+ * script along its text chain, as `es` does for `es-MX`), and the keys it
+ * lacks. By the same rule as the warning `localization.untranslated`, so the
+ * two never disagree. Empty for a definition without `localization`, without
+ * `strings`, or whose `strings` has no table for its `default`.
+ */
+export function languageCoverage(definition: unknown): LanguageCoverage[] {
+  const localization = own(definition, 'localization');
+  const dflt = own(localization, 'default');
+  const strings = own(localization, 'strings');
+  if (typeof dflt !== 'string' || !isObject(strings)) return [];
+  const defaultTable = own(strings, dflt);
+  if (!isObject(defaultTable)) return [];
+  const defaults = Object.keys(defaultTable);
+  const tags = Object.keys(strings);
+  return tags.map((tag) => {
+    if (tag === dflt) return { language: tag, isDefault: true, texts: defaults.length, of: defaults.length, missing: [] };
+    const chain = textChain(tag, tags, dflt);
+    const missing = defaults.filter((k) => !translatedFor(strings, tag, chain, k));
+    return { language: tag, isDefault: false, texts: defaults.length - missing.length, of: defaults.length, missing };
+  });
+}
+
 function codePoints(s: string): number {
   let n = 0;
   for (const _ of s) n++;
@@ -587,15 +641,6 @@ export class LocalizationChecker {
     }
   }
 
-  /** Whether a table of the same language and script as `tag` gives a key along its text chain, so that a person reading `tag` sees it in that language. */
-  private translatedFor(tag: string, chain: readonly string[], key: string): boolean {
-    for (const other of chain) {
-      if (!Object.hasOwn(asObject(own(this.strings, other)), key)) continue;
-      return other === tag || chooseLanguage([tag], [other], other).matched;
-    }
-    return false;
-  }
-
   private translations(): void {
     const dflt = this.dflt!;
     const defaults = Object.keys(this.defaultTable!);
@@ -607,7 +652,7 @@ export class LocalizationChecker {
       const pointer = joinPointer('/localization/strings', tag);
       const keys = Object.keys(table);
       const chain = textChain(tag, this.tags, dflt);
-      const missing = defaults.filter((k) => !this.translatedFor(tag, chain, k));
+      const missing = defaults.filter((k) => !translatedFor(this.strings!, tag, chain, k));
       if (missing.length > 0) {
         this.add('localization.untranslated', pointer, `${tag} has no text for ${missing.length} of the ${defaults.length} keys of the default language ${dflt}, so a person shown ${tag} reads them in another language: ${firstKeys(missing)}`);
       }
