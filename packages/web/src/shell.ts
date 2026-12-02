@@ -75,6 +75,13 @@ export interface ShellOptions extends Omit<HostRootOptions, 'label'> {
    * device".
    */
   onLanguage?: (language: string | null) => void;
+  /**
+   * Whether the frame itself offers the person the choice of the app's
+   * language. Default true. A host that draws that choice in its own
+   * interface around the frame passes `false`, so the person meets one
+   * control and not two; `Shell.setLanguage` still keeps and gives a choice.
+   */
+  languageControl?: boolean;
   /** Called when the app's name or icon changes, so a host can set the page's title and icon. */
   onIdentity?: (identity: AppIdentity) => void;
   /**
