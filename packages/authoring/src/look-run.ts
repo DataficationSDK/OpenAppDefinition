@@ -8,6 +8,7 @@
 import { DEFAULT_DEFINITION_BYTES, definitionLimitProblem } from './sizes.ts';
 import { DEFAULT_PERSON, HostError, checkInstance, checkPeople, loadFailure, loadSource } from '@openappdefinition/host';
 import type { AppData, LoadedSource, Person, PersonSpec } from '@openappdefinition/host';
+import { appLanguages } from '@openappdefinition/core';
 import type { AssetSource } from '@openappdefinition/core';
 import type { FetchLike } from '@openappdefinition/providers';
 import { CORE_CATALOG, SAMPLE_RECORDS, treeBindings } from '@openappdefinition/providers';
@@ -76,6 +77,7 @@ export interface LookProgress {
   warnings?: LookResult['warnings'];
   checks?: LookResult['checks'];
   clock?: string;
+  language?: LookResult['language'];
   actsNotTried?: number;
   sections: LookResult['sections'];
   asked: LookResult['asked'];
@@ -164,6 +166,8 @@ function isObject(v: unknown): v is Record<string, unknown> {
 
 interface Read {
   people: PersonSpec[];
+  /** The languages of each person that has them, by id. */
+  languages: Map<string, string[]>;
   /** Whether the caller gave the people, rather than the one owner of every look. */
   peopleGiven: boolean;
   as: string;
@@ -178,11 +182,50 @@ interface Read {
   maxDefinitionBytes: number;
 }
 
+/** The most language tags a person of the look is given, and the longest tag. */
+const MAX_PERSON_LANGUAGES = 16;
+const MAX_LANGUAGE_TAG = 64;
+
+/** A person's languages, checked by count and length; the tags themselves are read by the engine, which skips one it cannot read. */
+function languageList(value: unknown, what: string): string[] {
+  if (!Array.isArray(value) || value.length > MAX_PERSON_LANGUAGES || !value.every((t) => typeof t === 'string' && t.length > 0 && t.length <= MAX_LANGUAGE_TAG)) {
+    throw new OptionsError(`${what} must be a list of at most ${MAX_PERSON_LANGUAGES} language tags, such as ["ar-EG"] or ["ja-JP", "en"], each at most ${MAX_LANGUAGE_TAG} characters`);
+  }
+  return [...value] as string[];
+}
+
+/** The session's environment for a person of the look: their languages, when the look was given them. */
+function envOf(o: Read, id: string): { env?: { languages: string[] } } {
+  const languages = o.languages.get(id);
+  return languages === undefined ? {} : { env: { languages } };
+}
+
+/**
+ * What the screen of a person is shown in, for an app that declares its languages: the shown language, its direction and the
+ * locale from the app's session, and the app's own languages; undefined for an app without `localization`.
+ */
+function shownLanguageOf(definition: unknown, app: App, person: readonly string[] | undefined): LookResult['language'] {
+  const shown = app.language();
+  if (shown.language === null) return undefined;
+  const localization = (definition as { localization?: { default?: unknown } }).localization;
+  const dflt = typeof localization?.default === 'string' ? localization.default : shown.language;
+  const languages = appLanguages(definition as never);
+  return {
+    language: cutLine(shown.language, 40),
+    direction: shown.direction,
+    locale: cutLine(shown.locale, 40),
+    languages: languages.slice(0, 64).map((l) => cutLine(l, 40)),
+    default: cutLine(dflt, 40),
+    ...(person === undefined ? {} : { person: person.map((l) => cutLine(l, 40)) }),
+  };
+}
+
 /** The options, checked. Throws `OptionsError` with words that say what to change. */
 function readOptions(options: unknown, notes: Notes): Read {
   if (options === undefined) options = {};
   if (!isObject(options)) throw new OptionsError('the options must be an object');
   const o = options as LookOptions;
+  const languages = new Map<string, string[]>();
   let people: PersonSpec[] = [{ id: DEFAULT_PERSON.id, name: DEFAULT_PERSON.name }];
   if (o.people !== undefined) {
     if (!Array.isArray(o.people) || o.people.length === 0 || o.people.length > MAX_PEOPLE) throw new OptionsError(`people must list from 1 to ${MAX_PEOPLE} people, the owner first`);
@@ -196,11 +239,13 @@ function readOptions(options: unknown, notes: Notes): Read {
         throw new OptionsError(`the roles of ${token(p['id'], 64)} must be a list of at most ${MAX_PERSON_ROLES} role names, each at most ${MAX_ROLE_TEXT} characters`);
       }
       const id = p['id'] as string;
+      if (p['languages'] !== undefined) languages.set(id, languageList(p['languages'], `the languages of ${token(id, 64)}`));
       return { id, name: (p['name'] as string | undefined) ?? id, ...(p['roles'] === undefined ? {} : { roles: p['roles'] as string[] }) };
     });
   }
   const as = o.as === undefined ? people[0]!.id : o.as;
   if (typeof as !== 'string' || as.length > MAX_PERSON_TEXT || !people.some((p) => p.id === as)) throw new OptionsError(`as must be the id of one of the people: ${people.map((p) => token(p.id, 64)).join(', ')}`);
+  if (o.languages !== undefined) languages.set(as, languageList(o.languages, 'languages'));
   if (o.decline !== undefined && (!Array.isArray(o.decline) || o.decline.length > MAX_DECLINE || !o.decline.every((k) => typeof k === 'string' && k.length <= MAX_DECLINE_KEY))) {
     throw new OptionsError(`decline must be a list of at most ${MAX_DECLINE} request keys, each at most ${MAX_DECLINE_KEY} characters, such as readSavings or budget.readSavings`);
   }
@@ -233,7 +278,7 @@ function readOptions(options: unknown, notes: Notes): Read {
   const maxDefinitionBytes = o.maxDefinitionBytes ?? DEFAULT_DEFINITION_BYTES;
   const limitProblem = definitionLimitProblem(maxDefinitionBytes);
   if (limitProblem !== undefined) throw new OptionsError(`maxDefinitionBytes: ${limitProblem}`);
-  return { people, peopleGiven: o.people !== undefined, as, decline: new Set(o.decline ?? []), acts: o.acts, now, maxChars, timeoutMs, allowOptional, show, maxDefinitionBytes };
+  return { people, languages, peopleGiven: o.people !== undefined, as, decline: new Set(o.decline ?? []), acts: o.acts, now, maxChars, timeoutMs, allowOptional, show, maxDefinitionBytes };
 }
 
 /**
@@ -1803,7 +1848,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
     return deadline.race(work);
   };
   const owner = src.people[0]!;
-  const loaded = await unheld(loadSession(held, host, src.definition, { principal: owner.principal, instance: 'look', device: 'browser', ...(owner.roles === undefined ? {} : { ownerRoles: owner.roles }) }));
+  const loaded = await unheld(loadSession(held, host, src.definition, { principal: owner.principal, instance: 'look', device: 'browser', ...(owner.roles === undefined ? {} : { ownerRoles: owner.roles }), ...envOf(o, owner.id) }));
   if (!loaded.ok) {
     result.failure = loadWords(names.words(loadFailure(loaded).message), 1000);
     return;
@@ -1829,7 +1874,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
       let app: App;
       if (p.id === owner.id) app = loaded.app;
       else {
-        const r = await deadline.race(loadSession(held, host, src.definition, { principal: p.principal, instance: 'look', device: 'browser' }));
+        const r = await deadline.race(loadSession(held, host, src.definition, { principal: p.principal, instance: 'look', device: 'browser', ...envOf(o, p.id) }));
         if (!r.ok) return loadWords(names.words(loadFailure(r).message), 600);
         held.apps.push(r.app);
         app = r.app;
@@ -1865,6 +1910,10 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
   }
   people.looking(first.person.id);
   result.person = personOf(first.person, declared);
+  const shownIn = shownLanguageOf(src.definition, first.app, o.languages.get(first.person.id));
+  if (shownIn !== undefined) result.language = shownIn;
+  // The app's name as the person looked as reads it.
+  if (result.app !== undefined && typeof def.meta?.name === 'string') result.app.name = cutLine(first.app.fixedText(def.meta.name), MAX_APP_NAME);
   result.clock = o.now;
   result.ok = true;
   hooks.step?.('opened');
@@ -1880,6 +1929,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
       ...(result.actsNotTried === undefined ? {} : { actsNotTried: result.actsNotTried }),
       ...(result.checks === undefined ? {} : { checks: { ...result.checks } }),
       ...(result.clock === undefined ? {} : { clock: result.clock }),
+      ...(result.language === undefined ? {} : { language: { ...result.language } }),
       sections: [...result.sections], asked: askedOf(held).list, notes: [...result.notes], screen });
   const screens = new Screens(first, people, result, notes, o.maxChars, o.show, deadline, share, report, boundsOf(hooks.bounds));
   await screens.settle('opened');

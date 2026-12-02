@@ -12,7 +12,8 @@
 import { createHash } from 'node:crypto';
 import { digest } from '@openappdefinition/core';
 import type { History } from '@openappdefinition/core';
-import { HostError, loadSource, terminalText } from '@openappdefinition/host';
+import { HostError, loadSource } from '@openappdefinition/host';
+import { modelText } from './look-clean-text.ts';
 import { explainChange, renderChange, renderText } from '@openappdefinition/inspect';
 import type { Change, ChangeExplanation, Line } from '@openappdefinition/inspect';
 import { readBounded } from './drafts-files.ts';
@@ -162,7 +163,7 @@ async function loadedAsRead(read: { digest: string; sample: unknown }, loaded: {
 /** One line cleaned for a terminal, its leading indentation kept. */
 export function cleanIndented(line: string, max = 1000): string {
   const indent = /^ {0,40}/.exec(line)![0];
-  return `${indent}${terminalText(line.slice(indent.length), max)}`;
+  return `${indent}${modelText(line.slice(indent.length), max)}`;
 }
 
 /** Text of several lines, each cleaned with its indentation kept, cut to `maxLines` lines and `maxChars` characters. */
@@ -180,7 +181,7 @@ function detailLines(details: readonly Line[]): string[] {
   const walk = (lines: readonly Line[], depth: number): void => {
     for (const d of lines) {
       if (out.length >= 16) return;
-      out.push(`${'  '.repeat(depth)}${terminalText(renderText(d.text), 400)}`);
+      out.push(`${'  '.repeat(depth)}${modelText(renderText(d.text), 400)}`);
       if (depth < 2 && d.children !== undefined) walk(d.children, depth + 1);
     }
   };
@@ -193,7 +194,7 @@ function toldOf(change: ChangeExplanation): ToldChange[] {
     .filter((c: Change) => c.widens || c.outside)
     .slice(0, 50)
     .map((c) => ({
-      text: terminalText(renderText(c.text), 600),
+      text: modelText(renderText(c.text), 600),
       details: detailLines(c.details),
       permission: c.permission,
       widens: c.widens,
@@ -267,10 +268,10 @@ function fromThread(m: unknown): Explained | undefined {
     if (c === null || typeof c !== 'object') return undefined;
     const t = c as Record<string, unknown>;
     if (typeof t['text'] !== 'string' || !Array.isArray(t['details'])) return undefined;
-    out.told.push({ text: terminalText(t['text'], 600), details: (t['details'] as unknown[]).slice(0, 16).map((d) => cleanIndented(String(d), 400)), permission: t['permission'] === true, widens: t['widens'] === true, outside: t['outside'] === true });
+    out.told.push({ text: modelText(t['text'], 600), details: (t['details'] as unknown[]).slice(0, 16).map((d) => cleanIndented(String(d), 400)), permission: t['permission'] === true, widens: t['widens'] === true, outside: t['outside'] === true });
   }
   if (typeof r['explanation'] === 'string') out.explanation = cleanLines(r['explanation'], 121, 8100);
-  if (typeof r['toldUnknown'] === 'string') out.toldUnknown = terminalText(r['toldUnknown'], 400);
+  if (typeof r['toldUnknown'] === 'string') out.toldUnknown = modelText(r['toldUnknown'], 400);
   if (r['breaking'] === true) out.breaking = true;
   return out;
 }

@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { applyPatch, check } from '@openappdefinition/core';
+import { applyPatch, check, fixedText } from '@openappdefinition/core';
 import type { PatchOperation } from '@openappdefinition/core';
 import { explainChange } from '@openappdefinition/inspect';
 import type { Diagnostic, Linked } from '@openappdefinition/core';
@@ -29,7 +29,7 @@ const KB = 1024;
 /** The first topic, as a reader gets it, in characters. */
 const START_LIMIT = 18058;
 /** Every topic's source together, in characters: what is written by hand, without the generated parts. */
-const GUIDE_LIMIT = 156670;
+const GUIDE_LIMIT = 169396;
 const TOPIC_LIMIT = 16 * KB;
 /** The controls and capabilities topics hold references generated from the catalog, and may be longer; controls also says how an app carries its pictures. */
 const CONTROLS_LIMIT = 24 * KB + 3510;
@@ -37,6 +37,8 @@ const CAPABILITIES_LIMIT = 20 * KB;
 /** The mistakes topic holds an entry for each thing that is often written wrongly, and grows with what the catalog offers. */
 const MISTAKES_LIMIT = 21 * KB + 180;
 const EXAMPLE_LIMIT = 11 * KB;
+/** The topic on texts in several languages quotes a whole table in three languages, two of them in scripts that take more bytes. */
+const LANGUAGES_LIMIT = 13 * KB + 400;
 
 const examples = new Map(guideExamples().map((e) => [e.name, e]));
 
@@ -116,8 +118,10 @@ test('an unknown topic is refused with the list of topics', () => {
 test('the examples carry their name, title, summary and text, and a sample where they use a service', () => {
   for (const ex of examples.values()) {
     const doc = JSON.parse(ex.definition) as { meta: { name: string; description: string }; capabilities?: Record<string, { contract: string }> };
-    assert.equal(ex.title, doc.meta.name);
-    assert.equal(ex.summary, doc.meta.description);
+    // The default language's words, for an example whose name and description name a text.
+    assert.equal(ex.title, fixedText(doc as never, doc.meta.name, null));
+    assert.equal(ex.summary, fixedText(doc as never, doc.meta.description, null));
+    assert.doesNotMatch(`${ex.title} ${ex.summary}`, /=t\(/);
     assert.equal(ex.definition, readFileSync(guideExamplePath(ex.name), 'utf8'));
     if (ex.sample !== undefined) assert.equal(ex.sample, readFileSync(guideExamplePath(ex.name, 'sample'), 'utf8'));
     const usesService = Object.values(doc.capabilities ?? {}).some((c) => c.contract === 'core:http');
@@ -140,7 +144,7 @@ test('every topic keeps to its size', () => {
       assert.ok(size <= START_LIMIT, `start is ${size} characters, over its limit of ${START_LIMIT}`);
       continue;
     }
-    const limit = t.id === 'controls' ? CONTROLS_LIMIT : t.id === 'capabilities' ? CAPABILITIES_LIMIT : t.id === 'mistakes' ? MISTAKES_LIMIT : TOPIC_LIMIT;
+    const limit = t.id === 'controls' ? CONTROLS_LIMIT : t.id === 'capabilities' ? CAPABILITIES_LIMIT : t.id === 'mistakes' ? MISTAKES_LIMIT : t.id === 'languages' ? LANGUAGES_LIMIT : TOPIC_LIMIT;
     assert.ok(t.bytes <= limit, `${t.id} is ${t.bytes} bytes, over its limit of ${limit}`);
   }
 });

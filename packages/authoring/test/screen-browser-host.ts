@@ -260,8 +260,8 @@ interface CdpMessage {
   sessionId?: string;
 }
 
-/** Starts headless Chrome with a profile in the system's temporary folder, runs `fn`, and always ends Chrome and removes the profile. */
-export async function withChrome(chromePath: string, fn: (browser: Browser) => Promise<void>): Promise<void> {
+/** Starts headless Chrome with a profile in the system's temporary folder, runs `fn`, and always ends Chrome and removes the profile. `languages` gives the browser's languages (`navigator.languages`), such as "ja". */
+export async function withChrome(chromePath: string, fn: (browser: Browser) => Promise<void>, options: { languages?: string } = {}): Promise<void> {
   const profile = mkdtempSync(join(tmpdir(), 'oad-screen-chrome-'));
   let chrome: ChildProcess | undefined;
   let server: Server | undefined;
@@ -314,7 +314,7 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('the host page has no port');
     const url = `http://127.0.0.1:${address.port}/`;
-    const started = await startChrome(chromePath, { profile, transport: 'port', removeOnExit: profile, args: ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars', '--disable-extensions', '--disable-background-networking', '--disable-renderer-backgrounding', 'about:blank'] });
+    const started = await startChrome(chromePath, { profile, transport: 'port', removeOnExit: profile, args: ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars', '--disable-extensions', '--disable-background-networking', '--disable-renderer-backgrounding', ...(options.languages === undefined ? [] : [`--lang=${options.languages}`, `--accept-lang=${options.languages}`]), 'about:blank'] });
     chrome = started.process;
     const cdpPort = started.port;
     let mainTarget = '';

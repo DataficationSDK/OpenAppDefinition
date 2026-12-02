@@ -61,8 +61,11 @@ export interface MemoryHostOptions {
   codeRunner?: CodeRunner;
   /** A request in words, as `asked` lists it. Default: `plainWording`. */
   wording?: (request: ApprovalRequest) => string;
-  /** The time zone, locale and host name the app is given. Default: UTC, en-US and `oad-look`. */
-  env?: { timeZone?: string; locale?: string; hostName?: string };
+  /**
+   * The time zone, locale and host name the app is given, and the person's languages in order of preference. Default: UTC,
+   * en-US, `oad-look`, and no languages (the locale alone).
+   */
+  env?: { timeZone?: string; locale?: string; hostName?: string; languages?: string[] };
   /** Answers the steps the person would take in the host's own interface. Each is counted in `interactions` first. Default: every one is answered as cancelled. */
   interactions?: InteractionHost;
 }
@@ -540,7 +543,7 @@ export function memoryHost(source: MemorySource, options: MemoryHostOptions): Me
     isHostReference: providers.isHostReference,
     fileRefs: providers.files,
     // Fixed unless the caller says otherwise, so that the same look gives the same text on every machine.
-    env: { timezone: options.env?.timeZone ?? LOOK_TIME_ZONE, locale: options.env?.locale ?? 'en-US', online: true, host: { name: options.env?.hostName ?? 'oad-look', version: '0.2.0' } },
+    env: { timezone: options.env?.timeZone ?? LOOK_TIME_ZONE, locale: options.env?.locale ?? 'en-US', online: true, host: { name: options.env?.hostName ?? 'oad-look', version: '0.2.0' }, ...(options.env?.languages === undefined ? {} : { languages: options.env.languages }) },
     surfaces: ['visual'],
     // Optional requests are asked when an act first needs one, as the reference host asks one person, unless the caller wants them all at once.
     askOptional: shared ? 'load' : options.askOptional,

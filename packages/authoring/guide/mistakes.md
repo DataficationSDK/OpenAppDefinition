@@ -18,7 +18,7 @@ These are not reported: the app checks clean and looks right when you try it alo
 { "control": "core:text", "props": { "value": "Reminders come by themselves." } }
 ```
 
-**Reading into a sourced entry before its first answer.** The entry is `null` until the service answers, and the check does not know it. A required prop that fails draws a placeholder instead of its control, and an optional one takes its default. Fix: show the node only once the answer is there (`"when": "state.found"` in the weather app), or read with `default`.
+**Reading into a sourced entry before its first answer.** The entry is `null` until the service answers: a required prop that fails draws a placeholder for its control, an optional one its default. Fix: show the node only once the answer is there (`"when": "state.found"` in the weather app), or read with `default`.
 
 ```json quiet=weather#/surfaces/visual/views/home/body/children/3
 { "control": "core:stat", "props": { "label": "Now", "value": "=`${state.forecast.body.now}°`" } }
@@ -30,13 +30,13 @@ These are not reported: the app checks clean and looks right when you try it alo
 { "type": "string", "description": "Who wrote it.", "required": false }
 ```
 
-**A table column whose `currency` is `"=env.currency"`.** On a host that does not know the person's currency, that is `null`, which a column cannot hold: the whole `columns` value is left out and a placeholder stands in for the table. Fix: leave `currency` out, `{ "field": "amount", "label": "Amount", "format": "currency" }`; the host then uses the person's currency when it knows it, and a plain number when not.
+**A table column whose `currency` is `"=env.currency"`.** A host that does not know the person's currency gives `null`, which a column cannot hold: the table is replaced by a placeholder. Fix: leave `currency` out, `{ "field": "amount", "label": "Amount", "format": "currency" }`; the host then uses the person's currency when it knows it, and a plain number when not.
 
 ```json quiet=reading#/surfaces/visual/views/home/body/children/3
 { "control": "core:table", "props": { "label": "Spent", "items": "=[{what: 'Lunch', amount: 12.5}]", "columns": [ { "field": "what", "label": "What" }, { "field": "amount", "label": "Amount", "format": "currency", "currency": "=env.currency" } ] } }
 ```
 
-**A text in the state that stands for a message.** A step writes "Request sent." into an entry and a text on the screen shows it. Nothing ever clears it: it stays there for good, still says so after a later request fails, and an agent that did the work never hears it. Fix: give the action `done` (see `actions`); the person sees its message for a moment, and whoever started the action hears it.
+**A text in the state that stands for a message.** A step writes "Request sent." into an entry and a text on the screen shows it. Nothing clears it: it still says so after a later request fails, and an agent that did the work never hears it. Fix: give the action `done` (see `actions`); the person sees its message for a moment, and whoever started the action hears it.
 
 ```json patch=timeoff consent=no
 [
@@ -46,13 +46,13 @@ These are not reported: the app checks clean and looks right when you try it alo
 ]
 ```
 
-**A row above a control that holds a heading and a button, to stand in for its header.** It is drawn as a row of its own, apart from the control: the button is not announced as the control's, and on a narrow screen it can wrap away from the title. Fix: put the button in the control's `actions` slot, as the weather app's list of days does (see `views`). This row above that list checks clean:
+**A row above a control that holds a heading and a button, to stand in for its header.** It is a row of its own: the button is not announced as the control's, and on a narrow screen it can wrap away from the title. Fix: put the button in the control's `actions` slot, as the weather app's list of days does (see `views`). This row above that list checks clean:
 
 ```json quiet=weather#/surfaces/visual/views/home/body/children/3
 { "control": "core:stack", "props": { "direction": "horizontal" }, "children": [ { "control": "core:heading", "props": { "value": "Next days", "level": 3 } }, { "control": "core:button", "props": { "label": "Refresh", "icon": "refresh" }, "on": { "press": { "refresh": "state.forecast" } } } ] }
 ```
 
-**A picker drawn as shapes on a canvas.** Circles on a `core:canvas` as a row of colors, or squares as tools: a canvas grows with its column, so each dot can be a hand wide, and it is one picture, not a radio group, so a screen reader cannot tell the options apart and the keyboard cannot move between them. Fix: a `core:choice` whose options carry `swatch` or `icon` (see `controls`); a canvas's tools go in its `tools` slot.
+**A picker drawn as shapes on a canvas.** Circles on a `core:canvas` as colors, or squares as tools: a canvas grows with its column, so a dot can be a hand wide, and one picture is no radio group: a screen reader cannot tell the options apart, nor the keyboard move between them. Fix: a `core:choice` whose options carry `swatch` or `icon` (see `controls`); a canvas's tools go in its `tools` slot.
 
 ```json quiet=groceries#/surfaces/visual/views/home/body/children/3
 { "control": "core:canvas", "props": { "label": "Pen color", "aspect": 5, "scene": [ { "kind": "circle", "x": 0.1, "y": 0.5, "r": 0.08, "fill": "text" }, { "kind": "circle", "x": 0.3, "y": 0.5, "r": 0.08, "fill": "accent" } ] } }
@@ -64,13 +64,13 @@ These are not reported: the app checks clean and looks right when you try it alo
 flatten(state.ink.map(s, range(size(s.points) - 1).map(i, {kind: 'line', x: s.points[i].x, y: s.points[i].y, x2: s.points[i + 1].x, y2: s.points[i + 1].y})))
 ```
 
-**A curve or a round shape made of many points.** A stretched circle drawn as a `path` of points around it, a tile whose corners are rounded with points, or a gauge as dozens of short lines: each point counts against the canvas's 50000 and costs budget, and the edges are not crisp on a large canvas. Fix: an `ellipse`, a `rect` with `radius`, an `arc`, or a `path` whose points carry control points (see `controls`).
+**A curve or a round shape made of many points.** A circle as a `path` of points, corners rounded with points, or a gauge of dozens of short lines: each point counts against the canvas's 50000 and costs budget, and edges blur on a large canvas. Fix: an `ellipse`, a `rect` with `radius`, an `arc`, or a `path` whose points carry control points (see `controls`).
 
-**A rule that fires many times a second to make motion look smooth.** A game that moves a piece one cell every 300 ms, but ticks every 50 ms to slide it there a little at a time, works twenty times a second and sends its whole scene each time, and the motion still steps. Fix: a rule at the pace of the game, and `motion` on the canvas or on the piece, with an `id` on the piece; `{ "over": "PT0.3S", "ease": "linear" }` glides it at an even speed (see `controls`). A figure drawn again and again, such as a block, is a symbol placed by `use`.
+**A rule that fires many times a second to make motion look smooth.** A game that moves a piece a cell every 300 ms but ticks every 50 ms to slide it works twenty times a second, sends its whole scene each time, and still steps. Fix: a rule at the pace of the game, and `motion` on the canvas or on the piece, with an `id` on the piece; `{ "over": "PT0.3S", "ease": "linear" }` glides it at an even speed (see `controls`). A figure drawn again and again, such as a block, is a symbol placed by `use`.
 
-**Up and down buttons on each row of a list a person puts in order.** A to-do list whose rows each carry two buttons to move them a place up or down: they fill every row, a person cannot drag a row, and a move to the top takes a press for each place. Fix: make the list `reorderable` and keep the order `move` gives (see `controls`); the host offers each row a Move control that moves it up or down, and dragging where it can.
+**Up and down buttons on each row of a list a person puts in order.** Two buttons on each row to move it a place up or down fill every row, cannot be dragged, and take a press for each place. Fix: make the list `reorderable` and keep the order `move` gives (see `controls`); the host offers each row a Move control that moves it up or down, and dragging where it can.
 
-**Arrow buttons that move an item from list to list.** A board whose cards each carry two buttons, back and forward, to change their column: they fill every card, a person cannot drag a card, and a move to a column two away takes two presses. Fix: give the columns one `moveGroup` and a `move` handler that changes the field they filter on (see `controls`); the host offers each card a Move control naming the other columns, and dragging where it can.
+**Arrow buttons that move an item from list to list.** Back and forward buttons on each card fill every card, cannot be dragged, and take a press for each column. Fix: give the columns one `moveGroup` and a `move` handler that changes the field they filter on (see `controls`); the host offers each card a Move control naming the other columns, and dragging where it can.
 
 **One section written by hand for each item of the app's data.** The navigation keeps the notebooks there were when it was written: one made later never gets a section, and one taken away keeps a section that opens an empty page. Fix: one section with `each` over the list, as the notes app does (see `views`).
 
@@ -287,6 +287,14 @@ Fix: add `"foreground": true` beside `every` when that is what you mean, or ask 
 | `flow.unknownEvent` | A `send` of an event no stage of the flow handles. | Fix the name. |
 | `export.notStored` | An exported input whose path is not a stored entry, such as `"goal"` for `"state.goal"`. | Give the path of a stored entry, such as `state.goal`. |
 | `view.tabUnnamed` (warning) | A child of `core:tabs` with nothing to name its tab, such as a plain `core:stack`. | Wrap it in a `core:group` with a `title` (see `views`). |
+
+## Texts in several languages
+
+| Mistake | What you see | Fix |
+| --- | --- | --- |
+| A key added to a translation only | `localization.keyUnknown` | Add it to the default table first. |
+| A fixed place naming a text with a blank | `localization.fixedNeedsPlainText` | Name a plain text. |
+| A sentence joined from translated pieces | Words out of order; nothing reported | One entry with blanks (see `languages`). |
 
 ## When the app runs
 

@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { CallToolRequest, CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
-import { assetLocationWarning, assetsWithLocation, parsePointer, pictureTypeName } from '@openappdefinition/core';
+import { appLanguages, assetLocationWarning, assetsWithLocation, parsePointer, pictureTypeName } from '@openappdefinition/core';
 import type { HistoryAuthor } from '@openappdefinition/core';
 import { sizeWords, terminalText } from '@openappdefinition/host';
 import type { RunOptions } from '@openappdefinition/host';
@@ -35,7 +35,8 @@ import type { BytesRefusalCode } from './bytes-result.ts';
 import { guideExamples, guideTopics, readGuide } from './guide.ts';
 import { lookText } from './look.ts';
 import type { LookResult } from './look.ts';
-import { INPUT_SCHEMAS, addAssetSchema, fieldsOf, lookOptionsOf, textField } from './server-input.ts';
+import { INPUT_SCHEMAS, addAssetSchema, createSchema, fieldsOf, languagesField, lookOptionsOf, textField } from './server-input.ts';
+import { leftOutLines, withLanguages } from './languages.ts';
 import type { ToolName } from './server-input.ts';
 import { createAppRoad } from './app-road.ts';
 import { PageHandles } from './page-handle.ts';
@@ -45,7 +46,7 @@ import { createPageTools, isPageTool, pageCallRecord, pageToolList } from './ser
 import type { PageCall } from './server-page-tools.ts';
 import { DraftRuns, MAX_START_CHECK_MS, slowWords, stoppedWords } from './server-runs.ts';
 import type { Replaced } from './server-runs.ts';
-import { DESCRIPTIONS, INSTRUCTIONS, MAX_RESULT_CHARS, SERVER_DESCRIPTION, SERVER_TITLE, SERVER_WEBSITE, SHOWN_DESCRIPTIONS, titled, askedLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
+import { INSTRUCTIONS, MAX_RESULT_CHARS, SERVER_DESCRIPTION, SERVER_TITLE, SERVER_WEBSITE, shownDescriptions, toolDescriptions, titled, askedLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
 import { CHANGED_SENTENCE, CREATED_OPEN_SENTENCE, ELSEWHERE_SENTENCE, IMPORTED_SENTENCE, OPENED_SENTENCE, SCREEN_SENTENCE, closedWords, notShownSentence } from './server-text.ts';
 import { SCREEN_SERVER_CAPABILITIES } from './screen-server.ts';
 import { serverIcons } from './server-icon.ts';
@@ -329,9 +330,12 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     return { kind: 'agent', id: id === TOOLS_AUTHOR.id || id === DEFAULT_AUTHOR_ID ? `client-${id}` : id };
   };
 
-  const tools: Tool[] = (Object.keys(INPUT_SCHEMAS) as ToolName[]).map((name) => titled({ name, description: DESCRIPTIONS[name], inputSchema: (name === 'add_asset' ? addAssetSchema(fetching) : INPUT_SCHEMAS[name]) as unknown as Tool['inputSchema'] }));
+  // The sizes the descriptions name are those this server enforces.
+  const described = toolDescriptions(drafts.sizes);
+  const shownDescribed = shownDescriptions(drafts.sizes);
+  const tools: Tool[] = (Object.keys(INPUT_SCHEMAS) as ToolName[]).map((name) => titled({ name, description: described[name], inputSchema: (name === 'add_asset' ? addAssetSchema(fetching) : name === 'create_app' ? createSchema(drafts.sizes) : INPUT_SCHEMAS[name]) as unknown as Tool['inputSchema'] }));
   // A client that is shown apps in the chat reads of the chat where the others read of an address.
-  const shownTools: Tool[] = tools.map((t) => ({ ...t, description: SHOWN_DESCRIPTIONS[t.name as ToolName] ?? t.description }));
+  const shownTools: Tool[] = tools.map((t) => ({ ...t, description: shownDescribed[t.name as ToolName] ?? t.description }));
   server.setRequestHandler(ListToolsRequestSchema, async () => (screen?.draws() === true ? { tools: await screen.tools(shownTools, pageToolList().map(titled)) } : { tools }));
 
   const nameOf = (tool: string, args: Record<string, unknown>): { ok: true; name: string } | { ok: false; result: CallToolResult } => {
@@ -390,7 +394,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const look = created.look;
       const head = fromFile === undefined ? `Created "${name}": ${created.app.name}, version ${created.app.version}.` : `Created "${name}" from the file: ${created.app.name}, version ${created.app.version}. ${IMPORTED_SENTENCE}`;
       const rest = (shown: boolean): string[] => {
-        const lines = [...withoutPictureLine(created.withoutPicture, 'imported'), ...locatedLines(fromFile?.located), '', ...askedLines(look, shown), ''];
+        const lines = [...(created.languages ?? []), ...withoutPictureLine(created.withoutPicture, 'imported'), ...locatedLines(fromFile?.located), '', ...askedLines(look, shown), ''];
         const first = look.screens[0];
         if (first !== undefined) lines.push('First screen:', ...indented(first.text));
         const tail = [...warningLines(look), ...problemLines(look), ...noteLines(look)];
@@ -533,7 +537,9 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (changed.historyStarted?.why === 'rolled-over') lines.push('The history had reached its bounds, so it was kept aside and a new one started from the app as it was before this change.');
     if (changed.historyStarted?.why === 'unreadable') lines.push(`The history could not be read (${terminalText(changed.historyStarted.detail ?? '', 200)}); it is kept aside, and a new one started from the app as it was before this change.`);
     if (changed.historyStarted?.why === 'missing') lines.push('The app had no history; one was started from the app as it was before this change.');
+    if (changed.languages !== undefined) lines.push(...changed.languages);
     if (changed.explanation !== undefined) lines.push('', 'The change in plain words:', changed.explanation);
+    if (changed.leftBehind !== undefined) lines.push('', ...changed.leftBehind);
     const body = (shown: boolean): string[] => (changed.definitionChanged ? [...lines, '', ...toldLines(changed.told, changed.toldUnknown, shown)] : lines);
     return changedResult(name, replaced, changed.version, body, [...warningLines(changed.look), ...problemLines(changed.look)]);
   };
@@ -589,6 +595,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       if (undone.recordedOutside) lines.push('That was the difference between the file and the end of its history (a change made outside these tools, or an earlier change that was not finished), recorded so that the history is whole.');
       if (undone.recordedWhy === 'widens') lines.push('Taking it back widens what the app may do, so it is recorded in the history as a change of its own; taking back again would bring back what was just taken back.');
       else if (undone.recorded) lines.push('Whether taking it back widens what the app may do could not be worked out, so it is recorded in the history as a change of its own; taking back again would bring back what was just taken back. Tell the person to look over the app before they use it.');
+      if (undone.languages !== undefined) lines.push(...undone.languages);
       if (undone.explanation !== undefined) lines.push('', 'The change in plain words:', undone.explanation);
       const body = (shown: boolean): string[] => [...lines, '', ...toldLines(undone.told, undone.toldUnknown, shown)];
       return changedResult(name, replaced, undone.version, body, [...warningLines(undone.look), ...problemLines(undone.look)]);
@@ -616,6 +623,8 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (!named.ok) return named.result;
     const pointer = textField('read_app', 'pointer', args['pointer'], 2000, true);
     if (!pointer.ok) return refuse('bad-input', pointer.message);
+    const languages = languagesField(args['languages']);
+    if (!languages.ok) return refuse('bad-input', languages.message);
     const read = await drafts.readDraft(named.name);
     if (!read.ok) return fromRefusal(read);
     let value: unknown = read.definition;
@@ -634,8 +643,13 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
         else return refuse('no-value', `read_app: there is no value at ${terminalText(at, 200)} in "${named.name}". Read the whole definition, or a part above it, to see the paths there are.`);
       }
     }
-    const head = at === undefined || at === '' ? `"${named.name}", version ${terminalText(read.version, 40)}:` : `"${named.name}", version ${terminalText(read.version, 40)}, at ${terminalText(at, 200)}:`;
-    return { content: [{ type: 'text', text: `${head}\n${cut(safeJson(value, MAX_READ_CHARS), MAX_READ_CHARS, 'read a part of it with pointer, such as "/surfaces/visual/views"')}` }] };
+    const whole = at === undefined || at === '';
+    const head = whole ? `"${named.name}", version ${terminalText(read.version, 40)}:` : `"${named.name}", version ${terminalText(read.version, 40)}, at ${terminalText(at, 200)}:`;
+    // A whole read of an app in several languages shows the default language's texts; the other tables are said after the JSON, and do not count toward its bound.
+    const shown = whole ? withLanguages(value, languages.value) : undefined;
+    const after = shown === undefined ? [] : leftOutLines(shown, appLanguages(read.definition as never));
+    const json = cut(safeJson(shown === undefined ? value : shown.value, MAX_READ_CHARS), MAX_READ_CHARS, 'read a part of it with pointer, such as "/surfaces/visual/views"');
+    return { content: [{ type: 'text', text: `${head}\n${json}${after.length === 0 ? '' : `\n\n${after.join('\n')}`}` }] };
   };
 
   const openApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {

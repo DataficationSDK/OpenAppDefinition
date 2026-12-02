@@ -94,7 +94,7 @@ test('every input is bounded and every unknown field refused before anything is 
     ['look_at_app', { name: 'a', acts: [{ set: 'Amount', value: 'v'.repeat(70000) }] }, /the value is larger than 65536 characters/],
     ['look_at_app', { name: 'a', acts: [{ answer: 'maybe' }] }, /answer must be "yes" or "no"/],
     ['look_at_app', { name: 'a', people: Array.from({ length: 65 }, (_, i) => ({ id: `p${i}` })) }, /people must list from 1 to 64 people/],
-    ['look_at_app', { name: 'a', people: [{ id: 'olu', approve: true }] }, /person 1 must be \{ "id", "name"\?, "roles"\? \}/],
+    ['look_at_app', { name: 'a', people: [{ id: 'olu', approve: true }] }, /person 1 must be \{ "id", "name"\?, "roles"\?, "languages"\? \}/],
     ['look_at_app', { name: 'a', decline: Array.from({ length: 101 }, () => 'k') }, /decline is a list of at most 100 request keys/],
     ['look_at_app', { name: 'a', as: 'x'.repeat(201) }, /as is 201 characters long; it is at most 200/],
     ['look_at_app', { name: 'a', now: '2026-01-01T00:00:00Z' }, /does not take the field "now"/],

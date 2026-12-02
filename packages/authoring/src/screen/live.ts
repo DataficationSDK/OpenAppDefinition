@@ -82,7 +82,8 @@
  * element holds an address the app chose; links that leave the app are
  * held and pictures from the internet are not loaded, each said once.
  */
-import { encodeBase64 } from '@openappdefinition/core';
+import { encodeBase64, fixedText } from '@openappdefinition/core';
+import type { Definition } from '@openappdefinition/core';
 import { connectSession, surfaceForm } from '@openappdefinition/view';
 import type { RemoteSession, ViewSession, ViewTransport } from '@openappdefinition/view';
 import { createShell, sectionsOf } from '@openappdefinition/web';
@@ -818,7 +819,10 @@ class Live implements LiveApp {
     this.opening?.remove();
     this.opening = undefined;
     const definition = this.o.definition;
-    const { name, icon } = nameOf(definition, this.o.app);
+    // The app runs where the tools run it: its first tree says the language that session shows, and the frame's name is read in it.
+    const language = isPlain(tree) && typeof tree['language'] === 'string' ? tree['language'] : null;
+    const direction = isPlain(tree) && tree['direction'] === 'rtl' ? 'rtl' : 'ltr';
+    const { name, icon } = nameOf(definition, this.o.app, language);
     let shell: Shell;
     try {
       shell = createShell(this.o.chrome.region, {
@@ -834,6 +838,7 @@ class Live implements LiveApp {
         // One clock for the sheet's delay and the bridge's, read at one moment for a press (`guardSheets`).
         now: () => this.pressTime ?? this.o.clock.now(),
         ...(this.mode !== undefined ? { mode: this.mode } : {}),
+        ...(language === null ? {} : { paint: { language, direction } }),
       });
     } catch {
       this.refusedFinal = false;
@@ -1551,8 +1556,15 @@ function messageId(text: string): number | undefined {
   }
 }
 
-function nameOf(definition: unknown, app: string): { name: string; icon: string | null } {
+/** The app's name, as a reader of `language` reads it (`null`: the default language), and its icon. */
+function nameOf(definition: unknown, app: string, language: string | null): { name: string; icon: string | null } {
   const meta = isPlain(definition) && isPlain(definition['meta']) ? definition['meta'] : undefined;
-  const raw = typeof meta?.['name'] === 'string' ? cleanText(meta['name'], 120) : '';
+  let written = typeof meta?.['name'] === 'string' ? meta['name'] : '';
+  try {
+    written = fixedText(definition as Definition, written, language);
+  } catch {
+    // A definition the page cannot read keeps its name as written.
+  }
+  const raw = cleanText(written, 120);
   return { name: raw === '' ? cleanText(app, 64) || 'App' : raw, icon: typeof meta?.['icon'] === 'string' ? cleanText(meta['icon'], 60) : null };
 }

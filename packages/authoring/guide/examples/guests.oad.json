@@ -1,0 +1,112 @@
+{
+  "oad": "0.2",
+  "id": "com.example.guests",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "=t('appDescription')"
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "Guest book",
+        "appDescription": "Guests sign with their name, and everyone sees who signed and how many.",
+        "signedDescription": "The names of everyone who signed.",
+        "lastDescription": "The name of the guest who signed last.",
+        "signDescription": "Sign the guest book with a name.",
+        "nameDescription": "The name to sign with.",
+        "nameMissing": "Write your name first.",
+        "yourName": "Your name",
+        "sign": "Sign",
+        "welcome": "Welcome, {name}!",
+        "signatures": "Signatures",
+        "empty": "Nobody has signed yet.",
+        "count": { "by": "count", "forms": { "=0": "No guests yet.", "one": "{count} guest has signed.", "other": "{count} guests have signed." } }
+      },
+      "ar": {
+        "appName": "دفتر الزوار",
+        "appDescription": "يوقّع الضيوف بأسمائهم، ويرى الجميع من وقّع وكم عددهم.",
+        "signedDescription": "أسماء كل من وقّع.",
+        "lastDescription": "اسم آخر ضيف وقّع.",
+        "signDescription": "التوقيع في دفتر الزوار باسم.",
+        "nameDescription": "الاسم الذي يُوقَّع به.",
+        "nameMissing": "اكتب اسمك أولًا.",
+        "yourName": "اسمك",
+        "sign": "وقّع",
+        "welcome": "أهلًا بك يا {name}!",
+        "signatures": "التوقيعات",
+        "empty": "لم يوقّع أحد بعد.",
+        "count": { "by": "count", "forms": { "=0": "لا ضيوف بعد.", "one": "وقّع ضيف واحد.", "two": "وقّع ضيفان.", "few": "وقّع {count} ضيوف.", "many": "وقّع {count} ضيفًا.", "other": "وقّع {count} ضيف." } }
+      },
+      "ja": {
+        "appName": "ゲストブック",
+        "appDescription": "ゲストが名前を書いて記帳し、誰が何人記帳したかを全員が見られます。",
+        "signedDescription": "記帳した全員の名前。",
+        "lastDescription": "最後に記帳したゲストの名前。",
+        "signDescription": "名前を書いてゲストブックに記帳します。",
+        "nameDescription": "記帳する名前。",
+        "nameMissing": "先に名前を書いてください。",
+        "yourName": "お名前",
+        "sign": "記帳する",
+        "welcome": "ようこそ、{name}さん！",
+        "signatures": "記帳した人",
+        "empty": "まだ誰も記帳していません。",
+        "count": { "by": "count", "forms": { "=0": "まだゲストはいません。", "other": "{count}人のゲストが記帳しました。" } }
+      }
+    },
+    "notes": {
+      "welcome": "Shown after a guest signs. {name} is the name they wrote.",
+      "count": "Below the list. {count} is how many guests signed."
+    }
+  },
+  "state": {
+    "signed": { "type": "string[]", "initial": [], "description": "=t('signedDescription')" },
+    "last": { "type": "string?", "initial": null, "description": "=t('lastDescription')" }
+  },
+  "actions": {
+    "sign": {
+      "description": "=t('signDescription')",
+      "input": { "name": { "type": "string", "description": "=t('nameDescription')" } },
+      "require": [ { "that": "size(trim(input.name)) > 0", "message": "=t('nameMissing')" } ],
+      "steps": [
+        { "append": "state.signed", "value": "=trim(input.name)" },
+        { "set": "state.last", "to": "=trim(input.name)" }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "=t('appName')",
+          "state": { "name": { "type": "string?", "description": "=t('nameDescription')" } },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "core:text", "when": "state.last != null", "props": { "value": "=t('welcome', { name: state.last })" } },
+              {
+                "control": "core:form",
+                "props": { "submitLabel": "=t('sign')" },
+                "on": { "submit": [ { "run": "sign", "with": { "name": "=default(view.name, '')" } }, { "set": "view.name", "to": null } ] },
+                "children": [ { "control": "core:textInput", "props": { "label": "=t('yourName')", "required": true }, "bind": { "value": "view.name" } } ]
+              },
+              {
+                "control": "core:list",
+                "props": { "label": "=t('signatures')", "items": "=state.signed", "empty": "=t('empty')" },
+                "slots": { "item": { "control": "core:text", "props": { "value": "=item" } } }
+              },
+              { "control": "core:text", "props": { "value": "=t('count', { count: size(state.signed) })" } }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

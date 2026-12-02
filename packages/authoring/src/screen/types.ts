@@ -63,6 +63,12 @@ export interface StartOptions {
   mode?: 'light' | 'dark';
   /** The person's locale. Default: the page's own. */
   locale?: string;
+  /**
+   * The person's languages, in order of preference: what an app that
+   * carries its texts in several languages chooses its language from.
+   * Default: `locale` when given, then the page's own languages, each once.
+   */
+  languages?: string[];
   /** The person's time zone. Default: the page's own. */
   timeZone?: string;
   /** Called when the page has something to say in its own words. Never called with text the app chose that was not cleaned and cut. */
@@ -81,7 +87,7 @@ export interface StartOptions {
 export interface RunningApp {
   /** False when the app did not open; the app's region then says why. */
   readonly open: boolean;
-  /** The app's name as its definition gives it, cleaned and cut. */
+  /** The app's name as its definition gives it, in the language the person reads it, cleaned and cut. */
   readonly name: string;
   /** Whether a sample document answers for the services. */
   readonly sampled: boolean;
@@ -89,6 +95,8 @@ export interface RunningApp {
   setMode(mode: 'light' | 'dark'): void;
   /** Stops time for the app while nobody can see it, and lets it run again. Timers that fell due meanwhile fire, in order, when it runs again. */
   setPaused(paused: boolean): void;
+  /** Gives the app the person's languages anew, as the chat's host said another locale: an app that carries several languages may show another. */
+  setLanguages(languages: readonly string[]): void;
   /** Ends the app and makes its region inert. What is drawn stays. */
   stop(): Promise<void>;
 }

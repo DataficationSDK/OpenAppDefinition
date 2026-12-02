@@ -66,6 +66,7 @@ function timedOut(look: ThreadLook, last: LookProgress | undefined, screens: Loo
     if (last.actsNotTried !== undefined) r.actsNotTried = last.actsNotTried;
     if (last.checks !== undefined) r.checks = last.checks;
     if (last.clock !== undefined) r.clock = last.clock;
+    if (last.language !== undefined) r.language = last.language;
   }
   if (screens.length > 0) {
     r.ok = true;

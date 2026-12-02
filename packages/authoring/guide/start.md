@@ -230,7 +230,7 @@ In each macro the first argument names the element, as you choose; `expressions`
 
 ## Where to start
 
-Each example is a whole app, read by its name from the guide tool you were given or with `oad guide --example <name>`. When a request is close to one, it is the fastest start.
+Each example is a whole app, read by its name with the guide tool or `oad guide --example <name>`; one close to the request is the fastest start.
 
 | Example | What it shows | Nearest start for | Read too |
 | --- | --- | --- | --- |
@@ -245,13 +245,13 @@ A time of day has no type: keep it as text `HH:MM`, as a `time` input gives it. 
 
 ## Keys and names
 
-`meta` may also hold `icon`, `tags`, `authors` and `license`. The keys `parts` and `exports` are covered by `parts`, and `code` by no topic yet.
+`meta` may also hold `icon`, `tags`, `authors` and `license`. `parts` covers the keys `parts` and `exports`; no topic covers `code` yet.
 
 Names of things (state entries, actions, views, fields) start with a lowercase letter and hold only letters and digits, such as `countedOn`: no spaces, dashes or underscores. Type names start with a capital letter. Unknown keys are an error everywhere.
 
 ## How to work
 
-Write the whole definition in one file, starting from the closest example. Check it and look at it with the tools you were given or, at a terminal, with `oad validate`, `oad look` and `oad run`, and fix every error and warning (see `mistakes`). Look after every change; when several people use the app, look as each kind of person; when it does something by a time, move the look's clock. Change one thing at a time; `changing` shows how to edit an app people already use.
+Write the whole definition in one file, from the closest example. Check it and look at it with the tools you were given or, at a terminal, `oad validate`, `oad look` and `oad run`, and fix every error and warning (see `mistakes`). Look after every change; when several people use the app, look as each kind of person; when it does something by a time, move the look's clock. Change one thing at a time; `changing` shows how to edit an app in use.
 
 ## Rules of thumb
 
@@ -277,3 +277,4 @@ Write the whole definition in one file, starting from the closest example. Check
 ## Next
 
 - `state`, `expressions`, `actions`, `views`, `controls` and `mistakes` for each part in full; the table of examples names the other topics.
+- `languages` for an app not in English, or in several languages.

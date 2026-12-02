@@ -13,6 +13,12 @@ import { FLOOR_ASSET_DATA_CHARS } from '@openappdefinition/core';
 import { MAX_CREDIT_CHARS, MAX_SOURCE_CHARS } from './add-asset.ts';
 import type { PictureFetch } from './add-asset.ts';
 import { FETCH_MAX_ADDRESS } from './fetch-bytes.ts';
+import { DEFAULT_SIZES, limitWords } from './sizes.ts';
+import type { SizeBounds } from './sizes.ts';
+
+/** The most language tags an input names, and the longest tag. */
+export const MAX_LANGUAGE_TAGS = 64;
+export const MAX_LANGUAGE_TAG = 64;
 
 /** Bounds of a look's options, as the look itself holds them. */
 export const LOOK_BOUNDS = {
@@ -26,6 +32,7 @@ export const LOOK_BOUNDS = {
   setValueBytes: 64 * 1024,
   people: 64,
   personText: 200,
+  languages: 16,
   roles: 64,
   roleText: 64,
   decline: 100,
@@ -123,8 +130,8 @@ export const INPUT_SCHEMAS = {
     type: 'object',
     properties: {
       name: NAME_SCHEMA,
-      definition: { type: 'object', description: 'The whole definition, as a JSON object (at most 1 MiB).' },
-      sample: { type: 'object', description: 'The sample document that answers for the services the app uses (at most 1 MiB), when it uses any.' },
+      definition: { type: 'object', description: `The whole definition, as a JSON object (at most ${limitWords(DEFAULT_SIZES.definitionBytes)} as compact JSON).` },
+      sample: { type: 'object', description: `The sample document that answers for the services the app uses (at most ${limitWords(DEFAULT_SIZES.sampleBytes)} as compact JSON), when it uses any.` },
       intent: INTENT_SCHEMA,
     },
     required: ['name', 'definition', 'intent'],
@@ -184,10 +191,17 @@ export const INPUT_SCHEMAS = {
             id: { type: 'string', minLength: 1, maxLength: LOOK_BOUNDS.personText },
             name: TEXT(LOOK_BOUNDS.personText),
             roles: { type: 'array', maxItems: LOOK_BOUNDS.roles, items: TEXT(LOOK_BOUNDS.roleText) },
+            languages: { type: 'array', maxItems: LOOK_BOUNDS.languages, items: { type: 'string', minLength: 1, maxLength: MAX_LANGUAGE_TAG }, description: 'The languages this person reads, in order of preference, such as ["ar-EG"].' },
           },
           required: ['id'],
           additionalProperties: false,
         },
+      },
+      languages: {
+        type: 'array',
+        maxItems: LOOK_BOUNDS.languages,
+        items: { type: 'string', minLength: 1, maxLength: MAX_LANGUAGE_TAG },
+        description: 'The languages of the person looked as, in order of preference, as a browser gives them, such as ["ar-EG"] or ["ja-JP", "en"]: an app whose texts are in several languages is shown as that person reads it. Default: the languages people gives that person, else the look\'s own (en-US).',
       },
       decline: { type: 'array', maxItems: LOOK_BOUNDS.decline, items: TEXT(LOOK_BOUNDS.declineKey), description: 'Permission requests to decline, by their key in the definition, to see the app without them.' },
       show: { enum: ['all', 'last'], description: 'Which screens are printed whole: "all" (the default), or "last" for a long walk, where each screen before the last is one line with its questions and problem lines.' },
@@ -197,7 +211,14 @@ export const INPUT_SCHEMAS = {
   },
   read_app: {
     type: 'object',
-    properties: { name: NAME_SCHEMA, pointer: TEXT(MAX_POINTER, 'A JSON pointer to read one part, such as "/surfaces/visual/views/home". Leave out to read the whole definition.') },
+    properties: {
+      name: NAME_SCHEMA,
+      pointer: TEXT(MAX_POINTER, 'A JSON pointer to read one part, such as "/surfaces/visual/views/home". Leave out to read the whole definition.'),
+      languages: {
+        anyOf: [{ type: 'array', maxItems: MAX_LANGUAGE_TAGS, items: { type: 'string', minLength: 1, maxLength: MAX_LANGUAGE_TAG } }, { const: 'all' }],
+        description: 'For a whole read of an app whose texts are in several languages: the tables of other languages to include beside the default one, by tag, such as ["ar"], or "all". Left out, only the default language\'s table is shown and the others are named after the JSON.',
+      },
+    },
     required: ['name'],
     additionalProperties: false,
   },
@@ -208,6 +229,19 @@ export const INPUT_SCHEMAS = {
 } as const;
 
 export type ToolName = keyof typeof INPUT_SCHEMAS;
+
+/** The schema of create_app for a server's sizes: its definition and sample name the largest each may be. */
+export function createSchema(sizes: Readonly<SizeBounds>): Record<string, unknown> {
+  const schema = INPUT_SCHEMAS.create_app;
+  return {
+    ...schema,
+    properties: {
+      ...schema.properties,
+      definition: { ...schema.properties.definition, description: `The whole definition, as a JSON object (at most ${limitWords(sizes.definitionBytes)} as compact JSON).` },
+      sample: { ...schema.properties.sample, description: `The sample document that answers for the services the app uses (at most ${limitWords(sizes.sampleBytes)} as compact JSON), when it uses any.` },
+    },
+  };
+}
 
 /** The schema of add_asset for a server's settings of fetching: its address names the hosts fetched from. */
 export function addAssetSchema(fetching: Pick<PictureFetch, 'allowed' | 'hosts'>): Record<string, unknown> {
@@ -221,6 +255,19 @@ export function addAssetSchema(fetching: Pick<PictureFetch, 'allowed' | 'hosts'>
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function isLanguageList(v: unknown): boolean {
+  return Array.isArray(v) && v.length <= LOOK_BOUNDS.languages && v.every((t) => typeof t === 'string' && t.length > 0 && t.length <= MAX_LANGUAGE_TAG);
+}
+
+/** A list of language tags or "all", or why it is not one; undefined when left out. */
+export function languagesField(value: unknown): Checked<string[] | 'all' | undefined> {
+  if (value === undefined || value === 'all') return { ok: true, value };
+  if (!Array.isArray(value) || value.length > MAX_LANGUAGE_TAGS || !value.every((t) => typeof t === 'string' && t.length > 0 && t.length <= MAX_LANGUAGE_TAG)) {
+    return { ok: false, message: `read_app: languages is "all" or a list of at most ${MAX_LANGUAGE_TAGS} language tags, such as ["ar", "ja"].` };
+  }
+  return { ok: true, value: value as string[] };
 }
 
 /** The arguments as an object with only the fields the tool takes; an unknown field is refused. */
@@ -335,14 +382,16 @@ export function lookOptionsOf(args: Record<string, unknown>): Checked<LookOption
     const list: NonNullable<LookOptions['people']> = [];
     for (let i = 0; i < people.length; i++) {
       const p: unknown = people[i];
-      if (!isObj(p) || Object.keys(p).some((k) => k !== 'id' && k !== 'name' && k !== 'roles')) return { ok: false, message: `look_at_app: person ${i + 1} must be { "id", "name"?, "roles"? }.` };
+      if (!isObj(p) || Object.keys(p).some((k) => k !== 'id' && k !== 'name' && k !== 'roles' && k !== 'languages')) return { ok: false, message: `look_at_app: person ${i + 1} must be { "id", "name"?, "roles"?, "languages"? }.` };
       if (typeof p['id'] !== 'string' || p['id'] === '' || p['id'].length > LOOK_BOUNDS.personText) return { ok: false, message: `look_at_app: person ${i + 1} needs an id of 1 to ${LOOK_BOUNDS.personText} characters.` };
       if (p['name'] !== undefined && (typeof p['name'] !== 'string' || p['name'].length > LOOK_BOUNDS.personText)) return { ok: false, message: `look_at_app: the name of person ${i + 1} is a text of at most ${LOOK_BOUNDS.personText} characters.` };
       const roles = p['roles'];
       if (roles !== undefined && (!Array.isArray(roles) || roles.length > LOOK_BOUNDS.roles || !roles.every((r) => typeof r === 'string' && r.length <= LOOK_BOUNDS.roleText))) {
         return { ok: false, message: `look_at_app: the roles of person ${i + 1} are a list of at most ${LOOK_BOUNDS.roles} role names of ${LOOK_BOUNDS.roleText} characters.` };
       }
-      list.push({ id: p['id'], ...(p['name'] === undefined ? {} : { name: p['name'] as string }), ...(roles === undefined ? {} : { roles: roles as string[] }) });
+      const languages = p['languages'];
+      if (languages !== undefined && !isLanguageList(languages)) return { ok: false, message: `look_at_app: the languages of person ${i + 1} are a list of at most ${LOOK_BOUNDS.languages} language tags of ${MAX_LANGUAGE_TAG} characters, such as ["ar-EG"].` };
+      list.push({ id: p['id'], ...(p['name'] === undefined ? {} : { name: p['name'] as string }), ...(roles === undefined ? {} : { roles: roles as string[] }), ...(languages === undefined ? {} : { languages: languages as string[] }) });
     }
     out.people = list;
   }
@@ -350,6 +399,10 @@ export function lookOptionsOf(args: Record<string, unknown>): Checked<LookOption
     const as = textField('look_at_app', 'as', args['as'], LOOK_BOUNDS.personText);
     if (!as.ok) return as;
     out.as = as.value!;
+  }
+  if (args['languages'] !== undefined) {
+    if (!isLanguageList(args['languages'])) return { ok: false, message: `look_at_app: languages is a list of at most ${LOOK_BOUNDS.languages} language tags of ${MAX_LANGUAGE_TAG} characters, such as ["ar-EG"] or ["ja-JP", "en"].` };
+    out.languages = args['languages'] as string[];
   }
   if (args['decline'] !== undefined) {
     const decline = args['decline'];

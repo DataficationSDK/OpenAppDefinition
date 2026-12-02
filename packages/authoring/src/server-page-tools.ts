@@ -55,6 +55,7 @@ import { MAX_BODY_CHARS, MAX_MESSAGE_CHARS } from './app-road.ts';
 import { createTurns } from './app-road.ts';
 import type { AppRoad, LinkMark, RoadRefusal, Turn } from './app-road.ts';
 import { sizeBounds } from './sizes.ts';
+import { shownInLine } from './languages.ts';
 import { MAX_HANDLE_CHARS, PAGE_KEY_CHARS } from './page-handle.ts';
 import type { PageHandles } from './page-handle.ts';
 import type { PageCallRecord } from './server-journal.ts';
@@ -249,6 +250,17 @@ function refused(code: PageRefusalCode, message: string): CallToolResult {
 
 function answered(text: string, data: Record<string, unknown>): CallToolResult {
   return { content: [{ type: 'text', text }], structuredContent: { oadApp: 1, ...data } };
+}
+
+/**
+ * The line that says which language the tree of an app that declares its languages is shown in, as the look says it;
+ * undefined for a tree that says none.
+ */
+export function languageOfTree(tree: unknown): string | undefined {
+  if (!isObj(tree) || typeof tree['language'] !== 'string') return undefined;
+  const languages = Array.isArray(tree['languages']) ? tree['languages'].filter((l): l is string => typeof l === 'string') : [];
+  const locale = typeof tree['locale'] === 'string' ? tree['locale'] : tree['language'];
+  return shownInLine({ language: tree['language'], direction: tree['direction'] === 'rtl' ? 'rtl' : 'ltr', locale, languages });
 }
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -508,7 +520,8 @@ export function createPageTools(options: PageToolsOptions): PageTools {
     const heard = (v.host ?? []).some((m) => !isObj(m) || m['type'] !== 'request' || typeof m['id'] !== 'string' || shownBefore?.has(m['id']) !== true);
     watch(handle, v.host);
     const idle = message === undefined && args['can'] === undefined && v.tree === undefined && v.host === undefined && v.started === undefined && v.id === undefined;
-    const call: PageCall = { result: answered('The app as it is now is in the data of this result.', { ...rest, ...(tree === undefined ? {} : { tree }), newest }), app, idle };
+    const said = languageOfTree(tree);
+    const call: PageCall = { result: answered(`The app as it is now is in the data of this result.${said === undefined ? '' : ` ${said}.`}`, { ...rest, ...(tree === undefined ? {} : { tree }), newest }), app, idle };
     return { call, mark, picture: tree !== undefined, urgent: heard || v.started !== undefined || v.id !== undefined };
   };
 

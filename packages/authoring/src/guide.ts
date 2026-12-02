@@ -10,6 +10,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fixedText } from '@openappdefinition/core';
+import type { Definition } from '@openappdefinition/core';
 import { CORE_CATALOG_DIRECTORY } from '@openappdefinition/core/node';
 
 export interface GuideTopic {
@@ -53,10 +55,11 @@ const TOPICS: readonly { id: string; title: string; summary: string }[] = [
   { id: 'agents', title: 'Agents', summary: 'What an app gives an agent: tools, resources, events and instructions, and how to keep what is private off the agent surface.' },
   { id: 'parts', title: 'Parts: apps inside apps', summary: 'Including a whole app inside another, for a piece several apps share or one that is useful alone and inside a larger app (most apps need none): exports, uses.definitions, parts, and how to work with both apps as drafts.' },
   { id: 'changing', title: 'Changing an app', summary: 'Editing an app in small steps with patches, the changes that need a person\'s yes, history, versions, and what happens to the data of people who use it.' },
+  { id: 'languages', title: 'Texts in several languages', summary: 'An app\'s own texts in several languages: the localization table, keys, blanks and forms, t() in expressions and =t(\'key\') in fixed places, adding a language or a key, right to left, looking as a reader of a language, and what each check of it means.' },
 ];
 
 /** The example apps, in the order the guide introduces them. */
-const EXAMPLES: readonly string[] = ['water', 'reading', 'timeoff', 'weather', 'plants', 'groceries', 'booking', 'notes', 'jar', 'gift'];
+const EXAMPLES: readonly string[] = ['water', 'reading', 'timeoff', 'weather', 'plants', 'groceries', 'booking', 'notes', 'jar', 'gift', 'guests'];
 
 const GENERATED = /^<!-- generated: ([a-z-]+) -->$/;
 const CHECK_COMMENT = /^<!-- (expr|names)\b[^>]*-->$/;
@@ -107,8 +110,10 @@ export function guideExamplePath(name: string, file: 'definition' | 'sample' = '
 export function guideExamples(): GuideExample[] {
   return EXAMPLES.map((name) => {
     const definition = readText(guideExamplePath(name));
-    const meta = (JSON.parse(definition) as { meta: { name: string; description: string } }).meta;
-    const example: GuideExample = { name, title: meta.name, summary: meta.description, definition };
+    const parsed = JSON.parse(definition) as Definition & { meta: { name: string; description: string } };
+    const meta = parsed.meta;
+    // An example in several languages names itself by its texts' keys: the list shows the default language's words.
+    const example: GuideExample = { name, title: fixedText(parsed, meta.name, null), summary: fixedText(parsed, meta.description, null), definition };
     let sample: string | undefined;
     try {
       sample = readText(guideExamplePath(name, 'sample'));

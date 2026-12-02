@@ -31,7 +31,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, opendir, readdir, realpath, rename, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, parse, resolve, sep } from 'node:path';
-import { FLOOR_ASSET_COUNT, FLOOR_ASSETS_DATA_CHARS, PatchError, digestBytesSync, readPictureHeader, appendHistory, applyPatch, createHistory, deepEqualJson, digest, isAssetName, makeAssetEntry, parsePointer, splitAssets, withoutAssetData } from '@openappdefinition/core';
+import { FLOOR_ASSET_COUNT, FLOOR_ASSETS_DATA_CHARS, PatchError, fixedText, digestBytesSync, readPictureHeader, appendHistory, applyPatch, createHistory, deepEqualJson, digest, isAssetName, makeAssetEntry, parsePointer, splitAssets, withoutAssetData } from '@openappdefinition/core';
 import type { AssetEntry, AssetSource, History, HistoryAuthor, HistoryEntry, PatchOperation } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
 import { lockPath, takeLock } from './drafts-lock.ts';
@@ -65,6 +65,7 @@ import type { LookOptions, LookResult } from './look.ts';
 import { DEFAULT_DEFINITION_BYTES, DEFAULT_SIZES, DIFF_POINTERS, SAMPLE_BYTES, definitionLimitProblem, limitWords, sizeBounds, sizeWords } from './sizes.ts';
 import type { SizeBounds } from './sizes.ts';
 import { PictureStore } from './pictures.ts';
+import { coverageLines, leftBehindLines } from './languages.ts';
 import type { PictureStoreOptions } from './pictures.ts';
 import { assetEntries, assetWords, base64Chars, bytesOfChars, carriedDataProblem, entryDigest, pictureBoundsProblem, unheldProblem, withPictures } from './drafts-assets.ts';
 
@@ -86,6 +87,24 @@ export const MAX_PATCH_OPERATIONS = 200;
 export const MAX_PATCH_COPY_BYTES = DEFAULT_SIZES.patchCopyBytes;
 /** The longest intent, in characters. */
 export const MAX_INTENT = 2000;
+
+/** An app's name as a list of apps gives it: in the default language, where `meta.name` names a text. */
+function listedName(definition: Record<string, unknown>): string {
+  const meta = definition['meta'];
+  const name = isObj(meta) ? meta['name'] : undefined;
+  if (typeof name !== 'string') return '';
+  try {
+    return fixedText(definition as never, name, null);
+  } catch {
+    return name;
+  }
+}
+
+/** The coverage line of a result, for an app whose texts are in more than one language; nothing for any other. */
+function languageFields(definition: unknown): { languages?: string[] } {
+  const lines = coverageLines(definition);
+  return lines.length === 0 ? {} : { languages: lines };
+}
 /** The longest draft name. */
 export const MAX_DRAFT_NAME = 40;
 /** How deep a definition, a sample or a patch value may nest. */
@@ -201,6 +220,8 @@ export interface CreateResult {
   look: LookResult;
   /** The assets whose picture the definition did not carry and the tools do not hold: they will not show. */
   withoutPicture?: string[];
+  /** For an app whose texts are in more than one language: the line that says how much of the default language each gives. */
+  languages?: string[];
 }
 
 export interface ChangeResult {
@@ -227,6 +248,10 @@ export interface ChangeResult {
   /** The history was started again before this change: rolled over at its bounds, or because it could not be read or was missing. */
   historyStarted?: { why: 'rolled-over' | 'unreadable' | 'missing'; aside?: string; detail?: string };
   look: LookResult;
+  /** For an app whose texts are in more than one language: the line that says how much of the default language each gives. */
+  languages?: string[];
+  /** The advice when the change gave new default words to keys whose translations it left as they were. */
+  leftBehind?: string[];
 }
 
 export interface UndoResult {
@@ -248,6 +273,8 @@ export interface UndoResult {
   look: LookResult;
   /** The assets that came back without their picture, since the tools no longer keep it: they will not show. */
   withoutPicture?: string[];
+  /** For an app whose texts are in more than one language: the line that says how much of the default language each gives. */
+  languages?: string[];
 }
 
 /** What `addAsset` takes: the draft, the asset's name, the picture's bytes, and what the entry records of it. */
@@ -1424,6 +1451,7 @@ export class Drafts {
         app: { id: terminalText(result.app?.id ?? definition['id'], 120), name: terminalText(result.app?.name ?? '', 120), version: terminalText(result.app?.version ?? definition['version'], 40) },
         look: result,
         ...(file.missing.length === 0 ? {} : { withoutPicture: file.missing }),
+        ...languageFields(definition),
       };
     } finally {
       await removeFolder(staging).catch(() => {});
@@ -1772,6 +1800,9 @@ export class Drafts {
       else if (explained.breaking === true) out.breaking = true;
       if (explained.explanation !== undefined) out.explanation = explained.explanation;
       if (explained.toldUnknown !== undefined) out.toldUnknown = explained.toldUnknown;
+      Object.assign(out, languageFields(definition));
+      const behind = leftBehindLines(before.value, definition);
+      if (behind.length > 0) out.leftBehind = behind;
       // A history set aside as unreadable is named as such, even when the new one was also rolled over.
       if (base.started !== undefined) out.historyStarted = { ...base.started, ...(hist.asideName === undefined ? {} : { aside: hist.asideName }) };
       else if (extended.rolled) out.historyStarted = { why: 'rolled-over', ...(hist.asideName === undefined ? {} : { aside: hist.asideName }) };
@@ -1916,6 +1947,7 @@ export class Drafts {
       const nowEntries = assetEntries(current.value);
       const cameBackWithout = file.missing.filter((n) => !(Object.hasOwn(nowEntries, n) && entryDigest(nowEntries[n]) === entryDigest(assetEntries(document)[n])));
       if (cameBackWithout.length > 0) out.withoutPicture = cameBackWithout;
+      Object.assign(out, languageFields(document));
       return out;
     } finally {
       await removeFile(candidate).catch(() => {});
@@ -2184,7 +2216,7 @@ export class Drafts {
       // A list needs no digest, which would take the longest of the work on each definition.
       const cur = await this.current(files, name, false);
       const summary: DraftSummary = cur.ok
-        ? { name, app: { name: terminalText(isObj(cur.current.value['meta']) ? cur.current.value['meta']['name'] : '', 120), version: terminalText(cur.current.version, 40) } }
+        ? { name, app: { name: terminalText(listedName(cur.current.value), 120), version: terminalText(cur.current.version, 40) } }
         : { name, problem: terminalText(cur.message, 300) };
       cache.set(name, { key, summary });
       out.push(summary);

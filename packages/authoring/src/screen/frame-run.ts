@@ -29,6 +29,7 @@ import { startLive } from './live.ts';
 import type { LiveApp, LiveOptions } from './live.ts';
 import type { RunningApp, ScreenData, ScreenMarker, StartApp } from './types.ts';
 import { cannotStart, cleanText, COULD_NOT_OPEN, DOWNLOADED, downloadedWithout, ifNotOpenLine, NOT_DOWNLOADED, lineText, MAX_LINE, MAX_NAME, notStartedLine, QUIET_CANCELLED, QUIET_ERROR, QUIET_NO_HOST, QUIET_NOTHING, TOO_LARGE, toolsDidNotAnswer } from './words.ts';
+import { pageLanguages, personLanguages } from './person-languages.ts';
 
 export interface ScreenOptions {
   window: Window;
@@ -262,6 +263,8 @@ export function runScreen(options: ScreenOptions): Screen {
 
   /** The display mode the host's context said when it was last applied. */
   let saidMode: HostContext['displayMode'];
+  /** The locale the host's context said when the app of the page was started, or last given it. */
+  let startedLocale: string | undefined;
 
   function applyContext(ctx: HostContext): void {
     if (ctx.theme !== colour && ctx.theme !== undefined) {
@@ -269,6 +272,11 @@ export function runScreen(options: ScreenOptions): Screen {
       chrome.setColourMode(colour);
       app?.setMode(colour);
       liveApp?.setMode(colour);
+    }
+    // Another locale from the host: the app of the page is given the person's languages anew, and may show another of its languages.
+    if (ctx.locale !== startedLocale && app !== undefined) {
+      startedLocale = ctx.locale;
+      app.setLanguages(personLanguages(ctx.locale, pageLanguages(win)));
     }
     chrome.setInsets(ctx.safeAreaInsets);
     const cap = capFor(ctx.containerDimensions);
@@ -454,9 +462,12 @@ export function runScreen(options: ScreenOptions): Screen {
   async function start(d: ScreenData): Promise<void> {
     data = d;
     const ctx = bridge.context;
+    startedLocale = ctx.locale;
     starting = startApp(chrome.region, d, {
       ...(colour !== undefined ? { mode: colour } : {}),
       ...(ctx.locale !== undefined ? { locale: ctx.locale } : {}),
+      // The person's languages: the locale the chat's host says, then the page's own.
+      languages: personLanguages(ctx.locale, pageLanguages(win)),
       ...(ctx.timeZone !== undefined ? { timeZone: ctx.timeZone } : {}),
       say: (line) => {
         if (state === 'running' || state === 'waiting') lines.add(lineText(line));

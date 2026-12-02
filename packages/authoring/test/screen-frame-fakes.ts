@@ -235,6 +235,7 @@ export function fakeStart(opts: { name?: string; sampled?: boolean; stopDelay?: 
       options,
       setMode: (m) => calls.push(`mode ${m}`),
       setPaused: (p) => calls.push(`paused ${p}`),
+      setLanguages: (l) => calls.push(`languages ${l.join(' ')}`),
       stop: async () => {
         calls.push('stop begins');
         if (opts.stopDelay !== undefined) await opts.stopDelay;

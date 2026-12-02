@@ -10,6 +10,7 @@
  * put into the result.
  */
 import { LOOK_TIME_ZONE, MAX_LINE, clean, cleanLine } from './look-clean.ts';
+import { shownInLine } from './languages.ts';
 import type { LookResult, LookScreen } from './look.ts';
 
 /** Roles named for a person, at most, and the longest name of one; the rest are counted. */
@@ -389,6 +390,7 @@ function headLines(r: LookResult): string[] {
   if (!r.ok) out.push(one(`not opened: ${r.failure ?? 'the definition does not pass its checks'}`));
   if (r.person !== undefined) out.push(one(`looking as: ${token(text(r.person.id), MAX_PERSON_ID + 4)} ${said(text(r.person.name), MAX_PERSON_NAME + 4)}, ${personWords(r.person)}`));
   if (r.clock !== undefined) out.push(one(`clock: ${text(r.clock)}, time zone ${LOOK_TIME_ZONE}, moved only by a wait act`));
+  if (r.language !== undefined) out.push(one(shownInLine({ language: r.language.language, direction: r.language.direction, locale: r.language.locale, languages: r.language.languages, dflt: r.language.default, ...(r.language.person === undefined ? {} : { person: r.language.person }) })));
   return out;
 }
 
@@ -646,6 +648,18 @@ function normalized(r: LookResult, maxChars: number): { r: LookResult; own: stri
     out.checks = { warnings: typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : 0 };
   }
   if (r.clock !== undefined) out.clock = cutLine(r.clock, MAX_CLOCK);
+  if (r.language !== null && typeof r.language === 'object') {
+    const l = r.language;
+    const tags = (v: unknown, max: number): string[] => (Array.isArray(v) ? v.slice(0, max).map((x) => cutLine(x, 40)) : []);
+    out.language = {
+      language: cutLine(l.language, 40),
+      direction: l.direction === 'rtl' ? 'rtl' : 'ltr',
+      locale: cutLine(l.locale, 40),
+      languages: tags(l.languages, 64),
+      default: cutLine(l.default, 40),
+      ...(l.person === undefined ? {} : { person: tags(l.person, 16) }),
+    };
+  }
   if (r.person !== undefined) out.person = boundedPerson(r.person);
   if (Array.isArray(r.diagnostics)) {
     out.diagnostics = r.diagnostics.slice(0, MAX_DIAGNOSTICS).map((d) => {

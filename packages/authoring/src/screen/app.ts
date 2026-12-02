@@ -16,7 +16,7 @@
  * addresses. What the page says in its own words goes to `say`, never into
  * the app's region. Nothing here talks to anything outside the page.
  */
-import { MemoryRegistry, check, withoutAssetData } from '@openappdefinition/core';
+import { MemoryRegistry, check, fixedText, languageSetting, withoutAssetData } from '@openappdefinition/core';
 import type { Definition, Diagnostic } from '@openappdefinition/core';
 import type { InteractionHost, SampleDocument } from '@openappdefinition/providers';
 import type { App, CodeRunner, Principal } from '@openappdefinition/runtime';
@@ -31,6 +31,7 @@ import { memoryHost, refusingCodeRunner } from '../memory-host.ts';
 import type { MemoryHost } from '../memory-host.ts';
 import type { RunningApp, ScreenData, ScreenLine, StartApp, StartOptions } from './types.ts';
 import { BEYOND_LINE, MAX_NAME, quoted } from './words.ts';
+import { personLanguages } from './person-languages.ts';
 
 /** The one person of the screen, as the reference host and a look name the owner by default. Holding no named roles, the owner holds every role the app declares. */
 export const OWNER: Principal = Object.freeze({ id: 'local-user', kind: 'person', name: 'You', roles: [], onBehalfOf: null }) as Principal;
@@ -377,6 +378,7 @@ function closed(name: string, sampled: boolean, shell: Shell | undefined, stoppe
       if (!done && (mode === 'light' || mode === 'dark')) shell?.root.setMode(mode);
     },
     setPaused() {},
+    setLanguages() {},
     async stop() {
       if (done) return;
       done = true;
@@ -386,22 +388,45 @@ function closed(name: string, sampled: boolean, shell: Shell | undefined, stoppe
   };
 }
 
-function nameOf(definition: unknown): { name: string; icon: string | null } {
+/** The app's name and icon; the name as a person reads it in `language` (`=t('key')` gives the key's text), or in the default language for `null`. */
+function nameOf(definition: unknown, language: string | null): { name: string; icon: string | null } {
   const meta = (definition as { meta?: { name?: unknown; icon?: unknown } } | null)?.meta;
-  const name = typeof meta?.name === 'string' ? clean(meta.name, 120).trim() : '';
+  const name = typeof meta?.name === 'string' ? clean(shownText(definition, meta.name, language), 120).trim() : '';
   return { name: name === '' ? 'App' : name, icon: typeof meta?.icon === 'string' ? clean(meta.icon, 60) : null };
+}
+
+/** A fixed text of the definition as a reader of `language` reads it; never throws. */
+function shownText(definition: unknown, value: string, language: string | null): string {
+  try {
+    return fixedText(definition as Definition, value, language);
+  } catch {
+    return value;
+  }
+}
+
+/** The language the app is shown in for `person`, before it opens: null for an app that declares none. */
+function shownLanguageOf(definition: unknown, person: readonly string[]): { language: string | null; direction: 'ltr' | 'rtl' } {
+  try {
+    const shown = languageSetting(definition as Definition, person, null);
+    return { language: shown.language, direction: shown.direction };
+  } catch {
+    return { language: null, direction: 'ltr' };
+  }
 }
 
 /** Starts the app that `data` holds in `root`. Never throws: an app that cannot open is said so in `root`. */
 export const startApp: StartApp = async (root: Element, data: ScreenData, options: StartOptions = {}): Promise<RunningApp> => {
   // The definitions are loaded without the data of their assets: their pictures come by digest, from `options.pictures`.
   const definition = withoutAssetData((data as { definition?: unknown } | null)?.definition);
-  const { name, icon } = nameOf(definition);
   const sample = (data as { sample?: unknown } | null)?.sample;
   const sampled = sample !== null && typeof sample === 'object' && !Array.isArray(sample);
   const say = boundedSay(options.say);
   const timeZone = typeof options.timeZone === 'string' && options.timeZone !== '' ? options.timeZone : pageTimeZone();
   const locale = typeof options.locale === 'string' && options.locale !== '' ? options.locale : pageLocale();
+  // The person's languages: the host's locale, then the page's own. The app's frame is drawn in the language they choose from the first moment.
+  let languages = Array.isArray(options.languages) ? [...options.languages] : personLanguages(options.locale);
+  const told = shownLanguageOf(definition, languages);
+  const { name, icon } = nameOf(definition, told.language);
 
   let shell: Shell;
   try {
@@ -417,6 +442,8 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
       appInfo: false,
       bar: 'sections',
       ...(options.mode === 'light' || options.mode === 'dark' ? { mode: options.mode } : {}),
+      // An app that declares its language turns its frame with it; one that declares none follows the page, as before.
+      ...(told.language === null ? {} : { paint: { language: told.language, direction: told.direction } }),
     });
   } catch {
     return closed(name, sampled, undefined);
@@ -466,7 +493,7 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
     };
     const host = memoryHost(
       { linked, registry, sample: sampled ? (sample as SampleDocument) : undefined, people: [{ id: OWNER.id, name: OWNER.name!, roles: undefined, owner: true }] },
-      { now: isoNow(Date.now()), decline: new Set(), askOptional: 'later', codeRunner, interactions: steps, env: { timeZone, locale, hostName: 'oad-screen' } },
+      { now: isoNow(Date.now()), decline: new Set(), askOptional: 'later', codeRunner, interactions: steps, env: { timeZone, locale, hostName: 'oad-screen', languages } },
     );
     memory = host;
     // A notification the app sends reaches nobody; the page says it, cleaned and cut as a look's notes cut it.
@@ -501,7 +528,11 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
     };
     // It stays for the life of the region, after the app stops too, since what was drawn stays.
     holdPresses(root, link);
-    shell.connect(session, undefined, { files: access, locale, timeZone, holdLinks: link });
+    // The painter writes its own figures for the session's formatting locale, as the app's expressions do.
+    const shown = opened.language();
+    shell.connect(session, undefined, { files: access, locale: shown.locale, timeZone, holdLinks: link, ...(shown.language === null ? {} : { language: shown.language, direction: shown.direction }) });
+    // The name the frame shows, in the language the session shows.
+    if (shown.language !== told.language) shell.setIdentity({ name: nameOf(definition, shown.language).name });
     time.start();
 
     let stopped = false;
@@ -515,6 +546,19 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
       },
       setPaused(paused) {
         if (!stopped) time.setPaused(paused === true);
+      },
+      setLanguages(next) {
+        if (stopped || !Array.isArray(next)) return;
+        const list = next.filter((l): l is string => typeof l === 'string' && l !== '').slice(0, 64);
+        if (list.length === languages.length && list.every((l, i) => l === languages[i])) return;
+        languages = list;
+        opened.setEnvironment({ languages: list });
+        // The name the frame shows follows the language the session shows once the change has gone through.
+        const rename = (): void => {
+          if (!stopped) shell.setIdentity({ name: nameOf(definition, opened.language().language).name });
+        };
+        rename();
+        opened.settled().then(rename, () => {});
       },
       async stop() {
         if (stopped) return;

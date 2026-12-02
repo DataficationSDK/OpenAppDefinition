@@ -27,7 +27,7 @@ const REPO = join(CORE_CATALOG_DIRECTORY, '..', '..');
 export const CODES: ReadonlySet<string> = new Set([...Object.keys(DIAGNOSTIC_CODES), ...ERROR_CODES]);
 
 const PRIMITIVES = ['string', 'number', 'integer', 'boolean', 'date', 'datetime', 'duration', 'any'];
-const ENV_FIELDS = ['now', 'today', 'timezone', 'locale', 'currency', 'online', 'surface', 'invocation', 'host'];
+const ENV_FIELDS = ['now', 'today', 'timezone', 'locale', 'language', 'direction', 'currency', 'online', 'surface', 'invocation', 'host'];
 const USER_FIELDS = ['id', 'kind', 'name', 'roles', 'onBehalfOf', 'person'];
 /** Operators and punctuation the guide names in prose. */
 const AUTHORING_COMMANDS: Record<string, string[]> = { guide: ['--example'], look: [] };

@@ -100,10 +100,20 @@ export type LookAct =
   | { answer: 'yes' | 'no' };
 
 export interface LookOptions {
-  /** The people who share the app, the owner first, at most 64; each id and name at most 200 characters, at most 64 roles of 64 characters. Default: one owner who holds every role. */
-  people?: { id: string; name?: string; roles?: string[] }[];
+  /**
+   * The people who share the app, the owner first, at most 64; each id and name at most 200 characters, at most 64 roles of 64
+   * characters, and at most 16 language tags of 64 characters. Default: one owner who holds every role.
+   */
+  people?: { id: string; name?: string; roles?: string[]; languages?: string[] }[];
   /** Whose screen to look at, by id. Default: the owner. */
   as?: string;
+  /**
+   * The languages of the person looked as (`as`, or the owner), in order of preference, as a browser gives them (`ar-EG`, `ja`),
+   * at most 16 tags of 64 characters: an app that carries its texts in several languages is shown as that person reads it. It
+   * takes the place of the languages `people` gives that person. Default: the person's own from `people`, else none, and an app
+   * that declares its languages is then shown in the language of the look's locale (en-US) where it carries one, else in its default.
+   */
+  languages?: string[];
   /** Requests to decline, by their key in the definition (at most 100 keys of 200 characters), to see the app without them. Every other request is allowed when it is asked. */
   decline?: string[];
   /** What to do after the app opens, in order. With none, every main section is shown once. */
@@ -176,6 +186,12 @@ export interface LookResult {
   app?: { id: string; name: string; version: string };
   /** The moment the look's clock showed as the app opened, as an ISO date and time: `now`, or the moment the look started. Only a `wait` act moves it. */
   clock?: string;
+  /**
+   * For an app that declares its languages (`localization`): the language the screen of the person looked as is shown in (one of
+   * the app's own tags), its direction, the locale numbers and dates are written for, the app's languages (at most 64, each at most
+   * 40 characters) and its default, and the languages the look was given for that person.
+   */
+  language?: { language: string; direction: 'ltr' | 'rtl'; locale: string; languages: string[]; default: string; person?: string[] };
   /**
    * Whose screen the look opened on: the owner (who holds every role, unless `people` names the owner's roles) or a member,
    * with the roles they hold. An `as` act goes on as another person; the screens after it are theirs.
@@ -521,7 +537,7 @@ function sendable(act: LookAct): LookAct {
 
 /**
  * The options the look's thread is given: the known ones only, each person
- * with their id, name and roles only, and no more acts than a look does; or
+ * with their id, name, roles and languages only, and no more acts than a look does; or
  * why they cannot be given. Every check is by length and count, in a number
  * of steps set by the count of acts and people, so nothing long is looked
  * at or copied. The other options were bounded by `lookLimits`.
@@ -529,10 +545,10 @@ function sendable(act: LookAct): LookAct {
 function optionsToSend(options: LookOptions | undefined, notes: string[]): LookOptions | string {
   const o = options ?? {};
   const out: LookOptions = {};
-  for (const key of ['as', 'decline', 'now', 'maxChars', 'timeoutMs', 'allowOptional', 'show', 'maxDefinitionBytes'] as const) {
+  for (const key of ['as', 'decline', 'now', 'maxChars', 'timeoutMs', 'allowOptional', 'show', 'maxDefinitionBytes', 'languages'] as const) {
     if (o[key] !== undefined) (out as Record<string, unknown>)[key] = o[key];
   }
-  if (Array.isArray(o.people)) out.people = o.people.map((p) => ({ id: p.id, ...(p.name === undefined ? {} : { name: p.name }), ...(p.roles === undefined ? {} : { roles: p.roles }) }));
+  if (Array.isArray(o.people)) out.people = o.people.map((p) => ({ id: p.id, ...(p.name === undefined ? {} : { name: p.name }), ...(p.roles === undefined ? {} : { roles: p.roles }), ...(p.languages === undefined ? {} : { languages: p.languages }) }));
   if (Array.isArray(o.acts)) {
     if (o.acts.length > MAX_ACTS) notes.push(beyondActsWords(o.acts.length));
     const acts = o.acts.slice(0, MAX_ACTS);
