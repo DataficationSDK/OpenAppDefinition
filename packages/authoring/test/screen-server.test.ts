@@ -7,6 +7,7 @@ import { Server } from '@modelcontextprotocol/sdk/server';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { PAGE_KEY_SLOT, SCREEN_EXTENSION, SCREEN_MIME_TYPE, SCREEN_SERVER_CAPABILITIES, clientDrawsScreens, fallbackScreenHtml, isScreenUri, keySlots, screenContent, screenResource, screenToolMeta } from '../src/screen-server.ts';
+import { cleanText } from '../src/screen/words.ts';
 
 const PAGE = { html: '<!doctype html><html><head><meta charset="utf-8"><title>screen</title></head><body><script>1</script></body></html>', hash: '0123456789abcdef0123' };
 
@@ -130,6 +131,19 @@ test('the fallback page says what happened, shows the reason cleaned, and holds 
   assert.equal(html.includes('\u202e'), false);
   assert.ok(html.length < 1500);
   assert.equal(fallbackScreenHtml(undefined).includes('class="why"'), false);
+});
+
+// The same rows stand in every package that cleans app text.
+test('app text put into the screen\'s sentences keeps the joiners of Persian and joined emoji, and loses the direction marks and isolates', () => {
+  const persian = 'می\u200cخواهم';
+  const family = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}';
+  assert.equal(cleanText(persian, 100), persian);
+  assert.equal(cleanText(family, 100), family);
+  assert.equal(cleanText('\u200f555 123 4567', 100), '555 123 4567');
+  assert.equal(cleanText('a\u200eb\u061cc\u2068d\u2069e\u202ef', 100), 'abcdef');
+  assert.equal(cleanText('a\u200bb\u2060c\ufeffd', 100), 'abcd');
+  const page = fallbackScreenHtml(`${persian} ${family} \u200f555\u2066 1\u2069`);
+  assert.ok(page.includes(`${persian} ${family} 555 1`), 'the fallback page keeps the joiners and loses the marks and isolates');
 });
 
 test('with a page key, the one place for it in the page is filled and the address is named by the page\'s hash and the key; a page with no place or two is left as built', () => {

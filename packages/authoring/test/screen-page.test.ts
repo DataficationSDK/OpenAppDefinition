@@ -21,8 +21,12 @@ import { CANNOT_SHOW, PAGE_KEY_ELEMENT, bootstrap, inlineScript, packScript, scr
 const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 const WATER = fileURLToPath(new URL('../guide/examples/water.oad.json', import.meta.url));
 
-/** The packed page was 593,975 bytes when this test was written; a page that grows past this is noticed. */
-const MAX_BYTES = 800_000;
+/**
+ * The packed page was 593,975 bytes when this test was written, and 800,817
+ * once an app could carry its texts in several languages and be laid out
+ * right to left. A page that grows past this is noticed.
+ */
+const MAX_BYTES = 900_000;
 
 /** The bootstrap is meant to be read in one look. */
 const MAX_BOOTSTRAP_LINES = 40;

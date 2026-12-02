@@ -206,7 +206,8 @@ function escapeHtml(s: string): string {
  */
 export function fallbackScreenHtml(reason: unknown): string {
   let text = typeof reason === 'string' ? reason : reason instanceof Error ? reason.message : '';
-  text = text.replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, ' ');
+  // The joiners U+200C and U+200D stay: Persian spelling and joined emoji need them.
+  text = text.replace(/[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, ' ');
   const chars = [...text];
   if (chars.length > FALLBACK_REASON_MAX) text = `${chars.slice(0, FALLBACK_REASON_MAX - 1).join('')}…`;
   const reasonLine = text.trim() === '' ? '' : `<p class="why">${escapeHtml(text.trim())}</p>`;

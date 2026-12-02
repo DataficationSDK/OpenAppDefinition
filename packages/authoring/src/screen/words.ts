@@ -59,8 +59,10 @@ export const MAX_LINE = 500;
 // Bidirectional controls can reorder the text around them, so app text
 // could make the page's own words read differently. They and other
 // invisible formatting characters are removed; other controls become spaces.
+// The joiners U+200C and U+200D stay: Persian spelling and joined emoji need
+// them, and they change the order of nothing around them.
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\t\n\r]/gu;
-const INVISIBLE = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu;
+const INVISIBLE = /[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu;
 
 /** Untrusted text made safe to show as text: invisible and direction-changing characters removed, controls made spaces, cut to `max` characters. */
 export function cleanText(value: unknown, max: number): string {
