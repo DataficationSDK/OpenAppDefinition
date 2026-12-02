@@ -23,7 +23,7 @@ Every value is one of six kinds:
 
 - **Numbers.** No expression ever produces NaN or an infinity. An operation whose mathematical result is not finite fails with subcode `range`. Negative zero is never produced: wherever a result would be negative zero, it is zero. Where this chapter says *integer*, it means a number with no fractional part.
 - **Strings.** Lengths, indexes and positions within strings count Unicode code points, not bytes or UTF-16 code units. Strings are compared by code point. Strings are never normalized: `'é'` and `'é'` are different strings.
-- **String length limit.** A string built by `+`, a template, `join`, `replace`, `padStart`, `padEnd`, `upper`, `lower`, or `string()` of a list or map MUST NOT exceed 1,048,576 code points. An operation that would build a longer string fails with subcode `budget`. Where the length of the result can be computed from the operands (`+`, templates, `join`, `padStart`, `padEnd`, and an upper bound for `replace`), an implementation MUST detect this before building the string. Every other operation returns either a string of small fixed length (such as a formatted number or date) or one no longer than one of its string operands. Strings in the scope are not limited; work on a long string is paid for by the rules of section 10.
+- **String length limit.** A string built by `+`, a template, `t`, `join`, `replace`, `padStart`, `padEnd`, `upper`, `lower`, or `string()` of a list or map MUST NOT exceed 1,048,576 code points. An operation that would build a longer string fails with subcode `budget`. Where the length of the result can be computed from the operands (`+`, templates, `t`, `join`, `padStart`, `padEnd`, and an upper bound for `replace`), an implementation MUST detect this before building the string. Every other operation returns either a string of small fixed length (such as a formatted number or date) or one no longer than one of its string operands. Strings in the scope are not limited; work on a long string is paid for by the rules of section 10.
 - **Maps.** Keys are strings, and maps are unordered. Every operation that exposes an order of a map's keys (`keys`, `values`, `entries`, conversion of a map to a string by `string()` or a template, and any other place where an order of iteration is observable) MUST use ascending code point order of the keys. For example `keys({'b': 1, '10': 2, '9': 3})` is `['10', '9', 'b']`. The order of members in a map an evaluation returns to its host is not significant.
 - **Dates and times** are strings in ISO 8601 form (section 9). There is no separate date kind.
 
@@ -84,10 +84,11 @@ Operators by precedence, lowest first:
 
 Further rules that are part of the syntax:
 
-- `IDENT [ args ]` is a function call. `x.NAME(args)` is a method call: it calls the function `NAME` with `x` as its first argument, followed by `args`. `has`, `default`, `let`, `can` and `canSend` are only global calls: written as a method call (`x.has(y)`), each of them is a syntax error. The list macros (section 7.3) are only method calls.
+- `IDENT [ args ]` is a function call. `x.NAME(args)` is a method call: it calls the function `NAME` with `x` as its first argument, followed by `args`. `has`, `default`, `let`, `can`, `canSend` and `t` are only global calls: written as a method call (`x.has(y)`), each of them is a syntax error. The list macros (section 7.3) are only method calls.
 - A map key written as a bare identifier is the literal key name; it is not a variable. Reserved words are not allowed as bare keys. Duplicate keys in one map literal are a syntax error.
 - `has(e)` requires exactly one argument, which is a member access or an index expression. `default(a, b)` requires exactly two arguments. `let(n, v, e)` requires exactly three arguments, and `n` is an identifier. A list macro call `x.m(v, e)` requires exactly two arguments, and `v` is an identifier. Anything else with those names in those positions is a syntax error.
 - `can(a)` and `can(a, i)` require `a` to be a string literal. `canSend(f, e)` and `canSend(f, e, k)` require `f` and `e` to be string literals. Any other number or form of arguments to `can` or `canSend` is a syntax error.
+- `t(k)` and `t(k, v)` require `k` to be a string literal that is a key (section 8.7: it matches `^[A-Za-z][A-Za-z0-9_.]{0,79}$`) and `v`, when present, to be a map literal, whose values are any expressions. Any other number or form of arguments to `t` is a syntax error. A variable or member named `t` (`item.t`, the variable of a list macro or of `let`) is not affected: only a call written `t(...)` is the function.
 - When the pattern argument of `matches` (the second argument of `matches(s, p)`, the only argument of `s.matches(p)`) is a string literal, it MUST be a pattern in the dialect of section 18, or the expression is a syntax error. A pattern computed at run time is checked when it is used (section 8.3).
 - Chained relations parse left to right (`1 < 2 < 3` is `(1 < 2) < 3`, which then fails with `type`).
 
@@ -110,7 +111,7 @@ An expression is evaluated against a **scope**: a map from root identifier to va
 
 ## 5. Evaluation
 
-Evaluation is deterministic and has no side effects. The only exceptions are `random()` and `uuid()` (section 8.5). The functions of sections 8.6 and 8.7 are deterministic for a given scope, host locale data and app state.
+Evaluation is deterministic and has no side effects. The only exceptions are `random()` and `uuid()` (section 8.5). The functions of sections 8.6 to 8.8 are deterministic for a given scope, host locale data, table of texts and app state.
 
 - **Order.** Operands and arguments are evaluated left to right, and all of them are evaluated before the operator or function applies, except where this chapter says otherwise: `&&`, `||`, `? :`, `default`, `has`, `let` and the list macros.
 - **Errors.** An evaluation either produces a value or fails with an error whose `code` is `expression.error` and whose `subcode` is one of those in section 11. The first error raised ends the evaluation unless a construct defined here catches it: only `has` and `default` do, and only for `missing` (section 7). What a host does with a failed expression is defined in `core.md`, section "Errors".
@@ -365,7 +366,65 @@ What every host shows the same, and what may vary:
 
 These functions fail with `type` when `n` is not a number, `d` is not a string or `options` or `forms` is not a map, and with `range` when `d` is not a calendar date or a datetime (section 9).
 
-### 8.7 Questions about the app
+### 8.7 Texts of the app
+
+| Function | Result |
+| --- | --- |
+| `t(key, values?)` | The app's text named `key`, in the language the host shows, with its blanks filled from the map `values`. |
+
+An app keeps the texts it shows to people in a table of texts, one table per language; `core.md` defines the table, its languages and how a host chooses the language it shows. `t` points at a text of that table from any expression. It may stand wherever an expression may stand. Where its result is stored (in a state entry's `initial`, by a step, in a notification sent or an audit record), it is stored as a plain string in the language of that moment and does not change when the language changes afterwards.
+
+**Keys.** A key is an ASCII letter followed by at most 79 ASCII letters, digits, `_` or `.`: it matches `^[A-Za-z][A-Za-z0-9_.]{0,79}$`. Case matters. Dots only group keys for a reader; the table is flat.
+
+**Entries.** The entry of a key is a text, or forms.
+
+- **A text** is read from its start. `{`, a blank name and `}` is a **blank**, where a blank name is an ASCII letter or `_` followed by ASCII letters, digits or `_`. `{{` writes one `{`, and `}}` writes one `}`. Any other `{` or `}` makes the text malformed. There is no other syntax. The empty text is a text.
+- **Forms** are an object `{ "by": name, "forms": { key: text, ... } }` with no other member. `by` is a blank name: the value passed for that blank chooses the form. Every form is a text, and may hold blanks, the `by` blank among them. The form keys are `other`, which is required; the plural category names `zero`, `one`, `two`, `few` and `many`; `=` followed by a finite number exactly as `string(n)` writes it (`=0`, `=1`, `=12`, `=-1`, `=1.5`); and any other non-empty string that does not begin with `=`, which is an **exact text**. The empty key, and a key that begins with `=` without being `=` and such a number (`=`, `=1.0`, `=01`, `=+1`, `=-0`, `=abc`), make the entry malformed: they could never be chosen.
+
+**What the host gives.** An implementation of this chapter evaluates `t` through a provider of texts the host gives it, as it does `can` (section 8.8). For a key, the host looks the key up in the app's table for the language it shows, as `core.md` defines, and answers with four things: the entry; the language of the table the entry was taken from; the **locale of the text**, which writes its numbers and gives their plural categories; and the **direction of the text**, `ltr` or `rtl`. When the entry is taken from the table of the language shown, the locale of the text is `env.locale` and its direction is `env.direction`; when it is taken from another language's table, they are that language's own. A key the host does not know fails with `missing`. Where the host gives no provider, `t` fails with `effect`.
+
+**Evaluation.** `t(key, values)` evaluates its arguments (`values` defaults to `{}`), asks the host for the entry of `key`, and then:
+
+1. **Checks the entry.** A malformed entry, in any of its forms, fails with `range`, whichever form the values would choose. Validation reports a malformed entry before the app runs (`validation.md`), so a host meets one only in a table that was not validated.
+2. **Chooses the form**, for forms. Let `v` be the member of `values` named by `by`. When `values` has no such member, `t` fails with `missing`.
+   - `v` is a number: the form `=N` where `N` is `string(v)`; else the form named by the cardinal plural category of `v` in the locale of the text, exactly as `plural` defines the category (section 8.6); else `other`. A category the language never yields is simply never chosen: in English a `zero` form is never chosen, and it is not an error.
+   - `v` is a string: the form whose key equals `v`, except that a string never matches the keys `other`, `zero`, `one`, `two`, `few` and `many` or a key that begins with `=`; else `other`.
+   - `v` is `true` or `false`: the form `true` or `false`; else `other`.
+   - `v` is `null`: `other`.
+   - `v` is a list or a map: `t` fails with `type`.
+
+   The form is chosen from the value passed, not from the digits its blank then shows. `formatNumber` shows at most three fraction digits, so `1.0004` is shown as `1` in the form chosen for `1.0004`, which in English is `other`: an app that passes such a number rounds it first.
+3. **Fills the blanks** of the chosen text (of the entry, when it is a text). Each blank is replaced by the member of `values` of its name: a string as it is; a number as `formatNumber(n)` with no options writes it, in the locale of the text; `null` as nothing. A boolean, a list or a map fails with `type`, so a boolean is a value only for a `by` blank that the chosen form does not insert. A blank whose name `values` has no member for fails with `missing`. Only the blanks of the chosen form need values. A member of `values` that no blank names is ignored. A value is inserted once and never read again: braces inside it are characters, not blanks.
+4. **Keeps each inserted value in one piece.** In a text whose direction is `rtl`, every inserted value that is not empty is wrapped in U+2068 FIRST STRONG ISOLATE and U+2069 POP DIRECTIONAL ISOLATE. In a text whose direction is `ltr`, only an inserted value that holds a right-to-left character is wrapped so. A **right-to-left character** is a code point from U+0590 to U+08FF, U+FB1D to U+FDFF, U+FE70 to U+FEFC, U+10800 to U+10FFF or U+1E800 to U+1EFFF; digits and punctuation in those ranges count. The characters of the entry itself are never wrapped, and the table does not store these characters for this purpose.
+
+The result is a string, subject to the length limit of section 1. Like the functions of section 8.6, a number in it depends on the host's locale data, so an app MUST NOT parse it, compare it or store it as data.
+
+With a table whose language `en` holds
+
+```json
+{
+  "appName": "Trip planner",
+  "welcome": "Welcome back, {name}",
+  "nights": { "by": "count", "forms": { "one": "{count} night", "other": "{count} nights" } }
+}
+```
+
+and `ar` holds `"welcome": "مرحبًا بعودتك يا {name}"` and no `nights`:
+
+| Shown | Expression | Result |
+| --- | --- | --- |
+| `en`, `env.locale` `en-US` | `t('appName')` | `Trip planner` |
+| `en`, `env.locale` `en-US` | `t('welcome', {name: 'Ana'})` | `Welcome back, Ana` |
+| `en`, `env.locale` `en-US` | `t('welcome', {name: 'دانة'})` | `Welcome back, ` + U+2068 + `دانة` + U+2069 |
+| `en`, `env.locale` `en-US` | `t('nights', {count: 1})` | `1 night` |
+| `en`, `env.locale` `en-US` | `t('nights', {count: 3})` | `3 nights` |
+| `en`, `env.locale` `en-US` | `t('nights', {count: 1250})` | `1,250 nights` |
+| `ar`, the person's languages `ar-EG`, `env.locale` `ar-EG` | `t('welcome', {name: 'Ana'})` | `مرحبًا بعودتك يا ` + U+2068 + `Ana` + U+2069 |
+| `ar`, the person's languages `ar-EG`, `env.locale` `ar-EG` | `t('nights', {count: 3})` | `3 nights`: there is no Arabic entry, so the English one is used, with the English plural rule, its number written as `en-EG` writes it and its direction `ltr` |
+
+`t` fails with `effect` without a provider, `missing` for a key the host does not know or a blank or `by` without a value, `type` for a value of the wrong kind, and `range` for a malformed entry.
+
+### 8.8 Questions about the app
 
 | Function | Result |
 | --- | --- |
@@ -411,7 +470,7 @@ The **blocks** of a string are its number of code points divided by 1,024, round
 2. **Macro iteration.** Each element a list macro visits: 1, in addition to the cost of evaluating its body. `all`, `exists` and `find` count only the elements they visit before stopping.
 3. **Function arguments.** Each function call: the number of elements of every list argument, the number of keys of every map argument and the blocks of every string argument (the receiver of a method call is an argument), charged after the arguments are evaluated.
 4. **Built collections.** `range(n)` costs `n`; `split` costs the number of parts; `flatten` and `enumerate` cost the size of their result; `+` on two lists costs the size of the result. Each is charged before the result is built.
-5. **Built strings.** `+` on two strings, a template, `join`, `replace`, `padStart`, `padEnd`, `upper`, `lower`, and `string()` of a list or map each cost 1 per 1,024 code points of the string they return, rounded down. A string shorter than 1,024 code points costs 0. Converting a list or map inside a template also costs its number of elements or keys.
+5. **Built strings.** `+` on two strings, a template, `t`, `join`, `replace`, `padStart`, `padEnd`, `upper`, `lower`, and `string()` of a list or map each cost 1 per 1,024 code points of the string they return, rounded down. A string shorter than 1,024 code points costs 0. Converting a list or map inside a template also costs its number of elements or keys.
 6. **Equality.** Each comparison of two values for equality costs the smaller of their deep sizes. This applies to `==` and `!=`, to every element compared by `in` on a list, `contains` on a list and `indexOf` on a list, which also cost the size of the list (by rule 3, or for `in` directly), and to nothing else. Comparing with `null`, a boolean, a number or a string shorter than 1,024 code points therefore costs 0.
 7. **Distinct values.** `distinct` costs the deep size of each element, and `distinctBy` the deep size of each key, in addition to rules 2 and 3. These functions compare elements by a canonical form whose construction is proportional to that deep size, rather than pairwise, so their charge does not depend on the other elements.
 8. **Patterns.** `matches(s, p)` costs the weight of `p` (section 18.3, and at least 1) times the number of code points of `s`, divided by 256 and rounded down, charged before matching. When `p` is not a string literal, the call costs 40 more, for compiling a pattern that is known only when it is used.
@@ -431,6 +490,7 @@ The table shows what common shapes cost by the rules above, for a list of `n` el
 | `state.goal - state.saved` | 5 | |
 | `` `Saved ${state.saved} of ${state.goal}` `` | 5 | |
 | `formatNumber(state.total, {style: 'currency'})` | 6 | |
+| `t('nights', {count: state.nights})` | 6 | |
 | `state.deposits.sumBy(d, d.amount)` | 3n + 3 | 33,332 |
 | `sum(state.deposits.map(d, d.amount))` | 4n + 4 | 24,999 |
 | `state.tiles.sortBy(t, t.pos)` | 3n + 3 | 33,332 |
@@ -447,15 +507,15 @@ A syntax error has `code` `expression.syntax` and a position in the source. An e
 
 | Subcode | Raised when |
 | --- | --- |
-| `missing` | A map has no such key, a member or index is applied to `null`, or a list index is out of range. |
+| `missing` | A map has no such key, a member or index is applied to `null`, a list index is out of range, or `t` names a key the host does not know or leaves a blank without a value (section 8.7). |
 | `type` | An operand or argument has the wrong kind, a condition or predicate is not a boolean, or a value is outside the data model. |
 | `divideByZero` | The right operand of `/` or `%` is zero. |
 | `budget` | The evaluation exceeded its cost budget, would have built a string longer than the length limit (section 1), or exhausted a resource of the implementation (section 5). |
 | `unknownFunction` | A call names no function. |
 | `unknownIdentifier` | A root identifier is not in the scope. |
 | `arity` | A function was called with the wrong number of arguments. |
-| `effect` | A function that the host provides only at some positions (`random`, `uuid`, `can`, `canSend`) was called where it is not provided. |
-| `range` | A value has the right kind but is not accepted: a non-integer where an integer is required, a malformed date, datetime, time of day, duration or number string, an unknown part, unit, style or option name, an unknown time zone, a pattern outside the dialect of section 18, a numeric result that is not finite, or a date outside years 0000 to 9999. |
+| `effect` | A function that the host provides only at some positions (`random`, `uuid`, `can`, `canSend`) was called where it is not provided, or `t` was called where the host gives no texts. |
+| `range` | A value has the right kind but is not accepted: a non-integer where an integer is required, a malformed date, datetime, time of day, duration or number string, an unknown part, unit, style or option name, an unknown time zone, a pattern outside the dialect of section 18, a numeric result that is not finite, a date outside years 0000 to 9999, or a malformed entry of the app's texts (section 8.7). |
 
 Positions and messages are informative. The `code` and `subcode` are normative.
 
@@ -491,6 +551,7 @@ Hosts need to know what an expression reads, for example to recompute derived st
 - A chain stops at the first index that is not a string literal; the path read so far is reported and the index expression is analyzed on its own. `state.items[input.i].name` reads `state.items` and `input.i`.
 - Identifiers bound by a list macro or by `let` are not references. Paths are reported once each, in the order they first appear.
 - A function that reads `env` (section 8.6, and `atTime` and `dateIn` without a `zone` argument) adds the `env` fields it may read, after the references of its arguments: `formatNumber` adds `env.locale` and `env.currency`; `formatDate` adds `env.locale` and `env.timezone`; `relativeTime` adds `env.now`, `env.today` and `env.locale`; `plural` adds `env.locale`; `atTime` and `dateIn` add `env.timezone`.
+- `t` adds `env.language` and `env.locale`, after the references of its arguments. Its text depends on the language shown and on the person's languages, which these two fields follow. A host that changes the person's languages, or the language the person chose for the app, MUST treat both fields as changed even where a value stays the same, because a text taken from another language's table follows the person's languages directly.
 
 A reference to a path means the expression may depend on any value at or below that path.
 
@@ -517,6 +578,7 @@ merge(item, {done: true, doneAt: env.now})
 matches(trim(input.word), '^[a-z]+$')
 atTime(addDays(state.deadline, -3), '09:00')
 can('approveRequest', {id: item.id})
+t('nights', {count: state.trip.nights})
 ```
 
 ## 15. Differences from CEL
@@ -547,8 +609,8 @@ A conforming implementation MUST produce, for every vector in `conformance/0.2/e
 
 | Shape | Meaning |
 | --- | --- |
-| `{ "expr", "scope"?, "budget"?, "effects"?, "expect" }` | Evaluating `expr` against `scope` (default `{}`) yields `expect`, compared with section 5.3: lists in order, maps structurally. |
-| `{ "expr", ..., "expectPattern" }` | Evaluating `expr` yields a string that `expectPattern`, a pattern in the dialect of section 18, matches. Used for the functions of section 8.6, whose text varies between hosts. |
+| `{ "expr", "scope"?, "budget"?, "effects"?, "texts"?, "expect" }` | Evaluating `expr` against `scope` (default `{}`) yields `expect`, compared with section 5.3: lists in order, maps structurally. |
+| `{ "expr", ..., "expectPattern" }` | Evaluating `expr` yields a string that `expectPattern`, a pattern in the dialect of section 18, matches. Used for the functions of section 8.6, and for `t` with a number, whose text varies between hosts. |
 | `{ "expr", ..., "error": subcode }` | Evaluation fails with `expression.error` and that subcode. |
 | `{ "expr", ..., "syntaxError": true }` | Parsing fails with `expression.syntax`. |
 | `{ "value", "scope"?, ... }` | As above, for a dynamic value (section 6). An optional `pointer` is the JSON Pointer the error must carry. |
@@ -557,6 +619,8 @@ A conforming implementation MUST produce, for every vector in `conformance/0.2/e
 | `{ "expr", "types", "typeErrors", "resultType"? }` | Static types (section 17): with each root name in `types` given the static type of the type reference beside it (section 17.2; references are inline JSON Schema objects or primitive shorthands), checking `expr` reports exactly the codes in `typeErrors` (`expression.unknownMember` or `expression.typeMismatch`), compared as a multiset, and its type is the static type of the type reference `resultType`. |
 
 `budget` overrides the default budget for that vector. `effects` supplies a provider whose `random()` always returns `effects.random` and whose `uuid()` always returns `effects.uuid`; without it, effects are not allowed. Vectors for the functions of section 8.6 set `env.locale` to `en-US` and `env.timezone` in their scope; a conforming implementation MUST have locale data for `en-US`, and the patterns accept the variation that locale data for `en-US` allows. `can` and `canSend` need a loaded definition and are tested by the semantic fixtures of `validation.md`, not by these vectors.
+
+An evaluation vector may carry `texts`, the answers of a provider of texts (section 8.7): a map from each key the provider knows to the answer it gives for that key, `{ "entry", "language", "locale", "direction" }`. A key not in `texts` is one the host does not know, and a vector without `texts` has no provider, so its `t` fails with `effect`. The vectors so do not depend on how a host chooses a language. They write numbers only in the locale `en-US` (one of them gives `en-EG` for the number 3, which every English locale writes the same), and test a right-to-left text by giving the direction `rtl`.
 
 ## 17. Static types
 
@@ -699,8 +763,11 @@ In this table, `T` stands for one static type throughout a row, `U` for another,
 | `uuid` | `() -> string` |
 | `can` | `(string, map?) -> boolean` |
 | `canSend` | `(string, string, any?) -> boolean` |
+| `t` | `(string, map?) -> string`: see below |
 
 When an argument is not known, a function whose result depends on it (`reverse`, `slice`, `first`, `last`, `min`, `max`) returns `any`. The result of `merge(a, b)` is, when both are map types, a map type naming every member either names: a member `b` names has its type in `b`; any other member has its type in `a`, joined (section 17.3) with `b`'s rest type when `b` is open. It is closed when both are closed, and otherwise open with the union of the open ones' rest types. When either argument is not known, the result is `map<any>`.
+
+Each member of the map given to `t` is a string, a number, a boolean or `null`: a member that is known and a list or a map is reported. A boolean passes, because it may be the `by` blank of the entry, which the static types cannot see; whether the entry inserts it is checked by validation, which knows the table (`validation.md`).
 
 | Macro | Receiver, body and result |
 | --- | --- |
@@ -746,7 +813,7 @@ The same rules apply to every step of the path inside `has(...)` and `default(..
 - an operand of `+` is known and is a boolean or a map, or both are known and of different kinds;
 - an operand of `-`, `*`, `/` or `%` is known and not a number;
 - a function is called with a number of arguments its signature does not allow;
-- an argument is known and of a kind its parameter does not accept, or a list argument has a known element type of a kind the parameter does not accept; for the variadic forms of `min` and `max`, the known arguments are not all numbers or all strings; for `contains` and `indexOf` on a string, the second argument is known and not a string;
+- an argument is known and of a kind its parameter does not accept, or a list argument has a known element type of a kind the parameter does not accept; for the variadic forms of `min` and `max`, the known arguments are not all numbers or all strings; for `contains` and `indexOf` on a string, the second argument is known and not a string; for `t`, a member of its map is known and a list or a map;
 - the receiver of a list macro is known and not a list; the predicate of `filter`, `all`, `exists`, `find` or `count` is known and not a boolean; the key of `sortBy`, `minBy` or `maxBy` is known and neither a number nor a string; the key of `groupBy` or `indexBy` is known and not a string; the body of `sumBy` is known and not a number.
 
 Nothing else is reported. In particular `==`, `!=`, template interpolations, `string()` and `type()` accept every type, and a call to an unknown function is reported only as `expression.unknownFunction` (a warning), with type `any`. An operation that is reported has the type its row in section 17.4 gives when that row does not depend on the operands, and `any` otherwise, so one fault does not cause others.
