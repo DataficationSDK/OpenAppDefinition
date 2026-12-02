@@ -13,8 +13,14 @@
  * is cleared, and the place of the keys has a dashed ring in the focus
  * colour, shown only while the keyboard is in the plot. The same data is
  * always available as a table below the chart, the selected value marked.
+ *
+ * The plot is drawn left to right in every language, so each text anchor and
+ * offset in it means the same in an app read from right to left; each text
+ * drawn in it keeps the order of its own words. The header, the legend, the
+ * caption, the tip and the table follow the app's direction.
  */
 import { clean, setAttr } from '../dom.ts';
+import { firstStrong, inOnePiece, isolated } from '../direction.ts';
 import type { ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer, RenderContext } from '../paint/types.ts';
 import { bool, isPlain, list, oneOf, records, str } from '../paint/tree.ts';
@@ -185,6 +191,20 @@ function niceDomain(lo: number, hi: number): { min: number; max: number; step: n
 
 const r1 = (n: number): number => Math.round(n * 10) / 10;
 
+/** Whether an element is laid out right to left, by its computed direction; left to right where that cannot be read. */
+function readsRightToLeft(el: Element): boolean {
+  try {
+    return el.ownerDocument.defaultView?.getComputedStyle(el).direction === 'rtl';
+  } catch {
+    return false;
+  }
+}
+
+/** The words of a goal as the plot draws them: in words read from right to left the value is kept in one piece, so a sign or a currency symbol stays with its digits. */
+function drawnGoal(label: string, value: string): string {
+  return firstStrong(label) === 'rtl' ? isolated(`${label}: ${inOnePiece(value)}`) : isolated(`${label}: ${value}`);
+}
+
 export const chart: ControlRenderer = (ctx) => {
   const { h, s } = ctx.e;
   const captionId = ctx.id('chart');
@@ -266,6 +286,34 @@ export const chart: ControlRenderer = (ctx) => {
     }
     if (data.kind === 'scatter') return `${series?.label ?? ''}: ${valueText(data.xs[i])}, ${valueText(v, si)}${tail}`;
     return `${data.categories[i] ?? ''}, ${series?.label ?? ''}: ${valueText(v, si)}${tail}`;
+  };
+  /**
+   * The words of a point as its tip shows them: those of `pointWords`, with
+   * each text of the app (a category, a series, a unit) kept in its own
+   * order, and, in a tip read from right to left, each number kept in one
+   * piece, so a sign or a currency symbol stays with its digits. A tip read
+   * from left to right with no right-to-left character shows exactly the
+   * words of `pointWords`.
+   */
+  const tipWords = (i: number, si: number): string => {
+    if (data === undefined) return '';
+    const rtl = readsRightToLeft(tip);
+    const num = (text: string): string => (rtl ? inOnePiece(text) : isolated(text));
+    const value = (v: number | undefined, at?: number): string => {
+      if (v === undefined) return numberText(v, at);
+      const unit = at === undefined ? undefined : data?.series[at]?.unit;
+      return unit === undefined ? num(numberText(v, at)) : `${num(numberText(v, at))} ${isolated(unit)}`;
+    };
+    const v = data.values[i]?.[si];
+    const series = data.series[si];
+    const tail = isChosen(i, si) ? ', selected' : '';
+    if (data.kind === 'pie') {
+      const total = data.values.reduce((a, row) => a + Math.max(0, row[0] ?? 0), 0);
+      const share = total > 0 && v !== undefined ? ` (${num(ctx.format.number(Math.max(0, v) / total, 'percent', undefined, { maximumFractionDigits: 0 }))})` : '';
+      return `${isolated(data.categories[i] ?? '')}: ${value(v, si)}${share}${tail}`;
+    }
+    if (data.kind === 'scatter') return `${isolated(series?.label ?? '')}: ${value(data.xs[i])}, ${value(v, si)}${tail}`;
+    return `${isolated(data.categories[i] ?? '')}, ${isolated(series?.label ?? '')}: ${value(v, si)}${tail}`;
   };
 
   const colorOf = (si: number): string => ctx.colorVar(data?.series[si]?.token, '--oad-ui-accent');
@@ -353,7 +401,7 @@ export const chart: ControlRenderer = (ctx) => {
     for (const t of ticks) {
       const yy = r1(y(t));
       grid.append(s('line', { attrs: { x1: left, x2: W - 12, y1: yy, y2: yy } }));
-      grid.append(s('text', { class: 'oad-c-chart-tick', attrs: { x: left - 6, y: yy, 'text-anchor': 'end', 'dominant-baseline': 'middle' } }, tickText(t)));
+      grid.append(s('text', { class: 'oad-c-chart-tick', attrs: { x: left - 6, y: yy, 'text-anchor': 'end', 'dominant-baseline': 'middle' } }, isolated(tickText(t))));
     }
     svg.append(grid);
     const axis = s('g', { class: 'oad-c-chart-axis' });
@@ -361,7 +409,7 @@ export const chart: ControlRenderer = (ctx) => {
     if (d.kind === 'scatter') {
       for (let t = xDom.min; t <= xDom.max + xDom.step / 2; t += xDom.step) {
         const xx = r1(xNum(t));
-        axis.append(s('text', { class: 'oad-c-chart-tick', attrs: { x: xx, y: H - bottom + 18, 'text-anchor': 'middle' } }, ctx.format.number(Number(t.toPrecision(12)), 'plain', undefined, { compact: Math.abs(xDom.max) >= 10000 })));
+        axis.append(s('text', { class: 'oad-c-chart-tick', attrs: { x: xx, y: H - bottom + 18, 'text-anchor': 'middle' } }, isolated(ctx.format.number(Number(t.toPrecision(12)), 'plain', undefined, { compact: Math.abs(xDom.max) >= 10000 }))));
       }
     } else {
       const longestShown = Math.min(longest, 16);
@@ -372,7 +420,7 @@ export const chart: ControlRenderer = (ctx) => {
         const label = [...c].length > maxChars ? `${[...c].slice(0, maxChars - 1).join('')}…` : c;
         const xx = r1(xCat(i));
         const yy = H - bottom + 18;
-        axis.append(s('text', { class: 'oad-c-chart-tick', attrs: rotate ? { x: xx, y: yy - 6, 'text-anchor': 'end', transform: `rotate(-40 ${xx} ${yy - 6})` } : { x: xx, y: yy, 'text-anchor': 'middle' } }, label));
+        axis.append(s('text', { class: 'oad-c-chart-tick', attrs: rotate ? { x: xx, y: yy - 6, 'text-anchor': 'end', transform: `rotate(-40 ${xx} ${yy - 6})` } : { x: xx, y: yy, 'text-anchor': 'middle' } }, isolated(label)));
       });
     }
     // The value axis is named above it, level with its numbers, and the category axis under its names: never turned on its side.
@@ -457,7 +505,8 @@ export const chart: ControlRenderer = (ctx) => {
       const goal = d.goal.value;
       const gy = r1(y(goal));
       const room = plotW * 0.7;
-      const words = goalWords(d, Math.abs(dom.max) >= 10000 || Math.abs(dom.min) >= 10000);
+      const compact = Math.abs(dom.max) >= 10000 || Math.abs(dom.min) >= 10000;
+      const words = goalWords(d, compact);
       const labelW = Math.min(room, [...words].length * CH) + 8;
       let reachAbove = false;
       let reachBelow = false;
@@ -478,7 +527,7 @@ export const chart: ControlRenderer = (ctx) => {
         if (lowV < goal) reachBelow = true;
       });
       const below = reachAbove && !reachBelow;
-      svg.append(goalMark({ x1: left, x2: W - 12, y1: gy, y2: gy }, W - 12, below ? gy + 15 : gy - 6, 'end', room, words, reachAbove && reachBelow, d.kind !== 'line'));
+      svg.append(goalMark({ x1: left, x2: W - 12, y1: gy, y2: gy }, W - 12, below ? gy + 15 : gy - 6, 'end', room, words, goalDrawn(d, compact), reachAbove && reachBelow, d.kind !== 'line'));
     }
     finish(svg);
   };
@@ -493,6 +542,8 @@ export const chart: ControlRenderer = (ctx) => {
 
   /** The words of a goal's label: its name and its value. */
   const goalWords = (d: Data, compact: boolean): string => (d.goal === undefined ? '' : `${d.goal.label || 'Goal'}: ${goalText(d, compact)}`);
+  /** The same words as the plot draws them in full. */
+  const goalDrawn = (d: Data, compact: boolean): string => (d.goal === undefined ? '' : drawnGoal(d.goal.label || 'Goal', goalText(d, compact)));
 
   /** The width of a goal's label in the stylesheet's font for it, or an estimate a little wider where text cannot be measured. */
   let pen: CanvasRenderingContext2D | null | undefined;
@@ -520,7 +571,7 @@ export const chart: ControlRenderer = (ctx) => {
    * of the surface. Over lines and points there is neither: the goal never
    * hides a line or a point of the data.
    */
-  const goalMark = (line: Record<string, number>, x: number, yy: number, anchor: 'start' | 'end', room: number, words: string, crossing: boolean, filled: boolean): SVGElement => {
+  const goalMark = (line: Record<string, number>, x: number, yy: number, anchor: 'start' | 'end', room: number, words: string, drawn: string, crossing: boolean, filled: boolean): SVGElement => {
     const g = s('g', { class: 'oad-c-chart-goal', attrs: { 'aria-hidden': 'true' } });
     if (filled) g.append(s('line', { class: 'oad-c-chart-goal-casing', attrs: line }));
     g.append(s('line', { attrs: line }));
@@ -529,7 +580,7 @@ export const chart: ControlRenderer = (ctx) => {
       const w = labelWidth(shown) + 6;
       g.append(s('rect', { class: 'oad-c-chart-goal-plate', attrs: { x: r1(anchor === 'end' ? x - w + 3 : x - 3), y: r1(yy - 11), width: r1(w), height: 15, rx: 3 } }));
     }
-    const label = s('text', { class: ['oad-c-chart-goal-label', ...(crossing ? ['oad-c-chart-goal-label--over'] : [])], attrs: { x: r1(x), y: r1(yy), 'text-anchor': anchor } }, shown);
+    const label = s('text', { class: ['oad-c-chart-goal-label', ...(crossing ? ['oad-c-chart-goal-label--over'] : [])], attrs: { x: r1(x), y: r1(yy), 'text-anchor': anchor } }, shown === words ? drawn : isolated(shown));
     if (shown !== words) label.append(s('title', null, words));
     g.append(label);
     return g;
@@ -538,7 +589,7 @@ export const chart: ControlRenderer = (ctx) => {
   /** An axis title: quiet text, cut to its room, with the whole of it as its title when cut. */
   const axisLabel = (text: string, x: number, yy: number, anchor: 'start' | 'middle' | 'end', room: number): SVGElement => {
     const shown = fit(text, room);
-    const el = s('text', { class: 'oad-c-chart-axis-title', attrs: { x: r1(x), y: r1(yy), 'text-anchor': anchor } }, shown);
+    const el = s('text', { class: 'oad-c-chart-axis-title', attrs: { x: r1(x), y: r1(yy), 'text-anchor': anchor } }, isolated(shown));
     if (shown !== text) el.append(s('title', null, text));
     return el;
   };
@@ -589,7 +640,7 @@ export const chart: ControlRenderer = (ctx) => {
     for (const t of ticks) {
       const xx = r1(x(t));
       grid.append(s('line', { attrs: { x1: xx, x2: xx, y1: top, y2: r1(top + plotH) } }));
-      grid.append(s('text', { class: 'oad-c-chart-tick', attrs: { x: xx, y: r1(top + plotH + 18), 'text-anchor': 'middle' } }, tickText(t)));
+      grid.append(s('text', { class: 'oad-c-chart-tick', attrs: { x: xx, y: r1(top + plotH + 18), 'text-anchor': 'middle' } }, isolated(tickText(t))));
     }
     svg.append(grid);
     const axis = s('g', { class: 'oad-c-chart-axis' });
@@ -597,7 +648,7 @@ export const chart: ControlRenderer = (ctx) => {
     names.forEach((nameLines, i) => {
       const cy = top + band * (i + 0.5);
       const text = s('text', { class: 'oad-c-chart-tick oad-c-chart-name-tick', attrs: { x: left - 8, y: r1(cy - ((nameLines.length - 1) * 14) / 2), 'text-anchor': 'end', 'dominant-baseline': 'middle' } });
-      nameLines.forEach((line, li) => text.append(s('tspan', { attrs: { x: left - 8, ...(li > 0 ? { dy: 14 } : {}) } }, line)));
+      nameLines.forEach((line, li) => text.append(s('tspan', { attrs: { x: left - 8, ...(li > 0 ? { dy: 14 } : {}) } }, isolated(line))));
       const whole = d.categories[i] ?? '';
       if (nameLines.join(' ') !== whole) text.append(s('title', null, whole));
       axis.append(text);
@@ -640,7 +691,8 @@ export const chart: ControlRenderer = (ctx) => {
     if (d.goal !== undefined) {
       const gx = r1(x(d.goal.value));
       const toLeft = gx > left + plotW / 2;
-      svg.append(goalMark({ x1: gx, x2: gx, y1: top - 4, y2: r1(top + plotH) }, toLeft ? gx - 4 : gx + 4, top - 8, toLeft ? 'end' : 'start', toLeft ? gx - 8 : W - gx - 8, goalWords(d, Math.abs(dom.max) >= 10000 || Math.abs(dom.min) >= 10000), false, true));
+      const compact = Math.abs(dom.max) >= 10000 || Math.abs(dom.min) >= 10000;
+      svg.append(goalMark({ x1: gx, x2: gx, y1: top - 4, y2: r1(top + plotH) }, toLeft ? gx - 4 : gx + 4, top - 8, toLeft ? 'end' : 'start', toLeft ? gx - 8 : W - gx - 8, goalWords(d, compact), goalDrawn(d, compact), false, true));
     }
     finish(svg);
   };
@@ -753,7 +805,7 @@ export const chart: ControlRenderer = (ctx) => {
       setAttr(tip, 'hidden', true);
       return;
     }
-    setText(tip, pointWords(p.i, p.s));
+    setText(tip, tipWords(p.i, p.s));
     setAttr(tip, 'hidden', false);
     try {
       const box = plot.getBoundingClientRect();
@@ -810,6 +862,9 @@ export const chart: ControlRenderer = (ctx) => {
     const sameSeries = (dir: 1 | -1): { i: number; s: number } | undefined => {
       const s0 = active?.s ?? list_[0]!.s;
       const inSeries = list_.filter((p) => p.s === s0);
+      // A scatter's points are taken in the order they stand across the plot, which need not be the order of the records.
+      const xs = data?.kind === 'scatter' ? data.xs : undefined;
+      if (xs !== undefined) inSeries.sort((a, b) => (xs[a.i] ?? 0) - (xs[b.i] ?? 0) || a.i - b.i);
       const at = inSeries.findIndex((p) => active !== undefined && p.i === active.i);
       return inSeries[Math.min(inSeries.length - 1, Math.max(0, at < 0 ? 0 : at + dir))];
     };

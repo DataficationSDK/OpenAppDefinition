@@ -5,6 +5,11 @@
  * fractions of its width, as the `Shape` type says. Colours are token names
  * resolved against the view's design.
  *
+ * A canvas is never mirrored: in an app read from right to left it draws
+ * the same picture, and positions, the pointer and keys stay physical. Each
+ * text is ordered by its own first strong character on every context it is
+ * drawn on, and its `start` is its left end and `end` its right end.
+ *
  * Pointer and key events are reported with the contract's payloads: the
  * position as fractions of the canvas and the id of the topmost named shape
  * under the pointer, and keys only when they are listed in `keys` (never
@@ -72,6 +77,7 @@
  * never placed in the document.
  */
 import { clean, safeUrl, setAttr, setStyle } from '../dom.ts';
+import { textDirection } from '../direction.ts';
 import type { Json, ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer } from '../paint/types.ts';
 import { bool, fieldNum, fieldStr, isPlain, list, num, slot, str } from '../paint/tree.ts';
@@ -1262,11 +1268,12 @@ export const canvas: ControlRenderer = (ctx) => {
       case 'text': {
         g.save();
         g.font = fontOf(s, W, family);
+        g.direction = textDirection(s.text);
         const w = g.measureText(s.text).width;
         g.restore();
         const h = s.size * W;
         const left = s.align === 'start' ? x : s.align === 'end' ? x - w : x - w / 2;
-        corners(left, y - h / 2, w, h, h / 4, x, y);
+        corners(left, y - h / 2, w, h, h / 4, s.align === 'center' ? x : left + w / 2, y);
         break;
       }
       case 'group':
@@ -1562,17 +1569,18 @@ export const canvas: ControlRenderer = (ctx) => {
       }
       case 'text': {
         g.font = fontOf(s, W, family);
+        // A text reads in the order of its own first strong character, whatever the direction of the page around the
+        // canvas, and on every context it is drawn on; start is its left end and end its right end in every language.
+        g.direction = textDirection(s.text);
         g.textAlign = s.align === 'start' ? 'left' : s.align === 'end' ? 'right' : 'center';
         g.textBaseline = 'middle';
-        rotate(s.x * W, s.y * H);
+        // The box the text takes: as wide as it is drawn, as tall as its size. It turns around the middle of that box.
+        const w = s.rotation !== 0 || s.gradient !== undefined ? g.measureText(s.text).width : 0;
+        const h = s.size * W;
+        const left = s.align === 'start' ? s.x * W : s.align === 'end' ? s.x * W - w : s.x * W - w / 2;
+        rotate(s.align === 'center' ? s.x * W : left + w / 2, s.y * H);
         if (s.gradient === undefined) fillFor(0, 0, 0, 0, 'text');
-        else {
-          // Across the box the text takes: as wide as it is drawn, as tall as its size.
-          const w = g.measureText(s.text).width;
-          const h = s.size * W;
-          const left = s.align === 'start' ? s.x * W : s.align === 'end' ? s.x * W - w : s.x * W - w / 2;
-          fillFor(left, s.y * H - h / 2, w, h, 'text');
-        }
+        else fillFor(left, s.y * H - h / 2, w, h, 'text');
         cast(true);
         g.fillText(s.text, s.x * W, s.y * H);
         break;
@@ -1848,6 +1856,7 @@ export const canvas: ControlRenderer = (ctx) => {
     if (g === null) return undefined;
     const W = board.width || 1;
     g.font = fontOf(s, W, ctx.fontFamily('body'));
+    g.direction = textDirection(s.text);
     return g.measureText(s.text).width / W;
   };
   // Pointer and key events are sent only when the author handles them; otherwise the canvas is a picture.

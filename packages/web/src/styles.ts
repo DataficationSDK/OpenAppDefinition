@@ -926,7 +926,7 @@ const RULES = `
 .oad-root .oad-c-chart-plot { position: relative; width: 100%; min-width: 0; border-radius: var(--oad-ui-r-s); }
 .oad-root .oad-c-chart-tip { position: absolute; transform: translate(-50%, calc(-100% - 8px)); pointer-events: none; z-index: 1; max-width: 16rem; padding: 6px 10px; border-radius: 8px; background: var(--oad-ui-text); color: var(--oad-ui-surface); font-size: 12px; font-weight: 500; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; box-shadow: var(--oad-ui-shadow); }
 .oad-root .oad-c-chart-plot:focus-visible { outline-offset: 4px; }
-.oad-root .oad-c-chart-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.oad-root .oad-c-chart-svg { display: block; width: 100%; height: auto; overflow: visible; direction: ltr; }
 .oad-root .oad-c-chart-grid line { stroke: var(--oad-ui-hairline); stroke-width: 1; }
 .oad-root .oad-c-chart-axis line { stroke: var(--oad-ui-border); stroke-width: 1; }
 .oad-root .oad-c-chart-tick { fill: var(--oad-ui-muted); font-size: 11px; font-family: var(--oad-ui-family); font-variant-numeric: tabular-nums; }
@@ -978,7 +978,7 @@ const RULES = `
 .oad-root .oad-c-canvas[data-disabled] { opacity: 0.6; }
 /* A canvas with a title bar: the bar (its label and actions) and the surface are one card, so the bar is exactly as wide as the surface. The surface keeps its aspect; the bar is outside the area that takes the pointer. */
 .oad-root .oad-c-canvas-card[data-card] { max-width: calc(48rem + 2px); margin: 0 auto; overflow: clip; border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-box); background: var(--oad-ui-surface); }
-.oad-root .oad-c-canvas-card[data-card] > .oad-c-head { margin: 0; min-height: 48px; padding: 2px 4px 2px 16px; align-items: center; border-bottom: 1px solid var(--oad-ui-hairline); }
+.oad-root .oad-c-canvas-card[data-card] > .oad-c-head { margin: 0; min-height: 48px; padding-block: 2px; padding-inline: 16px 4px; align-items: center; border-bottom: 1px solid var(--oad-ui-hairline); }
 .oad-root .oad-c-canvas-card[data-card] > .oad-c-head > .oad-c-actions { height: auto; }
 .oad-root .oad-c-canvas-card[data-card] > .oad-c-head > .oad-c-actions[data-wrapped] { margin: 4px 0 6px; --oad-actions-pull: -12px; }
 .oad-root .oad-c-canvas-card[data-card] > .oad-c-head > .oad-c-actions :is(.oad-c-button--icon.oad-btn--quiet:last-child, .oad-c-stack > .oad-c-button--icon.oad-btn--quiet:last-child) { margin-inline-end: 0; }
@@ -1014,7 +1014,9 @@ const RULES = `
 .oad-root .oad-c-canvas-tools .oad-c-palette-row[data-kind="icon"] > .oad-c-palette-item[data-checked]::before { content: none; }
 .oad-root .oad-c-canvas-tools .oad-btn--quiet:not(.oad-btn--caution) { color: var(--oad-ui-secondary); }
 .oad-root .oad-c-canvas-tools .oad-btn--quiet:not(.oad-btn--caution):hover { color: var(--oad-ui-text); }
-.oad-root .oad-c-canvas-card:not([data-narrow]) .oad-c-canvas-tools .oad-c-button-tip { top: 50%; left: calc(100% + 6px); inset-inline-end: auto; transform: translateY(-50%); }
+/* A tool's tip opens beside it, toward the drawing: the side is the strip's, as the app reads, whatever the direction of the tip's own words. */
+.oad-root .oad-c-canvas-card:not([data-narrow]) .oad-c-canvas-tools .oad-c-button-tip { top: 50%; left: calc(100% + 6px); right: auto; transform: translateY(-50%); }
+.oad-root .oad-c-canvas-card:not([data-narrow]) .oad-c-canvas-tools:dir(rtl) .oad-c-button-tip { left: auto; right: calc(100% + 6px); }
 .oad-root .oad-c-canvas-card[data-narrow] > .oad-c-canvas-body { flex-direction: column; align-items: stretch; }
 .oad-root .oad-c-canvas-card[data-narrow][data-tools] { width: auto; max-width: calc(48rem + 2px); }
 .oad-root .oad-c-canvas-card[data-narrow] .oad-c-canvas-frame { width: auto; }
@@ -1089,6 +1091,8 @@ const RULES = `
 .oad-root .oad-c-diagram-detail { font-size: 12px; line-height: 16px; color: var(--oad-ui-muted); transition: color var(--oad-ui-quick); }
 .oad-root .oad-c-diagram-label + .oad-c-diagram-detail { margin-top: 2px; }
 .oad-root .oad-c-diagram-box[data-kind="person"] { flex-direction: row; gap: 8px; padding-top: 10px; border-top-width: 1px; border-color: color-mix(in srgb, var(--oad-dg-color) 55%, var(--oad-ui-border)); border-radius: 999px; }
+/* The stage is laid out left to right in every language; the person symbol stands before the words as the app reads, so at their right in an app read from right to left. */
+.oad-root .oad-c-diagram-box[data-kind="person"]:dir(rtl) { flex-direction: row-reverse; }
 .oad-root .oad-c-diagram-glyph { flex: none; width: 14px; height: 14px; color: var(--oad-dg-color); transition: color var(--oad-ui-quick); }
 .oad-root .oad-c-diagram-box[data-kind="store"] { padding-top: 20px; border: 0; border-radius: 0; background: transparent; }
 .oad-root .oad-c-diagram-shape { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
@@ -1476,7 +1480,7 @@ const RULES = `
 .oad-root .oad-view[data-card="view"] .oad-c-canvas-card[data-card], .oad-root .oad-view[data-card="view"] .oad-c-canvas-frame { border-color: var(--oad-ui-hairline); }
 .oad-root :is(.oad-c-canvas-card, .oad-c-chart, .oad-c-table, .oad-c-list, .oad-c-group)[data-app-card] { border: 1px solid var(--oad-ui-card-edge); border-radius: var(--oad-ui-r-l); background: var(--oad-ui-surface); box-shadow: var(--oad-ui-shadow); }
 .oad-root .oad-c-canvas-card[data-app-card] { max-width: none; width: 100%; }
-.oad-root .oad-c-canvas-card[data-app-card] > .oad-c-head { min-height: 56px; padding: 4px 6px 4px 16px; }
+.oad-root .oad-c-canvas-card[data-app-card] > .oad-c-head { min-height: 56px; padding-block: 4px; padding-inline: 16px 6px; }
 .oad-root .oad-c-canvas-card[data-app-card] > .oad-c-head > .oad-c-actions[data-wrapped] { --oad-actions-pull: 0px; }
 /* The head of the app's card keeps its actions on the title's line whenever both fit there; only when they do not do the actions go under the title, lined up with it. */
 .oad-root [data-app-card] > .oad-c-headline > :first-child { flex: 1 1 auto; min-width: 0; }
