@@ -1,0 +1,361 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
+  "oad": "0.2",
+  "id": "com.example.front-desk",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('app.name')",
+    "description": "=t('app.description')",
+    "license": "Apache-2.0",
+    "tags": ["visitors", "reception", "languages"],
+    "icon": "users"
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "app.name": "Front desk",
+        "app.description": "The sign-in book at the entrance of an office: each visitor signs in in their own language and is given a badge number, and the desk sees who is in the building today.",
+        "nav.signIn": "Sign in",
+        "signIn.title": "Welcome",
+        "signIn.intro": "Please sign in, then collect your badge at the desk.",
+        "signIn.form": "Visitor sign-in",
+        "signIn.name": "Your name",
+        "signIn.visiting": "Who are you visiting?",
+        "signIn.visitingHint": "The name of the person you have come to see.",
+        "signIn.reason": "Reason for your visit",
+        "signIn.submit": "Sign in",
+        "signIn.done": "You are signed in",
+        "signIn.thanks": "Thank you, {name}. Your badge number is {badge}.",
+        "signIn.nameMissing": "Please write your name.",
+        "signIn.visitingMissing": "Please write the name of the person you are visiting.",
+        "reason.name": { "by": "reason", "forms": { "meeting": "Meeting", "delivery": "Delivery", "interview": "Interview", "maintenance": "Maintenance", "other": "Other" } },
+        "today.title": "Today",
+        "today.inBuilding": "In the building",
+        "today.signedIn": "Signed in today",
+        "today.thisYear": "This year",
+        "today.present": { "by": "count", "forms": { "one": "{count} visitor is in the building.", "other": "{count} visitors are in the building." } },
+        "today.left": { "by": "count", "forms": { "one": "{count} visitor has signed out.", "other": "{count} visitors have signed out." } },
+        "today.visitors": "Visitors on {date}",
+        "today.empty": "Nobody has signed in yet today.",
+        "today.signOut": "Sign out",
+        "column.name": "Name",
+        "column.visiting": "Visiting",
+        "column.reason": "Reason",
+        "column.signedIn": "Signed in",
+        "column.signedOut": "Signed out",
+        "chart.title": "Visitors by reason",
+        "chart.visitors": "Visitors",
+        "about.signIn": "Sign a visitor in and give them the next badge number.",
+        "about.signOut": "Sign a visitor out as they leave the building.",
+        "about.name": "The visitor's name, as they wrote it.",
+        "about.visiting": "The person the visitor has come to see.",
+        "about.reason": "The reason for the visit.",
+        "about.visitor": "Which visitor.",
+        "about.visitorType": "One visitor in the book: who, whom they came to see, why, and when they came and left.",
+        "about.visitors": "Every visitor who has signed in, with when they came and left.",
+        "about.today": "The visitors who signed in today.",
+        "about.nextBadge": "The badge number the next visitor is given.",
+        "about.thisYear": "How many visitors have signed in this year.",
+        "about.signed": "The visitor who has just signed in, to thank by name."
+      },
+      "ar": {
+        "app.name": "مكتب الاستقبال",
+        "app.description": "دفتر تسجيل الدخول عند مدخل المكتب: يسجّل كل زائر دخوله بلغته ويحصل على رقم بطاقة، ويرى مكتب الاستقبال من في المبنى اليوم.",
+        "nav.signIn": "تسجيل الدخول",
+        "signIn.title": "أهلًا وسهلًا",
+        "signIn.intro": "يرجى تسجيل الدخول، ثم استلام بطاقتك من مكتب الاستقبال.",
+        "signIn.form": "تسجيل دخول زائر",
+        "signIn.name": "اسمك",
+        "signIn.visiting": "من تزور؟",
+        "signIn.visitingHint": "اسم الشخص الذي جئت لمقابلته.",
+        "signIn.reason": "سبب الزيارة",
+        "signIn.submit": "تسجيل الدخول",
+        "signIn.done": "تم تسجيل دخولك",
+        "signIn.thanks": "شكرًا لك يا {name}. رقم بطاقتك {badge}.",
+        "signIn.nameMissing": "يرجى كتابة اسمك.",
+        "signIn.visitingMissing": "يرجى كتابة اسم الشخص الذي تزوره.",
+        "reason.name": { "by": "reason", "forms": { "meeting": "اجتماع", "delivery": "توصيل", "interview": "مقابلة عمل", "maintenance": "صيانة", "other": "غير ذلك" } },
+        "today.title": "اليوم",
+        "today.inBuilding": "في المبنى",
+        "today.signedIn": "زوار اليوم",
+        "today.thisYear": "منذ بداية العام",
+        "today.present": { "by": "count", "forms": { "zero": "لا يوجد زوار في المبنى.", "one": "في المبنى زائر واحد.", "two": "في المبنى زائران.", "few": "في المبنى {count} زوار.", "many": "في المبنى {count} زائرًا.", "other": "في المبنى {count} زائر." } },
+        "today.left": { "by": "count", "forms": { "zero": "لم يسجّل أي زائر خروجه بعد.", "one": "سجّل زائر واحد خروجه.", "two": "سجّل زائران خروجهما.", "few": "سجّل {count} زوار خروجهم.", "many": "سجّل {count} زائرًا خروجهم.", "other": "سجّل {count} زائر خروجهم." } },
+        "today.visitors": "زوار يوم {date}",
+        "today.empty": "لم يسجّل أحد دخوله اليوم بعد.",
+        "today.signOut": "تسجيل الخروج",
+        "column.name": "الاسم",
+        "column.visiting": "المضيف",
+        "column.reason": "السبب",
+        "column.signedIn": "وقت الدخول",
+        "column.signedOut": "وقت الخروج",
+        "chart.title": "الزوار حسب سبب الزيارة",
+        "chart.visitors": "الزوار",
+        "about.signIn": "تسجيل دخول زائر ومنحه رقم البطاقة التالي.",
+        "about.signOut": "تسجيل خروج زائر عند مغادرته المبنى.",
+        "about.name": "اسم الزائر كما كتبه.",
+        "about.visiting": "الشخص الذي جاء الزائر لمقابلته.",
+        "about.reason": "سبب الزيارة.",
+        "about.visitor": "الزائر المقصود.",
+        "about.visitorType": "زائر واحد في الدفتر: من هو، ومن جاء لمقابلته، ولماذا، ومتى دخل وخرج.",
+        "about.visitors": "كل زائر سجّل دخوله، مع وقت دخوله وخروجه.",
+        "about.today": "الزوار الذين سجّلوا دخولهم اليوم.",
+        "about.nextBadge": "رقم البطاقة الذي يُعطى للزائر التالي.",
+        "about.thisYear": "عدد الزوار الذين سجّلوا دخولهم هذا العام.",
+        "about.signed": "الزائر الذي سجّل دخوله للتو، لشكره باسمه."
+      },
+      "ja": {
+        "app.name": "受付",
+        "app.description": "オフィス入口の受付簿です。来館者はご自分の言語で受付をして入館証の番号を受け取り、受付では本日館内にいる方を確認できます。",
+        "nav.signIn": "入館受付",
+        "signIn.title": "ようこそ",
+        "signIn.intro": "ご記入のうえ、受付で入館証をお受け取りください。",
+        "signIn.form": "来館者の受付",
+        "signIn.name": "お名前",
+        "signIn.visiting": "訪問先の担当者",
+        "signIn.visitingHint": "お約束のある担当者のお名前をご記入ください。",
+        "signIn.reason": "ご用件",
+        "signIn.submit": "受付する",
+        "signIn.done": "受付が完了しました",
+        "signIn.thanks": "{name}様、ありがとうございます。入館証の番号は{badge}番です。",
+        "signIn.nameMissing": "お名前をご記入ください。",
+        "signIn.visitingMissing": "訪問先の担当者のお名前をご記入ください。",
+        "reason.name": { "by": "reason", "forms": { "meeting": "打ち合わせ", "delivery": "配達", "interview": "面接", "maintenance": "メンテナンス", "other": "その他" } },
+        "today.title": "本日",
+        "today.inBuilding": "在館中",
+        "today.signedIn": "本日の受付",
+        "today.thisYear": "今年の受付",
+        "today.present": "現在、館内の来館者は{count}名です。",
+        "today.left": "退館済みの来館者は{count}名です。",
+        "today.visitors": "{date}の来館者",
+        "today.empty": "本日の受付はまだありません。",
+        "today.signOut": "退館する",
+        "column.name": "お名前",
+        "column.visiting": "訪問先",
+        "column.reason": "ご用件",
+        "column.signedIn": "受付時刻",
+        "column.signedOut": "退館時刻",
+        "chart.title": "ご用件別の来館者数",
+        "chart.visitors": "来館者数",
+        "about.signIn": "来館者を受付し、次の入館証番号をお渡しします。",
+        "about.signOut": "来館者が館内を出るときに退館を記録します。",
+        "about.name": "来館者がご記入になったお名前。",
+        "about.visiting": "来館者がお約束している担当者。",
+        "about.reason": "来館のご用件。",
+        "about.visitor": "対象の来館者。",
+        "about.visitorType": "受付簿の来館者1名分の記録：お名前、訪問先、ご用件、受付と退館の時刻。",
+        "about.visitors": "受付をしたすべての来館者と、その受付・退館の時刻。",
+        "about.today": "本日受付をした来館者。",
+        "about.nextBadge": "次の来館者にお渡しする入館証の番号。",
+        "about.thisYear": "今年受付をした来館者の数。",
+        "about.signed": "お礼をお伝えするための、直前に受付をした来館者。"
+      }
+    },
+    "notes": {
+      "nav.signIn": "Name of the section where visitors sign in, shown in the app's navigation. Keep it short.",
+      "signIn.submit": "Button under the form: a verb, pressed by the visitor to sign in. It may read the same as the section's name.",
+      "signIn.thanks": "Shown after a visitor signs in. {name} is the name they typed, in any script; {badge} is a number.",
+      "reason.name": "A reason for a visit, in the form, the table and the chart. {reason} is a code that is never shown; translate each of its forms as a short noun.",
+      "today.title": "Both the name of the second section and the title of its page.",
+      "today.signOut": "Button on a visitor's row, pressed when they leave the building: a verb.",
+      "today.present": "Under the figures. {count} is how many visitors have not signed out yet.",
+      "column.visiting": "Column heading: the person each visitor came to see."
+    }
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    },
+    "design": { "id": "org.openappdefinition.design.default", "version": "^0.2.0" }
+  },
+  "types": {
+    "Visitor": {
+      "description": "=t('about.visitorType')",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "visiting": { "type": "string" },
+        "reason": { "type": "string", "enum": ["meeting", "delivery", "interview", "maintenance"] },
+        "badge": { "type": "integer" },
+        "signedIn": { "type": "string", "format": "date-time" },
+        "signedOut": { "type": ["string", "null"], "format": "date-time" }
+      },
+      "required": ["id", "name", "visiting", "reason", "badge", "signedIn", "signedOut"],
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "visitors": {
+      "type": "Visitor[]",
+      "scope": "shared",
+      "description": "=t('about.visitors')",
+      "initial": "=[{id: 'v1', name: 'Dana Whitfield', visiting: 'Priya Nair', reason: 'meeting', badge: 101, signedIn: atTime(env.today, '09:05'), signedOut: null}, {id: 'v2', name: 'ليلى حداد', visiting: 'Omar Saleh', reason: 'delivery', badge: 102, signedIn: atTime(env.today, '09:40'), signedOut: null}, {id: 'v3', name: '佐藤 健', visiting: 'Mika Tanaka', reason: 'interview', badge: 103, signedIn: atTime(env.today, '10:15'), signedOut: null}]"
+    },
+    "nextBadge": { "type": "integer", "scope": "shared", "initial": 104, "description": "=t('about.nextBadge')" },
+    "thisYear": { "type": "integer", "scope": "shared", "initial": 1284, "description": "=t('about.thisYear')" },
+    "today": { "type": "Visitor[]", "derive": "state.visitors.filter(v, dateIn(v.signedIn) == env.today)", "description": "=t('about.today')" }
+  },
+  "actions": {
+    "signIn": {
+      "description": "=t('about.signIn')",
+      "input": {
+        "name": { "type": "string", "description": "=t('about.name')" },
+        "visiting": { "type": "string", "description": "=t('about.visiting')" },
+        "reason": { "type": { "type": "string", "enum": ["meeting", "delivery", "interview", "maintenance"] }, "description": "=t('about.reason')" }
+      },
+      "output": "Visitor",
+      "require": [
+        { "that": "size(trim(input.name)) > 0", "message": "=t('signIn.nameMissing')" },
+        { "that": "size(trim(input.visiting)) > 0", "message": "=t('signIn.visitingMissing')" }
+      ],
+      "steps": [
+        { "let": "visitor", "to": { "id": "=uuid()", "name": "=trim(input.name)", "visiting": "=trim(input.visiting)", "reason": "=input.reason", "badge": "=state.nextBadge", "signedIn": "=env.now", "signedOut": null } },
+        { "append": "state.visitors", "value": "=visitor" },
+        { "set": "state.nextBadge", "to": "=state.nextBadge + 1" },
+        { "set": "state.thisYear", "to": "=state.thisYear + 1" },
+        { "return": "=visitor" }
+      ]
+    },
+    "signOut": {
+      "description": "=t('about.signOut')",
+      "input": { "id": { "type": "string", "description": "=t('about.visitor')" } },
+      "steps": [
+        { "patch": "state.visitors", "where": "item.id == input.id && item.signedOut == null", "with": { "signedOut": "=env.now" } }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "signIn",
+      "navigation": [
+        { "view": "signIn", "label": "=t('nav.signIn')", "icon": "user" },
+        { "view": "today", "label": "=t('today.title')", "icon": "calendar" }
+      ],
+      "views": {
+        "signIn": {
+          "title": "=t('signIn.title')",
+          "state": {
+            "name": { "type": "string?", "description": "=t('about.name')" },
+            "visiting": { "type": "string?", "description": "=t('about.visiting')" },
+            "reason": { "type": "string", "initial": "meeting", "description": "=t('about.reason')" },
+            "signed": { "type": "Visitor?", "description": "=t('about.signed')" }
+          },
+          "body": {
+            "control": "core:stack",
+            "props": { "gap": "large" },
+            "children": [
+              { "control": "core:text", "id": "intro", "props": { "value": "=t('signIn.intro')" } },
+              {
+                "control": "core:alert",
+                "id": "thanks",
+                "when": "view.signed != null",
+                "props": { "tone": "success", "title": "=t('signIn.done')", "message": "=t('signIn.thanks', { name: view.signed.name, badge: view.signed.badge })" }
+              },
+              {
+                "control": "core:form",
+                "id": "form",
+                "props": { "label": "=t('signIn.form')", "submitLabel": "=t('signIn.submit')" },
+                "on": {
+                  "submit": [
+                    { "run": "signIn", "with": { "name": "=default(view.name, '')", "visiting": "=default(view.visiting, '')", "reason": "=view.reason" }, "as": "visitor" },
+                    { "set": "view.signed", "to": "=visitor" },
+                    { "set": "view.name", "to": null },
+                    { "set": "view.visiting", "to": null },
+                    { "set": "view.reason", "to": "meeting" }
+                  ]
+                },
+                "children": [
+                  { "control": "core:textInput", "id": "name", "props": { "label": "=t('signIn.name')", "required": true }, "bind": { "value": "view.name" } },
+                  { "control": "core:textInput", "id": "visiting", "props": { "label": "=t('signIn.visiting')", "hint": "=t('signIn.visitingHint')", "required": true }, "bind": { "value": "view.visiting" } },
+                  {
+                    "control": "core:choice",
+                    "id": "reason",
+                    "props": {
+                      "label": "=t('signIn.reason')",
+                      "required": true,
+                      "options": [
+                        { "value": "meeting", "label": "=t('reason.name', { reason: 'meeting' })" },
+                        { "value": "delivery", "label": "=t('reason.name', { reason: 'delivery' })" },
+                        { "value": "interview", "label": "=t('reason.name', { reason: 'interview' })" },
+                        { "value": "maintenance", "label": "=t('reason.name', { reason: 'maintenance' })" }
+                      ]
+                    },
+                    "bind": { "value": "view.reason" }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "today": {
+          "title": "=t('today.title')",
+          "body": {
+            "control": "core:stack",
+            "props": { "gap": "large" },
+            "children": [
+              {
+                "control": "core:grid",
+                "props": { "variant": "dashboard" },
+                "children": [
+                  { "control": "core:stat", "id": "inBuilding", "props": { "label": "=t('today.inBuilding')", "value": "=size(state.today.filter(v, v.signedOut == null))" } },
+                  { "control": "core:stat", "id": "signedIn", "props": { "label": "=t('today.signedIn')", "value": "=size(state.today)" } },
+                  { "control": "core:stat", "id": "thisYear", "props": { "label": "=t('today.thisYear')", "value": "=state.thisYear" } }
+                ]
+              },
+              { "control": "core:text", "id": "present", "props": { "value": "=t('today.present', { count: size(state.today.filter(v, v.signedOut == null)) })" } },
+              { "control": "core:text", "id": "left", "props": { "value": "=t('today.left', { count: size(state.today.filter(v, v.signedOut != null)) })" } },
+              {
+                "control": "core:group",
+                "id": "day",
+                "props": { "title": "=t('today.visitors', { date: formatDate(env.today, 'long') })" },
+                "children": [
+                  {
+                    "control": "core:table",
+                    "id": "visitors",
+                    "props": {
+                      "label": "=t('today.visitors', { date: formatDate(env.today, 'long') })",
+                      "items": "=state.today.map(v, {id: v.id, name: v.name, visiting: v.visiting, reason: t('reason.name', { reason: v.reason }), signedIn: formatDate(v.signedIn, 'time'), signedOut: v.signedOut == null ? null : formatDate(v.signedOut, 'time')})",
+                      "itemKey": "id",
+                      "empty": "=t('today.empty')",
+                      "columns": [
+                        { "field": "name", "label": "=t('column.name')" },
+                        { "field": "visiting", "label": "=t('column.visiting')" },
+                        { "field": "reason", "label": "=t('column.reason')" },
+                        { "field": "signedIn", "label": "=t('column.signedIn')" },
+                        { "field": "signedOut", "label": "=t('column.signedOut')", "format": "custom" }
+                      ]
+                    },
+                    "slots": {
+                      "cell": {
+                        "control": "core:stack",
+                        "children": [
+                          { "control": "core:button", "when": "value == null", "props": { "label": "=t('today.signOut')" }, "on": { "press": { "run": "signOut", "with": { "id": "=item.id" } } } },
+                          { "control": "core:text", "when": "value != null", "props": { "value": "=value" } }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:chart",
+                "id": "byReason",
+                "props": {
+                  "kind": "bar",
+                  "label": "=t('chart.title')",
+                  "items": "=['meeting', 'delivery', 'interview', 'maintenance'].map(r, {reason: t('reason.name', { reason: r }), visitors: size(state.today.filter(v, v.reason == r))})",
+                  "category": "reason",
+                  "series": [ { "field": "visitors", "label": "=t('chart.visitors')" } ],
+                  "categoryLabel": "=t('column.reason')",
+                  "valueLabel": "=t('chart.visitors')"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

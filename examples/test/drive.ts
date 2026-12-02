@@ -13,7 +13,9 @@
  * kept. A test can also take the host offline and back (`online`,
  * `setOnline`), deliver a capability event (`deliver`), change an operation's
  * answer while the app runs (`answer`) and leave capabilities unbound
- * (`without`).
+ * (`without`). A page can be opened for a person who reads given languages
+ * (`languages`) and choose the language the app is shown in as a host's
+ * language switch does (`chooseLanguage`).
  *
  *   const app = await start(t, { example: 'trip-savings', clock: '2026-11-13T12:00:00Z' });
  *   await app.page.press({ text: 'Add cash' });
@@ -607,9 +609,41 @@ export class Page {
     return (await within(this.headless.post('reopen', JSON.stringify({ allow })), 'opening again')).status;
   }
 
+  // The language the app is shown in
+
+  /** The language the app is shown in on this page (one of its own tags, or null for an app without `localization`), and its direction. */
+  get language(): { language: string | null; direction: 'ltr' | 'rtl' } {
+    const tree = this.tree();
+    return { language: tree.language ?? null, direction: tree.direction ?? 'ltr' };
+  }
+
+  /**
+   * Chooses the language the app is shown in, as a person does with the
+   * host's language switch: one of the app's own tags, or null to follow
+   * the languages the page says again. The host moves the living session
+   * at once and keeps what the person typed, the open view and the state;
+   * resolves once this page's screen is in the language chosen.
+   */
+  async chooseLanguage(language: string | null, ms = WAIT_MS): Promise<void> {
+    const r = await within(this.headless.post('language', JSON.stringify({ language })), `choosing the language ${String(language)}`, ms);
+    if (r.status !== 200) throw new Error(`choosing the language ${String(language)} answered ${r.status}: ${r.body}`);
+    const shown = (JSON.parse(r.body) as { shown?: { language?: string | null } }).shown?.language;
+    if (shown !== undefined) await this.waitFor((p) => p.language.language === shown, `the screen in ${String(shown)}`, ms);
+  }
+
   close(): void {
     this.headless.close();
   }
+}
+
+/**
+ * What a page says in the address of its event stream when it is opened for
+ * a person who reads `languages` (in order of preference, the first also its
+ * locale): that it can do nothing with the device, those languages, and the
+ * time zone UTC, which this harness fixes for every test.
+ */
+function pageSays(languages: readonly string[] | undefined): string {
+  return languages === undefined || languages.length === 0 ? '' : `-/${languages.join(',')}/UTC`;
 }
 
 /** One permission as App info gives it. */
@@ -800,6 +834,13 @@ export interface StartOptions {
   developer?: boolean;
   /** How many views each page shows at once. Default 2, so a record opens beside its list as on a wide screen. */
   shown?: number;
+  /**
+   * The languages of the person at the owner's page, in order of preference,
+   * as a browser lists them (`['ar-EG', 'ar']`): the page says them to the
+   * host, with the time zone UTC, and says it can do nothing with the device.
+   * Default: the page says nothing, and the session has the host's own.
+   */
+  languages?: string[];
   /** Extra `runApp` options. */
   run?: Partial<RunOptions>;
 }
@@ -817,6 +858,8 @@ export interface PageOptions {
   prompts?: Prompts;
   /** How many views it shows at once. Default: as `start` was given. */
   shown?: number;
+  /** The languages of the person at this page, as `start` takes them for the owner's. Default: none said. */
+  languages?: string[];
 }
 
 /** A running app with its pages, clock, log and data folder. */
@@ -1018,7 +1061,7 @@ export async function start(t: TestLike, options: StartOptions): Promise<Driven>
   let page: Page | undefined;
   try {
     if (options.page !== false) {
-      const headless = await within(HeadlessPage.open(running.url), 'the owner\'s page to connect');
+      const headless = await within(HeadlessPage.open(running.url, pageSays(options.languages)), 'the owner\'s page to connect');
       page = new Page(headless, owner.id, Object.keys(owner.urls)[0]!, options.prompts ?? (options.approve === 'later' ? 'all' : (options.approve ?? 'all')));
       pages.push(page);
     }
@@ -1052,7 +1095,7 @@ export async function start(t: TestLike, options: StartOptions): Promise<Driven>
       const p = running.people.find((x) => x.id === person);
       if (p === undefined) throw new Error(`${person} is not one of the people of this app`);
       const at = device ?? Object.keys(p.urls)[0]!;
-      const headless = await within(HeadlessPage.open(addressOf(running, person, at)), `${person}'s page on ${at} to connect`);
+      const headless = await within(HeadlessPage.open(addressOf(running, person, at), pageSays(more.languages)), `${person}'s page on ${at} to connect`);
       const opened = new Page(headless, person, at, more.prompts ?? more.approve ?? 'all');
       pages.push(opened);
       if ((more.wait ?? 'ready') === 'ready') {

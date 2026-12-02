@@ -7,6 +7,7 @@ Each folder holds one app: its definition (`<name>.oad.json`), the sample data t
 | [`component-gallery`](component-gallery) | Every built-in control, page by page: words and figures, inputs, forms, lists and tables, charts, layout and a canvas. |
 | [`stackfall`](stackfall) | A falling-blocks game on a canvas: symbols, groups, motion paced by one rule, and keys and touch buttons. |
 | [`table-for-two`](table-for-two) | A booking card for a restaurant with a photo across the top, carried inside the app's own file. |
+| [`front-desk`](front-desk) | A visitor sign-in book, one document in English, Arabic and Japanese: its own table of texts, plural forms, right to left in Arabic. |
 | [`purchase-approval`](purchase-approval) | A flow with approvals: requests over the limit go to the manager, then finance, with roles, shared state and a timed escalation. |
 | [`orrery`](orrery) | The Solar System in motion: groups turned by a rule each second, gradients, and planets picked by pointer or keys. |
 | [`support-dashboard`](support-dashboard) | Sections, figures in the title band, a searchable table whose tickets open beside it, and a chart by priority. |
