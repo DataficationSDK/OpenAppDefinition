@@ -59,6 +59,17 @@ test('a literal message longer than a host shows, once cleaned to one line, is a
   assert.deepEqual(codes(app(save(`=\`${'x'.repeat(300)}\``))), []);
 });
 
+// The same rows stand in every package that cleans app text.
+test('a done message keeps the joiners of Persian and joined emoji, and loses the direction marks and isolates', () => {
+  const persian = 'می\u200cخواهم';
+  const family = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}';
+  assert.equal(oneLineMessage(persian), persian);
+  assert.equal(oneLineMessage(family), family);
+  assert.equal(oneLineMessage('\u200f555 123 4567'), '555 123 4567');
+  assert.equal(oneLineMessage('a\u200eb\u061cc\u2068d\u2069e\u202ef'), 'abcdef');
+  assert.equal(oneLineMessage('a\u200bb\u2060c\ufeffd'), 'abcd');
+});
+
 test('a host cleans a message to one line of plain text and cuts it at 200 characters with an ellipsis', () => {
   assert.equal(oneLineMessage('  Saved.\n\tAll  good. '), 'Saved. All good.');
   assert.equal(oneLineMessage('\u202eSaved\u200b.'), 'Saved.');

@@ -7,14 +7,18 @@
 /** The most characters a done message keeps, the ellipsis that ends a longer one included. */
 export const DONE_MAX_CHARS = 200;
 
-/** Characters that change the direction of text or are not seen: removed. */
-const INVISIBLE = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu;
+/**
+ * Characters that change the direction of text or are not seen: removed. The
+ * joiners U+200C and U+200D are kept: Persian spelling and joined emoji need
+ * them, and they cannot change the order of anything around them.
+ */
+const INVISIBLE = /[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu;
 /** Control characters and line or paragraph separators: read as a space. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu;
 
 /**
  * A message as a host shows it: without invisible or direction-changing
- * characters, every run of white space and control characters made one
+ * characters (the joiners stay), every run of white space and control characters made one
  * space, trimmed. It is never markup: a reader shows it as text. Undefined
  * for a value that is not text, and for text that is empty once cleaned.
  */
