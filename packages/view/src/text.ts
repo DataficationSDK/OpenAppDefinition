@@ -14,6 +14,16 @@ import type { DoneMessage, Json, NavigationSectionItem, Question, ResolvedSurfac
 const CORE = 'org.openappdefinition.core:';
 
 /**
+ * Characters removed from the outline, which a model or a terminal reads as
+ * a string: the direction marks (U+200E, U+200F, U+061C), embeddings and
+ * overrides (U+202A to U+202E), isolates (U+2066 to U+2069, which a text
+ * of the app holds around each value it inserts), and the invisible U+200B,
+ * U+2060 to U+2065 and U+FEFF. The joiners U+200C and U+200D are kept:
+ * Persian words and joined emoji need them.
+ */
+const UNSHOWN = /[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu;
+
+/**
  * A value as JSON, at most about 200 characters: a long text cut before it
  * is quoted; a list or an object with its texts cut first, and named in
  * words when it is still too long, so that no quotation is left open.
@@ -761,6 +771,12 @@ function outline(surface: ResolvedSurface): string {
   // An app of one view and no navigation is drawn as one card headed by the view's title.
   if (surface.form === 'card') out.push('drawn as a card');
   if (surface.sections !== null) out.push(`sections: ${sectionsText(surface)}`);
+  // The language the app is shown in, for an app that declares its languages.
+  if (typeof surface.language === 'string') {
+    const formats = typeof surface.locale === 'string' ? `, numbers and dates for ${word(surface.locale)}` : '';
+    const carried = Array.isArray(surface.languages) && surface.languages.length > 1 ? `, of ${surface.languages.map((l) => word(l)).join(', ')}` : '';
+    out.push(`language ${word(surface.language)}, ${surface.direction === 'rtl' ? 'right to left' : 'left to right'}${formats}${carried}`);
+  }
   const views = surface.views;
   const header = (i: number): string => {
     const v = views[i]!;
@@ -784,7 +800,7 @@ function outline(surface: ResolvedSurface): string {
     out.push('diagnostics:');
     for (const d of surface.diagnostics) out.push(`  ${word(d.code)}: ${d.message}${d.pointer === undefined ? '' : ` at ${word(`${d.part !== undefined && d.part.length > 0 ? `${d.part.join('.')}:` : ''}${d.pointer}`)}`}`);
   }
-  return `${out.join('\n')}\n`;
+  return `${out.join('\n').replace(UNSHOWN, '')}\n`;
 }
 
 /** The longest done message carried, in characters: what a host keeps of it. */
@@ -813,5 +829,5 @@ export function doneOf(result: unknown): DoneMessage | undefined {
 export function doneLine(result: unknown): string | undefined {
   const done = doneOf(result);
   if (done === undefined) return undefined;
-  return `said${done.by === 'host' ? " (host's words)" : ''}: ${JSON.stringify(done.message)}`;
+  return `said${done.by === 'host' ? " (host's words)" : ''}: ${JSON.stringify(done.message).replace(UNSHOWN, '')}`;
 }

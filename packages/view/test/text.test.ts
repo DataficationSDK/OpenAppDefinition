@@ -2,12 +2,15 @@
  * The text outline names the format a definition gives a value beside the
  * value as it is stored (the page shows it in the person's own notation),
  * and prints a chart's records: the category and each drawn series' value,
- * at most 12, then how many more.
+ * at most 12, then how many more. For an app that declares its languages it
+ * says the one shown, and it never shows a reference to a text or the
+ * direction characters a text holds.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderText } from '../src/index.ts';
-import { open, viewDef } from './helpers.ts';
+import type { EnvConfig } from '@openappdefinition/runtime';
+import { createSession, renderText } from '../src/index.ts';
+import { alice, def, makeHost, open, viewDef } from './helpers.ts';
 
 async function outline(body: unknown, state: Record<string, unknown> = {}): Promise<string> {
   const { session } = await open(viewDef(body, { state }));
@@ -214,4 +217,86 @@ test('a group that is a tab\'s panel is printed without its title, which its tab
   assert.match(text, /^ {4}- group \(group\) "Paid each month\."$/m, 'the panel keeps its description');
   assert.doesNotMatch(text, /^ {4}- group \(group\) "Monthly"/m);
   assert.match(text, /^ {2}- group \(group\) "Elsewhere"$/m, 'a group anywhere else is printed with its title');
+});
+
+// Texts in several languages
+
+const STRINGS = {
+  en: { appName: 'Trip planner', welcome: 'Welcome back, {name}', nights: { by: 'count', forms: { one: '{count} night', other: '{count} nights' } }, pick: 'Pick a city', cairo: 'Cairo', home: 'Home page', go: 'Go', confirm: 'Plans the trip.' },
+  ar: { appName: 'مخطط الرحلات', welcome: 'مرحبًا بعودتك يا {name}', pick: 'اختر مدينة', cairo: 'القاهرة', home: 'الصفحة الرئيسية', go: 'اذهب', confirm: 'يخطط الرحلة.' },
+  ja: { appName: '旅行プランナー', welcome: 'おかえりなさい、{name}', pick: '都市を選ぶ', cairo: 'カイロ', home: 'ホーム', go: '行く', confirm: '旅行を計画します。' },
+};
+
+function tripApp(): unknown {
+  return def({
+    meta: { name: "=t('appName')", description: "=t('confirm')" },
+    localization: { default: 'en', strings: STRINGS },
+    state: { guest: { type: 'string', initial: 'Ana' }, city: { type: 'string?', initial: null }, done: { type: 'boolean', initial: false } },
+    actions: { plan: { description: "=t('confirm')", confirm: true, steps: [{ set: 'state.done', to: true }] } },
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: {
+            title: "=t('home')",
+            body: {
+              control: 'core:stack',
+              children: [
+                { control: 'core:text', id: 'welcome', props: { value: "=t('welcome', {name: state.guest})" } },
+                { control: 'core:text', id: 'nights', props: { value: "=t('nights', {count: 1250})" } },
+                { control: 'core:choice', id: 'city', props: { label: "=t('pick')", options: [{ value: 'cai', label: "=t('cairo')" }] }, bind: { value: 'state.city' } },
+                { control: 'core:button', id: 'go', props: { label: "=t('go')" }, on: { press: { run: 'plan' } } },
+              ],
+            },
+          },
+        },
+      },
+    },
+  });
+}
+
+async function outlineAs(definition: unknown, env: Omit<EnvConfig, 'host'>): Promise<string> {
+  const { host } = makeHost();
+  const r = await host.load(definition, { principal: alice, env });
+  if (!r.ok) throw new Error(`${r.error.message} ${JSON.stringify(r.diagnostics.filter((d) => d.severity === "error"))}`);
+  await r.app.open('visual');
+  await r.app.settled();
+  const session = createSession(r.app);
+  await session.settled();
+  const text = renderText(session.current());
+  await session.dispose();
+  await r.app.dispose();
+  return text;
+}
+
+test('the outline says the language the app is shown in, its direction, its formats and the languages it carries', async () => {
+  const ar = await outlineAs(tripApp(), { locale: 'en-US', languages: ['ar-EG'] });
+  assert.match(ar, /^language ar, right to left, numbers and dates for ar-EG, of en, ar, ja$/m);
+  assert.match(ar, /"مرحبًا بعودتك يا Ana"/);
+  assert.match(ar, /"الصفحة الرئيسية"/);
+  const ja = await outlineAs(tripApp(), { locale: 'en-US', languages: ['ja-JP'] });
+  assert.match(ja, /^language ja, left to right, numbers and dates for ja-JP, of en, ar, ja$/m);
+  assert.match(ja, /"おかえりなさい、Ana"/);
+  // A key Japanese lacks is shown in the default language, with the number written for the person's region.
+  assert.match(ja, /"1,250 nights"/);
+});
+
+test('the outline never shows a reference to a text, nor the isolates a text holds around the values it inserts', async () => {
+  for (const languages of [['ar-EG'], ['ja-JP'], ['en-US']]) {
+    const text = await outlineAs(tripApp(), { locale: 'en-US', languages });
+    assert.doesNotMatch(text, /=t\(|t\('/, `${languages[0]}: ${text}`);
+    assert.doesNotMatch(text, /[\u2066-\u2069\u200e\u200f\u061c]/u, `${languages[0]} holds a direction mark or an isolate`);
+  }
+});
+
+test('the outline keeps the joiners of Persian words and of joined emoji, and removes marks and isolates the app wrote itself', async () => {
+  const body = { control: 'core:stack', children: [{ control: 'core:text', props: { value: 'می\u200cخواهم' } }, { control: 'core:text', props: { value: '\u2067abc\u2069 \u200fdef\u200e 👩\u200d💻' } }] };
+  const text = await outline(body);
+  assert.match(text, /"می\u200cخواهم"/u);
+  assert.match(text, /"abc def 👩\u200d💻"/u);
+});
+
+test('an app without localization prints no line of language', async () => {
+  const text = await outline({ control: 'core:text', props: { value: 'Plain words' } });
+  assert.doesNotMatch(text, /^language /m);
 });
