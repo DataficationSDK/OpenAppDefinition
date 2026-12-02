@@ -294,6 +294,12 @@ Why: 0.1 gave one example and a sentence, so replies could not see results, ques
 
 **Sizes.** Every host accepts 64 languages, 2,000 keys in one language, 2,000 code points in one text and 24 forms in one entry (section 18.1).
 
+**An app read from right to left.** A host lays out an app in the direction of its shown language and takes that direction from nothing else, never from the page or window around the app; the host's own sheets, dialogs and notices keep the direction of the host's words (`contracts.md` section 8.2.1). Alignment follows the app, and the order inside one text follows the text: the direction of its language where the host knows it, else the direction of its first strong character. A number, an amount or a date the host formats stays in one piece, and a telephone number, an email address, a web address and a number field read left to right in every app.
+
+**What never turns.** A chart's plot, a diagram's layout and a canvas are the same in every language: axes, bars and lines keep their places, the boxes and connections of a diagram stand where they stood, and on a canvas `x` grows to the right and `start` is the left end of a text (`contracts.md` section 8.3). The words around them, such as a chart's title, legend and data table, follow the app.
+
+**Hidden characters in an app's text.** What a host removes from an app's text before showing it depends on where the text goes (`contracts.md` section 8.2.1). Text shown in an element of its own keeps the joiners U+200C and U+200D, the direction marks and the isolates that are balanced on their line, and loses embeddings and overrides. Text put into a string, an identifier or an address on a sheet of the host, and a value a person approves or reads back keep only the two joiners, so a hidden mark cannot show the groups of a telephone number in another order than the value has.
+
 **Conformance.** `conformance/0.2/languages/` holds rows for choosing the language, the formatting locale, direction, the tables a text is looked for in, and tags. `conformance/0.2/expressions/texts.json` holds vectors for `t`.
 
 Why: a 0.1 app was written in one language and could not say which, so a host could neither show it to a reader of another language nor know which way it reads. *0.1 definitions* need no change: a definition without `localization` behaves as before, shown left-to-right with `env.locale` as the host gives it.

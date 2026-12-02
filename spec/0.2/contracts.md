@@ -258,6 +258,17 @@ This section settles behaviour that a control's props and events do not show on 
 - When a canvas stops raising events while a key it reported pressed is still down, because its `when` is no longer true, it is hidden or disabled, or a dialog makes it unavailable, the host itself raises that key's release at it once, as the node was when it last raised events, with any confirmation the handler asks for answered no and any navigation it makes ignored.
 - A node repeated with `each` counts as one node per element wherever controls count nodes: each is a panel of `tabs` and an input of a form.
 
+#### 8.2.1 Direction and text
+
+- A host lays out an app in the direction of the language the app is shown in, and takes it from nothing else: never from the page or window around the app. An app shown in no language of its own is laid out as the page around it is.
+- The host's own sheets, dialogs and notices keep the direction of the host's own words, whatever the app's.
+- Alignment follows the app: a text sits at the start edge of the app's direction. The order inside one text follows the text: the direction of its language when the host knows it, else the direction of its first strong character, else left to right. A text in another direction than the app's keeps its place and reads in its own order.
+- The host's own words inside the app (the pages of a table, the amount of a progress bar, a problem with an input) read in their own direction, apart from the app's. App text inside a sentence of the host is held apart from the host's words, so neither can reorder the other. A number, an amount or a date the host formats is kept in one piece: a sign, a currency symbol or a percent sign never parts from its digits.
+- An empty text field takes the app's direction and typed text its own. A telephone number, an email address, a web address and a number read left to right in an app of either direction.
+- What a host removes from app text before showing it depends on where the text goes:
+  - Text the host shows in an element of its own keeps U+200C ZERO WIDTH NON-JOINER and U+200D ZERO WIDTH JOINER, which Persian spelling and joined emoji need; the marks U+200E, U+200F and U+061C; and the isolates U+2066 to U+2069 that are balanced on their line once the text is shortened. It loses the embeddings and overrides U+202A to U+202E, an isolate without its partner, U+200B, U+2060 to U+2065 and U+FEFF. Other control characters become spaces.
+  - Text the host puts into a string (an accessible name, a title, a line it writes as text), an identifier or an address the host shows on a sheet of its own, and a value a person approves or reads back (a confirmation, a record of what was done), keeps the two joiners and loses the marks and the isolates as well. A mark could show the parts of a value, such as the groups of a telephone number, in another order than the value has, and the person would approve what they did not read.
+
 ### 8.3 Core controls
 
 - **dialog.** Only the app opens a dialog, by making `open` true; the person cannot. When the person dismisses it, the host raises `dismiss` and, when `open` is bound, writes `false`. When `open` is not bound, the dialog stays open until the app makes `open` false, usually in its `dismiss` handler. A host MAY draw a dialog inside the app's own region rather than above everything on the screen; either way the rest of the view is unavailable while it is open.
