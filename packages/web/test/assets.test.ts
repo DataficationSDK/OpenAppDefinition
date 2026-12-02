@@ -180,6 +180,65 @@ test('mountLocalApp loads the definition without picture data and shows each par
   for (const s of made) await assert.rejects(fetch(s));
 });
 
+/** An app whose part (with its own picture) comes in the app's own file, in `included`. */
+function carriedPictures(): { parent: Definition; kid: Definition; red: AssetEntry; blue: AssetEntry } {
+  const red = entryOf(png(3, 2, [220, 20, 20]));
+  const blue = entryOf(gif(5, 4, [20, 20, 220]));
+  const kid = part('com.example.carriedkid', { logo: blue });
+  (kid as unknown as { exports: unknown }).exports = { views: ['home'] };
+  const parent = pictures({ logo: red }, kid);
+  (parent.surfaces!.visual!.views!['home']!.body as { children: unknown[] }).children.push({ part: 'kid', view: 'home' });
+  (parent as unknown as { included: unknown[] }).included = [kid];
+  return { parent, kid, red, blue };
+}
+
+test('takeApartAssets takes the pictures of the copies a file carries apart with its own, keeping every member and entry in its place', () => {
+  const { parent, blue, red } = carriedPictures();
+  const design = { oadDesign: '0.2', id: 'com.example.look', version: '1.0.0', tokens: {} };
+  const withMore = { ...parent, included: [...(parent as unknown as { included: unknown[] }).included, design, 7] };
+  const taken = takeApartAssets(withMore);
+  assert.ok(taken.ok);
+  assert.deepEqual(Object.keys(taken.definition), Object.keys(withMore));
+  const included = (taken.definition as unknown as { included: unknown[] }).included;
+  assert.equal(included.length, 3);
+  assert.equal(Object.hasOwn((included[0] as Definition).assets!['logo']!, 'data'), false);
+  assert.equal(included[1], design, 'a design system passes as it is');
+  assert.equal(included[2], 7, 'an entry that is no document is left for the checks');
+  assert.ok(taken.bytes.has(blue.digest) && taken.bytes.has(red.digest));
+  // The input is untouched.
+  assert.equal(Object.hasOwn((withMore.included[0] as Definition).assets!['logo']!, 'data'), true);
+  // A copy whose picture breaks a rule is refused by its id; the copies' pictures together are held to the sizes every host accepts.
+  const bad = { ...parent, included: [{ ...(withMore.included[0] as object), assets: { logo: { ...blue, type: 'image/png' } } }] };
+  const refused = takeApartAssets(bad);
+  assert.match(refused.ok ? '' : refused.message, /^The app carries the included app "com\.example\.carriedkid" with a picture this host cannot use: the picture "logo" cannot be shown: data is a GIF picture/);
+  const small = (n: number) => entryOf(png(1, 1, [n % 256, 3, 7]));
+  const heavy = { ...parent, included: [part('com.example.a', Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`p${i}`, small(i)]))), part('com.example.b', Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`q${i}`, small(100 + i)])))] };
+  const over = takeApartAssets(heavy);
+  assert.match(over.ok ? '' : over.message, /^The app carries more pictures in the apps it includes than this host takes: the carried copies have 70 assets, 6 more than the 64 every host accepts together\.$/);
+});
+
+test('mountLocalApp opens a file that carries its part alone, and shows the carried part its own picture', async () => {
+  const { parent } = carriedPictures();
+  const made: string[] = [];
+  const create = URL.createObjectURL.bind(URL);
+  URL.createObjectURL = (blob: Blob) => {
+    const u = create(blob);
+    made.push(u);
+    return u;
+  };
+  // Nothing but the core catalog in the registry: the part comes from the file.
+  const { mounted } = await mountIn(parent);
+  assert.ok(mounted.app !== undefined, mounted.loaded.ok ? '' : mounted.loaded.error.message);
+  assert.equal(mounted.app.linked.parts['kid']!.carried, true);
+  assert.equal(Object.hasOwn(mounted.app.linked.parts['kid']!.definition.assets!['logo']!, 'data'), false);
+  await mounted.session?.settled();
+  for (let i = 0; i < 50 && made.length < 2; i++) await settle(2);
+  const types = await Promise.all(made.map(async (s) => (await (await fetch(s)).blob()).type));
+  assert.deepEqual(types.sort(), ['image/gif', 'image/png']);
+  await mounted.dispose();
+  URL.createObjectURL = create;
+});
+
 /** A stand-in app: what `fileAccessFor` reads of one, its linked tree of definitions. */
 function fakeApp(root: Record<string, unknown>, kid: Record<string, unknown>): never {
   const l = (assets: Record<string, unknown>, parts: Record<string, unknown> = {}) => ({ definition: { assets }, parts, catalogs: {}, catalogLinks: new Map() });

@@ -49,12 +49,12 @@ import type { AgentServer, EndReason } from '@openappdefinition/mcp';
 import type { App, ApprovalContext, ApprovalRequest, Approver, Clock, DeclinedAtLoad, Decision, HostConfig, LoadResult, Principal, Surface } from '@openappdefinition/runtime';
 import { createSession, serveSession, surfaceForm } from '@openappdefinition/view';
 import type { LocalSession, SessionServer, ViewTransport } from '@openappdefinition/view';
-import { fixedText, joinAssets, languageSetting, looksLikeAssetRef } from '@openappdefinition/core';
-import type { AssetEntry, Definition } from '@openappdefinition/core';
+import { fixedText, joinAssets, languageSetting, looksLikeAssetRef, withIncluded, withoutIncluded } from '@openappdefinition/core';
+import type { AssetEntry, CarryResult, Definition } from '@openappdefinition/core';
 import { AssetBytes, assetEntryAt, sectionsOf } from '@openappdefinition/web';
 import { agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
 import type { AgentOptions, Delegation } from './agent.ts';
-import { AGENT_ENV, DEFAULT_CLOSE_MS, agentFiles, assembleHost, checkInstance, checkPeople, loadFailure, loadInstance, sameRoles, servedSurfaces, settleWork } from './assemble.ts';
+import { AGENT_ENV, DEFAULT_CLOSE_MS, agentFiles, assembleHost, carriedParts, checkInstance, checkPeople, loadFailure, loadInstance, markCarried, sameRoles, servedSurfaces, settleWork } from './assemble.ts';
 import type { Assembled, HostBounds } from './assemble.ts';
 import { openAppData } from './data.ts';
 import type { AppData } from './data.ts';
@@ -68,6 +68,7 @@ import { NotificationStore, pageNotification } from './notifications.ts';
 import type { KeptNotification } from './notifications.ts';
 import type { Notification } from '@openappdefinition/providers';
 import { answerInfo } from './info.ts';
+import type { DownloadHolds } from './info.ts';
 import { pageInteractions } from './interactions.ts';
 import { MARK_HEADER, RUN_HEADER } from './browser/rejoin.ts';
 import { FILE_CSP, PAGE_CSS, fontFiles, iconSvg, manifestJson, pageBundle, pageCsp, pageHtml } from './page.ts';
@@ -722,6 +723,10 @@ class AppServer {
   private readonly source: LoadedSource;
   /** The bytes of the pictures this run's definitions carry, then those of the asset source, checked against each entry. */
   private readonly pictures: AssetBytes;
+  /** What the file Download writes holds besides the app, once worked out. */
+  private holds: Promise<DownloadHolds> | undefined;
+  /** The parts whose definition came with the file, by path joined with dots: the page is told so with their requests. */
+  private readonly carried: ReadonlySet<string>;
   private readonly data: AppData;
   private readonly assembled: Assembled;
   private readonly limits: RunLimits;
@@ -823,6 +828,7 @@ class AppServer {
     const takeover = parts.takeover;
     this.source = parts.source;
     this.pictures = new AssetBytes(new Map(parts.source.assetBytes ?? []), parts.source.assetSource);
+    this.carried = carriedParts(parts.source.linked);
     if (takeover !== undefined) {
       const l = takeover.listener.listening;
       this.listener = takeover.listener;
@@ -1481,7 +1487,7 @@ class AppServer {
     if (list.length === 0) return {};
     this.log(`asking ${name} to review ${list.length} permission${list.length === 1 ? '' : 's'} in the browser`);
     const message = {
-      requests: jsonCopy(list, 4 * 1024 * 1024) ?? [],
+      requests: jsonCopy(markCarried(list, this.carried), 4 * 1024 * 1024) ?? [],
       app: jsonCopy(ctx.app, 4096),
       principal: principalOf(ctx.principal),
       meta: ctx.meta ?? { name: '', description: '' },
@@ -1796,23 +1802,70 @@ class AppServer {
   }
 
   /**
-   * The app's definition as the host loaded it, as a file to save, with its
-   * pictures inside: the `data` of each asset is put back from the bytes the
-   * load took out and from the asset source, each checked against its entry,
-   * and `assets` is written last. A picture the host holds no bytes for stays
-   * an entry without `data`. The file has the digest of the definition loaded
-   * and loads again. Only the owner's addresses are answered: a definition
-   * holds the text of its rules, which is not for every person of a shared
-   * app, and everyone else is answered as for anything unknown.
+   * The file Download writes: the app's definition as the host loaded it,
+   * with its pictures inside (the `data` of each asset put back from the
+   * bytes the load took out and from the asset source, each checked against
+   * its entry, `assets` written after the other members), in the carried form
+   * core's `withIncluded` writes: `included` holds a copy of every definition
+   * its references reach and of each design system they name, each copy with
+   * its pictures as far as the host holds their bytes, so that the file opens
+   * alone. A picture the host holds no bytes for stays an entry without
+   * `data`. When the carried form cannot be written (`withIncluded` names a
+   * problem), the file is the app without `included`, and `notCarried` says
+   * why in plain words. Either way the file has the digest of the definition
+   * loaded.
    */
-  private async download(seat: Seat, res: ServerResponse): Promise<void> {
-    if (!seat.person.owner || seat.state === 'ended') return notFound(res);
+  private async downloadFile(): Promise<{ definition: Record<string, unknown>; included: number; notCarried?: string }> {
     const definition = this.source.definition as unknown as Record<string, unknown>;
     const assets = definition['assets'];
     const entries = assets !== null && typeof assets === 'object' ? Object.values(assets as Record<string, AssetEntry>) : [];
     const { definition: joined } = await joinAssets(definition, this.pictures.sourceFor(entries));
-    const { assets: carried, ...rest } = joined;
-    const out = carried === undefined ? rest : { ...rest, assets: carried };
+    const { assets: own, ...rest } = joined;
+    const plain: Record<string, unknown> = own === undefined ? rest : { ...rest, assets: own };
+    const options = { maxIncluded: this.source.maxIncluded, maxDefinitionBytes: this.limits.definitionBytes };
+    const notCarried = (problems: readonly { message: string }[]): { definition: Record<string, unknown>; included: number; notCarried: string } => ({
+      definition: withoutIncluded(plain),
+      included: 0,
+      notCarried: terminalText(problems[0]?.message ?? 'the apps it includes could not be put in the file', 400),
+    });
+    let written: CarryResult<Record<string, unknown>>;
+    try {
+      written = withIncluded(plain, this.source.registry, { ...options, pictures: this.pictures.all });
+      if (written.ok && written.missingPictures.length > 0) {
+        // Pictures of the copies that only the asset source holds: asked for once each, checked against their entries, then written again.
+        const more = new Map(this.pictures.all);
+        const copies = Array.isArray(written.definition['included']) ? (written.definition['included'] as Record<string, unknown>[]) : [];
+        for (const m of written.missingPictures) {
+          const copy = copies.find((c) => c['id'] === m.id && c['version'] === m.version);
+          const entry = (copy?.['assets'] as Record<string, AssetEntry> | undefined)?.[m.name];
+          if (entry === undefined || more.has(m.digest)) continue;
+          const bytes = await this.pictures.get(entry);
+          if (bytes !== undefined) more.set(m.digest, bytes);
+        }
+        if (more.size > this.pictures.all.size) written = withIncluded(plain, this.source.registry, { ...options, pictures: more });
+      }
+    } catch (e) {
+      return notCarried([{ message: messageOf(e) }]);
+    }
+    if (!written.ok) return notCarried(written.problems);
+    return { definition: written.definition, included: written.carried.filter((c) => c.kind === 'definition').length };
+  }
+
+  /** What the file Download writes holds besides the app, worked out once for this run, for the words under the button. */
+  private downloadHolds(): Promise<DownloadHolds> {
+    this.holds ??= this.downloadFile().then((f) => ({ included: f.included, ...(f.notCarried === undefined ? {} : { notCarried: f.notCarried }) }));
+    return this.holds;
+  }
+
+  /**
+   * The app's definition as a file to save (`downloadFile`). Only the
+   * owner's addresses are answered: a definition holds the text of its
+   * rules, which is not for every person of a shared app, and everyone else
+   * is answered as for anything unknown.
+   */
+  private async download(seat: Seat, res: ServerResponse): Promise<void> {
+    if (!seat.person.owner || seat.state === 'ended') return notFound(res);
+    const { definition: out } = await this.downloadFile();
     // The address may have ended while the pictures were gathered.
     if (ended(seat) || res.destroyed) return;
     const body = Buffer.from(`${JSON.stringify(out, null, 2)}\n`, 'utf8');
@@ -1939,7 +1992,7 @@ class AppServer {
     if (kind === 'language') return this.chooseLanguage(seat, v, res);
     const app = seat.app;
     if (app === undefined || seat.state !== 'ready') return plain(res, 503, 'The app is not open here.');
-    const answer = await answerInfo(app, v, { developer: this.developer, ...(seat.person.owner ? { download: this.downloadName() } : {}) });
+    const answer = await answerInfo(app, v, { developer: this.developer, ...(seat.person.owner ? { download: this.downloadName(), downloadHolds: () => this.downloadHolds() } : {}) });
     if (answer === undefined) return plain(res, 400, 'That is not something App info reads.');
     // Turning a permission on or off is the person's doing; reading App info is not.
     if (v['part'] === 'setPermission') this.lastActed = Date.now();

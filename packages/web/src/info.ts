@@ -183,8 +183,40 @@ export interface AppInfoSource {
    * offers it to (the owner); null for anyone else, who is offered nothing.
    */
   downloadName?(): Maybe<string | null>;
+  /**
+   * What the host offers to save, for the person it offers it to: the name
+   * and what the file holds besides the app, as the host worked it out
+   * before anyone presses; null for anyone else. Read in place of
+   * `downloadName` when given.
+   */
+  downloadFile?(): Maybe<DownloadOffer | null>;
   /** Saves the app's definition, as an ordinary download from the host that serves the page. */
   download?(): void;
+}
+
+/** The file the host offers to save, as `AppInfoSource.downloadFile` gives it. */
+export interface DownloadOffer {
+  /** The name the file is saved under. */
+  name: string;
+  /** How many apps the file carries besides the app, so that it opens alone: 0 for an app that includes nothing. */
+  included: number;
+  /** When given, why the file holds the app without the apps it includes, in plain words: it then does not open alone. */
+  notCarried?: string;
+}
+
+/**
+ * The line under `Download this app`, true before the press: what the file
+ * holds, counted as the host counted it, and nothing about what anyone
+ * entered in the app. For a file that cannot carry the apps it includes, it
+ * says so and why, and that the file will not open alone.
+ */
+export function downloadWords(offer: DownloadOffer): string {
+  const n = Number.isSafeInteger(offer.included) && offer.included > 0 ? offer.included : 0;
+  const holds = n === 0 ? 'the app' : n === 1 ? 'the app and the app it includes' : `the app and the ${n} apps it includes`;
+  const line = `Saved as ${offer.name}. The file holds ${holds}, not what anyone entered in it.`;
+  if (typeof offer.notCarried !== 'string' || offer.notCarried.trim() === '') return line;
+  const why = clean(offer.notCarried, 300).replace(/[.\s]+$/, '');
+  return `${line} It does not hold the apps it includes, so it will not open alone: ${why}.`;
 }
 
 /** The name a saved definition may have: letters, digits, dots, hyphens and underscores, then `.oad.json`. */
@@ -556,8 +588,11 @@ export function infoPanel(
   /** `Download this app`, for the person the host offers the definition to; the host saves it, and the panel holds no address. */
   const downloadBlock = async (): Promise<HTMLElement | null> => {
     const save = ctx.source.download;
-    const name = await safe(ctx.source.downloadName?.bind(ctx.source));
-    if (save === undefined || typeof name !== 'string' || !DOWNLOAD_NAME.test(name)) return null;
+    const offer: DownloadOffer | null | undefined = ctx.source.downloadFile !== undefined
+      ? await safe(ctx.source.downloadFile.bind(ctx.source))
+      : await safe(ctx.source.downloadName?.bind(ctx.source)).then((n) => (typeof n === 'string' ? { name: n, included: 0 } : null));
+    const name = offer?.name;
+    if (save === undefined || offer === null || offer === undefined || typeof name !== 'string' || !DOWNLOAD_NAME.test(name)) return null;
     const button = h('button', { class: 'oad-btn oad-btn--small', attrs: { type: 'button', 'data-action': 'download' } }, 'Download this app') as HTMLButtonElement;
     button.addEventListener('click', () => {
       try {
@@ -566,7 +601,7 @@ export function infoPanel(
         // Nothing more to do here: the browser says how a download went.
       }
     });
-    return h('div', { class: 'oad-info-notes', attrs: { 'data-part': 'download' } }, button, h('p', { class: 'oad-muted oad-small' }, `Saved as ${name}. The file holds the app, not what anyone entered in it.`));
+    return h('div', { class: 'oad-info-notes', attrs: { 'data-part': 'download' } }, button, h('p', { class: 'oad-muted oad-small' }, downloadWords(offer)));
   };
 
   const drawPermissions = async (): Promise<void> => {

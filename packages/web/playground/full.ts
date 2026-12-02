@@ -41,7 +41,7 @@ import type { Span } from './json.ts';
 import { DEFAULT_PEOPLE, OWN } from './samples.ts';
 import { SAMPLES, SAMPLE_NAME, applyRootMode, baseStyles, e, fullHost, heldWords, here, onPageMode, pageMode as modeOfPage, windowDocument, windowStyles } from './common.ts';
 import { MAX_FILE, MAX_TEXT, counted, findingsText, hasVisual, notADefinition } from './reading.ts';
-import { carriesWords, hasPictureData, pastedWords, pictureFindings, withoutDataText } from './pictures.ts';
+import { carriesWords, hasPictureData, pastedWords, pictureFindings, pictureKey, withoutDataText } from './pictures.ts';
 import type { PictureProblem } from './pictures.ts';
 import type { FindingLine } from './reading.ts';
 import type { Mode } from './common.ts';
@@ -713,7 +713,7 @@ async function choose(name: string, push: boolean): Promise<void> {
     const taken = m.takePictures(loaded.definition);
     const definition = taken.definition;
     held = taken.bytes;
-    refused = new Map(taken.problems.map((p) => [p.name, p]));
+    refused = new Map(taken.problems.map((p) => [pictureKey(p), p]));
     original = `${JSON.stringify(definition, null, 2)}\n`;
     editor.setText(original);
     setPasted('');
@@ -969,7 +969,7 @@ function bringIn(m: typeof EngineModule, text: string, parsed: unknown, fresh: b
     refused = new Map();
   }
   for (const [digest, bytes] of taken.bytes) held.set(digest, bytes);
-  for (const p of taken.problems) refused.set(p.name, p);
+  for (const p of taken.problems) refused.set(pictureKey(p), p);
   const out = withoutDataText(text, parsed) ?? `${JSON.stringify(taken.definition, null, 2)}\n`;
   return { text: out, kept: taken.bytes.size, refused: taken.problems.length };
 }

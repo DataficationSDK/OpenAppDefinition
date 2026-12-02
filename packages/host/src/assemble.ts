@@ -666,3 +666,30 @@ export function checkInstance(source: LoadedSource, data: AppData): void {
     }
   }
 }
+
+/**
+ * The parts whose definition came with the file rather than from where the
+ * host finds definitions (`Linked.carried`), by their path joined with
+ * dots. An id in a file is a claim of the file: wherever the host shows a
+ * person what such a part is, or an approver the requests it makes, it says
+ * that the part comes with the file.
+ */
+export function carriedParts(linked: LoadedSource['linked']): Set<string> {
+  const out = new Set<string>();
+  const visit = (l: LoadedSource['linked'], path: string[], depth: number): void => {
+    if (depth > 16) return;
+    for (const [name, part] of Object.entries(l.parts ?? {})) {
+      const at = [...path, name];
+      if (part.carried === true) out.add(at.join('.'));
+      visit(part, at, depth + 1);
+    }
+  };
+  visit(linked, [], 0);
+  return out;
+}
+
+/** Requests as the page is given them: each asked by a part that came with the file says so (`partCarried`). */
+export function markCarried<T extends { part?: unknown }>(requests: readonly T[], carried: ReadonlySet<string>): (T | (T & { partCarried: true }))[] {
+  if (carried.size === 0) return [...requests];
+  return requests.map((r) => (Array.isArray(r.part) && r.part.length > 0 && carried.has(r.part.join('.')) ? { ...r, partCarried: true as const } : r));
+}

@@ -689,3 +689,22 @@ test('with appInfoInBrowser the sheet and the prompt say that answers are change
     root.dispose();
   }
 });
+
+test('a request of a part that came with the app\'s file says so beside the part\'s name; one found by the host says nothing more', async () => {
+  const { root, approver } = setup();
+  const carried = { ...capRequest({ name: 'notify', part: ['card'], required: false }), partCarried: true };
+  const found = capRequest({ name: 'readThings', part: ['savings'] });
+  // As the runtime itself marks it, when no host stands between it and the sheet.
+  const marked = { ...capRequest({ name: 'tell', part: ['badge'], required: false }), carried: true as const };
+  const pending = approver.decide([carried, found, marked], { app, principal: alice, moment: 'load' });
+  const s = sheet(root);
+  for (const k of ['card.notify', 'savings.readThings', 'badge.tell']) (s.row(k).querySelector('[data-action="details"]') as HTMLButtonElement | null)?.click();
+  const ids = (k: string): string => s.row(k).querySelector('.oad-request-ids')?.textContent ?? '';
+  assert.match(ids('card.notify'), /, asked by the included part card, which comes with this app's file/);
+  assert.match(ids('badge.tell'), /, asked by the included part badge, which comes with this app's file/);
+  assert.match(ids('savings.readThings'), /, asked by the included part savings(,|$)/);
+  assert.doesNotMatch(ids('savings.readThings'), /comes with/);
+  s.button('decline').click();
+  await pending;
+  root.dispose();
+});

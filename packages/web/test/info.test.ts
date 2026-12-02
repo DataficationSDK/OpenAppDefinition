@@ -9,8 +9,8 @@ import assert from 'node:assert/strict';
 import { Window } from 'happy-dom';
 import { outline } from '@openappdefinition/grants';
 import type { AuditRecord } from '@openappdefinition/grants';
-import { activityLine, auditView, createShell, elements } from '../src/index.ts';
-import type { ActivityPage, AppInfoSource, HostRoot, Shell } from '../src/index.ts';
+import { activityLine, auditView, createShell, downloadWords, elements } from '../src/index.ts';
+import type { ActivityPage, AppInfoSource, DownloadOffer, HostRoot, Shell } from '../src/index.ts';
 import { ScriptedSession, node, settle, view } from './paint-helpers.ts';
 
 const windows: Window[] = [];
@@ -248,4 +248,28 @@ test('What it does offers "Download this app" where the host names a file, and a
     assert.equal(t.root.layer.querySelector('[data-part="download"]'), null);
     assert.doesNotMatch(t.root.layer.textContent ?? '', /Download this app/);
   }
+});
+
+test('the line under "Download this app" says, before the press, how many apps the file holds as the host counted them, or that it cannot hold them and why', async () => {
+  const line = async (offer: unknown): Promise<string> => {
+    const t = open({ you: 'ana', downloadFile: () => offer as DownloadOffer, download: () => {} });
+    t.shell.openInfo('what');
+    await settle(16);
+    return t.root.layer.querySelector('[data-part="download"] p')?.textContent ?? '';
+  };
+  const name = 'com.example.trip.oad.json';
+  // Nothing included: the line of an app that includes nothing, to the letter.
+  assert.equal(await line({ name, included: 0 }), 'Saved as com.example.trip.oad.json. The file holds the app, not what anyone entered in it.');
+  assert.equal(await line({ name, included: 1 }), 'Saved as com.example.trip.oad.json. The file holds the app and the app it includes, not what anyone entered in it.');
+  assert.equal(await line({ name, included: 2 }), 'Saved as com.example.trip.oad.json. The file holds the app and the 2 apps it includes, not what anyone entered in it.');
+  assert.equal(
+    await line({ name, included: 0, notCarried: 'the carried copies have 71 assets together, 7 more than the 64 in force, which every host accepts' }),
+    'Saved as com.example.trip.oad.json. The file holds the app, not what anyone entered in it. It does not hold the apps it includes, so it will not open alone: the carried copies have 71 assets together, 7 more than the 64 in force, which every host accepts.',
+  );
+  // A count that is not a whole number above zero counts as none; a name that does not fit is no offer.
+  for (const included of [-1, 1.5, '3', null]) assert.equal(await line({ name, included }), 'Saved as com.example.trip.oad.json. The file holds the app, not what anyone entered in it.');
+  assert.equal(await line({ name: '../trip.oad.json', included: 2 }), '');
+  assert.equal(await line(null), '');
+  // The words alone, as other pages may use them.
+  assert.equal(downloadWords({ name: 'a.oad.json', included: 3 }), 'Saved as a.oad.json. The file holds the app and the 3 apps it includes, not what anyone entered in it.');
 });

@@ -40,7 +40,7 @@ export type { DeviceAbility, PageAbilities, PageAbility, PageDevices, PageDevice
 export { NOTIFICATION_BOUNDS, NotificationStore, PAGE_BODY_CHARS, pageNotification } from './notifications.ts';
 export type { KeptNotification, NotificationBounds, PageNotification } from './notifications.ts';
 export { INFO_PARTS, answerInfo } from './info.ts';
-export type { InfoOptions, InfoPart } from './info.ts';
+export type { DownloadHolds, InfoOptions, InfoPart } from './info.ts';
 export { validateDecisions } from './decisions.ts';
 export { limitWords, sizeWords, terminalText } from './text.ts';
 export { writeFileAtomic } from './fsutil.ts';

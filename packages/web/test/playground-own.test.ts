@@ -211,3 +211,38 @@ test('hostile documents reach nothing outside the app’s window and keep the pa
   assert.deepEqual(elsewhere(b.requests, (server as Served).origin), [], 'nothing was asked of another origin');
   assert.equal(await b.value('window.__pwned === undefined'), true);
 });
+
+test('a file that carries its part opens on its own: the part and its picture are drawn, the picture data leaves the text and comes back on save', { skip: SKIP }, async () => {
+  const b = browser as Browser;
+  const { makeAssetEntry } = await import('@openappdefinition/core');
+  const { gif } = await import('../../core/test/pictures.ts');
+  const made = makeAssetEntry(gif(5, 3, [20, 40, 220]), { withData: true });
+  assert.ok(made.ok);
+  const part = {
+    ...definition({ name: 'Carried part', body: { control: 'core:stack', children: [{ control: 'core:text', props: { value: 'Hello from the carried part' } }, { control: 'core:image', props: { source: 'asset:photo', alt: 'Part photo', size: 'small' } }] } }),
+    id: 'com.example.mine.part',
+    assets: { photo: made.entry },
+    exports: { views: ['home'] },
+  };
+  const app = definition({
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } }, definitions: { part: { id: 'com.example.mine.part', version: '^1.0.0' } } },
+    body: { part: 'part', view: 'home' },
+    extra: { parts: { part: { definition: 'part' } }, included: [part] },
+  });
+  await own(b);
+  const path = join(files, 'carried.oad.json');
+  writeFileSync(path, JSON.stringify(app, null, 2));
+  await b.send('DOM.getDocument', { depth: 0 });
+  const input = (await b.send('Runtime.evaluate', { expression: "window.__pg.ui().querySelector('.oadpg-file-input')" })) as { result: { objectId: string } };
+  await b.send('DOM.setFileInputFiles', { files: [path], objectId: input.result.objectId });
+  await checked(b, 'passes');
+  await running(b);
+  assert.match(String(await b.value('window.__pg.appText()')), /Hello from the carried part/);
+  const photo = await until('the carried part\'s picture', () => b.value(`(() => { const r = window.__pg.appRoot(); const img = r && [...r.querySelectorAll('img')].find((i) => i.alt === 'Part photo'); return img && img.complete && img.naturalWidth > 0 ? [img.naturalWidth, img.naturalHeight] : null; })()`));
+  assert.deepEqual(photo, [5, 3]);
+  // The editor holds the copy without the data of its picture, and says the document carries it.
+  const text = String(await b.value('window.__pg.editor().value'));
+  assert.equal(text.includes(made.entry.data!.slice(0, 24)), false);
+  assert.equal((JSON.parse(text) as { included: { assets: { photo: object } }[] }).included[0]!.assets.photo.hasOwnProperty('data'), false);
+  assert.match(String(await b.value("window.__pg.ui().querySelector('.oadpg-carries').textContent")), /Carries 1 picture/);
+});

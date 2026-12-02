@@ -4,9 +4,11 @@
  * sizes every host accepts (core section 18.1), handed to the host for the
  * app's assets that come without data, and put back when the document is
  * saved. The engine (`engine.ts`) offers these to the rest of the
- * playground, so that the core package arrives with the engine.
+ * playground, so that the core package arrives with the engine. The pictures
+ * of the copies a document carries in `included` are taken out, held and
+ * put back as its own are.
  */
-import { beyondFloor, encodeBase64, pictureHasLocation, readPictureHeader, splitAssets } from '@openappdefinition/core';
+import { beyondFloor, encodeBase64, includedBeyondFloor, pictureHasLocation, readPictureHeader, splitAssets } from '@openappdefinition/core';
 import type { AssetSource } from '@openappdefinition/core';
 import type { PictureProblem } from './pictures.ts';
 
@@ -29,6 +31,16 @@ function assetPointer(name: string): string {
   return `/assets/${name.replace(/~/g, '~0').replace(/\//g, '~1')}`;
 }
 
+/** The index in `included` of each definition a document carries, with the copy. */
+function carriedDefinitions(doc: unknown): [number, Entry][] {
+  if (!isRecord(doc) || !Object.hasOwn(doc, 'included') || !Array.isArray(doc['included'])) return [];
+  const out: [number, Entry][] = [];
+  (doc['included'] as unknown[]).forEach((copy, i) => {
+    if (isRecord(copy) && Object.hasOwn(copy, 'oad') && !Object.hasOwn(copy, 'oadDesign')) out.push([i, copy]);
+  });
+  return out;
+}
+
 /** A document's pictures taken out of it: the definition without `data`, the bytes kept by digest, and the pictures that were not kept. */
 export interface TakenPictures {
   definition: unknown;
@@ -46,20 +58,47 @@ export interface TakenPictures {
  * words that never repeat its data.
  */
 export function takePictures(doc: unknown): TakenPictures {
-  const over = beyondFloor(doc);
-  const total = over.find((e) => e.code === 'asset.totalBeyondFloor');
-  const tooLong = new Map(over.filter((e) => e.code === 'asset.dataBeyondFloor').map((e) => [e.pointer, e]));
+  const mine = beyondFloor(doc);
+  const own = takeOwnPictures(doc, mine.find((e) => e.code === 'asset.totalBeyondFloor'), new Map(mine.filter((e) => e.code === 'asset.dataBeyondFloor').map((e) => [e.pointer, e])), '');
+  const copies = carriedDefinitions(doc);
+  if (copies.length === 0) return own;
+  // The pictures of the copies, held to the sizes every host accepts for carried copies together, each at its copy's pointer.
+  const over = includedBeyondFloor(doc);
+  const total = over.find((e) => e.code === 'included.assetTotalBeyondFloor');
+  const tooLong = new Map(over.filter((e) => e.code === 'included.assetDataBeyondFloor').map((e) => [e.pointer, e]));
+  const included = [...((doc as Entry)['included'] as unknown[])];
+  const bytes = new Map(own.bytes);
+  const problems = [...own.problems];
+  for (const [i, copy] of copies) {
+    const at = `/included/${i}`;
+    const taken = takeOwnPictures(copy, total, tooLong, at);
+    for (const [digest, b] of taken.bytes) if (!bytes.has(digest)) bytes.set(digest, b);
+    problems.push(...taken.problems);
+    included[i] = taken.definition;
+  }
+  return { definition: { ...(own.definition as Entry), included }, bytes, problems };
+}
+
+type Excess = { code: string; message: string };
+
+/**
+ * The pictures of one definition taken out of it: `total`, when given, is
+ * why none of its pictures is kept; `tooLong` names, by the pointer of its
+ * `data` in the document (the definition is at `at` in it), each picture
+ * longer than one may be.
+ */
+function takeOwnPictures(doc: unknown, total: Excess | undefined, tooLong: ReadonlyMap<string, Excess>, at: string): TakenPictures {
   const split = splitAssets(doc);
   const problems: PictureProblem[] = [];
   const bytes = total === undefined ? split.bytes : new Map<string, Uint8Array>();
   for (const [name, entry] of assetEntries(doc)) {
     if (!Object.hasOwn(entry, 'data')) continue;
     const digest = typeof entry['digest'] === 'string' ? entry['digest'] : undefined;
-    const long = tooLong.get(`${assetPointer(name)}/data`);
+    const long = tooLong.get(`${at}${assetPointer(name)}/data`);
     const broken = split.problems.find((p) => p.name === name);
     const problem = total ?? long ?? broken;
     if (problem === undefined) continue;
-    problems.push({ name, digest, code: problem.code, message: problem.message });
+    problems.push({ name, ...(at === '' ? {} : { at }), digest, code: problem.code, message: problem.message });
     if (long !== undefined && digest !== undefined) bytes.delete(digest);
   }
   return { definition: split.definition, bytes, problems };
@@ -71,7 +110,9 @@ export function takePictures(doc: unknown): TakenPictures {
  * size found and the size accepted. Undefined when it is within both.
  */
 export function beyondHosts(definition: unknown): string | undefined {
-  const over = beyondFloor(definition).filter((e) => e.code === 'document.beyondFloor' || e.code === 'asset.countBeyondFloor');
+  const own = beyondFloor(definition).filter((e) => e.code === 'document.beyondFloor' || e.code === 'asset.countBeyondFloor');
+  const carried = includedBeyondFloor(definition).filter((e) => e.code === 'included.countBeyondFloor' || e.code === 'included.sizeBeyondFloor' || e.code === 'included.assetCountBeyondFloor');
+  const over = [...own, ...carried];
   if (over.length === 0) return undefined;
   return over.map((e) => e.message.charAt(0).toUpperCase() + e.message.slice(1)).join('; ');
 }
@@ -110,31 +151,54 @@ export function pictureSource(held: ReadonlyMap<string, Uint8Array>): AssetSourc
   };
 }
 
+/** The entries of `assets` with their `data` put back where the picture is held (by digest, of the type the entry says), and how many. */
+function joinedAssets(assets: Entry, held: ReadonlyMap<string, Uint8Array>): { assets: Entry; joined: number } {
+  let joined = 0;
+  const next: Entry = {};
+  for (const name of Object.keys(assets)) {
+    const entry = assets[name];
+    next[name] = entry;
+    if (!isRecord(entry) || Object.hasOwn(entry, 'data')) continue;
+    const bytes = typeof entry['digest'] === 'string' ? held.get(entry['digest']) : undefined;
+    if (bytes === undefined || readPictureHeader(bytes)?.type !== entry['type']) continue;
+    next[name] = { ...entry, data: encodeBase64(bytes) };
+    joined++;
+  }
+  return { assets: next, joined };
+}
+
 /**
  * The definition as a file holds it: every entry of its `assets` whose
  * picture is held (by digest, of the type the entry says) with its `data`
- * put back, the others as their entry alone, and `assets` the last member.
- * `joined` counts the entries given their data.
+ * put back, the others as their entry alone, and `assets` after the other
+ * members, then `included` when there is one. The pictures of each
+ * definition it carries in `included` are put back the same way, each copy
+ * keeping the order of its members. `joined` counts the entries given their
+ * data.
  */
 export function withPictures(definition: unknown, held: ReadonlyMap<string, Uint8Array>): { definition: unknown; joined: number } {
-  if (definition === null || typeof definition !== 'object' || Array.isArray(definition) || !Object.hasOwn(definition, 'assets')) return { definition, joined: 0 };
-  const doc = definition as Record<string, unknown>;
-  const assets = doc['assets'];
-  if (assets === null || typeof assets !== 'object' || Array.isArray(assets)) return { definition, joined: 0 };
+  if (!isRecord(definition)) return { definition, joined: 0 };
+  const doc = definition;
   let joined = 0;
-  const next: Record<string, unknown> = {};
-  for (const name of Object.keys(assets)) {
-    const entry = (assets as Record<string, unknown>)[name];
-    next[name] = entry;
-    if (entry === null || typeof entry !== 'object' || Array.isArray(entry) || Object.hasOwn(entry, 'data')) continue;
-    const e = entry as Record<string, unknown>;
-    const bytes = typeof e['digest'] === 'string' ? held.get(e['digest']) : undefined;
-    if (bytes === undefined || readPictureHeader(bytes)?.type !== e['type']) continue;
-    next[name] = { ...e, data: encodeBase64(bytes) };
-    joined++;
+  const own = isRecord(doc['assets']) && Object.hasOwn(doc, 'assets') ? joinedAssets(doc['assets'], held) : undefined;
+  joined += own?.joined ?? 0;
+  const copies = carriedDefinitions(doc);
+  let included: unknown[] | undefined;
+  if (copies.length > 0) {
+    included = [...(doc['included'] as unknown[])];
+    for (const [i, copy] of copies) {
+      if (!Object.hasOwn(copy, 'assets') || !isRecord(copy['assets'])) continue;
+      const put = joinedAssets(copy['assets'], held);
+      if (put.joined === 0) continue;
+      joined += put.joined;
+      included[i] = { ...copy, assets: put.assets };
+    }
   }
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(doc)) if (key !== 'assets') out[key] = doc[key];
-  out['assets'] = next;
+  if (own === undefined && included === undefined) return { definition, joined: 0 };
+  const out: Entry = {};
+  for (const key of Object.keys(doc)) if (key !== 'assets' && key !== 'included') out[key] = doc[key];
+  if (own !== undefined) out['assets'] = own.assets;
+  else if (Object.hasOwn(doc, 'assets')) out['assets'] = doc['assets'];
+  if (Object.hasOwn(doc, 'included')) out['included'] = included ?? doc['included'];
   return { definition: out, joined };
 }

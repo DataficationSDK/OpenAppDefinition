@@ -22,7 +22,7 @@ import { phraseExpression } from '@openappdefinition/inspect';
 import { CORE_CATALOG_DIRECTORY } from '@openappdefinition/core/node';
 import type { ApprovalContext, ApprovalRequest, Approver, Decision } from '@openappdefinition/runtime';
 import { changeWords, durationWords, pricingWords, rateWords, requestKey, requestTags, requestWords, segmentsText } from '@openappdefinition/web';
-import { assembleHost, checkInstance, checkPeople, closeMsOf, loadInstance, servedSurfaces, settleWork } from './assemble.ts';
+import { assembleHost, carriedParts, checkInstance, checkPeople, closeMsOf, loadInstance, servedSurfaces, settleWork } from './assemble.ts';
 import { openAppData } from './data.ts';
 import { HostError, messageOf } from './errors.ts';
 import { loadSource } from './source.ts';
@@ -133,9 +133,11 @@ function coreScope(contract: unknown, scope: { name?: unknown; description?: unk
  * app that asks, the text of a limit) or from a catalog other than the
  * bundled core catalog (a scope's words) is written as a JSON string, so
  * that none of it can end its quotation and go on in the host's words.
- * `closer` holds what deserves a closer look.
+ * `closer` holds what deserves a closer look. `carried` says that the part
+ * that asks came with the file (`Linked.carried`): its name and id are what
+ * the file says, which this host does not vouch for, and the words say so.
  */
-export function describeRequest(request: ApprovalRequest, index: number, count: number): { text: string; closer: string[] } {
+export function describeRequest(request: ApprovalRequest, index: number, count: number, carried = false): { text: string; closer: string[] } {
   const t = (v: unknown, max = 400): string => terminalText(v, max);
   const q = (v: unknown, max = 400): string => JSON.stringify(terminalText(v, max));
   // Every text of the request is cleaned for a terminal before anything is worded from it, so no escape sequence leaves a trace.
@@ -175,13 +177,13 @@ export function describeRequest(request: ApprovalRequest, index: number, count: 
     const pricing = r.provider.pricing === undefined ? undefined : pricingWords(r.provider.pricing);
     out.push(`   Through: ${name === '' ? `[${t(r.provider.id, 160)}]` : `${name} [${t(r.provider.id, 160)}]`}${pricing === undefined ? '' : `. ${t(pricing.text, 300)}`}`);
   }
-  if (r.part.length > 0) out.push(`   Asked by the included app ${q(r.part.join(' > '), 200)}, on its own behalf.`);
+  if (r.part.length > 0) out.push(`   Asked by the included app ${q(r.part.join(' > '), 200)}${carried ? ', which comes with this file' : ''}, on its own behalf.`);
   out.push(`   ${r.required ? 'The app cannot open without it.' : 'The app works without it; what needs it is unavailable.'}`);
   return { text: out.join('\n'), closer };
 }
 
 /** An approver that asks in the terminal: one summary of everything asked at one moment, answered by one act. */
-function terminalApprover(read: Lines, write: (text: string) => void, approveAll: boolean, record: { asked: string[]; declined: string[] }): Approver {
+function terminalApprover(read: Lines, write: (text: string) => void, approveAll: boolean, record: { asked: string[]; declined: string[] }, carried: ReadonlySet<string> = new Set()): Approver {
   let ended = false;
   return {
     async decide(requests: ApprovalRequest[], ctx: ApprovalContext) {
@@ -194,7 +196,7 @@ function terminalApprover(read: Lines, write: (text: string) => void, approveAll
       let closer = false;
       for (const [i, r] of list.entries()) {
         record.asked.push(requestKey(r));
-        const d = describeRequest(r, i + 1, list.length);
+        const d = describeRequest(r, i + 1, list.length, r.part.length > 0 && carried.has(r.part.join('.')));
         if (d.closer.length > 0) closer = true;
         write(`\n${d.text}\n`);
       }
@@ -246,7 +248,7 @@ export async function approveInTerminal(options: ApproveOptions): Promise<Approv
   // Optional requests are reviewed here too, so that an agent served alone later finds them decided.
   let assembled: ReturnType<typeof assembleHost>;
   try {
-    assembled = assembleHost(source, data, { approver: terminalApprover(read, write, options.approveAll === true, record), surfaces: servedSurfaces(source, { visual: true, agent: true }), askOptional: 'load' });
+    assembled = assembleHost(source, data, { approver: terminalApprover(read, write, options.approveAll === true, record, carriedParts(source.linked)), surfaces: servedSurfaces(source, { visual: true, agent: true }), askOptional: 'load' });
   } catch (e) {
     // A file of the data directory that cannot be read back: nothing was changed, and the instance is free again.
     read.close();

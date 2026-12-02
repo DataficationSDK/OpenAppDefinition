@@ -1,11 +1,12 @@
 /**
- * The pictures an app carries in its own file (`assets`), as a host shows
- * them: a document is taken apart where it comes in, its pictures held to the
+ * The pictures an app carries in its own file (`assets`, and the `assets` of
+ * the copies it carries in `included`), as a host shows them: a document is
+ * taken apart where it comes in, its pictures held to the
  * sizes every host accepts and their bytes kept by digest; an asset reference
  * is resolved in the definition of the part that draws it; bytes from
  * anywhere else are checked against the entry before they are shown.
  */
-import { ASSET_MAX_SIDE, FLOOR_ASSET_BYTES, beyondFloor, digestBytesSync, parseAssetRef, readPictureHeader, splitAssets } from '@openappdefinition/core';
+import { ASSET_MAX_SIDE, FLOOR_ASSET_BYTES, beyondFloor, copyKind, digestBytesSync, includedBeyondFloor, parseAssetRef, readPictureHeader, splitAssets } from '@openappdefinition/core';
 import type { AssetEntry, AssetSource, Linked } from '@openappdefinition/core';
 
 /** A name or id as it may appear in words: cut short and quoted. */
@@ -39,17 +40,67 @@ export type TakenApart<T> = { ok: true; definition: T; bytes: Map<string, Uint8A
  * words name the asset and what is wrong, and never hold any of its `data`.
  * `what` names the document in those words, such as `The app` or
  * `The included app "com.example.part"`.
+ *
+ * The copies a definition carries in `included` are taken apart the same
+ * way, in the same call: their pictures together are held to the sizes every
+ * host accepts for carried copies, each carried definition loses the `data`
+ * of its assets, and their bytes join the definition's own by digest. The
+ * order of every member and of `included` is kept.
  */
 export function takeApartAssets<T>(definition: T, what = 'The app'): TakenApart<T> {
   const bounds = assetBoundsWords(definition, what);
   if (bounds !== undefined) return { ok: false, message: bounds };
   const split = splitAssets(definition);
-  if (split.problems.length > 0) {
-    const listed = split.problems.slice(0, 5).map((p) => `the picture ${quoted(p.name)} cannot be shown: ${p.message}`);
-    const more = split.problems.length > 5 ? `; and ${split.problems.length - 5} more` : '';
-    return { ok: false, message: `${what} carries a picture this host cannot use: ${listed.join('; ')}${more}.` };
+  if (split.problems.length > 0) return { ok: false, message: `${what} carries a picture this host cannot use: ${problemWords(split.problems)}.` };
+  const carried = takeApartIncluded(split.definition, what);
+  if (!carried.ok) return carried;
+  for (const [digest, bytes] of carried.bytes) if (!split.bytes.has(digest)) split.bytes.set(digest, bytes);
+  return { ok: true, definition: carried.definition, bytes: split.bytes };
+}
+
+function problemWords(problems: readonly { name: string; message: string }[]): string {
+  const listed = problems.slice(0, 5).map((p) => `the picture ${quoted(p.name)} cannot be shown: ${p.message}`);
+  return `${listed.join('; ')}${problems.length > 5 ? `; and ${problems.length - 5} more` : ''}`;
+}
+
+/** The sizes of the pictures of carried copies that every host accepts, as `includedBeyondFloor` names them. */
+const INCLUDED_PICTURE_SIZES = new Set(['included.assetCountBeyondFloor', 'included.assetDataBeyondFloor', 'included.assetTotalBeyondFloor']);
+
+/**
+ * The carried copies of a definition (its `included`) taken apart as the
+ * definition's own pictures are: refused when their pictures together are
+ * beyond the sizes every host accepts (`includedBeyondFloor`) or when the
+ * `data` of an asset of a carried definition breaks a rule. Each carried
+ * definition loses the `data` of its assets, whose bytes are kept by digest;
+ * every other entry, and every other member, stays as it was, in its place.
+ * A definition without `included`, or whose copies hold no `data`, is given
+ * back as it came.
+ */
+function takeApartIncluded<T>(definition: T, what: string): TakenApart<T> {
+  const included = definition !== null && typeof definition === 'object' && Object.hasOwn(definition, 'included') ? (definition as Record<string, unknown>)['included'] : undefined;
+  const bytes = new Map<string, Uint8Array>();
+  if (!Array.isArray(included)) return { ok: true, definition, bytes };
+  const over = includedBeyondFloor(definition).filter((e) => INCLUDED_PICTURE_SIZES.has(e.code));
+  if (over.length > 0) return { ok: false, message: `${what} carries more pictures in the apps it includes than this host takes: ${over.map((e) => e.message).join('; ')}.` };
+  let changed = false;
+  const next: unknown[] = [];
+  for (const entry of included as unknown[]) {
+    const assets = copyKind(entry) === 'definition' ? (entry as Record<string, unknown>)['assets'] : undefined;
+    if (assets === null || typeof assets !== 'object' || !Object.values(assets).some((a) => a !== null && typeof a === 'object' && Object.hasOwn(a, 'data'))) {
+      next.push(entry);
+      continue;
+    }
+    const split = splitAssets(entry);
+    if (split.problems.length > 0) {
+      const id = (entry as { id?: unknown }).id;
+      return { ok: false, message: `${what} carries the included app ${quoted(typeof id === 'string' ? id : 'without an id')} with a picture this host cannot use: ${problemWords(split.problems)}.` };
+    }
+    for (const [digest, b] of split.bytes) if (!bytes.has(digest)) bytes.set(digest, b);
+    changed = true;
+    next.push(split.definition);
   }
-  return { ok: true, definition: split.definition, bytes: split.bytes };
+  if (!changed) return { ok: true, definition, bytes };
+  return { ok: true, definition: { ...(definition as Record<string, unknown>), included: next } as T, bytes };
 }
 
 /** The linked definition of a part path (`[]` for the app itself), or undefined when there is no such part. */

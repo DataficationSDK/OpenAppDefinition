@@ -8,6 +8,10 @@
  * document carries, and the findings for pictures that came in and could
  * not be kept. Taking the bytes apart and putting them back is the engine's
  * (`engine.ts`), which holds the core package.
+ *
+ * The copies a document carries in `included` hold pictures of their own:
+ * each carried definition's `assets` are treated as the document's own are,
+ * at the pointer of that copy (`/included/<index>`).
  */
 import { readJson } from './json.ts';
 import type { Diagnostic } from '@openappdefinition/core';
@@ -22,6 +26,8 @@ function isRecord(value: unknown): value is Entry {
 export interface PictureProblem {
   /** The asset's name. */
   name: string;
+  /** For a picture of a copy the document carries, the pointer of that copy, such as `/included/0`; absent for the document's own. */
+  at?: string;
   /** The entry's `digest` as it came, when it was a string. */
   digest: string | undefined;
   /** The code a host or a validator gives the problem, such as `asset.digestMismatch`. */
@@ -42,9 +48,32 @@ export function assetEntries(doc: unknown): [string, Entry][] {
   return out;
 }
 
-/** Whether an entry of a definition's `assets` holds `data`. */
+/** The definitions whose `assets` a document holds pictures in: the document itself (at `''`) and each definition it carries in `included` (at `/included/<index>`). */
+export function pictureSites(doc: unknown): { at: string; doc: Entry }[] {
+  if (!isRecord(doc)) return [];
+  const out: { at: string; doc: Entry }[] = [{ at: '', doc }];
+  const included = Object.hasOwn(doc, 'included') ? doc['included'] : undefined;
+  if (Array.isArray(included)) {
+    included.forEach((copy, i) => {
+      if (isRecord(copy) && Object.hasOwn(copy, 'oad') && !Object.hasOwn(copy, 'oadDesign')) out.push({ at: `/included/${i}`, doc: copy });
+    });
+  }
+  return out;
+}
+
+/** Every entry of `assets` of the document and of the definitions it carries, with the pointer of the definition it is in. */
+export function allAssetEntries(doc: unknown): { at: string; name: string; entry: Entry; of: Entry }[] {
+  return pictureSites(doc).flatMap((site) => assetEntries(site.doc).map(([name, entry]) => ({ at: site.at, name, entry, of: site.doc })));
+}
+
+/** The key a picture that was not kept is remembered by: its name for the document's own, the pointer of its entry for a copy's. */
+export function pictureKey(p: { at?: string; name: string }): string {
+  return p.at === undefined || p.at === '' ? p.name : `${p.at}${assetPointer(p.name)}`;
+}
+
+/** Whether an entry of a definition's `assets`, or of a definition it carries, holds `data`. */
 export function hasPictureData(doc: unknown): boolean {
-  return assetEntries(doc).some(([, entry]) => Object.hasOwn(entry, 'data'));
+  return allAssetEntries(doc).some(({ entry }) => Object.hasOwn(entry, 'data'));
 }
 
 /** A name as a token of a JSON Pointer. */
@@ -70,13 +99,13 @@ function space(c: string | undefined): boolean {
  * the caller then writes the definition anew.
  */
 export function withoutDataText(text: string, doc: unknown): string | undefined {
-  const names = assetEntries(doc).filter(([, entry]) => Object.hasOwn(entry, 'data')).map(([name]) => name);
-  if (names.length === 0) return text;
+  const pointers = allAssetEntries(doc).filter(({ entry }) => Object.hasOwn(entry, 'data')).map(({ at, name }) => `${at}${assetPointer(name)}/data`);
+  if (pointers.length === 0) return text;
   const reading = readJson(text);
   if (reading.error !== undefined) return undefined;
   const cuts: [number, number][] = [];
-  for (const name of names) {
-    const span = reading.spans.get(`${assetPointer(name)}/data`);
+  for (const pointer of pointers) {
+    const span = reading.spans.get(pointer);
     if (span?.name === undefined) return undefined;
     let from = span.name;
     let to = span.end;
@@ -118,7 +147,7 @@ export function sizeWords(bytes: number): string {
 export function carriesWords(doc: unknown, held: ReadonlyMap<string, Uint8Array>): string {
   let count = 0;
   let bytes = 0;
-  for (const [, entry] of assetEntries(doc)) {
+  for (const { entry } of allAssetEntries(doc)) {
     const digest = entry['digest'];
     const b = typeof digest === 'string' ? held.get(digest) : undefined;
     if (b === undefined) continue;
@@ -140,7 +169,8 @@ function quoted(name: string): string {
  * digest whose picture the playground does not hold. A host refuses a
  * document whose `data` breaks a rule, so the playground does not run it
  * either; taking the entry out, or bringing the document in again with a
- * picture that can be used, clears it.
+ * picture that can be used, clears it. `refused` is keyed by `pictureKey`,
+ * and the entries of the copies the document carries are read as its own.
  *
  * And a warning for each entry whose held picture tells where it was taken
  * (its digest is in `located`): the app runs and shows the picture as it is,
@@ -148,24 +178,26 @@ function quoted(name: string): string {
  */
 export function pictureFindings(doc: unknown, held: ReadonlyMap<string, Uint8Array>, refused: ReadonlyMap<string, PictureProblem>, located: ReadonlySet<string> = new Set()): Diagnostic[] {
   const out: Diagnostic[] = [];
-  for (const [name, entry] of assetEntries(doc)) {
+  for (const { at, name, entry, of } of allAssetEntries(doc)) {
     const digest = entry['digest'];
+    const id = of['id'];
+    const shown = at === '' ? quoted(name) : `${quoted(name)} of the included app ${quoted(typeof id === 'string' ? id : '')}`;
     if (typeof digest === 'string' && held.has(digest) && located.has(digest)) {
       out.push({
         code: 'asset.location',
         severity: 'warning',
-        pointer: assetPointer(name),
-        message: `The picture ${quoted(name)} tells where it was taken: its hidden data holds the location, which anyone who has the app's file can read; oad asset clean removes it.`,
+        pointer: `${at}${assetPointer(name)}`,
+        message: `The picture ${shown} tells where it was taken: its hidden data holds the location, which anyone who has the app's file can read; oad asset clean removes it.`,
       });
     }
-    const problem = refused.get(name);
+    const problem = refused.get(pictureKey({ at, name }));
     if (problem === undefined || problem.digest !== digest) continue;
     if (typeof digest === 'string' && held.has(digest)) continue;
     out.push({
       code: problem.code,
       severity: 'error',
-      pointer: assetPointer(name),
-      message: `The picture ${quoted(name)} was taken out of the text and not kept, as a host would not show it: ${problem.message}. Take the entry out, or bring the document in again with a picture that can be used.`,
+      pointer: `${at}${assetPointer(name)}`,
+      message: `The picture ${shown} was taken out of the text and not kept, as a host would not show it: ${problem.message}. Take the entry out, or bring the document in again with a picture that can be used.`,
     });
   }
   return out;

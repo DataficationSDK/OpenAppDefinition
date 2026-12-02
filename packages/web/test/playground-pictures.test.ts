@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FLOOR_ASSET_DATA_CHARS, FLOOR_ASSETS_DATA_CHARS, definitionDigestSync, digestBytesSync, encodeBase64, makeAssetEntry } from '@openappdefinition/core';
-import { carriesWords, hasPictureData, pastedWords, pictureFindings, sizeWords, withoutDataText } from '../playground/pictures.ts';
+import { carriesWords, hasPictureData, pastedWords, pictureFindings, pictureKey, sizeWords, withoutDataText } from '../playground/pictures.ts';
 import { beyondHosts, locatedPictures, pictureSource, takePictures, withPictures } from '../playground/picture-bytes.ts';
 import { iptcData, jpegWith, photoshopResource, photoshopSegment, placeXmpPacket, xmpSegment } from '../../core/test/located-pictures.ts';
 import { png } from '../../core/test/pictures.ts';
@@ -166,4 +166,44 @@ test('a held picture that names its place only in words, in XMP or in IPTC data,
   const findings = pictureFindings(taken.definition, taken.bytes, new Map(), located);
   assert.deepEqual(findings.map((f) => [f.code, f.severity, f.pointer]), [['asset.location', 'warning', '/assets/xmp'], ['asset.location', 'warning', '/assets/iptc']]);
   assert.match(findings[1]!.message, /^The picture "iptc" tells where it was taken: .*oad asset clean removes it\.$/);
+});
+
+test('the pictures of the copies a document carries leave the text, are held beside it and come back on save, as its own do', () => {
+  const entryOf = (rgb: [number, number, number]) => {
+    const made = makeAssetEntry(png(3, 2, rgb), { withData: true });
+    if (!made.ok) throw new Error(made.message);
+    return made.entry;
+  };
+  const red = entryOf([200, 10, 10]);
+  const blue = entryOf([10, 10, 200]);
+  const copy = { oad: '0.2', id: 'com.example.carriedpart', version: '1.0.0', assets: { photo: blue } };
+  const design = { oadDesign: '0.2', id: 'com.example.look', version: '1.0.0', tokens: {} };
+  const doc = { oad: '0.2', id: 'com.example.carrier', version: '1.0.0', assets: { logo: red }, included: [copy, design] };
+  const text = `${JSON.stringify(doc, null, 2)}\n`;
+  assert.equal(hasPictureData({ ...doc, assets: {} }), true, 'data in a copy counts');
+  const taken = takePictures(doc);
+  assert.deepEqual(taken.problems, []);
+  assert.ok(taken.bytes.has(red.digest) && taken.bytes.has(blue.digest));
+  const kept = taken.definition as { included: [{ assets: { photo: object } }, unknown] };
+  assert.equal(Object.hasOwn(kept.included[0]!.assets!.photo, 'data'), false);
+  assert.equal(kept.included[1], design);
+  // The text loses every data member, and nothing else.
+  const cut = withoutDataText(text, doc)!;
+  assert.deepEqual(JSON.parse(cut), kept);
+  assert.equal(carriesWords(kept, taken.bytes), 'Carries 2 pictures, 1 KB');
+  // Saved, both come back, each where it was; the copy keeps its members' order.
+  const saved = withPictures(kept, taken.bytes);
+  assert.equal(saved.joined, 2);
+  assert.deepEqual(saved.definition, doc);
+  assert.deepEqual(Object.keys(saved.definition as object), ['oad', 'id', 'version', 'assets', 'included']);
+  // A copy's picture that breaks a rule is not kept, and is said at the copy's pointer.
+  const broken = { ...doc, included: [{ ...copy, assets: { photo: { ...blue, type: 'image/gif' } } }] };
+  const refusedTaken = takePictures(broken);
+  assert.equal(refusedTaken.problems.length, 1);
+  assert.equal(refusedTaken.problems[0]!.at, '/included/0');
+  const refused = new Map(refusedTaken.problems.map((p) => [pictureKey(p), p]));
+  const findings = pictureFindings(refusedTaken.definition, refusedTaken.bytes, refused);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0]!.pointer, '/included/0/assets/photo');
+  assert.match(findings[0]!.message, /^The picture "photo" of the included app "com\.example\.carriedpart" was taken out of the text and not kept/);
 });

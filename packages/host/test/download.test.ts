@@ -31,7 +31,7 @@ test('the owner is offered the definition under the app id\'s name and saves it 
 
   const offered = await ana.info('download');
   assert.equal(offered.status, 200);
-  assert.deepEqual(offered.value, { name: 'com.example.hostcounter.oad.json' });
+  assert.deepEqual(offered.value, { name: 'com.example.hostcounter.oad.json', included: 0 });
   const port = Number(new URL(running.url).port);
   const anaPath = new URL(addressOf(running, 'ana')).pathname;
   const file = await raw(port, { path: `${anaPath}download` });

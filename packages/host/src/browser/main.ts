@@ -236,10 +236,12 @@ const info: AppInfoSource = {
   people: (after) => postJson('info', { part: 'people', ...(after === undefined ? {} : { after }) }) as never,
   activity: (after) => postJson('info', { part: 'activity', ...(after === undefined ? {} : { after }) }) as never,
   ...(data.developer ? { report: () => postJson('info', { part: 'report' }) as never, records: () => postJson('info', { part: 'records' }) as never } : {}),
-  // The host names the file for the owner alone; anyone else is refused, and offered nothing.
-  downloadName: async () => {
-    const r = (await postJson('info', { part: 'download' }).catch(() => undefined)) as { name?: unknown } | undefined;
-    return typeof r?.name === 'string' ? r.name : null;
+  // The host names the file, and says what it holds besides the app, for the owner alone; anyone else is refused, and offered nothing.
+  downloadFile: async () => {
+    const r = (await postJson('info', { part: 'download' }).catch(() => undefined)) as { name?: unknown; included?: unknown; notCarried?: unknown } | undefined;
+    if (typeof r?.name !== 'string') return null;
+    const included = typeof r.included === 'number' && Number.isSafeInteger(r.included) && r.included > 0 ? r.included : 0;
+    return { name: r.name, included, ...(typeof r.notCarried === 'string' ? { notCarried: r.notCarried } : {}) };
   },
   // An ordinary download from the host that served the page, which answers it with the file to save; asked for only
   // while the stream is proved, like every other request, so that nothing is saved from whatever else holds the port.

@@ -254,12 +254,13 @@ test('after an app is started in place of a running one, the same address gives 
   assert.equal(after.headers.get('content-type'), 'image/gif');
 });
 
-test('the download gives the definition with its pictures inside, last in the file, which loads again with the same digest', async (t) => {
+test('the download gives the definition with its pictures inside, after its other members and before the copy of its part, which loads again with the same digest', async (t) => {
   const s = await served(t);
   const file = await raw(s.port, { path: `${s.at('ana')}download` });
   assert.equal(file.status, 200);
   const saved = JSON.parse(file.body) as Record<string, unknown> & { assets: Record<string, AssetEntry> };
-  assert.equal(Object.keys(saved).at(-1), 'assets');
+  assert.deepEqual(Object.keys(saved).slice(-2), ['assets', 'included']);
+  assert.deepEqual((saved['included'] as Record<string, unknown>[]).map((c) => c['id']), ['com.example.pictures.part']);
   assert.equal(digestSync(saved), digestSync(s.apps.parent));
   const parentAssets = s.apps.parent['assets'] as Record<string, AssetEntry>;
   assert.equal(saved.assets['logo']!.data, parentAssets['logo']!.data);

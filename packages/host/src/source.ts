@@ -13,6 +13,14 @@
  * so running a definition kept in a large folder (a home directory) does
  * not read everything under it.
  *
+ * A definition file may carry copies of what it refers to in its own
+ * `included`. Linking looks a reference up there first; the load takes the
+ * copies' pictures apart with the definition's own, holds the copies to the
+ * sizes in force (`AppSource.maxIncluded`, and the bound on one definition
+ * for their bytes together), follows no `source` hint of a reference a copy
+ * answers, and never adds a copy to the registry, which answers the
+ * references of other apps.
+ *
  * A confined load (`AppSource.confined`) is for a definition no person has
  * read. Its options cannot widen what it reads: the app's folder is the
  * folder of the definition's real path, and must not be the root of the
@@ -28,7 +36,7 @@ import { constants, existsSync, statSync } from 'node:fs';
 import type { Dirent } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
-import { MemoryRegistry, catalogTypeContext, check, definitionSize, documentKind, parseAssetRef, validateValue } from '@openappdefinition/core';
+import { DEFAULT_MAX_INCLUDED, MAX_INCLUDED_CEILING, MemoryRegistry, carriedCopies, catalogTypeContext, check, definitionSize, documentKind, includedSize, parseAssetRef, validateValue } from '@openappdefinition/core';
 import type { AssetEntry, AssetSource, Definition, Diagnostic, Linked } from '@openappdefinition/core';
 import { CORE_CATALOG_DIRECTORY, loadRegistryFromDirectories } from '@openappdefinition/core/node';
 import { PERSON_SAMPLES, treeBindings, validateSample } from '@openappdefinition/providers';
@@ -121,10 +129,24 @@ export interface AppSource {
    * added to the registry last, so that each replaces a document of the same
    * id and version found on disk, and with them no `source` hint is
    * followed. Each must be a definition with an id and a version; at most
-   * `MAX_INCLUDED_DEFINITIONS`. A confined load takes them as given: the
-   * caller vouches for where it read them.
+   * `maxIncluded`. A confined load takes them as given: the caller vouches
+   * for where it read them.
+   *
+   * These are not the copies a definition file carries in its own
+   * `included`: those are read from the file itself, serve that file alone,
+   * and are never added to the registry.
    */
   included?: readonly unknown[];
+  /**
+   * The most definitions the app may include in all, counting the parts of
+   * its parts once each, whether the file carries them or they are found
+   * elsewhere: a whole number from 0 to `MAX_INCLUDED_CEILING` (1024).
+   * Default `DEFAULT_MAX_INCLUDED` (16). It also bounds what a file carries
+   * in `included`: at most this many definitions and one design system more,
+   * and `AppSource.included`. A load beyond it is refused with words that
+   * name the number in force.
+   */
+  maxIncluded?: number;
   /**
    * Bytes of pictures held elsewhere, for assets that came without `data`:
    * for a caller that keeps an app's pictures apart from its definition. The
@@ -135,8 +157,13 @@ export interface AppSource {
   assetSource?: AssetSource;
 }
 
-/** The most definitions `AppSource.included` gives. */
-export const MAX_INCLUDED_DEFINITIONS = 64;
+/**
+ * The most definitions `AppSource.included` gives at any setting: the
+ * largest value `maxIncluded` takes (`MAX_INCLUDED_CEILING`, 1024). A load
+ * holds the list to the setting in force, `DEFAULT_MAX_INCLUDED` (16) unless
+ * `AppSource.maxIncluded` says otherwise.
+ */
+export const MAX_INCLUDED_DEFINITIONS = MAX_INCLUDED_CEILING;
 
 /** An app read from disk and checked, ready to be loaded on a host. */
 export interface LoadedSource {
@@ -173,6 +200,8 @@ export interface LoadedSource {
   assetBytes: ReadonlyMap<string, Uint8Array>;
   /** `AppSource.assetSource`, when the caller gave one. */
   assetSource?: AssetSource;
+  /** The setting `maxIncluded` in force for this load. */
+  maxIncluded: number;
 }
 
 const SUFFIXES = ['.oad.json', '.oadcatalog.json', '.oaddesign.json'];
@@ -274,12 +303,77 @@ export const DEFAULT_DEFINITION_BYTES = 16 * 1024 * 1024;
 const PICTURE_ROOM_BYTES = 3 * 1024 * 1024;
 
 /**
- * The largest definition file read for a limit of `definitionBytes`: three
- * times the definition, room for it written with indentation, with the room
- * for pictures.
+ * The largest definition file read for a limit of `definitionBytes`: room
+ * for the app and room for the copies it carries in `included`, which
+ * together may be as large as one more app (their bytes are held to the
+ * same `definitionBytes`, their pictures to the sizes of one app's
+ * pictures). Each room is three times `definitionBytes`, for it written
+ * with indentation, with the room for pictures.
  */
 export function definitionFileBytes(definitionBytes: number): number {
-  return 3 * definitionBytes + PICTURE_ROOM_BYTES;
+  return 2 * (3 * definitionBytes + PICTURE_ROOM_BYTES);
+}
+
+/** How a refusal for the setting `maxIncluded` ends: the number in force and how to raise it. */
+function maxIncludedWords(maxIncluded: number): string {
+  return `the setting maxIncluded is ${maxIncluded}, and --max-included raises it`;
+}
+
+/**
+ * Refuses, before anything else is done with it, a definition whose
+ * `included` holds more entries than a file may carry at `maxIncluded`:
+ * `maxIncluded` definitions and one design system more. The sizes of what it
+ * holds are judged once its pictures are taken apart (`checkIncludedSize`).
+ */
+function checkIncludedCount(definition: object, name: string, maxIncluded: number): void {
+  const included = (definition as { included?: unknown }).included;
+  if (!Array.isArray(included)) return;
+  const most = 2 * maxIncluded + 1;
+  if (included.length > most) {
+    throw new HostError('host.definition', `The definition ${name} has ${included.length} entries in included, ${included.length - most} more than the ${most} this host takes: ${maxIncluded} apps and ${maxIncluded + 1} design systems (${maxIncludedWords(maxIncluded)}).`);
+  }
+}
+
+/**
+ * Refuses a definition whose carried copies are beyond the sizes in force:
+ * more definitions than `maxIncluded`, more design systems than one more
+ * than that, or, without the `data` of their pictures, more bytes together
+ * than `limit`, the bound on one definition. Their pictures are held to the
+ * sizes every host accepts where they are taken apart (`takeApart`). Each
+ * refusal names the size found and by how much it passes the bound.
+ */
+function checkIncludedSize(definition: object, name: string, maxIncluded: number, limit: number): void {
+  if (!Array.isArray((definition as { included?: unknown }).included)) return;
+  const size = includedSize(definition);
+  if (size.definitions > maxIncluded) {
+    throw new HostError('host.definition', `The definition ${name} carries ${size.definitions} apps in included, ${size.definitions - maxIncluded} more than the ${maxIncluded} this host takes (${maxIncludedWords(maxIncluded)}).`);
+  }
+  if (size.designs > maxIncluded + 1) {
+    throw new HostError('host.definition', `The definition ${name} carries ${size.designs} design systems in included, ${size.designs - maxIncluded - 1} more than the ${maxIncluded + 1} this host takes: one for the app and one for each app it may include (${maxIncludedWords(maxIncluded)}).`);
+  }
+  if (size.bytes > limit) {
+    throw new HostError('host.definition', `Without the data of their pictures, the copies the definition ${name} carries in included are ${sizeWords(size.bytes)} as compact JSON, ${sizeWords(size.bytes - limit)} more than the ${limitWords(limit)} this host takes.`);
+  }
+}
+
+/**
+ * The definitions an app includes in all, counting the parts of its parts
+ * once each by id and version, whether its file carries them or they were
+ * found elsewhere.
+ */
+function includedCount(linked: Linked): number {
+  const seen = new Set<string>();
+  const visited = new Set<Linked>();
+  const visit = (l: Linked): void => {
+    if (visited.has(l)) return;
+    visited.add(l);
+    for (const part of Object.values(l.parts)) {
+      seen.add(`${String(part.definition.id)}\u0000${String(part.definition.version)}`);
+      visit(part);
+    }
+  };
+  visit(linked);
+  return seen.size;
 }
 
 /** How large a definition a load takes. */
@@ -469,7 +563,21 @@ async function readJsonFile(path: string, what: string, code: 'host.definition' 
   }
 }
 
-async function addTopLevel(registry: MemoryRegistry, dir: string, warnings: string[], pictures: Map<string, Uint8Array>): Promise<void> {
+/**
+ * The definition a load read, as the registry document of its own file: the
+ * file is not read a second time, so a file larger than the documents read
+ * beside it (one that carries copies, say) is in the registry all the same.
+ */
+interface OwnFile {
+  path: string;
+  definition: unknown;
+}
+
+function addOwn(registry: MemoryRegistry, own: OwnFile, name: string, warnings: string[]): void {
+  if (!registry.tryAdd(own.definition)) warnings.push(`${q(name)} is not a catalog, definition or design system with an id and a version`);
+}
+
+async function addTopLevel(registry: MemoryRegistry, dir: string, warnings: string[], pictures: Map<string, Uint8Array>, own?: OwnFile): Promise<void> {
   let names: string[];
   try {
     names = (await readdir(dir)).sort();
@@ -480,6 +588,10 @@ async function addTopLevel(registry: MemoryRegistry, dir: string, warnings: stri
   for (const name of names) {
     if (!besideTheApp(name)) continue;
     const path = join(dir, name);
+    if (own !== undefined && path === own.path) {
+      addOwn(registry, own, path, warnings);
+      continue;
+    }
     try {
       const s = await stat(path);
       if (!s.isFile() || s.size > MAX_DOCUMENT_BYTES) continue;
@@ -494,6 +606,17 @@ async function addTopLevel(registry: MemoryRegistry, dir: string, warnings: stri
 /** A `source` hint that names an address rather than a file. */
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
+/**
+ * Whether a reference of `uses.definitions` is answered by a copy the file
+ * of the document that holds it carries: then it is looked up nowhere else,
+ * and no file is read for its `source` hint.
+ */
+function answeredByCopy(carried: ReturnType<typeof carriedCopies>, ref: unknown): boolean {
+  if (ref === null || typeof ref !== 'object') return false;
+  const { id, version } = ref as { id?: unknown; version?: unknown };
+  return typeof id === 'string' && typeof version === 'string' && carried.definition(id, version) !== undefined;
+}
+
 /** Adds the files named by relative `source` hints of `uses.definitions`, following the hints of what they add. */
 async function addSourceHints(registry: MemoryRegistry, definition: unknown, base: string, warnings: string[], pictures: Map<string, Uint8Array>): Promise<void> {
   const seen = new Set<string>();
@@ -502,7 +625,9 @@ async function addSourceHints(registry: MemoryRegistry, definition: unknown, bas
     const { doc, base: dir } = queue.shift()!;
     const defs = (doc as { uses?: { definitions?: unknown } } | null)?.uses?.definitions;
     if (defs === null || typeof defs !== 'object') continue;
+    const carried = carriedCopies(doc);
     for (const ref of Object.values(defs as Record<string, unknown>)) {
+      if (answeredByCopy(carried, ref)) continue;
       const source = (ref as { source?: unknown } | null)?.source;
       // Only a relative reference to a definition file; anything with a scheme is a fetch this host does not make.
       if (typeof source !== 'string' || source === '' || SCHEME.test(source) || isAbsolute(source) || !source.endsWith('.oad.json')) continue;
@@ -564,7 +689,7 @@ export async function buildRegistry(path: string, definition: unknown, extra: re
     }
   };
   copy(core);
-  await addTopLevel(registry, folder, warnings, pictures);
+  await addTopLevel(registry, folder, warnings, pictures, { path: resolve(path), definition });
   const after: string[] = [];
   if (existsSync(catalogs) && statSync(catalogs).isDirectory() && resolve(catalogs) !== resolve(folder)) after.push(catalogs);
   after.push(...listed);
@@ -821,7 +946,7 @@ async function addWalked(registry: MemoryRegistry, dir: string, what: string, na
 }
 
 /** The registry documents directly in the app's folder, each read only when its real path lies inside that folder. */
-async function addConfinedTopLevel(registry: MemoryRegistry, folder: string, warnings: string[], pictures: Map<string, Uint8Array>): Promise<void> {
+async function addConfinedTopLevel(registry: MemoryRegistry, folder: string, warnings: string[], pictures: Map<string, Uint8Array>, own?: OwnFile): Promise<void> {
   const entries = await listBounded(folder, MAX_CONFINED_ENTRIES);
   if (entries === 'unreadable') {
     warnings.push("the app's folder could not be read");
@@ -843,6 +968,10 @@ async function addConfinedTopLevel(registry: MemoryRegistry, folder: string, war
       warnings.push(`${q(name)} lies outside the app's folder and was not read`);
       continue;
     }
+    if (own !== undefined && real === own.path) {
+      addOwn(registry, own, name, warnings);
+      continue;
+    }
     await addConfinedDocument(registry, real, name, 'a catalog, definition or design system', warnings, pictures);
   }
 }
@@ -861,8 +990,10 @@ async function addConfinedHints(registry: MemoryRegistry, definition: unknown, f
     const { doc, base } = queue.shift()!;
     const defs = (doc as { uses?: { definitions?: unknown } } | null)?.uses?.definitions;
     if (defs === null || typeof defs !== 'object') continue;
+    const carried = carriedCopies(doc);
     for (const ref of Object.values(defs as Record<string, unknown>)) {
       if (seen.size >= MAX_SOURCE_HINTS) break;
+      if (answeredByCopy(carried, ref)) continue;
       const source = (ref as { source?: unknown } | null)?.source;
       if (typeof source !== 'string' || source === '') continue;
       const shown = source.length > MAX_SHOWN_HINT ? `${source.slice(0, MAX_SHOWN_HINT)}...` : source;
@@ -923,7 +1054,7 @@ interface Listed {
 }
 
 /** The registry of a confined load, in the order `buildRegistry` uses. With `kept`, the real path of `within`, the catalogs folder beside the app is searched only when it lies inside it. */
-async function confinedRegistry(folder: string, definition: unknown, listed: readonly Listed[], warnings: string[], kept: string | undefined, hints: boolean, pictures: Map<string, Uint8Array>): Promise<MemoryRegistry> {
+async function confinedRegistry(folder: string, definition: unknown, listed: readonly Listed[], warnings: string[], kept: string | undefined, hints: boolean, pictures: Map<string, Uint8Array>, ownPath?: string): Promise<MemoryRegistry> {
   try {
     await realpath(CORE_CATALOG_DIRECTORY);
   } catch {
@@ -936,7 +1067,7 @@ async function confinedRegistry(folder: string, definition: unknown, listed: rea
   const core = new MemoryRegistry();
   await addWalked(core, CORE_CATALOG_DIRECTORY, 'the core catalog', (inside) => basename(inside), warnings, pictures);
   copy(core);
-  await addConfinedTopLevel(registry, folder, warnings, pictures);
+  await addConfinedTopLevel(registry, folder, warnings, pictures, ownPath === undefined ? undefined : { path: ownPath, definition });
   const after = new MemoryRegistry();
   const catalogs = join(dirname(folder), 'catalogs');
   if (catalogs !== folder && (kept === undefined || within(catalogs, kept)) && (await isRealDirectory(catalogs))) await addWalked(after, catalogs, 'the catalogs folder beside the app', (inside) => basename(inside), warnings, pictures);
@@ -992,11 +1123,13 @@ interface Read {
 }
 
 /** Reads the definition, its registry and its sample as a load that is not confined does. */
-async function readOpen(source: AppSource, path: string, limit: number, pictures: Map<string, Uint8Array>): Promise<Read> {
+async function readOpen(source: AppSource, path: string, limit: number, maxIncluded: number, pictures: Map<string, Uint8Array>): Promise<Read> {
   const read = await readJsonFile(path, 'definition file', 'host.definition', definitionFileBytes(limit));
   if (read === null || typeof read !== 'object' || Array.isArray(read)) throw new HostError('host.definition', `The definition file ${path} does not hold a definition object.`);
+  checkIncludedCount(read, `file ${path}`, maxIncluded);
   const definition = takeApart(read, `file ${path}`, pictures);
   checkDefinitionSize(definition, limit, `file ${path}`);
+  checkIncludedSize(definition, `file ${path}`, maxIncluded, limit);
   const warnings: string[] = [];
   const registry = await buildRegistry(path, definition, source.registry ?? [], warnings, source.included === undefined, pictures);
 
@@ -1020,7 +1153,7 @@ async function readOpen(source: AppSource, path: string, limit: number, pictures
 }
 
 /** Reads the definition, its registry and its sample as a confined load does. */
-async function readConfined(source: AppSource, path: string, limit: number, pictures: Map<string, Uint8Array>): Promise<Read> {
+async function readConfined(source: AppSource, path: string, limit: number, maxIncluded: number, pictures: Map<string, Uint8Array>): Promise<Read> {
   const homes = await homeFolders();
   const name = source.definition;
   const kept = source.within === undefined ? undefined : await keptIn(source.within, homes);
@@ -1070,10 +1203,12 @@ async function readConfined(source: AppSource, path: string, limit: number, pict
   if (read === null || typeof read !== 'object' || Array.isArray(read)) throw new HostError('host.definition', `The definition file ${name} does not hold a definition object.`);
   // The checks of a document that is not a definition would repeat what it holds.
   if ((read as { oad?: unknown }).oad !== OAD_VERSION) throw new HostError('host.definition', `The definition file ${name} is not an OAD ${OAD_VERSION} definition: its oad field is not "${OAD_VERSION}".`);
+  checkIncludedCount(read, `file ${name}`, maxIncluded);
   const definition = takeApart(read, `file ${name}`, pictures);
   checkDefinitionSize(definition, limit, `file ${name}`);
+  checkIncludedSize(definition, `file ${name}`, maxIncluded, limit);
   const warnings: string[] = [];
-  const registry = await confinedRegistry(folder, definition, listed, warnings, kept?.real, source.included === undefined, pictures);
+  const registry = await confinedRegistry(folder, definition, listed, warnings, kept?.real, source.included === undefined, pictures, real);
 
   let sample: SampleDocument | undefined;
   let samplePath: string | undefined;
@@ -1126,9 +1261,14 @@ export async function loadSource(source: AppSource, bounds: LoadBounds = {}): Pr
       throw new HostError('host.options', `within must be the absolute path of a folder, at most ${MAX_WITHIN_LENGTH} characters.`);
     }
   }
+  const maxIncluded = source.maxIncluded ?? DEFAULT_MAX_INCLUDED;
+  if (typeof maxIncluded !== 'number' || !Number.isInteger(maxIncluded) || maxIncluded < 0 || maxIncluded > MAX_INCLUDED_CEILING) {
+    throw new HostError('host.options', `maxIncluded must be a whole number from 0 to ${MAX_INCLUDED_CEILING}.`);
+  }
   const included = source.included;
   if (included !== undefined) {
-    if (!Array.isArray(included) || included.length > MAX_INCLUDED_DEFINITIONS) throw new HostError('host.options', `included must be a list of at most ${MAX_INCLUDED_DEFINITIONS} definitions.`);
+    if (!Array.isArray(included)) throw new HostError('host.options', `included must be a list of at most ${maxIncluded} definitions.`);
+    if (included.length > maxIncluded) throw new HostError('host.options', `included lists ${included.length} definitions, ${included.length - maxIncluded} more than the ${maxIncluded} this host takes (${maxIncludedWords(maxIncluded)}).`);
     for (const doc of included) {
       const d = doc as { oad?: unknown; id?: unknown; version?: unknown } | null;
       if (d === null || typeof d !== 'object' || Array.isArray(d) || d.oad !== OAD_VERSION || typeof d.id !== 'string' || typeof d.version !== 'string') {
@@ -1147,7 +1287,7 @@ export async function loadSource(source: AppSource, bounds: LoadBounds = {}): Pr
     throw new HostError('host.options', 'assetSource must be an object with a get function that gives the bytes for a digest.');
   }
   const pictures = new Map<string, Uint8Array>();
-  const { definition, registry, warnings, sample, samplePath, name: named } = confined ? await readConfined(source, path, limit, pictures) : await readOpen(source, path, limit, pictures);
+  const { definition, registry, warnings, sample, samplePath, name: named } = confined ? await readConfined(source, path, limit, maxIncluded, pictures) : await readOpen(source, path, limit, maxIncluded, pictures);
   for (const doc of included ?? []) {
     const id = String((doc as { id: string }).id);
     const admitted = admit(doc, `the included definition ${q(id)}`, pictures, warnings);
@@ -1166,6 +1306,10 @@ export async function loadSource(source: AppSource, bounds: LoadBounds = {}): Pr
       throw new HostError('host.definition', `The definition ${named} does not pass its checks:\n${describeDiagnostics(checked.diagnostics)}`, { diagnostics: checked.diagnostics });
     }
     const linked = checked.linked;
+    const count = includedCount(linked);
+    if (count > maxIncluded) {
+      throw new HostError('host.definition', `The app ${named} includes ${count} apps in all, counting the parts of its parts once each, ${count - maxIncluded} more than the ${maxIncluded} this host takes (${maxIncludedWords(maxIncluded)}).`);
+    }
     const bindings = treeBindings(linked);
     const declared = bindings.map((b) => [...b.path, b.alias].join('.'));
     // Configuration only for a capability the app declares, and only for a field its contract has.
@@ -1207,6 +1351,7 @@ export async function loadSource(source: AppSource, bounds: LoadBounds = {}): Pr
       diagnostics: checked.diagnostics.filter((d) => d.severity !== 'error'),
       assetBytes: pictures,
       ...(source.assetSource === undefined ? {} : { assetSource: source.assetSource }),
+      maxIncluded,
     };
   } catch (e) {
     throw withWarnings(e, warnings);

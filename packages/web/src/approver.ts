@@ -533,7 +533,7 @@ function requestRow(e: Elements, entry: Entry, ctx: RowContext): HTMLElement {
     const p = h('p', { class: 'oad-request-ids' }, 'Request ', idText(e, r.name, 80));
     if ('capability' in r.target) p.append(' for ', idText(e, r.target.capability, 80), ' (', idText(e, r.target.contract, 160), ')');
     else p.append(' to run ', idText(e, r.target.code, 80));
-    if (r.part.length > 0) p.append(', asked by the included part ', idText(e, r.part.join(' › '), 200));
+    if (r.part.length > 0) p.append(', asked by the included part ', idText(e, r.part.join(' › '), 200), cameWithFile(r) ? ", which comes with this app's file" : '');
     if (r.provider !== undefined && providerName(r) !== undefined) p.append(', through the provider ', idText(e, r.provider.id, 160));
     if (ctx.fullName !== undefined) p.append(`, for ${ctx.fullName}`);
     return p;
@@ -851,6 +851,17 @@ export function claimBlock(e: Elements, label: string, value: unknown, max = 120
     e.h('blockquote', { class: 'oad-claim-text' }, '“', text.trim() === '' ? '(nothing written)' : ordered(e, text, known, lang), '”'),
     shortened ? e.h('span', { class: 'oad-claim-note' }, 'Shortened here because it is very long.') : null,
   );
+}
+
+/**
+ * Whether the part that asks came with the app's file rather than from where
+ * the host finds definitions: the runtime marks such a request `carried`,
+ * and a host that sends requests to a page may mark it `partCarried`.
+ * The part's name and id are then a claim of the file, and the sheet says so,
+ * so that nobody reads a familiar name as something the host vouches for.
+ */
+export function cameWithFile(request: ApprovalRequest): boolean {
+  return request.carried === true || (request as { partCarried?: unknown }).partCarried === true;
 }
 
 /** An identifier or an address, shown as code so it never reads as host wording. No direction mark stays in it: its parts are shown in the order they have. */

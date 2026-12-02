@@ -25,10 +25,10 @@ function counterOf(dir: string, bytes: number, extra: Record<string, unknown> = 
   return path;
 }
 
-test('by default the host takes a definition of 16 MiB as compact JSON, and reads a file three times as large with 3 MiB for pictures', () => {
+test('by default the host takes a definition of 16 MiB as compact JSON, and reads a file with room for it and for the copies it carries, each three times as large with 3 MiB for pictures', () => {
   assert.equal(DEFAULT_DEFINITION_BYTES, 16 * MiB);
   assert.equal(DEFAULT_LIMITS.definitionBytes, 16 * MiB);
-  assert.equal(definitionFileBytes(2_621_440), 3 * 2_621_440 + 3 * MiB);
+  assert.equal(definitionFileBytes(2_621_440), 2 * (3 * 2_621_440 + 3 * MiB));
 });
 
 test('set lower, the host runs a definition of the limit and refuses one byte more with its size and the limit; a file past the file bound is not read', async (t) => {
@@ -41,12 +41,12 @@ test('set lower, the host runs a definition of the limit and refuses one byte mo
   assert.ok(over instanceof HostError);
   assert.equal(over.code, 'host.definition');
   assert.match(over.message, /^The definition file .*counter-65537\.oad\.json is 64\.1 KB as compact JSON, more than the 64 KB this host takes\.$/);
-  // A file larger than the limit allows for indentation and pictures is refused before it is read.
+  // A file larger than the limit allows for indentation, pictures and carried copies is refused before it is read.
   const huge = join(dir, 'huge.oad.json');
   writeFileSync(huge, ' '.repeat(definitionFileBytes(64 * 1024) + 1));
   const unread = await loadSource({ definition: huge, data: join(dir, 'data-3') }, { definitionBytes: 64 * 1024 }).catch((e: unknown) => e);
   assert.ok(unread instanceof HostError);
-  assert.match(unread.message, /^The definition file .*huge\.oad\.json is 3\.2 MB, more than the 3\.1 MB this host reads\.$/);
+  assert.match(unread.message, /^The definition file .*huge\.oad\.json is 6\.4 MB, more than the 6\.3 MB this host reads\.$/);
 });
 
 test('set higher than the default, the host takes a definition past 16 MiB', async (t) => {

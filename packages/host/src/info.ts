@@ -22,6 +22,20 @@ export interface InfoOptions {
    * from the host. For anyone else `download` is no part.
    */
   download?: string;
+  /**
+   * With `download`: what the saved file will hold, as the host works it out
+   * before anyone presses. `included` is the number of apps the file carries
+   * besides the app (`0` for an app that includes nothing); `notCarried`,
+   * when given, says in plain words why the file holds the app without the
+   * apps it includes. `download` then answers both with the name.
+   */
+  downloadHolds?: () => Promise<DownloadHolds>;
+}
+
+/** What the file the owner saves holds besides the app, as `download` answers it. */
+export interface DownloadHolds {
+  included: number;
+  notCarried?: string;
 }
 
 /** Most records the developer view of the log reads, newest last. */
@@ -94,7 +108,8 @@ export async function answerInfo(app: App, body: Record<string, unknown>, option
       return options.developer ? app.currentReport() : undefined;
     case 'download':
       // A definition holds the text of its rules, which is for the owner and not for every person of a shared app.
-      return options.download === undefined ? undefined : { name: options.download };
+      if (options.download === undefined) return undefined;
+      return { name: options.download, ...(options.downloadHolds === undefined ? {} : await options.downloadHolds()) };
     case 'records': {
       if (!options.developer) return undefined;
       // The log as this person's session reads it, all of it within a bound: for the owner, every record in full.
