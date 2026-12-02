@@ -1242,13 +1242,17 @@ const RULES = `
 .oad-root .oad-shell-info > svg { width: 16px; height: 16px; flex: none; }
 .oad-root .oad-shell-info:hover { color: var(--oad-ui-text); border-color: var(--oad-ui-control); }
 .oad-root .oad-shell[data-nav="top"] .oad-shell-info { border-radius: 999px; }
+/* The bar on top has no room under its controls, and the app's area paints over what reaches below it: the ring that
+   shows the keyboard focus is drawn inside the control, where it is whole. */
+.oad-root .oad-shell[data-nav="top"] .oad-shell-info:focus-visible { outline-offset: -2px; }
 .oad-root .oad-shell-info-mark { width: 8px; height: 8px; border-radius: 999px; background: var(--oad-ui-warning); flex: none; }
 /* The choice of the app's language: a quiet globe beside App info. The browser's own list lies over it, unseen, and a
-   press opens the list the system draws, which nothing in the page clips; its name is its tip. */
+   press opens the list the system draws, which nothing in the page clips; its name is its tip. Its focus ring is drawn
+   inside its circle: the globe sits close to its neighbors in every arrangement, and at the bar's lower edge. */
 .oad-root .oad-shell-language { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 999px; color: var(--oad-ui-secondary); }
 .oad-root .oad-shell-language > svg { width: 18px; height: 18px; flex: none; pointer-events: none; }
 .oad-root .oad-shell-language:hover { background: var(--oad-ui-hover); color: var(--oad-ui-text); }
-.oad-root .oad-shell-language:has(> .oad-shell-language-list:focus-visible) { outline: 2px solid var(--oad-ui-focus); outline-offset: 2px; }
+.oad-root .oad-shell-language:has(> .oad-shell-language-list:focus-visible) { outline: 2px solid var(--oad-ui-focus); outline-offset: -2px; }
 .oad-root .oad-shell-language-list { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: inherit; opacity: 0; cursor: pointer; font: inherit; font-size: 16px; color: var(--oad-ui-text); background: var(--oad-ui-surface); -webkit-appearance: none; appearance: none; }
 .oad-root .oad-shell-language-list:focus-visible { outline: none; }
 /* In the bar on top: at its end, just before App info. */
