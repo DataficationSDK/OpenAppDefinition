@@ -34,7 +34,7 @@ function extractJsonBlocks(file: string): Example[] {
 
 const definitionKeys = new Set([
   'uses', 'types', 'roles', 'capabilities', 'grants', 'state', 'actions', 'rules',
-  'flows', 'code', 'parts', 'exports', 'surfaces', 'assets', 'extensions',
+  'flows', 'code', 'parts', 'exports', 'surfaces', 'assets', 'localization', 'extensions',
 ]);
 
 /**
