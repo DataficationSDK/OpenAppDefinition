@@ -6,6 +6,7 @@ import { assetCommand } from './commands/asset.ts';
 import { authorCommand, guideCommand, lookCommand } from './commands/author.ts';
 import { diffCommand, digestCommand, explainCommand, manifestCommand } from './commands/inspect.ts';
 import { catalogCommand } from './commands/catalog.ts';
+import { packCommand, unpackCommand } from './commands/pack.ts';
 import { patchCommand, undoCommand } from './commands/patch.ts';
 import { upgradeCommand } from './commands/upgrade.ts';
 import { validateCommand } from './commands/validate.ts';
@@ -27,6 +28,8 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   patch: patchCommand,
   undo: undoCommand,
   upgrade: upgradeCommand,
+  pack: packCommand,
+  unpack: unpackCommand,
   catalog: catalogCommand,
   asset: assetCommand,
   run: runCommand,

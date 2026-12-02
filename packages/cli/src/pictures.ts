@@ -14,8 +14,13 @@
  * The digest of a definition leaves `data` out, so taking a file apart and
  * putting it together again never changes its digest, and a history recorded
  * on the definition without `data` still verifies against the file.
+ *
+ * The copies a file carries in its top-level `included` go the same way as
+ * the `data` of its pictures: they are taken out as the file is read, no
+ * patch, printed output or history entry holds them, and the file is written
+ * with them put back unchanged as its very last member, after `assets`.
  */
-import { applyPatch, assetByteLength, deepEqualJson, diff, joinAssets, pictureTypeName, splitAssets, withoutAssetData } from '@openappdefinition/core';
+import { applyPatch, assetByteLength, deepEqualJson, diff, joinAssets, pictureTypeName, splitAssets, withoutAssetData, withoutIncluded } from '@openappdefinition/core';
 import type { AssetType, History, HistoryEntry, PatchOperation } from '@openappdefinition/core';
 import { InputError } from './files.ts';
 import { inline } from './text.ts';
@@ -38,6 +43,8 @@ export interface TakenApart {
   bytes: Map<string, Uint8Array>;
   /** The names of the assets whose picture the file carries. */
   carried: Set<string>;
+  /** The file's `included` member as it was read, when it has one: the copies it carries, put back unchanged when it is written. */
+  included?: unknown;
 }
 
 /**
@@ -45,40 +52,61 @@ export interface TakenApart {
  * the rules (not canonical base64, another digest, not a picture of its
  * type, too many pixels, another size than its entry says) is refused with
  * an input error that names the asset and says what is wrong, never the
- * data itself.
+ * data itself. The copies the file carries are kept apart as they are; the
+ * pictures they carry are theirs, and stay in them.
  */
 export function takeApart(doc: unknown, label: string): TakenApart {
-  const split = splitAssets(doc);
+  const split = splitAssets(withoutIncluded(doc));
   if (split.problems.length > 0) {
     const first = split.problems[0]!;
     const more = split.problems.length > 1 ? `, and ${split.problems.length - 1} more ${split.problems.length === 2 ? 'asset has' : 'assets have'} such a problem` : '';
     throw new InputError(first.code, `${label}: the picture data of the asset ${inline(first.name, 80)} cannot be used: ${inline(first.message, 400)} (${first.code})${more}; oad validate lists every problem`);
   }
-  return { definition: split.definition, bytes: split.bytes, carried: new Set(namesWithData(doc)) };
+  const out: TakenApart = { definition: split.definition, bytes: split.bytes, carried: new Set(namesWithData(doc)) };
+  if (isObj(doc) && Object.hasOwn(doc, 'included')) out.included = doc['included'];
+  return out;
 }
 
-/** The document with `assets` moved to be its last member; other members keep their order. A new object when it moves. */
+/**
+ * The document with its long cargo after everything a person reads: `assets`
+ * moved to follow the other members, and `included` after `assets` as the
+ * very last member. Other members keep their order. A new object when
+ * anything moves.
+ */
 export function assetsLast<T>(doc: T): T {
-  if (!isObj(doc) || !Object.hasOwn(doc, 'assets')) return doc;
+  if (!isObj(doc)) return doc;
   const keys = Object.keys(doc);
-  if (keys[keys.length - 1] === 'assets') return doc;
+  const cargo = ['assets', 'included'].filter((k) => Object.hasOwn(doc, k));
+  if (cargo.length === 0 || keys.slice(keys.length - cargo.length).join('\u0000') === cargo.join('\u0000')) return doc;
   const out: Obj = {};
-  for (const key of keys) if (key !== 'assets') out[key] = doc[key];
-  out['assets'] = doc['assets'];
+  for (const key of keys) if (!cargo.includes(key)) out[key] = doc[key];
+  for (const key of cargo) out[key] = doc[key];
   return out as T;
+}
+
+/** The definition with `included` set to the copies a file carried, as its last member; the definition as it is when `included` is undefined. */
+export function withCopies(definition: unknown, included: unknown): unknown {
+  if (included === undefined || !isObj(definition)) return definition;
+  const out: Obj = {};
+  for (const key of Object.keys(definition)) if (key !== 'included') out[key] = definition[key];
+  out['included'] = included;
+  return out;
 }
 
 /**
  * The definition with the pictures put back: `data` for every asset whose
- * digest is among `bytes`, and `assets` last. `missing` names the assets
+ * digest is among `bytes`, and `assets` last; then the copies the file
+ * carried (`TakenApart.included`), unchanged, after it; without them, the
+ * definition's own `included`, when it has one. `missing` names the assets
  * that stay without a picture, in the order of `assets`.
  */
-export async function putTogether(definition: unknown, bytes: ReadonlyMap<string, Uint8Array>): Promise<{ definition: unknown; missing: string[] }> {
-  const joined = await joinAssets(definition, bytes);
-  return { definition: assetsLast(joined.definition), missing: joined.missing };
+export async function putTogether(definition: unknown, bytes: ReadonlyMap<string, Uint8Array>, included?: unknown): Promise<{ definition: unknown; missing: string[] }> {
+  const copies = included ?? own(definition, 'included');
+  const joined = await joinAssets(withoutIncluded(definition), bytes);
+  return { definition: assetsLast(withCopies(joined.definition, copies)), missing: joined.missing };
 }
 
-/** A definition as the commands write it: JSON indented by two spaces, `assets` last, and a final line feed. */
+/** A definition as the commands write it: JSON indented by two spaces, `assets` and then `included` last, and a final line feed. */
 export function definitionFileText(doc: unknown): string {
   return `${JSON.stringify(assetsLast(doc), null, 2)}\n`;
 }
@@ -164,9 +192,37 @@ export function patchDataPointer(ops: unknown, after?: unknown): string | undefi
   return undefined;
 }
 
-/** The value of an operation at `path` without picture data, where it is a definition, an `assets` member or one entry. */
+const INCLUDED_PATH = /^\/included(?:\/|$)/;
+
+/**
+ * Where a patch addresses the copies a file carries: the path or `from` of
+ * the first operation that lies in `/included`, or `/included` when the
+ * document the patch makes has that member (a patch that replaces the whole
+ * document with one that carries copies). Undefined when the patch keeps
+ * clear of them. The copies are cargo: `oad pack` writes them and `oad
+ * unpack` takes them out, and nothing else changes them.
+ */
+export function patchIncludedPointer(ops: unknown, after?: unknown): string | undefined {
+  if (Array.isArray(ops)) {
+    for (const op of ops) {
+      for (const key of ['path', 'from']) {
+        const value = own(op, key);
+        if (typeof value === 'string' && INCLUDED_PATH.test(value)) return value;
+      }
+    }
+  }
+  if (isObj(after) && Object.hasOwn(after, 'included')) return '/included';
+  return undefined;
+}
+
+/** A definition as a history holds it: without the data of its pictures and without the copies it carries. */
+function bare(doc: unknown): unknown {
+  return withoutIncluded(withoutAssetData(doc));
+}
+
+/** The value of an operation at `path` without picture data and carried copies, where it is a definition, an `assets` member or one entry. */
 function stripValue(path: string, value: unknown): unknown {
-  if (path === '') return withoutAssetData(value);
+  if (path === '') return bare(value);
   if (path === '/assets') return isObj(value) ? (withoutAssetData({ assets: value }) as { assets: unknown }).assets : value;
   if (/^\/assets\/[^/]+$/.test(path) && isObj(value) && Object.hasOwn(value, 'data')) {
     const { data: _data, ...rest } = value;
@@ -175,13 +231,13 @@ function stripValue(path: string, value: unknown): unknown {
   return value;
 }
 
-/** The patch with picture data taken out of its values and its operations on `data` dropped, or undefined when an operation copies or moves data elsewhere. */
+/** The patch with picture data and carried copies taken out of its values and its operations on them dropped, or undefined when an operation copies or moves either elsewhere. */
 function stripOps(ops: readonly PatchOperation[]): PatchOperation[] | undefined {
   const out: PatchOperation[] = [];
   for (const op of ops) {
     const from = own(op, 'from');
-    if (typeof from === 'string' && DATA_PATH.test(from)) return undefined;
-    if (DATA_PATH.test(op.path)) continue;
+    if (typeof from === 'string' && (DATA_PATH.test(from) || INCLUDED_PATH.test(from))) return undefined;
+    if (DATA_PATH.test(op.path) || INCLUDED_PATH.test(op.path)) continue;
     out.push(Object.hasOwn(op, 'value') ? ({ ...op, value: stripValue(op.path, (op as { value?: unknown }).value) } as PatchOperation) : op);
   }
   return out;
@@ -196,12 +252,13 @@ function applies(doc: unknown, ops: readonly PatchOperation[], expected: unknown
 }
 
 /**
- * A history without picture data in any entry. Each entry whose patch
- * carries or touches the `data` of an asset is rewritten so that it makes
- * the same document without `data`: its values lose `data` where that alone
- * does it, and otherwise the patch becomes the difference between the two
- * documents without `data`. The digest of every entry stays as it is, since
- * a digest never covers `data`, so the history still verifies. A history
+ * A history without picture data or carried copies in any entry. Each entry
+ * whose patch carries or touches the `data` of an asset, or the member
+ * `included`, is rewritten so that it makes the same document without them:
+ * its values lose them where that alone does it, and otherwise the patch
+ * becomes the difference between the two documents without them. The digest
+ * of every entry stays as it is, since a digest covers neither, so the
+ * history still verifies. A history
  * that does not replay, or that starts from a base it does not hold, is
  * returned as it is, for its verification to report. `cleaned` counts the
  * entries rewritten.
@@ -220,7 +277,7 @@ export function historyWithoutData(history: History): { history: History; cleane
     } catch {
       return { history, cleaned: 0 };
     }
-    const after = withoutAssetData(next);
+    const after = bare(next);
     let patch = entry.patch;
     if (!applies(before, patch, after)) {
       const stripped = stripOps(patch);

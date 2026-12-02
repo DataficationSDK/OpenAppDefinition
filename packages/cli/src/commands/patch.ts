@@ -18,6 +18,12 @@
  * A patch never carries picture data itself; `oad asset add` puts a picture
  * in, after reading its header and measuring it against what every host
  * accepts.
+ *
+ * The copies a file carries in `included` are cargo in the same way: the
+ * patch and the history work on the definition without them, the file is
+ * written with them put back unchanged, and a patch that addresses them is
+ * refused. `oad pack` writes them and `oad unpack` takes them out. When the
+ * written file's copies no longer match its references, one line says so.
  */
 import {
   HistoryError,
@@ -39,7 +45,9 @@ import { EXIT_CONSENT, EXIT_OK, EXIT_PROBLEM, registries, shown } from '../conte
 import type { Context } from '../context.ts';
 import { checkDocument, formatDiagnostic, counts, missingHint, plural, unsupportedVersion } from '../document.ts';
 import { InputError, exists, historyPath, parseJson, readCapped, readJsonFile, readStreamCapped, writeAtomic } from '../files.ts';
-import { definitionFileText, historyWithoutData, missingPictures, namesWithData, patchDataPointer, putTogether, takeApart } from '../pictures.ts';
+import { copiesLeftOutNote, staleCopies, staleLine } from '../carried.ts';
+import type { StaleCopies } from '../carried.ts';
+import { definitionFileText, historyWithoutData, missingPictures, namesWithData, patchDataPointer, patchIncludedPointer, putTogether, takeApart } from '../pictures.ts';
 import type { TakenApart } from '../pictures.ts';
 import type { Registries } from '../registry.ts';
 import { block, inline, json } from '../text.ts';
@@ -107,7 +115,11 @@ interface Outcome {
   missingPictures?: string[];
   /** The assets whose picture data the printed definition leaves out. */
   picturesLeftOut?: string[];
-  /** Lines for people about the pictures; left out of the JSON output. */
+  /** The number of carried copies the printed definition leaves out. */
+  copiesLeftOut?: number;
+  /** Where the copies the written file carries no longer match its references. */
+  staleCopies?: StaleCopies;
+  /** Lines for people about the pictures and the carried copies; left out of the JSON output. */
   notes?: string[];
   /** The resulting definition, when it is printed rather than written. */
   definition?: unknown;
@@ -234,11 +246,13 @@ function takeApartOrSay(ctx: Context, doc: unknown, file: string): TakenApart | 
   }
 }
 
-/** The pictures of a result: the file text to write, and what to tell about pictures that are not in it. */
-async function pictures(parts: TakenApart, after: unknown, file: string): Promise<{ joined: unknown; missing: string[]; notes: string[] }> {
-  const together = await putTogether(after, parts.bytes);
+/** The pictures and carried copies of a result: the file text to write, and what to tell about pictures that are not in it and copies that no longer match. */
+async function pictures(parts: TakenApart, after: unknown, file: string): Promise<{ joined: unknown; missing: string[]; notes: string[]; stale?: StaleCopies }> {
+  const together = await putTogether(after, parts.bytes, parts.included);
   const { names, lines } = missingPictures(parts, together.missing, shown(file));
-  return { joined: together.definition, missing: names, notes: lines };
+  const stale = staleCopies(together.definition);
+  if (stale !== undefined) lines.push(staleLine(shown(file), stale));
+  return { joined: together.definition, missing: names, notes: lines, ...(stale !== undefined ? { stale } : {}) };
 }
 
 /** The outcome of a result that is printed: the definition without picture data, and the assets whose data it leaves out. */
@@ -247,7 +261,10 @@ function printedOutcome(outcome: Outcome, definition: unknown, joined: unknown):
   const printed: Outcome = { ...outcome, status: 'printed', definition };
   delete printed.notes;
   delete printed.missingPictures;
+  delete printed.staleCopies;
   if (leftOut.length > 0) printed.picturesLeftOut = leftOut;
+  const copies = (joined as { included?: unknown } | null)?.included;
+  if (Array.isArray(copies) && copies.length > 0) printed.copiesLeftOut = copies.length;
   return printed;
 }
 
@@ -328,6 +345,8 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
 
   const dataAt = patchDataPointer(ops);
   if (dataAt !== undefined) return finish(ctx, parsed, { ...base, message: refuseData(dataAt, file) });
+  const includedAt = patchIncludedPointer(ops);
+  if (includedAt !== undefined) return finish(ctx, parsed, { ...base, message: refuseIncluded(includedAt, file) });
   let after: unknown;
   try {
     after = applyPatch(before, ops as PatchOperation[]);
@@ -337,14 +356,15 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
   }
   const carriedAt = patchDataPointer(undefined, after);
   if (carriedAt !== undefined) return finish(ctx, parsed, { ...base, message: refuseData(carriedAt, file) });
+  const copiesAt = patchIncludedPointer(undefined, after);
+  if (copiesAt !== undefined) return finish(ctx, parsed, { ...base, message: refuseIncluded(copiesAt, file) });
 
-  const { joined, missing, notes } = await pictures(parts, after, file);
+  const { joined, missing, notes, stale } = await pictures(parts, after, file);
   const outcome = await evaluate(ctx, regs, base, inputPath, original, joined);
   if (outcome.status !== 'written') return finish(ctx, parsed, outcome);
-  if (missing.length > 0) {
-    outcome.missingPictures = missing;
-    outcome.notes = notes;
-  }
+  if (missing.length > 0) outcome.missingPictures = missing;
+  if (stale !== undefined) outcome.staleCopies = stale;
+  if (notes.length > 0) outcome.notes = notes;
 
   // The result passes its checks and consent is settled; now the history.
   let historyText: string | undefined;
@@ -470,13 +490,12 @@ export async function undoCommand(argv: readonly string[], ctx: Context): Promis
     throw error;
   }
 
-  const { joined, missing, notes } = await pictures(taken, undone.document, file);
+  const { joined, missing, notes, stale } = await pictures(taken, undone.document, file);
   const outcome = await evaluate(ctx, regs, base, inputPath, original, joined);
   if (outcome.status !== 'written') return finish(ctx, parsed, outcome);
-  if (missing.length > 0) {
-    outcome.missingPictures = missing;
-    outcome.notes = notes;
-  }
+  if (missing.length > 0) outcome.missingPictures = missing;
+  if (stale !== undefined) outcome.staleCopies = stale;
+  if (notes.length > 0) outcome.notes = notes;
 
   // A reversal that widens is a change a person agreed to: it is appended to the history with the approver, not erased from it.
   let history = undone.history;
@@ -563,6 +582,8 @@ function finish(ctx: Context, parsed: Parsed, outcome: Outcome): number {
     summaryTo(`\nDry run: nothing was written.\n`);
   } else if (outcome.status === 'printed') {
     if (outcome.picturesLeftOut !== undefined) ctx.err(`${leftOutNote(outcome.picturesLeftOut)}\n`);
+    const copiesNote = outcome.copiesLeftOut === undefined ? undefined : copiesLeftOutNote(outcome.copiesLeftOut);
+    if (copiesNote !== undefined) ctx.err(`${copiesNote}\n`);
     ctx.out(json(outcome.definition));
   } else {
     summaryTo(`\n${ps('green', 'Wrote')} ${shown(outcome.out ?? outcome.file)}.\n`);
@@ -580,6 +601,11 @@ function finish(ctx: Context, parsed: Parsed, outcome: Outcome): number {
 /** Why a patch that carries or reaches picture data is refused. */
 function refuseData(pointer: string, file: string): string {
   return `the patch carries picture data (at ${inline(pointer, 200)}); a patch works on the definition without the data of its pictures, so that neither it nor a history holds them: put a picture in with oad asset add ${shown(file)} <name> <picture file>`;
+}
+
+/** Why a patch that addresses the copies a file carries is refused. */
+function refuseIncluded(pointer: string, file: string): string {
+  return `the patch addresses the copies the file carries (at ${inline(pointer, 200)}); a patch works on the definition without them, so that neither it nor a history holds them: oad pack ${shown(file)} writes them again from what the references reach, and oad unpack takes the file apart to change a part`;
 }
 
 /** The note printed with a definition whose picture data is left out of standard output. */

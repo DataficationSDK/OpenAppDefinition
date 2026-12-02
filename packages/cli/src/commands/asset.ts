@@ -19,7 +19,8 @@
  * one, without picture data (clean too, when it rewrites the file itself);
  * unpack and pack change only where the bytes
  * are kept, which leaves the digest of the definition, and so its history,
- * as it is.
+ * as it is. The copies a file carries in `included` are written back
+ * unchanged, after `assets`, and their own pictures stay in them.
  */
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, opendir, stat } from 'node:fs/promises';
@@ -54,9 +55,10 @@ import { UsageError, expectPositionals, one, parseArgs } from '../args.ts';
 import type { OptionSpecs, Parsed } from '../args.ts';
 import { EXIT_OK, EXIT_PROBLEM, registries, shown } from '../context.ts';
 import type { Context } from '../context.ts';
+import { staleCopies, staleLine } from '../carried.ts';
 import { checkDocument, counts, formatDiagnostic, kindOf, missingHint, plural, unsupportedVersion } from '../document.ts';
 import { InputError, exists, historyPath, readBounded, readJsonFile, sameFile, writeAtomic } from '../files.ts';
-import { bytesWords, count, definitionFileText, fileEnding, historyWithoutData, namesWithData, pictureWords, putTogether, takeApart } from '../pictures.ts';
+import { bytesWords, count, definitionFileText, fileEnding, historyWithoutData, namesWithData, pictureWords, putTogether, takeApart, withCopies } from '../pictures.ts';
 import type { TakenApart } from '../pictures.ts';
 import { inline, json } from '../text.ts';
 import { cleanedLine, parseAuthor, serializeHistory, verifyHistory } from './patch.ts';
@@ -201,6 +203,8 @@ async function writeWithHistory(ctx: Context, loaded: Loaded, plan: HistoryPlan,
   // The history is written last: if writing the definition fails, the history still matches the file as it is.
   await writeAtomic(loaded.path, definitionFileText(joined), loaded.label);
   if (historyText !== undefined) await writeAtomic(plan.sidecar, historyText, ctx.display(plan.sidecar), loaded.path);
+  const stale = staleCopies(joined);
+  if (stale !== undefined) lines.push(staleLine(loaded.label, stale));
   return lines;
 }
 
@@ -261,7 +265,7 @@ async function addAsset(argv: readonly string[], ctx: Context): Promise<number> 
   const after = withAssets(loaded.parts.definition, assets);
   const bytesByDigest = new Map(loaded.parts.bytes);
   bytesByDigest.set(made.entry.digest, bytes);
-  const { definition: joined } = await putTogether(after, bytesByDigest);
+  const { definition: joined } = await putTogether(after, bytesByDigest, loaded.parts.included);
   const beyond = worse(loaded.doc, joined);
   if (beyond.length > 0) {
     throw new InputError(beyond[0]!.code, `${loaded.label}: ${name} is not ${old === undefined ? 'added' : 'replaced'}: ${beyond.map(excessWords).join('; ')}; nothing was written`);
@@ -306,7 +310,7 @@ async function removeAsset(argv: readonly string[], ctx: Context): Promise<numbe
   const assets: Obj = { ...loaded.assets };
   delete assets[name];
   const after = withAssets(loaded.parts.definition, assets);
-  const { definition: joined } = await putTogether(after, loaded.parts.bytes);
+  const { definition: joined } = await putTogether(after, loaded.parts.bytes, loaded.parts.included);
 
   // As with oad patch, a result that fails its checks is not written.
   const checked = checkDocument(joined, loaded.path, await registries(ctx, parsed).for(loaded.path));
@@ -479,8 +483,9 @@ async function unpackAssets(argv: readonly string[], ctx: Context): Promise<numb
       lines.push(`Wrote ${join(folderLabel, w.shownName)}: ${pictureWords(w.entry, w.bytes.length)}.`);
     }
   }
-  const saved = definitionFileText(loaded.doc).length - definitionFileText(loaded.parts.definition).length;
-  await writeAtomic(target, definitionFileText(loaded.parts.definition), targetLabel);
+  const bare = withCopies(loaded.parts.definition, loaded.parts.included);
+  const saved = definitionFileText(loaded.doc).length - definitionFileText(bare).length;
+  await writeAtomic(target, definitionFileText(bare), targetLabel);
   const which = carried.length === 1 ? 'its one picture' : `its ${carried.length} pictures`;
   lines.push(`Wrote ${targetLabel} without the data of ${carried.length === 0 ? 'any picture' : which}${carried.length === 0 ? '' : `, ${bytesWords(saved)} smaller`}.`);
   if (discard) lines.push(`The pictures were discarded; ${targetLabel} still names them by digest.`);
@@ -541,7 +546,7 @@ async function cleanAssets(argv: readonly string[], ctx: Context): Promise<numbe
     lines.push(`${inline(name, 80)}: ${what} Its digest is now ${made.entry.digest}.`);
   }
   const after = withAssets(loaded.parts.definition, assets);
-  const { definition: joined } = await putTogether(after, bytesByDigest);
+  const { definition: joined } = await putTogether(after, bytesByDigest, loaded.parts.included);
   if (!inPlace) {
     await writeAtomic(outPath!, definitionFileText(cleaned.length > 0 ? joined : loaded.doc), shown(outArg!));
     lines.push(`Wrote ${shown(outArg!)}; ${loaded.label} is as it was.`);
@@ -616,7 +621,7 @@ async function packAssets(argv: readonly string[], ctx: Context): Promise<number
   const folderLabel = shown(from);
 
   // The assets without their picture in the file, after the bytes the file carries under other names are put in.
-  const start = await putTogether(loaded.parts.definition, loaded.parts.bytes);
+  const start = await putTogether(loaded.parts.definition, loaded.parts.bytes, loaded.parts.included);
   const wanted = new Map<string, string[]>();
   const types = new Set<string>();
   for (const name of start.missing) {
@@ -666,7 +671,7 @@ async function packAssets(argv: readonly string[], ctx: Context): Promise<number
 
   const all = new Map(loaded.parts.bytes);
   for (const [digest, bytes] of found) all.set(digest, bytes);
-  let joined = (await putTogether(loaded.parts.definition, all)).definition as Obj;
+  let joined = (await putTogether(loaded.parts.definition, all, loaded.parts.included)).definition as Obj;
   // Bytes with the right digest that do not fit what their entry says (its type or size) are not put in.
   const misfit = new Map<string, string>();
   for (const problem of splitAssets(joined).problems) misfit.set(problem.name, problem.message);

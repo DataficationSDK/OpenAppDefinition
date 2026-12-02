@@ -4,8 +4,11 @@
  * picture a definition carries: the explanations describe a picture by its
  * type, size and credit, `diff --patch` compares the definitions without
  * picture data, and the digest of a definition never covers that data.
+ * The copies a file carries in `included` go the same way: the digest leaves
+ * them out, `diff` compares the app without them and says apart which copies
+ * one file carries and the other does not, and no output shows one whole.
  */
-import { MAX_CANONICAL_DEPTH, CanonicalizationError, diff, digest, verifyDigest, withoutAssetData } from '@openappdefinition/core';
+import { MAX_CANONICAL_DEPTH, CanonicalizationError, carriedCopies, diff, digest, digestSync, verifyDigest, withoutAssetData, withoutIncluded } from '@openappdefinition/core';
 import type { Diagnostic, Linked } from '@openappdefinition/core';
 import { agentManifest, explain, explainChange, renderChange, renderExplanation } from '@openappdefinition/inspect';
 import type { RenderFormat } from '@openappdefinition/inspect';
@@ -117,10 +120,10 @@ export async function diffCommand(argv: readonly string[], ctx: Context): Promis
       }
       throw error;
     }
-    // A definition is compared without the data of its pictures; whether a picture is carried is said apart.
-    const bare = (doc: unknown, file: string): unknown => (kindOf(doc, ctx.path(file)) === 'definition' ? withoutAssetData(doc) : doc);
+    // A definition is compared without the data of its pictures and without its carried copies; whether either is carried is said apart.
+    const bare = (doc: unknown, file: string): unknown => (kindOf(doc, ctx.path(file)) === 'definition' ? withoutIncluded(withoutAssetData(doc)) : doc);
     ctx.out(json(diff(bare(before, beforeFile), bare(after, afterFile))));
-    const lines = pictureDataLines(before, after, beforeFile, afterFile);
+    const lines = [...pictureDataLines(before, after, beforeFile, afterFile), ...copiesLines(before, after, beforeFile, afterFile)];
     if (lines.length > 0) ctx.err(`${lines.map((l) => `note: ${l}`).join('\n')}\n`);
     return EXIT_OK;
   }
@@ -133,11 +136,12 @@ export async function diffCommand(argv: readonly string[], ctx: Context): Promis
   }
   const change = explainChange(before.linked, after.linked);
   const carried = pictureData(before.doc, after.doc);
+  const copies = copiesChange(before.doc, after.doc);
   if (parsed.flags.has('json')) {
-    ctx.out(json(carried === undefined ? change : { ...change, pictureData: carried }));
+    ctx.out(json({ ...change, ...(carried === undefined ? {} : { pictureData: carried }), ...(copies === undefined ? {} : { carriedCopies: copies }) }));
     return EXIT_OK;
   }
-  const lines = pictureDataLines(before.doc, after.doc, beforeFile, afterFile);
+  const lines = [...pictureDataLines(before.doc, after.doc, beforeFile, afterFile), ...copiesLines(before.doc, after.doc, beforeFile, afterFile)];
   const extra = lines.length === 0 ? '' : format === 'markdown' ? `\n${lines.join('\n\n')}\n` : `\n${lines.join('\n')}\n`;
   ctx.out(block(renderChange(change, format, { pointers: parsed.flags.has('pointers') })) + block(extra));
   return EXIT_OK;
@@ -178,6 +182,62 @@ function pictureDataLines(before: unknown, after: unknown, beforeFile: string, a
     : `The pictures ${list(names)} are carried in ${shown(from)} and left out of ${shown(to)}; they are the same pictures in both (the same digests), so only where their bytes are kept differs.`;
   if (found.onlyBefore.length > 0) lines.push(say(found.onlyBefore, beforeFile, afterFile));
   if (found.onlyAfter.length > 0) lines.push(say(found.onlyAfter, afterFile, beforeFile));
+  return lines;
+}
+
+/** A carried copy, as a comparison names it. */
+interface CopyRef {
+  kind: 'definition' | 'design';
+  id: string;
+  version: string;
+}
+
+/** How the copies two files carry differ: by kind, `id` and version, and for one carried by both, by content. */
+interface CopiesChange {
+  /** Carried in the second file only. */
+  added: CopyRef[];
+  /** Carried in the first file only. */
+  dropped: CopyRef[];
+  /** Carried by both, with other content. */
+  replaced: CopyRef[];
+}
+
+function copiesChange(before: unknown, after: unknown): CopiesChange | undefined {
+  const index = (doc: unknown): Map<string, { ref: CopyRef; digest: string }> => {
+    const out = new Map<string, { ref: CopyRef; digest: string }>();
+    for (const c of carriedCopies(doc).copies) {
+      let d = '';
+      try {
+        d = digestSync(c.document);
+      } catch {
+        // A copy without a digest differs from any other.
+      }
+      out.set(`${c.kind}\u0000${c.id}\u0000${c.version}`, { ref: { kind: c.kind, id: c.id, version: c.version }, digest: d });
+    }
+    return out;
+  };
+  const a = index(before);
+  const b = index(after);
+  const out: CopiesChange = { added: [], dropped: [], replaced: [] };
+  for (const [key, x] of b) if (!a.has(key)) out.added.push(x.ref);
+  for (const [key, x] of a) {
+    const y = b.get(key);
+    if (y === undefined) out.dropped.push(x.ref);
+    else if (y.digest !== x.digest || x.digest === '') out.replaced.push(x.ref);
+  }
+  return out.added.length + out.dropped.length + out.replaced.length === 0 ? undefined : out;
+}
+
+/** Lines for people about the copies one file carries and the other does not, or carries with other content. The app itself is compared without them. */
+function copiesLines(before: unknown, after: unknown, beforeFile: string, afterFile: string): string[] {
+  const found = copiesChange(before, after);
+  if (found === undefined) return [];
+  const list = (refs: CopyRef[]): string => refs.map((r) => `${r.kind === 'design' ? 'design ' : ''}${inline(r.id, 200)} ${inline(r.version, 80)}`).join(', ');
+  const lines: string[] = [];
+  if (found.added.length > 0) lines.push(`${shown(afterFile)} carries ${found.added.length === 1 ? 'a copy' : 'copies'} that ${shown(beforeFile)} does not: ${list(found.added)}.`);
+  if (found.dropped.length > 0) lines.push(`${shown(beforeFile)} carries ${found.dropped.length === 1 ? 'a copy' : 'copies'} that ${shown(afterFile)} does not: ${list(found.dropped)}.`);
+  if (found.replaced.length > 0) lines.push(`Both carry ${list(found.replaced)}, with other content in each.`);
+  lines.push('The carried copies are cargo: the app is compared without them, and the digest leaves them out.');
   return lines;
 }
 

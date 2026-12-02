@@ -1,10 +1,17 @@
-/** `oad validate <file>...`: check documents and report their diagnostics. */
+/**
+ * `oad validate <file>...`: check documents and report their diagnostics. A
+ * definition that carries copies of what it includes is checked with them, and
+ * a line names each copy with its place in the file, so that a finding inside
+ * one can be found.
+ */
 import { assetLocationWarning, assetsWithLocation, escapePointerToken, languageCoverage } from '@openappdefinition/core';
 import type { Diagnostic } from '@openappdefinition/core';
 import { UsageError, expectPositionals, parseArgs } from '../args.ts';
 import type { OptionSpecs } from '../args.ts';
 import { EXIT_OK, EXIT_PROBLEM, EXIT_USAGE, registries, shown } from '../context.ts';
 import type { Context } from '../context.ts';
+import { carriedLine, copiesOf } from '../carried.ts';
+import type { CopyName } from '../carried.ts';
 import { checkDocument, checkSidecar, counts, formatDiagnostic, inputDiagnostic, kindOf, missingHint, plural, sidecarKind } from '../document.ts';
 import { InputError, readCapped, parseJson } from '../files.ts';
 import { inline, json } from '../text.ts';
@@ -27,6 +34,8 @@ interface FileResult {
   unreadable?: string;
   /** For a definition whose `localization.strings` holds more than one language: how many of the default language's keys each has a text for. */
   languages?: LanguageCount[];
+  /** For a definition that carries copies of what it includes: each copy, with its place in the file. */
+  carried?: CopyName[];
 }
 
 /** How many of the default language's keys one language of a definition has a text for. */
@@ -74,6 +83,7 @@ export async function validateCommand(argv: readonly string[], ctx: Context): Pr
   const results: FileResult[] = [];
   // Hints are for people; the JSON results carry the diagnostics they come from.
   const hints = new Map<FileResult, string>();
+  const carriedLines = new Map<FileResult, string>();
   regs.name(parsed.positionals.map((f) => ctx.path(f)));
 
   for (const file of parsed.positionals) {
@@ -100,7 +110,9 @@ export async function validateCommand(argv: readonly string[], ctx: Context): Pr
     if (sidecar === undefined && kindOf(doc, path) === 'definition') result.diagnostics = [...result.diagnostics, ...locationWarnings(doc)];
     const { errors, warnings } = counts(result.diagnostics);
     const languages = sidecar === undefined && kindOf(doc, path) === 'definition' ? languageCounts(doc) : undefined;
-    const entry: FileResult = { file, kind: sidecar ?? kindOf(doc, path), ok: errors === 0 && (!strict || warnings === 0), errors, warnings, diagnostics: result.diagnostics, ...(languages === undefined ? {} : { languages }) };
+    const carried = sidecar === undefined && kindOf(doc, path) === 'definition' ? copiesOf(doc) : [];
+    const entry: FileResult = { file, kind: sidecar ?? kindOf(doc, path), ok: errors === 0 && (!strict || warnings === 0), errors, warnings, diagnostics: result.diagnostics, ...(languages === undefined ? {} : { languages }), ...(carried.length === 0 ? {} : { carried }) };
+    if (carried.length > 0) carriedLines.set(entry, carriedLine(shown(file), doc)!);
     results.push(entry);
     const hint = missingHint(doc, result.diagnostics);
     if (hint !== undefined) hints.set(entry, hint);
@@ -122,6 +134,8 @@ export async function validateCommand(argv: readonly string[], ctx: Context): Pr
       for (const d of r.diagnostics) ctx.out(`${formatDiagnostic(d, p)}\n`);
       const hint = hints.get(r);
       if (hint !== undefined) ctx.out(`${hint}\n`);
+      const carried = carriedLines.get(r);
+      if (carried !== undefined) ctx.out(`${carried}\n`);
       for (const l of r.languages ?? []) ctx.out(`${shown(r.file)}: ${inline(l.language, 40)}${l.default ? ' (the default language)' : ''} has a text for ${l.texts} of the ${plural(l.keys, 'key')}\n`);
       const what = r.kind ?? 'document';
       const tally = `${plural(r.errors, 'error')}, ${plural(r.warnings, 'warning')}`;

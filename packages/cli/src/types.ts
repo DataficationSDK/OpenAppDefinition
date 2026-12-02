@@ -74,6 +74,8 @@ export interface AppSource {
   without?: string[];
   /** The languages of the person in front of the host, in order of preference; by default this process's locale alone. */
   languages?: string[];
+  /** The most definitions the app may include in all, counting the parts of its parts once each, carried in the file or found elsewhere: a whole number from 0 to 1024; by default 16. */
+  maxIncluded?: number;
 }
 
 export interface AgentOptions {

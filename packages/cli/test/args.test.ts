@@ -92,6 +92,7 @@ test('the help of each command documents every option it accepts', async () => {
   const patch = await import('../src/commands/patch.ts');
   const host = await import('../src/commands/host.ts');
   const asset = await import('../src/commands/asset.ts');
+  const pack = await import('../src/commands/pack.ts');
   const all: Record<string, Record<string, unknown>> = {
     ...specs,
     explain: inspect.EXPLAIN_OPTIONS,
@@ -104,6 +105,8 @@ test('the help of each command documents every option it accepts', async () => {
     'serve-mcp': host.SERVE_MCP_OPTIONS,
     approve: host.APPROVE_OPTIONS,
     asset: asset.ASSET_OPTIONS,
+    pack: pack.PACK_OPTIONS,
+    unpack: pack.UNPACK_OPTIONS,
   };
   for (const [command, options] of Object.entries(all)) {
     const help = (await run([command, '--help'])).stdout;

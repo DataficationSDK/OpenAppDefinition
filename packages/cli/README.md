@@ -233,6 +233,20 @@ patch may add, change or remove an asset entry without `data`; when a
 change leaves an asset without its picture in the file (a new digest, for
 example), a note says so and how to put it in.
 
+#### Carried copies
+
+A file that carries copies of the apps it includes (its `included` member,
+see [`oad pack`](#oad-pack-file)) is handled the same way: the patch and the
+history work on the definition without the copies, and the result is written
+with them unchanged, as the file's last member. A patch whose `path` or
+`from` lies in `/included`, or that makes a document with that member, is
+refused with exit 1; `oad pack` writes the copies and `oad unpack` takes them
+out. When the result's copies no longer match its references (a copy no
+reference reaches, or a reference no copy answers), one line says so and
+names `oad pack <file> --in-place`; the list is not repaired by itself. The
+same holds for `undo`, `upgrade` and the `oad asset` actions that rewrite a
+file.
+
 ### `oad undo <file>`
 
 Reverts the last entry of the history beside `<file>` and prints the summary
@@ -552,6 +566,112 @@ digest of the definition, and so the history, as it is.
 | `--registry <dir>` | `remove`: also search `<dir>` (repeatable) |
 | `--json` | `list`: the list as one JSON document |
 
+### `oad pack <file>`
+
+An app can include other apps as parts, and name a design system. The file a
+person hands over should open alone, so it can carry copies of what the app
+includes in a top-level member, `included`. `oad pack` writes that file: the
+definitions the app's parts use, the parts of those, and the design systems
+they name, found as every command finds them (see
+[How the registry is found](#how-the-registry-is-found)) and, as `oad run`
+does, through a relative `source` hint. The format's own documents, such as
+the default design system, are never carried: every host has them. Catalogs
+are not carried either: a catalog names what a host itself provides, so the
+last line names the catalogs a host needs to open the file, and a note names
+a design system that was not found and so is not carried.
+
+```console
+$ oad pack examples/trip-planner/trip-planner.oad.json --out trip-planner-to-share.oad.json
+Wrote trip-planner-to-share.oad.json: the app and the app it includes.
+  com.example.trip-savings 1.0.0  from examples/trip-savings/trip-savings.oad.json
+The file opens alone where the host has the catalog it uses, which no file carries (com.example.finance); its digest is the app's (sha256-sEC0LBXht69_-jOI07J3oo0_j0NZAbOv_0sMneY7ogk).
+$ oad validate trip-planner-to-share.oad.json --registry examples/catalogs
+trip-planner-to-share.oad.json: carried in the file: com.example.trip-savings 1.0.0 at /included/0
+trip-planner-to-share.oad.json: definition passes (0 errors, 0 warnings)
+```
+
+Nothing else in the app changes, so the file has the app's digest: a pin, a
+history and a grant given for the app hold for both forms. The copies come
+after everything a person reads, each with the pictures its own file
+carries, in a fixed order, so the same app is written as the same bytes.
+
+- `--out <file>` writes the file. The default never writes over `<file>`: a
+  file that carries copies answers its references from them, so in the
+  folder where its parts are built the next edit of a part would seem to do
+  nothing. `--in-place` writes over it when asked for by name, and the
+  command then says so; `--out` that names `<file>` itself is refused.
+  `--dry-run` says what the file would hold and writes nothing.
+- A file that already carries copies is written again from what its
+  references reach now, looked up among its own copies first: a copy it
+  carries wins over a file of a folder, also when that file was edited
+  since, and a line says so; a copy nothing reaches is dropped, with a line.
+  `--fresh` leaves the copies aside and takes everything from the folders.
+- Nothing is written, and the reasons are printed, when a reference does not
+  resolve (which, and where it is written), when two different documents
+  claim one id and version (both, by digest, and where each came from), when
+  the app includes more apps than `--max-included` allows or the copies
+  would be beyond the size of one definition (which size, by how much), and
+  when the app fails its checks.
+- A picture of a part whose bytes are not in the part's own file is named in
+  a note; the file is written without it.
+
+| Option | Meaning |
+| --- | --- |
+| `--out <file>` | write the file to `<file>`, never `<file>` itself |
+| `--in-place` | write it over `<file>` |
+| `--dry-run` | say what the file would hold, write nothing |
+| `--fresh` | take every copy from the folders, not from the copies the file carries |
+| `--max-included <n>` | the most apps the app may include in all, counting the parts of its parts once each (0 to 1024, default 16) |
+| `--registry <dir>` | also search `<dir>` (repeatable) |
+| `--json` | what the file holds, where each copy came from, and what was dropped, as one JSON document |
+
+### `oad unpack <file> --out <folder>`
+
+Takes the one file apart, for going on building with separate files. It is
+the only step that does: no command takes a file apart by itself.
+
+```console
+$ oad unpack trip-planner-to-share.oad.json --out trip-planner
+Wrote trip-planner/trip-planner-to-share.oad.json: the app, without the copies it carried.
+Wrote trip-planner/com.example.trip-savings-1.0.0.oad.json: com.example.trip-savings 1.0.0.
+oad pack trip-planner/trip-planner-to-share.oad.json --out <file> writes the one file again.
+```
+
+Into `<folder>`, made when missing, it writes the app without `included`
+under the name of `<file>`, and each copy as a file of its own, with the
+pictures it carried. A definition is named `<id>-<version>.oad.json` and a
+design system `<id>-<version>.oaddesign.json`. The id is a claim of the file,
+so it never chooses where a file goes: every character other than an ASCII
+letter, a digit, `.`, `-` or `_` is written `_`, as is each dot of a run of
+dots; a name that would begin with `.` or `-`, or whose first piece is a
+name of the system such as `con` or `nul`, gets `_` in front; a name longer
+than 100 characters is cut and ended with part of the copy's digest; and two
+names that differ only in letter case get `-2`, `-3`.
+
+- All or nothing: the file must pass `oad validate`, and everything is
+  checked before anything is written.
+- It never writes over other content. A document of the same kind, id and
+  version already in the folder, under any name, is kept when its digest is
+  the same; with other content the step is refused and names both, unless
+  `--keep-existing` keeps the folder's (the app then runs with it). A file
+  name taken by something else is refused. When `<file>` lies in `<folder>`,
+  it is written again without its copies: the same definition, with the same
+  digest.
+- Before it writes, it lists the other apps of the folder that would resolve
+  to a copy it is about to add (they resolve to nothing now, or to a lower
+  version), and writes nothing unless `--yes` is given; the exit status is
+  then 3.
+- `oad pack` of the unpacked app, from that folder, gives back the same
+  bytes as `oad pack` of the original file.
+
+| Option | Meaning |
+| --- | --- |
+| `--out <folder>` | the folder to write into (required) |
+| `--keep-existing` | keep a document of the folder with the same id and version and other content, in place of the copy |
+| `--yes` | write although other apps of the folder would resolve to a copy written here |
+| `--registry <dir>` | also search `<dir>` when the file is checked (repeatable) |
+| `--json` | what was written and kept as one JSON document |
+
 ### `oad run <file>`
 
 Starts the app and prints its name, the address to open and how to stop it.
@@ -652,6 +772,7 @@ on standard error, one line each.
 | `--roles <a,b>` | the owner's roles, fewer than every role the definition declares (with `--as` or no option about people) |
 | `--config <alias.field>=<value>` | configuration of a capability that the definition leaves out (`part.alias.field` for a part's own). The value is JSON when it reads as JSON and text otherwise. Repeatable, once per field |
 | `--without <alias>` | leave this capability unbound, as on a device that lacks it (repeatable; `part.alias` for a part's own); leaving out a required one stops the app from opening |
+| `--max-included <n>` | the most apps the app may include in all, counting the parts of its parts once each, carried in the file or found (0 to 1024, default 16); an app beyond it is refused with the number in force |
 | `--port <n>` | port to listen on |
 | `--agent` | also serve an agent acting for the owner |
 | `--agent-for <id>` | serve an agent acting for this person (implies `--agent`) |
@@ -755,7 +876,7 @@ permission nobody allowed stops it from starting, with a message that says
 to approve it first. Standard output carries only the protocol; everything
 the command says goes to standard error. Takes the source options of `run`
 (`--sample`, `--no-sample`, `--registry`, `--data`, `--as`, `--roles`,
-`--config`, `--without`) and `--agent-tools`, `--agent-resources`,
+`--config`, `--without`, `--max-included`) and `--agent-tools`, `--agent-resources`,
 `--confirm refuse|elicit` and `--approve-all` (for testing only; it prints a
 warning).
 
@@ -938,6 +1059,10 @@ person reviewed and approved, which is a step a person sees.
 Commands that need catalogs, design systems or included definitions search,
 in this order:
 
+0. for an included definition or a design system, the copies the file
+   carries in `included` (see [`oad pack`](#oad-pack-file)); when one fits,
+   nothing else is searched for that reference;
+
 1. the core catalog and default design system shipped in `catalogs/core`;
 2. the definition's own folder (recursively);
 3. a `catalogs` folder beside the definition's folder, when there is one
@@ -986,7 +1111,13 @@ No command prints the data of a picture an app carries, in any format,
 diagnostics and errors included: a picture is described by its name, type,
 pixels and size. A definition printed in full (by `patch`, `undo` or
 `upgrade` without `--out`) leaves picture data out and says so on standard
-error.
+error. No command prints a copy the file carries whole either, apart from
+`oad pack`, whose job is to write the file that holds them: a printed
+definition leaves `included` out and says so, `validate` names each copy with
+its place in the file, `explain` says which parts are carried in the file,
+and `diff` compares the app without its copies and says apart which copies
+one file carries and the other does not. The digest of a definition leaves
+`included` out, as it leaves picture data out.
 
 Files are read with a limit of 16 MiB, only when they are regular files, and
 documents nested more than 256 levels deep are refused (1000 for `digest`).
@@ -1023,7 +1154,15 @@ or `look` needs it.
   definitions in their own folders.
 - A definition that includes a part from a sibling folder needs that folder
   as `--registry` (for example `examples/trip-planner` needs
-  `--registry examples/trip-savings`).
+  `--registry examples/trip-savings`). `pack`, like `run`, follows a
+  relative `source` hint; the checks of the other commands do not.
+- A finding inside a part is reported at the reference of the part, one
+  level deep: for a carried part of a carried part, the line names the outer
+  copy and the reference inside it, and `oad unpack` with `oad validate` of
+  the part's own file shows the rest.
+- Files are read up to 16 MiB. A file that carries copies of the largest
+  apps every host accepts, with their pictures, can be larger than that.
+- `--max-included` is taken by `run`, `serve-mcp`, `approve` and `pack`.
 - The history records the patch from the previous document to the new one as
   computed by the core package, which is equivalent to the patch given but
   not always identical to it (a `test` operation, for example, is not kept).

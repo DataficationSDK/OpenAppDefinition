@@ -13,7 +13,9 @@
  *
  * A definition that carries pictures is upgraded without their data and
  * written with them; the upgraded document printed, and the history beside
- * the file, never hold picture data.
+ * the file, never hold picture data. A file of OAD 0.1 carries no copies
+ * (`included` came with 0.2); a 0.2 file that carries a copy written for an
+ * earlier version is left alone, and the command says what to do instead.
  */
 import { basename, dirname, join } from 'node:path';
 import { MAX_DOCUMENT_DEPTH, appendHistory, replayHistory, signatureSidecarName } from '@openappdefinition/core';
@@ -72,6 +74,19 @@ interface Outcome {
   picturesLeftOut?: string[];
 }
 
+/** For a current file that carries a copy written for an earlier version: what upgrade does not do, and what does. Empty otherwise. */
+function olderCopiesWords(doc: unknown): string {
+  const included = (doc as { included?: unknown } | null)?.included;
+  if (!Array.isArray(included)) return '';
+  const older = included.filter((c) => {
+    const kind = upgradeKind(c);
+    return kind !== undefined && (c as Record<string, unknown>)[kind.marker] !== '0.2';
+  });
+  if (older.length === 0) return '';
+  const names = older.slice(0, 3).map((c) => `${inline(String((c as { id?: unknown }).id), 200)} ${inline(String((c as { version?: unknown }).version), 80)}`).join(', ');
+  return `; it carries ${older.length === 1 ? 'a copy' : `${older.length} copies`} written for an earlier version (${names}${older.length > 3 ? ', and more' : ''}), which no tool of this version reads and upgrade does not rewrite inside a file: upgrade the part's own file, then write the copies again with oad pack --fresh`;
+}
+
 function parseAuthor(value: string): HistoryAuthor {
   const m = /^(person|agent):(.+)$/s.exec(value);
   if (m === null) throw new UsageError('--by must be person:<id> or agent:<id>');
@@ -124,7 +139,7 @@ export async function upgradeCommand(argv: readonly string[], ctx: Context): Pro
   if (found === undefined) return finish(ctx, parsed, { ...base, message: 'it has no OAD version marker (oad, oadCatalog, oadDesign or oadHistory), so it is not an OAD document' });
   const version = (doc as Record<string, unknown>)[found.marker];
   const named = typeof version === 'string' ? `OAD ${inline(version, 40)}` : `a ${found.marker} that is not a version string`;
-  if (version === '0.2') return finish(ctx, parsed, { ...base, kind: found.kind, status: 'current', ok: true, message: 'it is already OAD 0.2, so it is left alone' });
+  if (version === '0.2') return finish(ctx, parsed, { ...base, kind: found.kind, status: 'current', ok: true, message: `it is already OAD 0.2, so it is left alone${olderCopiesWords(doc)}` });
   if (version !== '0.1') return finish(ctx, parsed, { ...base, kind: found.kind, message: `it is written for ${named}; upgrade rewrites OAD 0.1 documents as 0.2` });
   if (found.kind === 'signature') {
     return finish(ctx, parsed, { ...base, kind: found.kind, message: 'a signature covers the exact content it signed, so it cannot be upgraded; upgrade the document it signs, then sign that again (its signature is named after it with .sig.json)' });
@@ -147,7 +162,7 @@ export async function upgradeCommand(argv: readonly string[], ctx: Context): Pro
   // A history is written without picture data in any entry; the digests it records do not cover that data.
   if (found.kind === 'history') result.document = historyWithoutData(result.document as History).history;
   // The document written: a definition with the pictures it carried put back.
-  const written = parts === undefined ? result.document : (await putTogether(result.document, parts.bytes)).definition;
+  const written = parts === undefined ? result.document : (await putTogether(result.document, parts.bytes, parts.included)).definition;
   const diagnostics = registry === undefined ? await historyDiagnostics(result.document) : checkDocument(written, path, registry).diagnostics;
   const decisions = [...result.decisions, ...decisionsFromDiagnostics(diagnostics)];
   const notes = [...result.notes];

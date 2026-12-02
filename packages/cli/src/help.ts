@@ -10,10 +10,14 @@ export const EXIT_CODES = `Exit status:
      declare, people or roles that do not fit, a data directory that another
      owner or other roles set up, or data an earlier version wrote
   3  a change needs consent that was not given (see --allow-wider and
-     --approved-by)`;
+     --approved-by; for unpack, --yes)`;
 
 const SOURCE_OPTIONS = `  --registry <dir>        also search <dir> for catalogs, design systems and
                           included definitions (repeatable)`;
+
+const MAX_INCLUDED_OPTION = `  --max-included <n>      the most apps the app may include in all, counting
+                          the parts of its parts once each, carried in the
+                          file or found (0 to 1024, default 16)`;
 
 const APP_OPTIONS = `  --sample <file>         sample document for scripted providers (default:
                           sample-data.json beside the definition, when present)
@@ -30,7 +34,8 @@ ${SOURCE_OPTIONS}
                           leaves out; the value is JSON when it reads as JSON
                           and text otherwise (repeatable)
   --without <alias>       leave this capability unbound, as on a device that
-                          lacks it (repeatable; part.alias for a part's own)`;
+                          lacks it (repeatable; part.alias for a part's own)
+${MAX_INCLUDED_OPTION}`;
 
 export const MAIN_HELP = `oad: check, explain, edit and run Open App Definition apps
 
@@ -51,6 +56,10 @@ Commands:
                           summarize a catalog, or one contract in full
   asset <action> <file>   add, remove, list, unpack, pack or clean the
                           pictures an app carries in its file
+  pack <file>             write the one file that holds the app and copies of
+                          the apps and design systems it includes
+  unpack <file>           write the app and each copy its file carries as
+                          files of their own, in a folder
   run <file>              start the app and print the address to open
   serve-mcp <file>        serve the app's agent surface over standard input
                           and output
@@ -70,7 +79,9 @@ is refused, with a message that says so; oad upgrade rewrites a 0.1 document.
 
 Catalogs, design systems and included definitions are looked up in the core
 catalog, the document's own folder, a "catalogs" folder beside that folder,
-and every --registry directory. When one is not found, a hint names it.
+and every --registry directory; an included definition or design system is
+looked up first among the copies the file carries ("included"). When one is
+not found, a hint names it.
 
 ${EXIT_CODES}
 `;
@@ -125,7 +136,10 @@ first. The exit status is 0 whether or not anything changed.
 A picture the app carries is described by its type, pixels and size, never
 shown. A picture that one file carries and the other names by the same
 digest without carrying it is the same picture; a line says where its bytes
-are kept, and --patch leaves picture data out of the patch.
+are kept, and --patch leaves picture data out of the patch. The copies a file
+carries ("included") are compared apart in the same way: lines name the
+copies one file carries and the other does not, or carries with other
+content, and the app is compared without them.
 
 Options:
   --format text|markdown  output format (default: text)
@@ -163,8 +177,8 @@ ${EXIT_CODES}
 
 Prints the digest of a JSON document: "sha256-" and the base64url SHA-256 of
 its canonical form (RFC 8785). The digest of a definition leaves out the data
-of the pictures it carries, so a file with its pictures and the same file
-without them have one digest.
+of the pictures it carries and the copies it carries ("included"), so a file
+with its pictures and copies and the same file without them have one digest.
 
 Options:
   --verify <digest>       exit 1 unless the document has this digest
@@ -233,6 +247,12 @@ carries, and the result is written with the pictures of every asset still
 there. Neither the printed definition nor the history holds picture data.
 A patch that carries picture data, or reaches into an asset's "data", is
 refused: oad asset add puts a picture in.
+
+The copies a file carries ("included") are kept the same way: the patch
+works without them, the result is written with them unchanged, and a patch
+that addresses "/included" is refused (oad pack writes the copies, oad
+unpack takes them out). When the copies no longer match the references of
+the result, a line says so.
 
 Example:
   oad patch app.oad.json --patch edit.json --in-place --history \\
@@ -384,6 +404,94 @@ Example: put a picture in, show it, and check the app
 Example: keep the pictures beside the file while editing, then put them back
   oad asset unpack app.oad.json --to pictures
   oad asset pack app.oad.json --from pictures
+
+${EXIT_CODES}
+`,
+
+  pack: `Usage: oad pack <file> (--out <file> | --in-place | --dry-run) [options]
+
+Writes the one file that holds the app and copies of what it includes, so
+that it opens alone: the definitions its parts use, the parts of those, and
+the design systems they name, found as every command finds them (the file's
+folder, a "catalogs" folder beside it, each --registry folder, and relative
+"source" hints, as oad run follows them). The format's own documents, such
+as the default design system, are never carried: every host has them. The
+copies go into the member "included" after everything a person reads, each
+with the pictures its own file carries. Nothing else in the app changes, so
+the file has the app's digest.
+
+A file that already carries copies is written again from what its references
+reach now, looked up among its own copies first: a copy it carries wins over
+a file of a folder, also when that file was edited since, and a copy nothing
+reaches is dropped. --fresh leaves the copies aside and takes everything from
+the folders.
+
+Nothing is written, and the reasons are printed, when a reference does not
+resolve, when two different documents claim one id and version, when the app
+would include more apps than --max-included allows, when the copies would be
+beyond the size of one definition, and when the app fails its checks.
+
+The default never writes over <file>: a file that carries copies answers its
+references from them, so in the folder where its parts are built an edit of a
+part would seem to do nothing. --in-place does it when asked for by name.
+
+Options:
+  --out <file>            write the file to <file>; never <file> itself
+  --in-place              write it over <file>
+  --dry-run               say what the file would hold, write nothing
+  --fresh                 take every copy from the folders, not from the
+                          copies <file> already carries
+${MAX_INCLUDED_OPTION}
+${SOURCE_OPTIONS}
+  --json                  print what the file holds as one JSON document
+  -h, --help              show this help
+
+Example:
+  oad pack trip.oad.json --out trip-to-share.oad.json
+
+${EXIT_CODES}
+`,
+
+  unpack: `Usage: oad unpack <file> --out <folder> [options]
+
+Takes the one file apart, for going on building with separate files: writes
+into <folder> (made when missing) the app without its copies, under the name
+of <file>, and each copy it carries as a file of its own, a definition as
+<id>-<version>.oad.json and a design system as <id>-<version>.oaddesign.json,
+each with the pictures it carried. In a file name every character other than
+a letter, a digit, ".", "-" or "_" is written "_", a name that would begin
+with "." or "-" or be a name of the system gets "_" in front, a long name is
+cut and ended with part of the copy's digest, and two names that differ only
+in letter case get a number: the id is the file's claim and never chooses
+where a file goes.
+
+Everything is checked first; when anything is refused, nothing is written.
+The file must pass oad validate. Nothing is written over other content: a
+document of the same kind, id and version already in the folder, under any
+name, is kept when it is the same (the same digest), and with other content
+the step is refused (--keep-existing keeps the folder's, and the app then
+runs with it); a file name taken by something else is refused. When <file>
+is itself in <folder>, it is written again without its copies, which leaves
+its digest as it is.
+
+When another app of the folder would resolve to a copy about to be written
+(it now resolves to nothing, or to a lower version), the apps are listed and
+nothing is written unless --yes is given; the exit status is then 3.
+
+Options:
+  --out <folder>          the folder to write into (required)
+  --keep-existing         keep a document of the folder with the same id and
+                          version and other content, in place of the copy
+  --yes                   write although other apps of the folder would
+                          resolve to a copy written here
+${SOURCE_OPTIONS}
+  --json                  print what was written and kept as one JSON
+                          document
+  -h, --help              show this help
+
+Example:
+  oad unpack trip-to-share.oad.json --out trip
+  oad pack trip/trip-to-share.oad.json --out trip-again.oad.json
 
 ${EXIT_CODES}
 `,

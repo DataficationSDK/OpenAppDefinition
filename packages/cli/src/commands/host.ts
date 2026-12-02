@@ -12,6 +12,7 @@ import { openInBrowser, openableUrl } from '../browser.ts';
 import { EXIT_OK, EXIT_PROBLEM, EXIT_USAGE, shown } from '../context.ts';
 import type { Context } from '../context.ts';
 import { readJsonFile } from '../files.ts';
+import { maxIncludedOf } from '../carried.ts';
 import { WatchedRun, fingerprint, readVersion, watchFiles } from '../watch.ts';
 import type { AppFiles } from '../watch.ts';
 import { isHostError, loadHost } from '../host.ts';
@@ -28,6 +29,7 @@ const SOURCE: OptionSpecs = {
   roles: { value: true },
   config: { value: true, repeat: true },
   without: { value: true, repeat: true },
+  'max-included': { value: true },
 };
 
 export const RUN_OPTIONS: OptionSpecs = {
@@ -119,6 +121,8 @@ function appSource(ctx: Context, parsed: Parsed): AppSource {
     }
     source.without = [...new Set(without)];
   }
+  const maxIncluded = maxIncludedOf(parsed);
+  if (maxIncluded !== undefined) source.maxIncluded = maxIncluded;
   return source;
 }
 
