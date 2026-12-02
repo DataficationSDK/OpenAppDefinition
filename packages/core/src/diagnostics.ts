@@ -52,6 +52,7 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
   'included.kind': { severity: 'error', applies: 'definition', rule: 'Every entry of included is a definition or a design system of OAD 0.2 with a string id and a semantic version; a catalog is never carried.', schemaEnforced: true },
   'included.duplicate': { severity: 'error', applies: 'definition', rule: 'No two entries of included are of one kind with the same id and version.' },
   'included.nested': { severity: 'error', applies: 'definition', rule: 'A carried definition has no included of its own.', schemaEnforced: true },
+  'included.reserved': { severity: 'error', applies: 'definition', rule: 'No entry of included has an id that begins with org.openappdefinition., which names a document of the format itself that every host provides.', schemaEnforced: true },
   'included.unused': { severity: 'warning', applies: 'definition', rule: 'A reference of the definition, or of a carried copy it uses, resolves to every entry of included.' },
 
   // Types and values

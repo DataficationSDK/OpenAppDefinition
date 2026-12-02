@@ -15,6 +15,7 @@ SUMMARY
 - It runs no code of its own.
 - It names no web origin to contact or load content from.
 - It includes 1 other app: trip.
+- Carried in the file: the included app trip and its design system “com.example.semantic-carried-design”. What they are called is what the file says, not something the host vouches for.
 
 WHAT IT HOLDS
 -------------
@@ -63,10 +64,10 @@ An included app keeps its own values. This app sees only what the included app s
 
 * The included app trip
     - It is the app “com.example.semantic-carried-trip” at a version matching “^1.0.0”, not pinned to exact content, so a newer matching version may be used.
-    - Found version “1.0.0”, named “Semantic fixture”.
+    - Found version “1.0.0”, carried in the file, named “Semantic fixture”.
     - Its author describes it as: “A trip that includes the savings goal. Both are carried in one file, which no registry needs to hold.”
     - This app can read its values: cost.
-    - It includes further apps: savings.
+    - It includes further apps: savings (carried in the file).
 
 WHERE IT CAN REACH ON THE NETWORK
 ---------------------------------

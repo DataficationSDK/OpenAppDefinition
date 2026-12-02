@@ -165,6 +165,12 @@ export interface ApprovalRequest {
   name: string;
   /** Part path when the request came from an included definition; `[]` for the root. */
   part: string[];
+  /**
+   * True when the part's definition came with the file as a carried copy
+   * (core section 4): its `id` and name are what the file says, not something
+   * the host vouches for, and an approver is told so. Absent otherwise.
+   */
+  carried?: true;
   target: { capability: string; contract: string; scopes: ApprovalScope[]; operations?: string[] } | { code: string };
   /**
    * Why the app asks, as the person asked reads it: a reason written as a

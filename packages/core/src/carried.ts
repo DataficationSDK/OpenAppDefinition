@@ -42,6 +42,20 @@ export const DEFAULT_MAX_INCLUDED = 16;
 /** The largest value the setting `maxIncluded` takes. */
 export const MAX_INCLUDED_CEILING = 1024;
 
+/**
+ * The start of every `id` of a document of the format itself, such as the
+ * core catalog and the default design system. Every host provides those, so
+ * no file carries one: a carried copy with such an `id` is an error
+ * (`included.reserved`), a lookup of such an `id` never consults the carried
+ * copies, and `withIncluded` leaves such a document out.
+ */
+export const FORMAT_ID_PREFIX = 'org.openappdefinition.';
+
+/** True when `id` is a string that names a document of the format itself (`FORMAT_ID_PREFIX`). */
+export function isFormatId(id: unknown): boolean {
+  return typeof id === 'string' && id.startsWith(FORMAT_ID_PREFIX);
+}
+
 function safeLookup<T>(fn: () => T | undefined): T | undefined {
   try {
     const value = fn();
@@ -67,9 +81,11 @@ export interface CarriedCopy {
  * The carried copies of one file, ready to be looked up: every entry of its
  * `included` that is a definition or a design system of this version of the
  * format with a string `id` and a semantic `version`. Of two entries of one
- * kind, `id` and `version`, the first is kept. Anything else in `included` is
- * passed over here; the checks report it (`included.kind`,
- * `included.duplicate`).
+ * kind, `id` and `version`, the first is kept. An entry whose `id` names a
+ * document of the format itself (`isFormatId`) is never looked up: a reference
+ * to such an `id` goes where the host looks otherwise. Anything else in
+ * `included` is passed over here; the checks report it (`included.kind`,
+ * `included.duplicate`, `included.reserved`).
  */
 export class CarriedCopies {
   /** The readable entries, in the order of `included`. */
@@ -82,7 +98,7 @@ export class CarriedCopies {
       const seen = new Set<string>();
       for (let index = 0; index < included.length; index++) {
         const copy = readableCopy(included[index], index);
-        if (copy === undefined) continue;
+        if (copy === undefined || isFormatId(copy.id)) continue;
         const key = `${copy.kind}\u0000${copy.id}\u0000${copy.version}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -97,7 +113,7 @@ export class CarriedCopies {
   }
 
   private find(kind: CarriedCopy['kind'], id: unknown, range: unknown): CarriedCopy | undefined {
-    if (typeof id !== 'string' || typeof range !== 'string') return undefined;
+    if (typeof id !== 'string' || typeof range !== 'string' || isFormatId(id)) return undefined;
     const list = this.byId.get(`${kind}\u0000${id}`);
     if (list === undefined) return undefined;
     const best = maxSatisfying(list.map((c) => c.version), range);
@@ -345,14 +361,30 @@ export interface CarryProblem {
    * `carry.beyondLimit`: the carried copies would be beyond a size in force; `size` and `limit` say by how much.
    * `carry.unsettled`: what the references reach did not settle (see `withIncluded`).
    * `carry.invalid`: the value is not a definition object.
+   * `carry.conflict`: two different documents (their digests differ) claim one kind, `id` and `version`; `conflict` names both.
    */
-  code: 'carry.notFound' | 'carry.digestMismatch' | 'carry.beyondLimit' | 'carry.unsettled' | 'carry.invalid';
+  code: 'carry.notFound' | 'carry.digestMismatch' | 'carry.beyondLimit' | 'carry.unsettled' | 'carry.invalid' | 'carry.conflict';
   message: string;
   /** For `carry.notFound` and `carry.digestMismatch`: the document that holds the reference (`id` and `version`), and the pointer of the reference in it. */
   reference?: { id: string; version: string; pointer: string };
-  /** For `carry.beyondLimit`: the size found and the size in force. */
+  /**
+   * For `carry.beyondLimit`: the size found and the size in force. When the
+   * app reaches more definitions than `maxIncluded`, the count stops there:
+   * `size` is `maxIncluded + 1`, and the app includes at least that many.
+   */
   size?: number;
   limit?: number;
+  /** For `carry.conflict`: the kind, `id` and `version` both documents claim, and for each its digest and the reference it was first reached through. */
+  conflict?: CarryConflict;
+}
+
+/** Two different documents that claim one kind, `id` and `version`, as `carry.conflict` names them. */
+export interface CarryConflict {
+  kind: 'definition' | 'design';
+  id: string;
+  version: string;
+  /** The document reached first, then the other. */
+  reached: { digest: string; reference: { id: string; version: string; pointer: string } }[];
 }
 
 /** One carried copy as written. */
@@ -395,28 +427,68 @@ function digestOf(doc: Obj): string {
   }
 }
 
+/** Where a reference is written, as the messages of `withIncluded` say it. */
+function placeOf(reference: { id: string; version: string; pointer: string }): string {
+  return reference.id === '?' ? `at ${reference.pointer}` : `at ${reference.pointer} of ${reference.id} ${reference.version}`;
+}
+
+/** The first document reached for one kind, `id` and `version`, so that a different one that claims them too is caught. */
+interface FirstReached {
+  doc: Obj;
+  reference: { id: string; version: string; pointer: string };
+  digest?: string;
+  /** The digests of other documents already named in a conflict with this one. */
+  named: Set<string>;
+}
+
 /**
  * Everything the references of `root` reach when its own references are
  * looked up in `rootScope`: every definition, once by `id` and `version`, and
- * every design system that resolves. Stops early once more than `most`
- * definitions are reached.
+ * every design system that resolves, the format's own documents left out.
+ * Two different documents of one kind, `id` and `version` are a
+ * `carry.conflict`. Stops early once more than `most` definitions are reached.
  */
 function reach(root: Obj, rootScope: CarriedCopies, registry: Registry, most: number): Reached {
   const cache = new ScopeCache();
   const definitions = new Map<string, Obj>();
   const designs = new Map<string, Obj>();
   const problems: CarryProblem[] = [];
+  const first = new Map<string, FirstReached>();
+  /** Keeps `target` under its `id` and `version` unless a document is kept there already; true when it was kept now. */
+  const keep = (kind: CarriedCopy['kind'], map: Map<string, Obj>, target: Obj, reference: FirstReached['reference']): boolean => {
+    const { id, version } = label(target);
+    const key = `${id}@${version}`;
+    const before = first.get(`${kind} ${key}`);
+    if (before === undefined) {
+      map.set(key, target);
+      first.set(`${kind} ${key}`, { doc: target, reference, named: new Set() });
+      return true;
+    }
+    if (before.doc === target) return false;
+    before.digest ??= digestOf(before.doc);
+    const digest = digestOf(target);
+    if (digest === before.digest || before.named.has(digest)) return false;
+    before.named.add(digest);
+    const what = kind === 'design' ? 'design system' : 'definition';
+    const shown = (d: string): string => (d === '' ? '(not computable)' : d);
+    problems.push({
+      code: 'carry.conflict',
+      message: `two different documents claim to be the ${what} ${id} ${version}: one, with digest ${shown(before.digest)}, is reached ${placeOf(before.reference)}, the other, with digest ${shown(digest)}, ${placeOf(reference)}; one file carries only one document of an id and version, so give one of them another version`,
+      conflict: { kind, id, version, reached: [{ digest: before.digest, reference: before.reference }, { digest, reference }] },
+    });
+    return false;
+  };
   const seen = new Set<object>([root]);
   const queue: { doc: Obj; scope: CarriedCopies }[] = [{ doc: root, scope: rootScope }];
   for (let i = 0; i < queue.length; i++) {
     const { doc, scope } = queue[i]!;
+    const by = label(doc);
     const uses = own(doc, 'uses');
     const designRef = own(uses, 'design');
     if (isObject(designRef)) {
       const found = findDesign(scope, registry, designRef['id'], designRef['version']);
-      if (found !== undefined) {
-        const key = `${String(own(found.document, 'id'))}@${String(own(found.document, 'version'))}`;
-        if (!designs.has(key)) designs.set(key, found.document as unknown as Obj);
+      if (found !== undefined && !isFormatId(own(found.document, 'id'))) {
+        keep('design', designs, found.document as unknown as Obj, { ...by, pointer: '/uses/design' });
       }
     }
     for (const [alias, ref] of entriesOf(own(uses, 'definitions'))) {
@@ -424,8 +496,7 @@ function reach(root: Obj, rootScope: CarriedCopies, registry: Registry, most: nu
       const id = own(ref, 'id');
       const range = own(ref, 'version');
       const found = findDefinition(scope, registry, id, range, cache);
-      const by = label(doc);
-      const where = by.id === '?' ? `at ${pointer}` : `at ${pointer} of ${by.id} ${by.version}`;
+      const where = placeOf({ ...by, pointer });
       if (found === undefined) {
         problems.push({ code: 'carry.notFound', message: `definition ${typeof id === 'string' ? id : '?'} ${typeof range === 'string' ? range : '?'}, named ${where}, was not found`, reference: { ...by, pointer } });
         continue;
@@ -439,8 +510,9 @@ function reach(root: Obj, rootScope: CarriedCopies, registry: Registry, most: nu
           continue;
         }
       }
-      const key = `${String(own(target, 'id'))}@${String(own(target, 'version'))}`;
-      if (!definitions.has(key)) definitions.set(key, target);
+      // A document of the format itself is provided by every host: it is not carried, and what it uses is the host's.
+      if (isFormatId(own(target, 'id'))) continue;
+      keep('definition', definitions, target, { ...by, pointer });
       if (definitions.size > most) return { definitions, designs, problems };
       if (!seen.has(target)) {
         seen.add(target);
@@ -494,7 +566,9 @@ const MOST_ROUNDS = 8;
  *   References are looked up as a host looks them up (core.md, section 4):
  *   first among the copies the definition already carries, then in
  *   `registry`; a definition the registry gives brings its own `included`.
- *   A copy nothing reaches any more is dropped.
+ *   A copy nothing reaches any more is dropped. A document of the format
+ *   itself (`isFormatId`), such as the default design system, is left out:
+ *   every host provides it, and a copy would pin the look to one version.
  * - The order is fixed: definitions, then design systems, each by `id` and
  *   then by version in ascending order of precedence. Each copy is a fresh
  *   object without `included` (copies of copies are lifted to the one list),
@@ -513,10 +587,13 @@ const MOST_ROUNDS = 8;
  *
  * Nothing is written, and the problems say why, when a reference of
  * `uses.definitions` does not resolve or resolves against its pinned digest,
- * and when the copies would be beyond a size in force: more definitions than
- * `maxIncluded`, more bytes than `maxDefinitionBytes`, or more design systems,
- * assets or asset `data` than every host accepts. A design system that does
- * not resolve is left out.
+ * when two different documents (their digests differ) claim one kind, `id`
+ * and `version` (`carry.conflict`, which names both and how each was
+ * reached), and when the copies would be beyond a size in force: more
+ * definitions than `maxIncluded`, more design systems than `maxIncluded`
+ * plus one, more bytes than `maxDefinitionBytes`, or more assets or asset
+ * `data` than every host accepts. A design system that does not resolve is
+ * left out.
  *
  * Pure and synchronous: it reads no file and no network, and computes digests
  * with the synchronous SHA-256. Never throws for any document or registry;
@@ -532,9 +609,10 @@ export function withIncluded<T>(definition: T, registry: Registry, options: Carr
   if (!Number.isInteger(maxBytes) || maxBytes < 0) throw new RangeError('maxDefinitionBytes must be a whole number of bytes');
   if (!isObject(definition)) return { ok: false, problems: [{ code: 'carry.invalid', message: 'a definition must be a JSON object' }] };
   const root = definition as Obj;
+  // The count stops at the first definition past the setting, so the message says "more than", not how many in all.
   const beyond = (size: number): CarryProblem => ({
     code: 'carry.beyondLimit',
-    message: `the app includes ${size} definitions in all, counting the parts of its parts once each, ${size - maxIncluded} more than the ${maxIncluded} in force (the setting maxIncluded)`,
+    message: `the app includes more than ${maxIncluded} definitions in all, counting the parts of its parts once each, and ${maxIncluded} is the most in force (the setting maxIncluded); raise the setting to include more`,
     size,
     limit: maxIncluded,
   });
@@ -587,7 +665,10 @@ export function withIncluded<T>(definition: T, registry: Registry, options: Carr
   const over = (n: number, limit: number, what: string, unit: string, setting?: string): void => {
     if (n > limit) problems.push({ code: 'carry.beyondLimit', message: `${what} ${n} ${unit}, ${n - limit} more than the ${limit} in force${setting === undefined ? ', which every host accepts' : ` (the setting ${setting})`}`, size: n, limit });
   };
-  over(size.designs, FLOOR_INCLUDED_DESIGNS, 'the app names', 'design systems');
+  // One design system for the app and one for each definition it may include: the setting plus one. FLOOR_INCLUDED_DESIGNS is what every host accepts, which the checks warn beyond.
+  if (size.designs > maxIncluded + 1) {
+    problems.push({ code: 'carry.beyondLimit', message: `the app and the definitions it includes name ${size.designs} design systems, ${size.designs - maxIncluded - 1} more than the ${maxIncluded + 1} in force (one for the app and one for each of the ${maxIncluded} definitions the setting maxIncluded allows)`, size: size.designs, limit: maxIncluded + 1 });
+  }
   over(size.bytes, maxBytes, 'without the data of their assets the carried copies are', 'bytes together', 'maxDefinitionBytes');
   over(size.assets, FLOOR_INCLUDED_ASSET_COUNT, 'the carried copies have', 'assets together');
   over(size.largestAssetData, FLOOR_INCLUDED_ASSET_DATA_CHARS, 'the longest data of an asset of a carried copy is', 'characters');

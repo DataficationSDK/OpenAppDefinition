@@ -23,7 +23,7 @@
  * `requests.ts`). Anything required that cannot be satisfied fails the load
  * with `resolution.failed` and leaves nothing running.
  */
-import { capabilityContract, catalogContext, check, controlContract, digestSync, joinPointer, originOf, satisfies, verifyDerivedFrom, withoutAssetData } from '@openappdefinition/core';
+import { capabilityContract, catalogContext, check, controlContract, digestSync, joinPointer, originOf, satisfies, verifyDerivedFrom, withoutAssetData, withoutIncluded } from '@openappdefinition/core';
 import type { CodeModule, Definition, Diagnostic, Linked, Part, TypeRef } from '@openappdefinition/core';
 import type { AppRef, AuditLog, Decision, GrantStore, IssuedGrant, Principal, PrincipalRef } from '@openappdefinition/grants';
 import { Auditor } from './audit.ts';
@@ -203,6 +203,13 @@ export interface Identity {
 }
 
 const built = new WeakMap<Instance, Built>();
+
+/**
+ * The note of a part, or of the design system, that came with the file: its
+ * definition is a carried copy (core section 4), so its `id` is a claim of the
+ * file and nothing this host vouches for.
+ */
+const CARRIED_NOTE = 'carried in the file';
 
 function failure(items: ReportItem[], message: string, diagnostics: Diagnostic[] = [], code = 'resolution.failed'): LoadResult {
   return { ok: false, report: { ok: false, items }, diagnostics, error: { code, message } };
@@ -561,7 +568,10 @@ async function bindNode(h: HostServices, app: AppRef, node: AppNode, items: Repo
   }
   for (const child of node.children.values()) {
     const childOk = await bindNode(h, app, child, items, connected, env, reuse);
-    items.push({ kind: 'part', name: child.path.join('.'), pointer: `/parts/${child.name}`, status: childOk ? 'satisfied' : 'missing', ...(childOk ? {} : { note: 'a capability the part requires is missing' }), detail: { id: child.model.definition.id, version: child.model.definition.version } });
+    const carried = child.model.linked.carried === true;
+    const notes = [...(carried ? [CARRIED_NOTE] : []), ...(childOk ? [] : ['a capability the part requires is missing'])];
+    const detail = { id: child.model.definition.id, version: child.model.definition.version, ...(carried ? { carried: true } : {}) };
+    items.push({ kind: 'part', name: child.path.join('.'), pointer: `/parts/${child.name}`, status: childOk ? 'satisfied' : 'missing', ...(notes.length === 0 ? {} : { note: notes.join('; ') }), detail });
     if (!childOk) ok = false;
   }
   return ok;
@@ -618,15 +628,18 @@ function loadable(checked: ReturnType<typeof check>): boolean {
 
 /**
  * A linked tree whose definitions, the root's and every part's, carry no
- * `data` in their assets. The runtime never needs the bytes of a picture:
- * what an app keeps and gives out is the definition without them, which has
- * the same digest (core section 16). A part linked at several places stays
- * one object.
+ * `data` in their assets and no `included`. The runtime never needs the
+ * bytes of a picture, nor the carried copies once linking has found the
+ * parts and the design system in them: what an app keeps and gives out is
+ * the definition without them, which has the same digest (core section 16).
+ * Whether a part or the design system came from the file stays on the tree
+ * (`Linked.carried`, `Linked.designCarried`). A part linked at several places
+ * stays one object.
  */
 export function withoutLinkedAssetData(linked: Linked, done = new Map<Linked, Linked>()): Linked {
   const seen = done.get(linked);
   if (seen !== undefined) return seen;
-  const out: Linked = { ...linked, definition: withoutAssetData(linked.definition), parts: {} };
+  const out: Linked = { ...linked, definition: withoutIncluded(withoutAssetData(linked.definition)), parts: {} };
   done.set(linked, out);
   for (const [name, part] of Object.entries(linked.parts)) out.parts[name] = withoutLinkedAssetData(part, done);
   return out;
@@ -651,7 +664,7 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
     return failure([], `the definition could not be checked: ${messageOf(e)}`);
   }
   if (!loadable(checked)) return failure([], 'the definition does not pass its checks', checked.diagnostics);
-  // The checks have read the pictures' bytes; from here on the app holds its definitions without them.
+  // The checks have read the pictures' bytes and the carried copies; from here on the app holds its definitions without them.
   const linked = withoutLinkedAssetData(checked.linked!);
   const name = typeof options.instance === 'string' && options.instance !== '' ? options.instance : h.random.uuid();
   const key = JSON.stringify([linked.definition.id, name]);
@@ -1234,7 +1247,8 @@ async function buildInstance(
     items.push({ kind: 'catalog', name: alias, pointer: `/uses/catalogs/${alias}`, status: cat === undefined ? 'missing' : 'satisfied', detail: { id: own(ref, 'id'), version: cat?.version ?? null } });
   }
   if (isObject(def.uses?.design)) {
-    items.push({ kind: 'design', name: String(def.uses.design.id), pointer: '/uses/design', status: linked.design === undefined ? 'degraded' : 'satisfied', ...(linked.design === undefined ? { note: 'not found; the host default applies' } : {}) });
+    const note = linked.design === undefined ? 'not found; the host default applies' : linked.designCarried === true ? CARRIED_NOTE : undefined;
+    items.push({ kind: 'design', name: String(def.uses.design.id), pointer: '/uses/design', status: linked.design === undefined ? 'degraded' : 'satisfied', ...(note === undefined ? {} : { note }) });
   }
   const root = buildTree(linked, [], undefined, undefined);
   let mismatch: string | undefined;

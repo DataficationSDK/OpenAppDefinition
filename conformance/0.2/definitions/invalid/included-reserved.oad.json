@@ -1,0 +1,58 @@
+{
+  "oad": "0.2",
+  "id": "com.example.included-reserved",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Trip",
+    "description": "Plans a trip and carries a default design system of its own, which belongs to the format and is never carried."
+  },
+  "uses": {
+    "design": {
+      "id": "org.openappdefinition.design.default",
+      "version": "^0.2.0"
+    }
+  },
+  "included": [
+    {
+      "oadDesign": "0.2",
+      "id": "org.openappdefinition.design.default",
+      "version": "0.2.0",
+      "meta": {
+        "name": "Default",
+        "description": "A default design system carried in the file."
+      },
+      "tokens": {
+        "color": {
+          "surface": "#336699",
+          "surfaceRaised": "#336699",
+          "surfaceSunken": "#336699",
+          "text": "#336699",
+          "textMuted": "#336699",
+          "border": "#336699",
+          "outline": "#336699",
+          "accent": "#336699",
+          "onAccent": "#336699",
+          "focus": "#336699",
+          "neutral": "#336699",
+          "info": "#336699",
+          "success": "#336699",
+          "warning": "#336699",
+          "danger": "#336699",
+          "category1": "#336699",
+          "category2": "#336699",
+          "category3": "#336699",
+          "category4": "#336699",
+          "category5": "#336699",
+          "category6": "#336699",
+          "category7": "#336699",
+          "category8": "#336699"
+        },
+        "space": {
+          "small": 4,
+          "medium": 8,
+          "large": 16
+        }
+      }
+    }
+  ]
+}

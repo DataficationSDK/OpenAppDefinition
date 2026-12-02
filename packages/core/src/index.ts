@@ -72,7 +72,7 @@ export {
   withIncluded,
   withoutIncluded,
 } from './carried.ts';
-export type { CarriedCopy, Found, IncludedSize, CarryOptions, CarryProblem, CarryResult, CarriedEntry, MissingPicture } from './carried.ts';
+export type { CarriedCopy, Found, IncludedSize, CarryOptions, CarryProblem, CarryConflict, CarryResult, CarriedEntry, MissingPicture } from './carried.ts';
 export {
   link,
   MAX_PART_DEPTH,

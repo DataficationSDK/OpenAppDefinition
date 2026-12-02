@@ -536,3 +536,132 @@ test('a hostile included is answered with diagnostics in bounded time and never 
   const beyond = within(2000, () => all(app([def('com.example.deep', '1.0.0', { extensions: { 'com.example.x': nest(254) } })])));
   assert.deepEqual(codes(beyond), ['document.invalid ']);
 });
+
+// 5. The format's own documents, two documents of one id and version, and the bounds the setting moves
+
+test('the writer leaves the default design system out, and the written file links against the core catalog folder', async () => {
+  const { CORE_CATALOG_DIRECTORY, loadRegistryFromDirectories } = await import('../src/node.ts');
+  const coreFolder = await loadRegistryFromDirectories([CORE_CATALOG_DIRECTORY]);
+  const app = def('com.example.app', '1.0.0', { ...including({ trip: 'com.example.trip' }), uses: { definitions: { trip: { id: 'com.example.trip', version: '^1.0.0' } }, design: { id: 'org.openappdefinition.design.default', version: '^0.2.0' } } });
+  const trip = def('com.example.trip', '1.0.0', { uses: { design: { id: 'org.openappdefinition.design.default', version: '^0.2.0' } } });
+  const reg = registry(trip, JSON.parse(readFileSync(new URL('../../../catalogs/core/default.oaddesign.json', import.meta.url), 'utf8')));
+  const written = withIncluded(app, reg);
+  assert.ok(written.ok, JSON.stringify(written));
+  const list = (written.definition as unknown as Doc)['included'] as Doc[];
+  assert.deepEqual(list.map((d) => String(d['id'])), ['com.example.trip']);
+  assert.deepEqual(written.carried.map((c) => c.kind), ['definition']);
+  const { linked, diagnostics } = link(fresh(written.definition), coreFolder);
+  assert.deepEqual(codes(diagnostics), []);
+  assert.equal((linked!.design as unknown as Doc)['id'], 'org.openappdefinition.design.default');
+  assert.equal(linked!.designCarried, undefined);
+  assert.equal(linked!.parts['trip']!.carried, true);
+  assert.equal(linked!.parts['trip']!.designCarried, undefined);
+  // A copy of the default design system the file already had is dropped, not written again.
+  const stale = { ...app, included: [design('org.openappdefinition.design.default', '0.2.0')] };
+  const again = withIncluded(stale, reg);
+  assert.ok(again.ok);
+  assert.deepEqual(((again.definition as unknown as Doc)['included'] as Doc[]).map((d) => String(d['id'])), ['com.example.trip']);
+  // A definition with the format's id is left out as well, and what it uses is not followed.
+  const formatPart = def('org.openappdefinition.example', '1.0.0', including({ inner: 'com.example.inner' }));
+  const usesFormat = withIncluded(def('com.example.app', '1.0.0', including({ part: { id: 'org.openappdefinition.example', version: '^1.0.0' } })), registry(formatPart));
+  assert.ok(usesFormat.ok, JSON.stringify(usesFormat));
+  assert.equal(Object.hasOwn(usesFormat.definition as unknown as Doc, 'included'), false);
+});
+
+test('included.reserved: a carried copy with an id of the format itself is refused by the checks', () => {
+  const app = { ...def('com.example.app', '1.0.0', { uses: { design: { id: 'org.openappdefinition.design.default', version: '^0.2.0' } } }), included: [design('org.openappdefinition.design.default', '0.2.0')] };
+  const found = check(app, registry(design('org.openappdefinition.design.default', '0.2.0')));
+  // The schema says it too, at the same place.
+  assert.deepEqual(codes(found.diagnostics), ['included.reserved /included/0/id', 'schema.invalid /included/0/id']);
+  assert.equal(found.ok, false);
+  assert.match(found.diagnostics[0]!.message, /begins with org\.openappdefinition\., which names a document of the format itself/);
+  // A definition with such an id is refused the same way; a similar id of another publisher is not.
+  const part = { ...def('com.example.app'), included: [def('org.openappdefinition.part')] };
+  assert.deepEqual(codes(check(part, registry()).diagnostics).filter((c) => c.startsWith('included.')), ['included.reserved /included/0/id']);
+  const lookalike = { ...def('com.example.app'), included: [def('org.openappdefinitions.part')] };
+  assert.deepEqual(codes(check(lookalike, registry()).diagnostics).filter((c) => c.startsWith('included.')), ['included.unused /included/0']);
+});
+
+test('a lookup of an id of the format itself ignores a carried copy, even when the file is linked anyway', () => {
+  const own = design('org.openappdefinition.design.default', '0.3.0');
+  const app = { ...def('com.example.app', '1.0.0', { ...including({ part: { id: 'org.openappdefinition.part', version: '^1.0.0' } }), uses: { definitions: { part: { id: 'org.openappdefinition.part', version: '^1.0.0' } }, design: { id: 'org.openappdefinition.design.default', version: '>=0.2.0' } } }), included: [own, def('org.openappdefinition.part', '1.0.0', { meta: { name: 'Carried', description: 'Carried.' } })] };
+  const host = registry(design('org.openappdefinition.design.default', '0.2.0'), def('org.openappdefinition.part', '1.0.0', { meta: { name: 'Host', description: 'Provided by the host.' } }));
+  const { linked } = link(app, host);
+  assert.equal((linked!.design as unknown as Doc)['version'], '0.2.0');
+  assert.equal(linked!.designCarried, undefined);
+  assert.equal(linked!.parts['part']!.definition.meta.name, 'Host');
+  assert.equal(linked!.parts['part']!.carried, undefined);
+  // With nothing where the host looks, the reference is not found: the carried copy never stands in.
+  const bare = link(app, registry());
+  assert.equal(bare.linked!.design, undefined);
+  assert.deepEqual(codes(bare.diagnostics), ['uses.designNotFound /uses/design', 'uses.definitionNotFound /uses/definitions/part']);
+});
+
+test('carry.conflict: two different documents of one id and version are refused and both are named', () => {
+  // The app carries its own savings 1.0.0; the widget the registry gives carries another savings 1.0.0.
+  const ours = def('com.example.savings', '1.0.0', { meta: { name: 'Ours', description: 'The app\'s savings.' } });
+  const theirs = def('com.example.savings', '1.0.0', { meta: { name: 'Theirs', description: 'The widget\'s savings.' } });
+  const widget = { ...def('com.example.widget', '1.0.0', including({ savings: 'com.example.savings' })), included: [theirs] };
+  const app = { ...def('com.example.app', '1.0.0', including({ savings: 'com.example.savings', widget: 'com.example.widget' })), included: [ours] };
+  const result = withIncluded(app, registry(widget));
+  assert.ok(!result.ok);
+  assert.deepEqual(result.problems.map((p) => p.code), ['carry.conflict']);
+  const problem = result.problems[0]!;
+  assert.deepEqual(problem.conflict, {
+    kind: 'definition',
+    id: 'com.example.savings',
+    version: '1.0.0',
+    reached: [
+      { digest: definitionDigestSync(ours), reference: { id: 'com.example.app', version: '1.0.0', pointer: '/uses/definitions/savings' } },
+      { digest: definitionDigestSync(theirs), reference: { id: 'com.example.widget', version: '1.0.0', pointer: '/uses/definitions/savings' } },
+    ],
+  });
+  assert.match(problem.message, /two different documents claim to be the definition com\.example\.savings 1\.0\.0: one, with digest sha256-\S+, is reached at \/uses\/definitions\/savings of com\.example\.app 1\.0\.0, the other, with digest sha256-\S+, at \/uses\/definitions\/savings of com\.example\.widget 1\.0\.0/);
+
+  // Equal digests are one document: two objects with the same content are carried once.
+  const same = { ...def('com.example.widget', '1.0.0', including({ savings: 'com.example.savings' })), included: [fresh(ours)] };
+  const one = withIncluded(app, registry(same));
+  assert.ok(one.ok, JSON.stringify(one));
+  assert.deepEqual(one.carried.map((c) => `${c.id} ${c.version}`), ['com.example.savings 1.0.0', 'com.example.widget 1.0.0']);
+
+  // Design systems are held to the same rule.
+  const brandA = design('com.example.brand');
+  const brandB = { ...design('com.example.brand'), meta: { name: 'Other', description: 'Another brand.' } };
+  const styled = { ...def('com.example.widget', '1.0.0', { uses: { design: { id: 'com.example.brand', version: '^1.0.0' } } }), included: [brandB] };
+  const styledApp = { ...def('com.example.app', '1.0.0', { ...including({ widget: 'com.example.widget' }), uses: { definitions: { widget: { id: 'com.example.widget', version: '^1.0.0' } }, design: { id: 'com.example.brand', version: '^1.0.0' } } }), included: [brandA] };
+  const designs = withIncluded(styledApp, registry(styled));
+  assert.ok(!designs.ok);
+  assert.deepEqual(designs.problems.map((p) => [p.code, p.conflict?.kind, p.conflict?.reached.map((r) => r.reference.pointer)]), [['carry.conflict', 'design', ['/uses/design', '/uses/design']]]);
+  assert.match(designs.problems[0]!.message, /the design system com\.example\.brand 1\.0\.0/);
+});
+
+test('the bound on design systems is maxIncluded plus one, and FLOOR_INCLUDED_DESIGNS stays what the checks warn beyond', () => {
+  // Eighteen parts, each with a design system of its own, and the app's: nineteen design systems.
+  const refs: Record<string, string> = {};
+  const docs: unknown[] = [];
+  for (let i = 1; i <= 18; i++) {
+    refs[`p${i}`] = `com.example.p${i}`;
+    docs.push(def(`com.example.p${i}`, '1.0.0', { uses: { design: { id: `com.example.look${i}`, version: '^1.0.0' } } }), design(`com.example.look${i}`));
+  }
+  const parts = including(refs);
+  const app = def('com.example.app', '1.0.0', { ...parts, uses: { ...(parts['uses'] as Doc), design: { id: 'com.example.look0', version: '^1.0.0' } } });
+  const reg = registry(...docs, design('com.example.look0'));
+  const written = withIncluded(app, reg, { maxIncluded: 18 });
+  assert.ok(written.ok, JSON.stringify(written));
+  assert.equal(written.size.designs, 19);
+  assert.ok(19 > FLOOR_INCLUDED_DESIGNS);
+  assert.deepEqual(codes(check(written.definition, registry()).diagnostics).filter((c) => c.startsWith('included.')), ['included.countBeyondFloor /included', 'included.countBeyondFloor /included']);
+});
+
+test('more than maxIncluded definitions is said as "more than", since the count stops at the first one past it', () => {
+  const refs: Record<string, string> = {};
+  const docs: unknown[] = [];
+  for (let i = 1; i <= 6; i++) {
+    refs[`p${i}`] = `com.example.p${i}`;
+    docs.push(def(`com.example.p${i}`));
+  }
+  const over = withIncluded(def('com.example.app', '1.0.0', including(refs)), registry(...docs), { maxIncluded: 2 });
+  assert.ok(!over.ok);
+  assert.deepEqual(over.problems.map((p) => [p.code, p.size, p.limit]), [['carry.beyondLimit', 3, 2]]);
+  assert.equal(over.problems[0]!.message, 'the app includes more than 2 definitions in all, counting the parts of its parts once each, and 2 is the most in force (the setting maxIncluded); raise the setting to include more');
+});

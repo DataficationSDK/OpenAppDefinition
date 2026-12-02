@@ -465,6 +465,11 @@ class Explainer {
     }
     const partNames = keysOf(own(def, 'parts'));
     if (partNames.length > 0) out.push(line(cat('It includes ', count(partNames.length, 'other app'), ': ', joinList(partNames.map((p) => [nm(p)])), '.'), '/parts', 'parts'));
+    // A definition that came with the file is named by the file alone: say so, so a familiar name is not read as something the host vouches for.
+    const carried: Text[] = partNames.filter((p) => (own(this.linked.parts, p) as Linked | undefined)?.carried === true).map((p) => cat('the included app ', nm(p)));
+    const design = own(own(def, 'uses'), 'design');
+    if (this.linked.designCarried === true) carried.push(cat('its design system ', lit(asString(own(design, 'id')) ?? '')));
+    if (carried.length > 0) out.push(line(cat('Carried in the file: ', joinList(carried), '. What ', carried.length === 1 ? 'it is' : 'they are', ' called is what the file says, not something the host vouches for.'), '/included', 'carried'));
 
     const missing = keysOf(own(own(def, 'uses'), 'catalogs')).filter((alias) => !Object.hasOwn(this.linked.catalogs, alias));
     const missingParts = partNames.filter((p) => !Object.hasOwn(this.linked.parts, p));
@@ -1567,7 +1572,7 @@ class Explainer {
     const meta = own(child.definition, 'meta');
     const cname = asString(own(meta, 'name'));
     const cdesc = asString(own(meta, 'description'));
-    lines.push(line(cat('Found version ', lit(asString(own(child.definition, 'version')) ?? ''), cname !== undefined ? cat(', named ', author(cname, usePointer, MAX_NAME_TEXT)) : [], '.'), usePointer, 'resolved'));
+    lines.push(line(cat('Found version ', lit(asString(own(child.definition, 'version')) ?? ''), child.carried === true ? ', carried in the file' : [], cname !== undefined ? cat(', named ', author(cname, usePointer, MAX_NAME_TEXT)) : [], '.'), usePointer, 'resolved'));
     if (cdesc !== undefined) lines.push(line(cat('Its author describes it as: ', author(cdesc, usePointer), '.'), usePointer, 'description'));
     const exports = own(child.definition, 'exports');
     const inputs = own(exports, 'inputs');
@@ -1593,7 +1598,8 @@ class Explainer {
     const grants = keysOf(own(child.definition, 'grants'));
     if (grants.length > 0) lines.push(line([t(`It asks for ${count(grants.length, 'permission')} of its own, listed with this app’s permissions.`)], p, 'grants'));
     const nested = keysOf(own(child.definition, 'parts'));
-    if (nested.length > 0) lines.push(line(cat('It includes further apps: ', joinList(nested.map((x) => [nm(x)])), '.'), p, 'parts'));
+    const carriedWords = (x: string): Text => ((own(child.parts, x) as Linked | undefined)?.carried === true ? cat(nm(x), ' (carried in the file)') : [nm(x)]);
+    if (nested.length > 0) lines.push(line(cat('It includes further apps: ', joinList(nested.map(carriedWords)), '.'), p, 'parts'));
     return { pointer: p, kind: 'part', name, title: cat('the included app ', nm(name)), lines };
   }
 

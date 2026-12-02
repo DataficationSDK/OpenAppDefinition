@@ -109,12 +109,13 @@ Every function takes a `Linked` (the result of `link` in `@openappdefinition/cor
 - `partGrants(linked): PartGrant[]` lists every grant request of every included definition, depth first in document order, each as `{ path, holder, name, grant, adjustments, pointer }`: the part names down to it, the definition that holds it, and how each including definition adjusted or declined it.
 
 - When a picture the app carries has a `credit`, the explanation ends with a `credits` section whose intro lines give each credit, with the picture's `source` beside it. A picture without a credit is not listed, and an app none of whose pictures has a credit is explained exactly as if it had no assets. The bytes of a picture are never shown.
+- A part whose definition came with the file as a carried copy (core.md section 4), and a design system that did, are said to be carried in the file: in the summary (`Carried in the file: ...`, with a word that what they are called is the file's own claim), in the part's `resolved` line, and beside a further part's name. A carried copy is never printed.
 
 ### Change
 
 - `explainChange(before: Linked, after: Linked): ChangeExplanation` says what an edit did. `ChangeExplanation` is `{ before, after, summary, permissions, changes }`, with `before` and `after` each `{ id, version, name }`.
 - `permissions` holds every change that affects what the app may touch or who may make it act, and every new or altered outside effect within permissions the app already asks for (a capability call in any steps, a value fetched from a capability): widening changes first, then outside effects, then the rest. `changes` holds everything else, most important first.
-- A picture the app carries that is added, removed or replaced is one change that names it with its type, its size in pixels where given and in bytes where it carries them. Carrying or leaving out a picture's bytes is no change, and no output ever shows them.
+- A picture the app carries that is added, removed or replaced is one change that names it with its type, its size in pixels where given and in bytes where it carries them. Carrying or leaving out a picture's bytes is no change, and no output ever shows them. `included` is left out the same way: a part carried in the file and the same part found elsewhere are no change, and a carried copy nothing reaches is not compared. A part that stayed the same while a part of it resolves to another definition is a change said within it (`In the included app ...`).
 - A `Change` is `{ kind, section, pointer, permission, widens, outside, rank, text, details }`. `ChangeKind` is `added`, `removed` or `changed`. `widens` is true when the change widens what the app may touch or loosens a check; `outside` when it adds or alters an outside effect.
 
 ### Agent manifest

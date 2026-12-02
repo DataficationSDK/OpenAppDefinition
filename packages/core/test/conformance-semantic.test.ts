@@ -189,6 +189,7 @@ test('schema-enforced codes are still rejected by the schema', () => {
     'asset.dataInvalid': ['definition', { ...base, assets: { logo: { type: 'image/png', digest: `sha256-${'A'.repeat(43)}`, data: 'QR==' } } }],
     'included.kind': ['definition', { ...base, included: [{ oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: { name: 'x', description: 'x' } }] }],
     'included.nested': ['definition', { ...base, included: [{ ...base, id: 'com.example.y', meta: { name: 'y', description: 'y' }, included: [] }] }],
+    'included.reserved': ['definition', { ...base, included: [{ ...base, id: 'org.openappdefinition.example', meta: { name: 'y', description: 'y' } }] }],
     'design.missingToken': ['design', { oadDesign: '0.2', id: 'com.example.d', version: '1.0.0', meta: { name: 'x', description: 'x' }, tokens: { color: {}, space: {} } }],
   };
   for (const [code, info] of Object.entries(DIAGNOSTIC_CODES)) {

@@ -318,9 +318,11 @@ Why: a 0.1 app was written in one language and could not say which, so a host co
 
 **Flat, and outside the digest.** A carried definition has no `included` of its own; a tool that writes the carried form lifts the copies of copies to the one list, sets it to exactly what the references reach, in a fixed order, and changes no other member. The digest of a definition leaves out `included` as it leaves out the `data` of assets (section 16), so a pin, a signature, a grant and the digests of a history hold for a definition with its copies and without them.
 
+**The format's own documents are never carried.** An `id` that begins with `org.openappdefinition.` belongs to the format: the core catalog and the default design system, which every host provides. A carried copy never has such an `id`, a reference to one is never looked up among the carried copies, and a tool that writes the carried form leaves such a document out, so a file cannot bring its own default look or hold the look to the default of the day it was written.
+
 **Sizes.** The size of a definition does not count `included`. Every host accepts 16 carried definitions and 17 carried design systems, and carried copies that together are within the sizes of one definition (section 18.1).
 
-**Validation.** Three errors and one warning are new (`validation.md` section 5): an entry that is not a definition or a design system of 0.2 with an `id` and a version (`included.kind`), two entries that are one document (`included.duplicate`), a carried definition with copies of its own (`included.nested`), and a copy nothing resolves to (`included.unused`). Five warnings give the sizes above (`validation.md` section 9.1). A carried definition a part resolves to is checked as any included definition is.
+**Validation.** Four errors and one warning are new (`validation.md` section 5): an entry that is not a definition or a design system of 0.2 with an `id` and a version (`included.kind`), two entries that are one document (`included.duplicate`), a carried definition with copies of its own (`included.nested`), a copy whose `id` begins with `org.openappdefinition.` (`included.reserved`), and a copy nothing resolves to (`included.unused`). Five warnings give the sizes above (`validation.md` section 9.1). A carried definition a part resolves to is checked as any included definition is.
 
 Why: one file is the unit an app is handed over in, and a file that names what it includes without holding it does not open for the person it was handed to. *0.1 definitions* need no change.
 

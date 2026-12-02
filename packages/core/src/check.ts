@@ -34,7 +34,7 @@ import type { Diagnostic } from './diagnostics.ts';
 import { DONE_MAX_CHARS, oneLineMessage } from './done.ts';
 import { approximateSeconds, originOf, parseDuration } from './formats.ts';
 import { capabilityContract, capabilityEvent, catalogContext, catalogContract, contract, linkWithin, splitContractRef, splitMemberRef } from './link.ts';
-import { CarriedCopies, copyKind, includedBeyondFloor } from './carried.ts';
+import { CarriedCopies, FORMAT_ID_PREFIX, copyKind, includedBeyondFloor, isFormatId } from './carried.ts';
 import { parseVersion } from './semver.ts';
 import type { Linked } from './link.ts';
 import type { Catalog, Definition, TypeRef } from './model.ts';
@@ -494,9 +494,10 @@ function checkInSession(doc: unknown, registry: Registry, session: Session, scop
 
 /**
  * The rules on a file's own carried copies (validation.md, section "Uses and
- * parts"): what each entry is, that no two are one document, that no copy
- * carries copies of its own, that a reference resolves to each, and the sizes
- * every host accepts. `used` holds the positions some reference resolved to.
+ * parts"): what each entry is, that no copy is a document of the format
+ * itself, that no two are one document, that no copy carries copies of its
+ * own, that a reference resolves to each, and the sizes every host accepts.
+ * `used` holds the positions some reference resolved to.
  * Work and output stay linear in the length of `included`.
  */
 function checkIncluded(doc: Obj, used: ReadonlySet<number>, diags: Diagnostics): void {
@@ -525,6 +526,11 @@ function checkIncluded(doc: Obj, used: ReadonlySet<number>, diags: Diagnostics):
     }
     if (typeof id !== 'string' || typeof version !== 'string' || parseVersion(version) === undefined) {
       diags.add('included.kind', at, `the carried ${what} must have a string id and a semantic version`);
+      return;
+    }
+    if (isFormatId(id)) {
+      // Never looked up, so neither a duplicate nor unused: the one error says why.
+      diags.add('included.reserved', `${at}/id`, `the carried ${what} ${id} ${version} has an id that begins with ${FORMAT_ID_PREFIX}, which names a document of the format itself; every host provides those, and no file carries one`);
       return;
     }
     if (kind === 'definition' && Object.hasOwn(entry, 'included')) {

@@ -381,6 +381,7 @@ export function describeRequests(root: AppNode, config: HostConfig, items: Repor
         traits: { background: false, egress: false },
         code: kind === 'code',
       };
+      if (node.model.linked.carried === true) shown.carried = true;
       if (request.where !== undefined) shown.where = request.where;
       if (request.rate !== undefined) shown.rate = { ...request.rate };
       if (request.duration !== undefined) shown.duration = request.duration;

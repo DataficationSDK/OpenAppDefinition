@@ -122,8 +122,14 @@
   "$defs": {
     "carriedCopy": {
       "title": "carried copy",
-      "description": "A whole design system (it has oadDesign) or a whole definition. A carried definition has no included of its own. A catalog is never carried.",
+      "description": "A whole design system (it has oadDesign) or a whole definition. A carried definition has no included of its own. A catalog is never carried, and neither is a document of the format itself: its id never begins with org.openappdefinition.",
       "type": "object",
+      "properties": {
+        "id": {
+          "description": "Never an id that begins with org.openappdefinition., which names a document of the format itself that every host provides.",
+          "not": { "type": "string", "pattern": "^org\\.openappdefinition\\." }
+        }
+      },
       "if": { "type": "object", "required": ["oadDesign"], "properties": { "oadDesign": true } },
       "then": { "$ref": "design.schema.json" },
       "else": { "$ref": "#/$defs/carriedDefinition" }

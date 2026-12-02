@@ -243,10 +243,12 @@ test('a module compiled ahead for some kinds of document says the others cannot 
 test('a module compiled ahead for definitions alone checks the design systems a definition carries as Node does', async () => {
   const ahead = await aheadOf('3', ['definition']);
   const meta = (name: string): object => ({ name, description: `${name}.` });
-  const design = json(join(root, 'catalogs/core/default.oaddesign.json')) as Record<string, unknown>;
+  // The default design system under an id of another publisher: the format's own documents are never carried.
+  const design = { ...json(join(root, 'catalogs/core/default.oaddesign.json')) as Record<string, unknown>, id: 'com.example.look' };
   const app = (carried: unknown[]): object => ({ oad: '0.2', id: 'com.example.carrier', version: '1.0.0', meta: meta('Carrier'), included: carried });
   const cases = [
     app([design]),
+    app([{ ...design, id: 'org.openappdefinition.design.default' }]),
     app([{ ...design, tokens: { color: {}, space: {} } }]),
     app([{ ...design, modes: 'dark' }]),
     app([{ oad: '0.2', id: 'com.example.part', version: '1.0.0', meta: meta('Part'), included: [] }]),

@@ -978,5 +978,10 @@
     "file": "included-nested.oad.json",
     "violates": "A carried definition has no included of its own.",
     "pointer": "/included/0/included"
+  },
+  {
+    "file": "included-reserved.oad.json",
+    "violates": "A document of the format itself, whose id begins with org.openappdefinition., is never carried: every host provides it.",
+    "pointer": "/included/0/id"
   }
 ]

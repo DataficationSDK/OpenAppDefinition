@@ -7,7 +7,7 @@
  * then the rest. Where it cannot be told whether a change widens or
  * narrows (a rewritten condition, for example), it is treated as widening.
  */
-import { assetByteLength, capabilityContract, contract, declaredSections, deepEqualJson, looksLikeAssetRef, operation, originOf, parseDuration, parseVersion, pictureTypeName, stepKind, walkDefinition, withoutAssetData } from '@openappdefinition/core';
+import { assetByteLength, capabilityContract, contract, declaredSections, deepEqualJson, looksLikeAssetRef, operation, originOf, parseDuration, parseVersion, pictureTypeName, stepKind, walkDefinition, withoutAssetData, withoutIncluded } from '@openappdefinition/core';
 import type { AssetType } from '@openappdefinition/core';
 import { parse, references, valueExpressions } from '@openappdefinition/expr';
 import type { Linked } from '@openappdefinition/core';
@@ -1179,9 +1179,11 @@ class ChangeWriter {
       if (bl === undefined || al === undefined) {
         // What it would do cannot be examined, so the change is treated as widening.
         if (reference || bl !== al) this.add('changed', 'parts', p, RANK.part, cat('A different version of the included app ', nm(name), ' is used, and it could not be examined because ', bl === undefined && al === undefined ? 'neither version' : al === undefined ? 'the new version' : 'the earlier version', ' could not be found.'), this.entryLines('after', 'part', p).filter((l) => l.topic === 'identity' || l.topic === 'resolved'), true, true);
-      } else if (!same(bl.definition, al.definition)) {
-        this.add('changed', 'parts', p, RANK.part, cat(reference ? 'A different version of the included app ' : 'The included app ', nm(name), reference ? ' is used.' : ' resolves to a different definition.'), this.entryLines('after', 'part', p).filter((l) => l.topic === 'identity' || l.topic === 'resolved'), true, false);
-        if (this.depth < 8) {
+      } else {
+        const itself = !same(comparable(bl.definition), comparable(al.definition));
+        if (itself) this.add('changed', 'parts', p, RANK.part, cat(reference ? 'A different version of the included app ' : 'The included app ', nm(name), reference ? ' is used.' : ' resolves to a different definition.'), this.entryLines('after', 'part', p).filter((l) => l.topic === 'identity' || l.topic === 'resolved'), true, false);
+        // The part may be the same while a part of it resolves to another definition: that is said within it.
+        if ((itself || !samePartsBelow(bl, al)) && this.depth < 8) {
           for (const c of new ChangeWriter(bl, al, this.depth + 1).collect()) {
             this.add(c.kind, c.section, p, c.rank, cat('In the included app ', nm(name), ': ', lowerFirst(c.text)), c.details, c.permission, c.widens, c.outside);
           }
@@ -1492,6 +1494,32 @@ function pictureWords(entry: unknown): string {
   const bytes = assetByteLength(entry);
   const size = bytes !== undefined ? `, ${bytes === 1 ? 'one byte' : `${num(bytes)} bytes`}` : '';
   return `${kind === 'picture' ? 'a picture' : `a ${kind}`}${pixels}${size}`;
+}
+
+/**
+ * A definition as two versions of it are compared: without the `data` of its
+ * assets and without its `included`, which its digest leaves out too. Carrying
+ * a picture's bytes, or copies of what the definition includes, changes
+ * nothing; a carried copy that a part resolves to is compared as that part.
+ */
+function comparable(definition: unknown): unknown {
+  return withoutIncluded(withoutAssetData(definition));
+}
+
+/** Whether the parts of two linked definitions, at every depth up to 8 below, resolve to the same definitions as `comparable` takes them. */
+function samePartsBelow(before: Linked, after: Linked, depth = 0): boolean {
+  const names = new Set([...Object.keys(before.parts), ...Object.keys(after.parts)]);
+  for (const name of names) {
+    const b = own(before.parts, name) as Linked | undefined;
+    const a = own(after.parts, name) as Linked | undefined;
+    if (b === undefined || a === undefined) {
+      if (b !== a) return false;
+      continue;
+    }
+    if (!same(comparable(b.definition), comparable(a.definition))) return false;
+    if (depth < 8 && !samePartsBelow(b, a, depth + 1)) return false;
+  }
+  return true;
 }
 
 /** An asset entry without its bytes, to compare what else it says. */
