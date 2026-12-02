@@ -32,7 +32,7 @@ export type { WorkerCodeErrorCode, WorkerCodeRunner, WorkerCodeRunnerOptions, Wo
 export type { WorkerAnswer, WorkerInit, WorkerRequest } from './worker-protocol.ts';
 export { leadingFigures, mount, summaryLayout } from './paint/mount.ts';
 export type { ControlRenderer, ControlView, FileAccess, FileRefLike, Formats, MountOptions, Mounted, Pacer, PaintError, RenderContext, RequestOptions, SimplifiedPart } from './paint/types.ts';
-export { FONT_FILES, assetsBase, fontFaceRules, installFontData, installFonts } from './paint/fonts.ts';
+export { FONT_FILES, assetsBase, fontFaceRules, installFontData, installFonts, servedWithoutRightToLeftScript } from './paint/fonts.ts';
 export type { FontFile } from './paint/fonts.ts';
 export { groupEmphasis } from './controls/layout.ts';
 export { CORE_CONTROLS, coreRenderers, webControls } from './controls/index.ts';

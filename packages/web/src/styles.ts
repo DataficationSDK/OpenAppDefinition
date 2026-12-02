@@ -97,6 +97,13 @@ const RULES = `
   -webkit-font-smoothing: antialiased;
 }
 .oad-root[data-mode="dark"] { color-scheme: dark; }
+/* An embedded part that reads in its own direction carries the families written for that direction (theme.ts): the aliases and the text in it are taken from them. */
+.oad-root [data-oad-region] {
+  --oad-ui-family: var(--oad-type-body-family, system-ui, sans-serif);
+  --oad-ui-display: var(--oad-type-heading1-family, var(--oad-ui-family));
+  --oad-ui-figure-family: var(--oad-type-figure-family, var(--oad-ui-display));
+  font-family: var(--oad-ui-family);
+}
 .oad-root *, .oad-root *::before, .oad-root *::after { box-sizing: inherit; }
 .oad-root :where(h1, h2, h3, h4, h5, h6, p, ul, ol, dl, dd, figure, blockquote, fieldset, pre) { margin: 0; }
 .oad-root :where(ul, ol) { padding-inline-start: 1.25em; }

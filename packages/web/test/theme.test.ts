@@ -1,7 +1,8 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { BASE_CSS, DEFAULT_DESIGN, adoptBaseStyles, applyTokens, contrastRatio, familyValue, readableMuted, resolveTokens, tokenDeclarations, tokenProperty } from '../src/index.ts';
+import { BASE_CSS, DEFAULT_DESIGN, adoptBaseStyles, applyTokens, contrastRatio, familyValue, readableMuted, resolveTokens, servedWithoutRightToLeftScript, tokenDeclarations, tokenProperty } from '../src/index.ts';
+import { applyAppDesign, applyRegionFamilies } from '../src/theme.ts';
 import { dom, readJson, repo } from './helpers.ts';
 
 const d = dom();
@@ -169,4 +170,58 @@ test('muted text that a mode leaves unreadable is derived from the text colour',
   const el = d.document.createElement('div');
   applyTokens(el, { color: { surface: '#1a1a1a', text: '#f2f2f2', textMuted: '#555555' } });
   assert.equal(el.style.getPropertyValue('--oad-color-text-muted'), muted);
+});
+
+test('in a region that reads right to left a served typeface without the script gives way to the system interface typeface', () => {
+  assert.equal(servedWithoutRightToLeftScript('Inter'), true);
+  assert.equal(servedWithoutRightToLeftScript('space grotesk'), true);
+  assert.equal(servedWithoutRightToLeftScript('Noto Naskh Arabic'), false);
+  // Left to right, every family is written as before.
+  assert.equal(familyValue('Inter'), '"Inter", system-ui, sans-serif');
+  assert.equal(familyValue('Inter', 'ltr'), '"Inter", system-ui, sans-serif');
+  // Right to left, a served family that holds no script written right to left is left out.
+  assert.equal(familyValue('Inter', 'rtl'), 'system-ui, sans-serif');
+  assert.equal(familyValue('Space Grotesk', 'rtl'), 'system-ui, sans-serif');
+  // A family the host does not serve may be installed with the script: it stays first.
+  assert.equal(familyValue('Noto Naskh Arabic', 'rtl'), '"Noto Naskh Arabic", system-ui, sans-serif');
+  assert.equal(familyValue('serif', 'rtl'), 'serif');
+  assert.equal(familyValue('system-ui', 'rtl'), 'system-ui, sans-serif');
+  assert.equal(familyValue('Comic "Sans', 'rtl'), undefined);
+
+  const tokens = (DEFAULT_DESIGN as { tokens: unknown }).tokens;
+  const ltr = new Map(tokenDeclarations(tokens).declarations);
+  const rtl = new Map(tokenDeclarations(tokens, 'rtl').declarations);
+  assert.equal(ltr.get('--oad-type-body-family'), '"Inter", system-ui, sans-serif');
+  assert.equal(ltr.get('--oad-type-figure-family'), '"Space Grotesk", system-ui, sans-serif');
+  assert.equal(rtl.get('--oad-type-body-family'), 'system-ui, sans-serif');
+  assert.equal(rtl.get('--oad-type-heading1-family'), 'system-ui, sans-serif');
+  assert.equal(rtl.get('--oad-type-figure-family'), 'system-ui, sans-serif');
+  // Only the families differ.
+  for (const [name, value] of ltr) if (!name.endsWith('-family')) assert.equal(rtl.get(name), value, name);
+});
+
+test('the app design is applied with the families of its direction, and a region carries those of its own', () => {
+  const el = d.document.createElement('div');
+  const design = { tokens: { type: { body: { family: 'Inter', size: 15, weight: 400 }, quote: { family: 'Amiri', size: 15, weight: 400 } }, color: { surface: '#ffffff' } } };
+  const ltrText = applyAppDesign(el, design, 'light', '');
+  assert.equal(el.style.getPropertyValue('--oad-type-body-family'), '"Inter", system-ui, sans-serif');
+  const rtlText = applyAppDesign(el, design, 'light', ltrText, 'rtl');
+  assert.notEqual(rtlText, ltrText);
+  assert.equal(el.style.getPropertyValue('--oad-type-body-family'), 'system-ui, sans-serif');
+  assert.equal(el.style.getPropertyValue('--oad-type-quote-family'), '"Amiri", system-ui, sans-serif');
+  assert.equal(el.style.getPropertyValue('--oad-color-surface'), '#ffffff');
+  applyAppDesign(el, design, 'light', rtlText, 'ltr');
+  assert.equal(el.style.getPropertyValue('--oad-type-body-family'), '"Inter", system-ui, sans-serif');
+
+  const part = d.document.createElement('div');
+  applyRegionFamilies(part, design, 'light', 'rtl');
+  assert.equal(part.style.getPropertyValue('--oad-type-body-family'), 'system-ui, sans-serif');
+  assert.equal(part.style.getPropertyValue('--oad-type-quote-family'), '"Amiri", system-ui, sans-serif');
+  assert.equal(part.style.getPropertyValue('--oad-type-body-size'), '', 'a region carries families only');
+  assert.equal(part.style.getPropertyValue('--oad-color-surface'), '');
+  applyRegionFamilies(part, design, 'light', 'ltr');
+  assert.equal(part.style.getPropertyValue('--oad-type-body-family'), '"Inter", system-ui, sans-serif');
+  applyRegionFamilies(part, design, 'light', undefined);
+  assert.equal(part.style.getPropertyValue('--oad-type-body-family'), '');
+  assert.equal(part.style.getPropertyValue('--oad-type-quote-family'), '');
 });

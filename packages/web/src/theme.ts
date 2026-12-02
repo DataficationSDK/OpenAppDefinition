@@ -9,6 +9,7 @@
  */
 import { designInMode } from '@openappdefinition/view';
 import type { ResolvedDesign } from '@openappdefinition/view';
+import { servedWithoutRightToLeftScript } from './paint/fonts.ts';
 
 export type TokenGroup = 'color' | 'space' | 'type' | 'radius' | 'motion' | 'shadow';
 
@@ -100,19 +101,29 @@ function px(n: number): string {
   return `${Number(n.toFixed(4))}px`;
 }
 
-/** The CSS value for a font family token: a generic name, or a quoted name followed by a generic fallback. */
-export function familyValue(family: unknown): string | undefined {
+/**
+ * The CSS value for a font family token: a generic name, or a quoted name
+ * followed by a generic fallback. In a region that reads right to left
+ * (`direction` `rtl`), a typeface the host serves itself that holds no
+ * script written right to left gives way to the system's interface
+ * typeface, so the region's letters, and the Latin words among them, come
+ * from one family that holds them all. A typeface the host does not serve
+ * stays first in either direction.
+ */
+export function familyValue(family: unknown, direction: 'ltr' | 'rtl' = 'ltr'): string | undefined {
   if (typeof family !== 'string') return undefined;
   if (GENERIC_FAMILIES.has(family)) return family === 'system-ui' ? 'system-ui, sans-serif' : family;
   if (!FAMILY_NAME.test(family)) return undefined;
+  if (direction === 'rtl' && servedWithoutRightToLeftScript(family)) return 'system-ui, sans-serif';
   return `"${family}", system-ui, sans-serif`;
 }
 
 /**
  * Turns tokens into custom property assignments, validating every value.
- * Pure: nothing is set.
+ * Family values are written for a region of the given direction
+ * (`familyValue`). Pure: nothing is set.
  */
-export function tokenDeclarations(tokens: unknown): { declarations: [string, string][]; problems: TokenProblem[] } {
+export function tokenDeclarations(tokens: unknown, direction: 'ltr' | 'rtl' = 'ltr'): { declarations: [string, string][]; problems: TokenProblem[] } {
   const declarations: [string, string][] = [];
   const problems: TokenProblem[] = [];
   if (!isPlainObject(tokens)) return { declarations, problems: [{ token: 'tokens', reason: 'tokens must be an object' }] };
@@ -161,7 +172,7 @@ export function tokenDeclarations(tokens: unknown): { declarations: [string, str
             break;
           }
           const fields = Object.fromEntries(dataEntries(value));
-          const family = familyValue(fields['family']);
+          const family = familyValue(fields['family'], direction);
           const size = fields['size'];
           const weight = fields['weight'];
           const lineHeight = fields['lineHeight'];
@@ -233,8 +244,8 @@ export function readableMuted(text: string | undefined, muted: string | undefine
   return text;
 }
 
-export function applyTokens(root: HTMLElement, tokens: unknown): TokenResult {
-  const { declarations, problems } = tokenDeclarations(tokens);
+export function applyTokens(root: HTMLElement, tokens: unknown, direction: 'ltr' | 'rtl' = 'ltr'): TokenResult {
+  const { declarations, problems } = tokenDeclarations(tokens, direction);
   const value = (name: string): string | undefined => declarations.find(([n]) => n === name)?.[1];
   const muted = readableMuted(value('--oad-color-text'), value('--oad-color-text-muted'), value('--oad-color-surface'));
   const at = declarations.findIndex(([n]) => n === '--oad-color-text-muted');
@@ -255,18 +266,45 @@ export function applyTokens(root: HTMLElement, tokens: unknown): TokenResult {
  * resolved design (a surface's `design`) in the mode of this page, `mode`
  * (`light` for the base tokens), and sets its `data-mode`, so every part of
  * one page is drawn in that page's mode. A design that carries no `modes`
- * is drawn in its own mode. Returns the text of what is applied, and does
- * nothing when it equals `last`.
+ * is drawn in its own mode. The families are written for the direction the
+ * app reads in, `direction` (`familyValue`). Returns the text of what is
+ * applied, and does nothing when it equals `last`.
  */
-export function applyAppDesign(el: HTMLElement, design: unknown, mode: string, last: string): string {
+export function applyAppDesign(el: HTMLElement, design: unknown, mode: string, last: string, direction: 'ltr' | 'rtl' = 'ltr'): string {
   const inMode = isPlainObject(design) ? designInMode(design as unknown as ResolvedDesign, mode === 'light' ? null : mode) : undefined;
   const tokens = isPlainObject(inMode?.tokens) ? inMode.tokens : {};
   const drawn = typeof inMode?.mode === 'string' ? inMode.mode : 'light';
-  const text = JSON.stringify([drawn, tokens]);
+  const text = JSON.stringify([drawn, direction, tokens]);
   if (text === last) return last;
-  applyTokens(el, tokens);
+  applyTokens(el, tokens, direction);
   el.setAttribute('data-mode', drawn === 'dark' ? 'dark' : drawn === 'light' ? 'light' : 'other');
   return text;
+}
+
+const regionFamilies = new WeakMap<object, Set<string>>();
+
+/**
+ * The families of an app's design (`design` in the page's `mode`) written
+ * on the element of a region that reads in its own direction, an embedded
+ * part shown in another language or direction than the app around it, so
+ * the region's text styles follow the region's direction as the app's
+ * follow the app's. Without a `direction` the families set here before are
+ * taken away and the element takes the app's again.
+ */
+export function applyRegionFamilies(el: HTMLElement, design: unknown, mode: string, direction: 'ltr' | 'rtl' | undefined): void {
+  const now = new Set<string>();
+  if (direction !== undefined) {
+    const inMode = isPlainObject(design) ? designInMode(design as unknown as ResolvedDesign, mode === 'light' ? null : mode) : undefined;
+    const type = isPlainObject(inMode?.tokens) ? (inMode.tokens as Record<string, unknown>)['type'] : undefined;
+    for (const [name, value] of tokenDeclarations({ type: isPlainObject(type) ? type : {} }, direction).declarations) {
+      if (!name.endsWith('-family')) continue;
+      if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value);
+      now.add(name);
+    }
+  }
+  for (const name of regionFamilies.get(el) ?? []) if (!now.has(name)) el.style.removeProperty(name);
+  if (now.size > 0) regionFamilies.set(el, now);
+  else regionFamilies.delete(el);
 }
 
 /**

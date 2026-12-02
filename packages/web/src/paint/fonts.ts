@@ -15,13 +15,32 @@ export interface FontFile {
   family: string;
   file: string;
   weight: string;
+  /** The scripts the file holds letters for, as ISO 15924 codes. */
+  scripts: readonly string[];
 }
 
 /** The files the build copies into `fonts/` under the assets address. */
 export const FONT_FILES: readonly FontFile[] = Object.freeze([
-  Object.freeze({ family: 'Inter', file: 'fonts/InterVariable.woff2', weight: '100 900' }),
-  Object.freeze({ family: 'Space Grotesk', file: 'fonts/SpaceGrotesk-Variable.woff2', weight: '300 700' }),
+  Object.freeze({ family: 'Inter', file: 'fonts/InterVariable.woff2', weight: '100 900', scripts: Object.freeze(['Latn', 'Grek', 'Cyrl']) }),
+  Object.freeze({ family: 'Space Grotesk', file: 'fonts/SpaceGrotesk-Variable.woff2', weight: '300 700', scripts: Object.freeze(['Latn']) }),
 ]);
+
+/** The scripts written right to left, as ISO 15924 codes. */
+const RIGHT_TO_LEFT_SCRIPTS: ReadonlySet<string> = new Set(['Adlm', 'Arab', 'Hebr', 'Mand', 'Nkoo', 'Rohg', 'Samr', 'Syrc', 'Thaa', 'Yezi']);
+
+/**
+ * Whether `family` is a typeface the host serves itself (one of
+ * `FONT_FILES`) that holds no script written right to left. In a region
+ * that reads right to left such a typeface would leave every letter to the
+ * browser's fallback, so the painter writes the system's interface typeface
+ * there in its place. A family the host does not serve may be installed on
+ * the device with the script, so it is never named here.
+ */
+export function servedWithoutRightToLeftScript(family: string): boolean {
+  const name = family.toLowerCase();
+  const file = FONT_FILES.find((f) => f.family.toLowerCase() === name);
+  return file !== undefined && !file.scripts.some((s) => RIGHT_TO_LEFT_SCRIPTS.has(s));
+}
 
 // Characters an address may hold once the URL parser normalized it. Quotes, backslashes, parentheses and white space are not among them.
 const SAFE_ADDRESS = /^https?:\/\/[A-Za-z0-9.:[\]-]+(?:\/[A-Za-z0-9\-._~!$&*+,;=:@%/]*)?$/;

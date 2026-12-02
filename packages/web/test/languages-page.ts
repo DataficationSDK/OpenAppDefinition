@@ -149,3 +149,24 @@ interface Config {
 
 /** The host's own call, for a host that draws the choice of language itself. */
 (window as unknown as { __setLanguage(tag: string | null): void }).__setLanguage = (tag) => shell?.setLanguage(tag);
+
+/** The font family each place is drawn in, as the browser computed it (quotes left out): the app's text outside any part, its title, a stat's figure, the bar, a section's label, the parts, and App info. */
+(window as unknown as { __families(): Record<string, string | null> }).__families = () => {
+  const s = shadow();
+  const family = (el: Element | null | undefined): string | null => (el === null || el === undefined ? null : getComputedStyle(el).fontFamily.replace(/"/g, ''));
+  const part = (name: string): Element | undefined => {
+    const mark = `[data-oad-key*="|${name}/"]`;
+    return Array.from(s.querySelectorAll(mark)).find((e) => e.parentElement?.closest(mark) === null);
+  };
+  const greeter = part('g');
+  return {
+    text: family(Array.from(s.querySelectorAll('.oad-c-text')).find((e) => e.closest('[data-oad-region]') === null)),
+    title: family(s.querySelector('.oad-surface-title')),
+    figure: family(s.querySelector('.oad-c-stat-value')),
+    name: family(s.querySelector('.oad-shell-name')),
+    section: family(s.querySelector('.oad-shell-section')),
+    greeter: family(greeter?.querySelector('.oad-c-text') ?? greeter),
+    plain: family(part('p')),
+    info: family(shell?.root.layer.querySelector('.oad-info-panel')),
+  };
+};

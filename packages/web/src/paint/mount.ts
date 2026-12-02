@@ -20,7 +20,7 @@
  * it sent has been answered, the field shows the tree's value again, so an
  * app that clears or rewrites a field is seen.
  */
-import { applyAppDesign, familyValue, tokenProperty } from '../theme.ts';
+import { applyAppDesign, applyRegionFamilies, familyValue, tokenProperty } from '../theme.ts';
 import { clean, elements, setAttr, uniqueId } from '../dom.ts';
 import { ACTIVATION_DELAY_MS } from '../root.ts';
 import type { Activation, HostRoot } from '../root.ts';
@@ -660,6 +660,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         el.removeAttribute('lang');
         el.removeAttribute('dir');
         el.removeAttribute('data-oad-region');
+        applyRegionFamilies(el, undefined, root.mode, undefined);
       }
       return;
     }
@@ -668,6 +669,19 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     if (el.getAttribute('lang') !== language) el.setAttribute('lang', language);
     if (el.getAttribute('dir') !== direction) el.setAttribute('dir', direction);
     if (!el.hasAttribute('data-oad-region')) el.setAttribute('data-oad-region', '');
+    applyRegionFamilies(el, current?.design, root.mode, direction);
+  };
+  /** The families of every region drawn, again: after the app's design or this page's mode changed. */
+  const redrawRegionFamilies = (): void => {
+    for (const el of Array.from(surface.querySelectorAll('[data-oad-region]'))) {
+      const dir = el.getAttribute('dir');
+      if (regions.has(el) && (dir === 'ltr' || dir === 'rtl')) applyRegionFamilies(el as HTMLElement, current?.design, root.mode, dir);
+    }
+  };
+  /** The direction the app's own families are written for: the direction its region reads in, left to right where it has no language. */
+  const familiesDirection = (s: ResolvedSurface): 'ltr' | 'rtl' => {
+    const shown = appLanguage(s, options);
+    return shown.language !== null && shown.direction === 'rtl' ? 'rtl' : 'ltr';
   };
 
   const markCommon = (v: NodeView): void => {
@@ -823,6 +837,15 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   };
 
   const contextFor = (v: NodeView): RenderContext => {
+    // The computed direction of the control's own element: the app's region's, or the region of the part it is in.
+    const ownDirection = (): 'ltr' | 'rtl' => {
+      try {
+        const own = v.view?.element;
+        return directionOf(own !== undefined && isElement(own) && own.isConnected ? own : surface);
+      } catch {
+        return 'ltr';
+      }
+    };
     const ctx: RenderContext = {
       e,
       document: doc,
@@ -919,7 +942,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       fontFamily(token = 'body') {
         const types = isPlain(current?.design?.tokens?.type) ? (current!.design.tokens.type as Record<string, unknown>) : {};
         const t = Object.hasOwn(types, token) ? types[token] : undefined;
-        return familyValue(isPlain(t) ? t['family'] : undefined) ?? 'system-ui, sans-serif';
+        return familyValue(isPlain(t) ? t['family'] : undefined, ownDirection()) ?? 'system-ui, sans-serif';
       },
       fontWeight(token) {
         const types = isPlain(current?.design?.tokens?.type) ? (current!.design.tokens.type as Record<string, unknown>) : {};
@@ -963,15 +986,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       },
       ordered: (text, known) => ordered(e, text, known),
       hostWords: (...children) => englishWords(e, ...children),
-      // The computed direction of the control's own element: the app's region's, or the region of the part it is in.
-      direction() {
-        try {
-          const own = v.view?.element;
-          return directionOf(own !== undefined && isElement(own) && own.isConnected ? own : surface);
-        } catch {
-          return 'ltr';
-        }
-      },
+      direction: ownDirection,
       notify: (error) => showMessage(error),
     };
     return ctx;
@@ -1325,7 +1340,9 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     const keyBoardsBefore = hadKeys !== null || keysOwed ? new Set(keyBoards(surface)) : undefined;
 
     // Design tokens of the app's own design system, in this page's mode, applied to the surface only.
-    designText = applyAppDesign(surface, s.design, root.mode, designText);
+    const designBefore = designText;
+    designText = applyAppDesign(surface, s.design, root.mode, designText, familiesDirection(s));
+    if (designText !== designBefore) redrawRegionFamilies();
 
     // A session that ended draws nothing more and sends nothing more.
     if (s.ended === true && !ended) {
@@ -1576,7 +1593,11 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     Observer === undefined
       ? undefined
       : new Observer(() => {
-          if (!disposed && current !== undefined) designText = applyAppDesign(surface, current.design, root.mode, designText);
+          if (!disposed && current !== undefined) {
+            const designBefore = designText;
+            designText = applyAppDesign(surface, current.design, root.mode, designText, familiesDirection(current));
+            if (designText !== designBefore) redrawRegionFamilies();
+          }
           syncMode();
           if (disposed || root.mode === modeHeard) return;
           modeHeard = root.mode;

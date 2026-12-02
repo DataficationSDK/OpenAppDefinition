@@ -887,11 +887,12 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   };
 
   // The app's own design styles its frame too: its navigation is the app's. It is drawn in this page's mode, the
-  // root's, and follows the root at once when that changes, as the app's drawing does.
+  // root's, and follows the root at once when that changes, as the app's drawing does. Its families are written for the
+  // direction the app reads in, as the app's own are, so the app's name and its sections' labels read as its texts do.
   let designText = '';
   let design: unknown;
   const drawDesign = (): void => {
-    designText = applyAppDesign(frame, design, root.mode, designText);
+    designText = applyAppDesign(frame, design, root.mode, designText, told.language !== null && told.direction === 'rtl' ? 'rtl' : 'ltr');
   };
   const Changes = win?.MutationObserver;
   const modeChanges = Changes === undefined ? undefined : new Changes(() => !disposed && design !== undefined && drawDesign());
@@ -1139,6 +1140,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
         told = appLanguage({ language: shown.language ?? null, direction: shown.direction === 'rtl' ? 'rtl' : 'ltr' });
         // Until a surface arrives the frame is the app's region: it turns with the app from the first moment.
         if (!surfaced) setAppLanguage(root.app, told);
+        if (design !== undefined) drawDesign();
       }
       drawIdentity();
     },

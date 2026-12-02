@@ -225,3 +225,92 @@ test('a shell whose host carries no choice shows none; with languageControl fals
     await page.forget(id);
   }
 });
+
+const SERVED_TEXT = 'Inter, system-ui, sans-serif';
+const SERVED_DISPLAY = 'Space Grotesk, system-ui, sans-serif';
+const INTERFACE = 'system-ui, sans-serif';
+const families = (): Promise<Record<string, string | null>> => page.eval<Record<string, string | null>>('window.__families()');
+
+async function openInfo(): Promise<string | null> {
+  await pressOn('.oad-shell-info');
+  await until('App info', () => page.eval<boolean | null>('window.__box(".oad-info-panel") === null ? null : true'));
+  const info = (await families())['info'] ?? null;
+  await page.key('Escape');
+  return info;
+}
+
+test('right to left, the typefaces the host serves without the script give way to the system interface typeface in the app and its bar, both ways in place; App info keeps its own', { skip: SKIP }, async () => {
+  const id = await prefer(['ar-EG', 'ar']);
+  try {
+    await page.size(1280, 900);
+    await page.open({ definition: languagesApp() });
+    let f = await until('the app in Arabic', async () => {
+      const x = await families();
+      return x['figure'] !== null && x['text'] !== null ? x : null;
+    });
+    assert.equal(f['text'], INTERFACE, 'the app’s text');
+    assert.equal(f['figure'], INTERFACE, 'a stat’s figure');
+    assert.equal(f['name'], INTERFACE, 'the app’s name in the bar');
+    if (f['title'] !== null) assert.equal(f['title'], INTERFACE, 'the title');
+    if (f['section'] !== null) assert.equal(f['section'], INTERFACE, 'a section’s label');
+    const infoInArabic = await openInfo();
+    assert.notEqual(infoInArabic, null);
+
+    await pressOn('.oad-shell-language-list');
+    await chooseByName('English');
+    f = await until('the app in English', async () => {
+      const x = await families();
+      return x['text'] === SERVED_TEXT ? x : null;
+    });
+    assert.equal(f['figure'], SERVED_DISPLAY);
+    assert.equal(f['name'], SERVED_DISPLAY);
+    if (f['title'] !== null) assert.equal(f['title'], SERVED_DISPLAY);
+    if (f['section'] !== null) assert.equal(f['section'], SERVED_TEXT);
+    assert.equal(await openInfo(), infoInArabic, 'App info is drawn as before in either language');
+
+    await pressOn('.oad-shell-language-list');
+    await chooseByName('العربية');
+    f = await until('the app in Arabic again', async () => {
+      const x = await families();
+      return x['text'] === INTERFACE ? x : null;
+    });
+    assert.equal(f['figure'], INTERFACE);
+    assert.equal(f['name'], INTERFACE);
+  } finally {
+    await page.forget(id);
+  }
+});
+
+test('a part of either direction keeps the typefaces of its own direction: left to right in an Arabic app the served ones, right to left in an English app the system interface typeface', { skip: SKIP }, async () => {
+  let id = await prefer(['ar-EG', 'ar', 'ja']);
+  try {
+    await page.size(1280, 900);
+    await page.open({ definition: languagesApp(true, { part: true }), parts: [languagesPart(), plainPart()] });
+    const f = await until('the parts in the Arabic app', async () => {
+      const x = await families();
+      return x['greeter'] !== null && x['plain'] !== null ? x : null;
+    });
+    assert.equal(f['name'], INTERFACE, 'the app’s name in the bar');
+    if (f['text'] !== null) assert.equal(f['text'], INTERFACE, 'the app’s text');
+    assert.equal(f['greeter'], SERVED_TEXT, 'a part in Japanese, left to right');
+    assert.equal(f['plain'], SERVED_TEXT, 'a part without a language, left to right');
+  } finally {
+    await page.forget(id);
+  }
+  id = await prefer(['en-US', 'en']);
+  try {
+    const arabic = { ...languagesPart(), localization: { default: 'ar', strings: { ar: { hi: 'مرحبا' } } } };
+    await page.open({ definition: languagesApp(true, { part: true }), parts: [arabic, plainPart()] });
+    const g = await until('the parts in the English app', async () => {
+      const x = await families();
+      return x['greeter'] !== null && x['plain'] !== null ? x : null;
+    });
+    assert.deepEqual((await figures()).greeter, ['ar', 'rtl', 'rtl'], 'the part reads right to left');
+    assert.equal(g['greeter'], INTERFACE, 'a part in Arabic, right to left');
+    assert.equal(g['plain'], SERVED_TEXT);
+    assert.equal(g['name'], SERVED_DISPLAY);
+    if (g['text'] !== null) assert.equal(g['text'], SERVED_TEXT);
+  } finally {
+    await page.forget(id);
+  }
+});
