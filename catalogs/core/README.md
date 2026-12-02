@@ -783,7 +783,7 @@ Show records as rows with named columns so people can compare, sort, select and 
 
 ### chart
 
-Show how numbers compare or change, drawn from a list of records. Say which field names each category and which fields hold values; the host draws the chart.
+Show how numbers compare or change, drawn from a list of records. Say which field names each category and which fields hold values; the host draws the chart. The plot is drawn left to right in every language; its title, legend and data table follow the direction of the app.
 
 **Props**
 
@@ -824,7 +824,7 @@ Show how numbers compare or change, drawn from a list of records. Say which fiel
 
 ### canvas
 
-A drawing surface for casual games and custom visuals. The app describes what is on it as a list of simple shapes, usually derived from state, and the canvas reports where the person points and which keys they press. Timing comes from rules with an every trigger that update state; the canvas has no clock the app sees. A figure drawn many times is a symbol placed by use shapes, and a shape that changes can glide to its new place with motion, so a rule fires only as often as the state changes.
+A drawing surface for casual games and custom visuals. The app describes what is on it as a list of simple shapes, usually derived from state, and the canvas reports where the person points and which keys they press. Timing comes from rules with an every trigger that update state; the canvas has no clock the app sees. A figure drawn many times is a symbol placed by use shapes, and a shape that changes can glide to its new place with motion, so a rule fires only as often as the state changes. A canvas is never mirrored: in an app read from right to left it draws the same picture.
 
 **Props**
 
@@ -861,7 +861,7 @@ A drawing surface for casual games and custom visuals. The app describes what is
 
 ### diagram
 
-Explain how parts connect: an architecture, a flow or a process. The app gives the boxes and the connections between them, never positions, sizes or colours; the host lays them out, routes the lines and fits the drawing to the space it has. Use canvas only for drawings that are not boxes and connections.
+Explain how parts connect: an architecture, a flow or a process. The app gives the boxes and the connections between them, never positions, sizes or colours; the host lays them out, routes the lines and fits the drawing to the space it has. Use canvas only for drawings that are not boxes and connections. The layout is the same in every language.
 
 **Props**
 

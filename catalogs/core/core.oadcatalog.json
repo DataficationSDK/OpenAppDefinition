@@ -314,7 +314,7 @@
             "y": { "type": "number", "description": "Vertical position of the anchor, at the middle of the text." },
             "text": { "type": "string", "description": "The words to draw." },
             "size": { "type": "number", "minimum": 0, "description": "Height of the text, as a fraction of the canvas width." },
-            "align": { "type": "string", "enum": ["start", "center", "end"], "description": "Which part of the text sits at the anchor. Defaults to center." },
+            "align": { "type": "string", "enum": ["start", "center", "end"], "description": "Which part of the text sits at the anchor: start is its left end and end its right end, in every language. Defaults to center." },
             "weight": { "type": "string", "enum": ["body", "emphasis"], "description": "How heavy the letters are, as the design system's type says: body for ordinary text, emphasis for text that should stand out, as a core:text style. Defaults to body." },
             "fill": { "$ref": "#/types/Fill", "description": "Color token name for the text, or a gradient across the box the text takes: as wide as it is drawn and as tall as its size. Absent means the design system's text color." },
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the shape's center. Defaults to 0." },
@@ -1574,7 +1574,7 @@
     },
     "chart": {
       "kind": "control",
-      "intent": "Show how numbers compare or change, drawn from a list of records. Say which field names each category and which fields hold values; the host draws the chart.",
+      "intent": "Show how numbers compare or change, drawn from a list of records. Say which field names each category and which fields hold values; the host draws the chart. The plot is drawn left to right in every language; its title, legend and data table follow the direction of the app.",
       "since": "0.1.0",
       "interface": {
         "props": {
@@ -1666,7 +1666,7 @@
     },
     "canvas": {
       "kind": "control",
-      "intent": "A drawing surface for casual games and custom visuals. The app describes what is on it as a list of simple shapes, usually derived from state, and the canvas reports where the person points and which keys they press. Timing comes from rules with an every trigger that update state; the canvas has no clock the app sees. A figure drawn many times is a symbol placed by use shapes, and a shape that changes can glide to its new place with motion, so a rule fires only as often as the state changes.",
+      "intent": "A drawing surface for casual games and custom visuals. The app describes what is on it as a list of simple shapes, usually derived from state, and the canvas reports where the person points and which keys they press. Timing comes from rules with an every trigger that update state; the canvas has no clock the app sees. A figure drawn many times is a symbol placed by use shapes, and a shape that changes can glide to its new place with motion, so a rule fires only as often as the state changes. A canvas is never mirrored: in an app read from right to left it draws the same picture.",
       "since": "0.1.0",
       "interface": {
         "props": {
@@ -1747,7 +1747,7 @@
     },
     "diagram": {
       "kind": "control",
-      "intent": "Explain how parts connect: an architecture, a flow or a process. The app gives the boxes and the connections between them, never positions, sizes or colours; the host lays them out, routes the lines and fits the drawing to the space it has. Use canvas only for drawings that are not boxes and connections.",
+      "intent": "Explain how parts connect: an architecture, a flow or a process. The app gives the boxes and the connections between them, never positions, sizes or colours; the host lays them out, routes the lines and fits the drawing to the space it has. Use canvas only for drawings that are not boxes and connections. The layout is the same in every language.",
       "since": "0.2.0",
       "interface": {
         "props": {
