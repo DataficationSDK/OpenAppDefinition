@@ -232,21 +232,40 @@ function valueRange(d: Data, count: number): { lo: number; hi: number } {
   return { lo, hi };
 }
 
-/** A round step for about `count` ticks across a range. */
-function niceStep(range: number, count: number): number {
+/**
+ * Whether every value plotted on the value axis (the first `count` rows) and
+ * the goal are whole numbers, so the axis counts in whole steps. Shares
+ * written as percentages are fractions of one and never count as whole.
+ */
+function wholeValues(d: Data, count: number): boolean {
+  if (d.format === 'percent') return false;
+  for (const row of d.values.slice(0, count)) for (const v of row) if (v !== undefined && !Number.isInteger(v)) return false;
+  return d.goal === undefined || Number.isInteger(d.goal.value);
+}
+
+/**
+ * A round step for about `count` ticks across a range. With `whole`, for
+ * values that are all whole numbers, the step is a whole number too: never
+ * below one, and two and a half becomes five.
+ */
+export function niceStep(range: number, count: number, whole = false): number {
   if (!(range > 0)) return 1;
   const raw = range / count;
   const p = 10 ** Math.floor(Math.log10(raw));
   const f = raw / p;
-  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+  if (!whole || Number.isInteger(step)) return step;
+  // Below one every round step is a fraction of one; at one and above only two and a half is.
+  return step < 1 ? 1 : 5;
 }
 
-function niceDomain(lo: number, hi: number): { min: number; max: number; step: number } {
+/** The axis from `lo` to `hi`, widened to whole steps; with `whole` the steps are whole numbers (`niceStep`). */
+export function niceDomain(lo: number, hi: number, whole = false): { min: number; max: number; step: number } {
   if (lo === hi) {
     hi = lo === 0 ? 1 : lo > 0 ? lo * 1.2 : 0;
     lo = lo < 0 ? lo * 1.2 : 0;
   }
-  const step = niceStep(hi - lo, 4);
+  const step = niceStep(hi - lo, 4, whole);
   return { min: Math.floor(lo / step) * step, max: Math.ceil(hi / step) * step, step };
 }
 
@@ -430,7 +449,7 @@ export const chart: ControlRenderer = (ctx) => {
     const n = d.categories.length;
     // The value range, with stacks summed.
     const { lo, hi } = valueRange(d, n);
-    const dom = niceDomain(lo, hi);
+    const dom = niceDomain(lo, hi, wholeValues(d, n));
     const ticks: number[] = [];
     for (let t = dom.min; t <= dom.max + dom.step / 2; t += dom.step) ticks.push(Number(t.toPrecision(12)));
     const tickText = (t: number): string => ctx.format.number(t, d.format, d.currency ?? ctx.currency, { maximumFractionDigits: 2, compact: Math.abs(dom.max) >= 10000 || Math.abs(dom.min) >= 10000 });
@@ -451,7 +470,7 @@ export const chart: ControlRenderer = (ctx) => {
       const xsv = d.xs.filter((x): x is number => x !== undefined);
       xMin = Math.min(...xsv, 0);
       xMax = Math.max(...xsv, 1);
-      xDom = niceDomain(xMin, xMax);
+      xDom = niceDomain(xMin, xMax, xsv.every((x) => Number.isInteger(x)));
     }
     const band = plotW / Math.max(1, n);
     const xCat = (i: number): number => left + band * (i + 0.5);
@@ -673,7 +692,7 @@ export const chart: ControlRenderer = (ctx) => {
     const n = Math.min(d.categories.length, CHART_HORIZONTAL_BARS);
     const m = d.series.length;
     const { lo, hi } = valueRange(d, n);
-    const dom = niceDomain(lo, hi);
+    const dom = niceDomain(lo, hi, wholeValues(d, n));
     const ticks: number[] = [];
     for (let t = dom.min; t <= dom.max + dom.step / 2; t += dom.step) ticks.push(Number(t.toPrecision(12)));
     const tickText = (t: number): string => ctx.format.number(t, d.format, d.currency ?? ctx.currency, { maximumFractionDigits: 2, compact: Math.abs(dom.max) >= 10000 || Math.abs(dom.min) >= 10000 });
