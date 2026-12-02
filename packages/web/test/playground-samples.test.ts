@@ -41,6 +41,9 @@ test('the list holds every sample, the most telling first, each with its name an
   const listed = (await b.value("[...window.__pg.ui().querySelectorAll('.oadpg > .oadpg-rail .oadpg-sample')].map((a) => ({ name: a.dataset.sample, title: a.querySelector('.oadpg-sample-name').textContent, line: a.querySelector('.oadpg-sample-line').textContent, href: a.getAttribute('href') }))")) as { name: string; title: string; line: string; href: string }[];
   assert.deepEqual(listed.map((x) => x.name), [...SAMPLE_ORDER]);
   assert.equal(listed[0]?.title, 'Component gallery');
+  // A sample whose name points at its own table of texts is listed by the name its default language gives it.
+  assert.equal(listed.find((x) => x.name === 'front-desk')?.title, 'Front desk');
+  for (const x of listed) assert.ok(!x.title.trim().startsWith('='), `${x.name} is listed by a name a person reads`);
   for (const x of listed) {
     assert.ok(x.line.length > 30 && x.line.length < 140, `${x.name} has one line`);
     assert.match(x.href, new RegExp(`\\?example=${x.name}$`), 'each is a link to its own address, to share');

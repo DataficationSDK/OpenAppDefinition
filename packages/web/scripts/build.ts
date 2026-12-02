@@ -34,6 +34,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpat
 import { builtinModules, createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fixedText } from '@openappdefinition/core';
+import type { Definition } from '@openappdefinition/core';
 import { OWN, SAMPLE_ORDER, SAMPLE_WORDS } from '../playground/samples.ts';
 import type { SampleEntry } from '../playground/samples.ts';
 
@@ -191,7 +193,9 @@ function writeExamples(): Written[] {
       writeFileSync(join(out, 'documents', f), JSON.stringify(d.doc));
     }
     writeFileSync(join(out, `${e.name}.json`), JSON.stringify({ definition, sample, documents: docs.map(documentFile) }));
-    written.push({ name: e.name, meta: definition.meta ?? {} });
+    // A name that points at the app's own table of texts is listed as a reader of its default language reads it.
+    const meta = definition.meta ?? {};
+    written.push({ name: e.name, meta: typeof meta.name === 'string' ? { ...meta, name: fixedText(definition as unknown as Definition, meta.name, null) } : meta });
   }
   return written.sort((a, b) => a.name.localeCompare(b.name));
 }

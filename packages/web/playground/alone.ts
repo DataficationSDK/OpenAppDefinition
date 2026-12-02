@@ -182,8 +182,7 @@ export function aloneApp(element: HTMLElement): AloneApp {
       }
       const m = await engine;
       const sample = loaded;
-      const metaName = (sample.definition as { meta?: { name?: unknown } }).meta?.name;
-      const title = typeof metaName === 'string' && metaName.trim() !== '' ? metaName.trim() : (listed?.title ?? name);
+      const title = m.shownName(sample.definition) ?? listed?.title ?? name;
       named(title);
       if (view !== null) {
         const opens = viewOf(sample.definition, view);

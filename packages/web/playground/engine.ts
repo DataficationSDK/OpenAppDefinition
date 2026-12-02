@@ -11,7 +11,7 @@
  * the app's own flow (the request is never made), links that leave the app
  * are not followed and pictures from the web are not loaded.
  */
-import { MemoryRegistry, check } from '@openappdefinition/core';
+import { MemoryRegistry, check, fixedText } from '@openappdefinition/core';
 import type { AssetSource, Definition, Diagnostic, Linked } from '@openappdefinition/core';
 import { AuditLog, GrantStore } from '@openappdefinition/grants';
 import type { Principal } from '@openappdefinition/grants';
@@ -109,6 +109,22 @@ export function checkDocument(doc: unknown, sample: Sample): Checked {
 }
 
 /** The tools the agent surface offers, as the agent manifest gives them. */
+/**
+ * An app's name as a reader of its default language reads it: a name that
+ * points at the app's own table of texts (`=t('key')`) is read there. Nothing
+ * for a definition without a name, or whose reference cannot be read.
+ */
+export function shownName(definition: unknown): string | undefined {
+  const name = (definition as { meta?: { name?: unknown } } | null)?.meta?.name;
+  if (typeof name !== 'string' || name.trim() === '') return undefined;
+  try {
+    const read = fixedText(definition as Definition, name, null).trim();
+    return read === '' ? undefined : read;
+  } catch {
+    return name.trim().startsWith('=') ? undefined : name.trim();
+  }
+}
+
 export function agentFace(linked: Linked): AgentManifest {
   return agentManifest(linked);
 }

@@ -717,8 +717,8 @@ async function choose(name: string, push: boolean): Promise<void> {
     original = `${JSON.stringify(definition, null, 2)}\n`;
     editor.setText(original);
     setPasted('');
-    const title = (definition as { meta?: { name?: unknown } }).meta?.name;
-    if (listed === undefined && typeof title === 'string') showSample(undefined, title);
+    const title = m.shownName(definition);
+    if (listed === undefined && title !== undefined) showSample(undefined, title);
     memory = m.freshMemory();
     lastGood = undefined;
     const checked = withPictureFindings(m.checkDocument(definition, loaded), definition);
