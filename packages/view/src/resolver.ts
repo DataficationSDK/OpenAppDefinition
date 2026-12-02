@@ -13,7 +13,7 @@
  */
 import { ValidationMemo, catalogTypeContext, controlContract, isRequiredField, joinPointer, parsePointer } from '@openappdefinition/core';
 import type { Catalog, ContractMatch, ControlContract, FieldMap, PropField, TypeContext, TypeRef } from '@openappdefinition/core';
-import type { App, EvalResult, EvalScope, WriteContext } from '@openappdefinition/runtime';
+import type { App, EvalResult, EvalScope, ShownLanguage, WriteContext } from '@openappdefinition/runtime';
 import { CORE_CATALOG_ID, joinMoveGroups } from './core-models.ts';
 import type { MoveCandidate } from './core-models.ts';
 import type { DesignContext } from './design.ts';
@@ -22,6 +22,7 @@ import { define, entries, isKept, isObject, jsonEqual, own, stableText, toJson, 
 import type { ControlModel, FormInput, ModelNode, PanelInfo, Prepared, TokenRef } from './model.ts';
 import { SLOT_ONCE, filledOnce } from './slots.ts';
 import { ViewStateHolder } from './stack.ts';
+import { knownTexts } from './texts.ts';
 import type { StackEntry } from './stack.ts';
 import type { SupportDecider } from './support.ts';
 import type { BlockedAddress, HostDiagnostic, Json, NodeError, Replacement, SessionLimits, ShownView, ViewNode, ViewProblem } from './types.ts';
@@ -357,9 +358,21 @@ class Run {
   private readonly typeContexts = new Map<Catalog, TypeContext>();
   /** Lists that handle move and name a move group or are reorderable, in the order of the view. */
   private readonly movers: MoveCandidate[] = [];
+  /** The language each app of the resolve is shown in. */
+  private readonly languages = new Map<App, ShownLanguage>();
 
   constructor(input: ResolveInput) {
     this.in = input;
+  }
+
+  /** The language an app (the root or a part) is shown in; none for an app that cannot say. */
+  private language(app: App): ShownLanguage {
+    let l = this.languages.get(app);
+    if (l === undefined) {
+      l = shownLanguage(app);
+      this.languages.set(app, l);
+    }
+    return l;
   }
 
   diag(d: HostDiagnostic): void {
@@ -418,6 +431,11 @@ class Run {
       if (!t.ok) this.diag({ code: 'view.expression', message: 'the view title could not be evaluated', pointer: joinPointer('/surfaces/visual/views', entry.view, 'title'), detail: errorText(t) });
       else if (typeof t.value === 'string') shown.title = t.value;
       else if (typeof t.value === 'number' || typeof t.value === 'boolean') shown.title = String(t.value);
+      // The direction of the title's language, when the definition writes it so that its language is known.
+      if (shown.title !== null && this.language(app).language !== null) {
+        const d = app.textDirection(viewDef['title']);
+        if (d !== null) shown.titleDirection = d;
+      }
     }
     const body = joinPointer('/surfaces/visual/views', entry.view, 'body');
     const nodes = this.resolveAll(own(viewDef, 'body'), body, `${entry.visit}:${body}`, {}, ctx);
@@ -614,6 +632,10 @@ class Run {
     // The root of the embedded view stands for the part node, so it answers to the part node's id.
     const id = this.nodeId(inst.def, ctx);
     if (id !== null && nodes[0] !== undefined) nodes[0].id = id;
+    // A part shown in another language or direction than the app around it says so at the root of its region.
+    const mine = this.language(found.app);
+    const around = this.language(ctx.app);
+    if (nodes[0] !== undefined && (mine.language !== around.language || mine.direction !== around.direction)) nodes[0].region = { language: mine.language, direction: mine.direction };
     return nodes;
   }
 
@@ -941,6 +963,11 @@ class Run {
       props, writable, given, binds, seeds, events: new Set(events), handlers, hidden: unseen, disabled, within: ctx.dialogs, inert: false, memory, data: prepared.data, display, views: ctx.views,
     });
     const alternates = Array.isArray(contract.accessibility?.alternateRoles) ? contract.accessibility.alternateRoles.filter((r): r is string => typeof r === 'string') : [];
+    // The texts whose language is known: only in an app that declares its language, and only as the definition writes them.
+    const texts =
+      this.language(ctx.app).language === null
+        ? undefined
+        : knownTexts(ctx.app, declared, own(match.catalog, 'types'), own(def, 'props'), props, new Set([...Object.keys(binds), ...Object.keys(writable), ...Object.keys(prepared.props ?? {})]));
     const drawn: ViewNode = {
       key,
       pointer,
@@ -963,6 +990,7 @@ class Run {
       display,
       children: hidden ? [] : children,
       slots: hidden ? {} : slots,
+      ...(texts === undefined ? {} : { texts }),
     };
     // A list of a move group learns the other lists of its group once the whole view is resolved; a reorderable list takes part even alone.
     if (control === CORE_LIST && isObject(prepared.data) && (typeof prepared.data['group'] === 'string' || prepared.data['reorderable'] === true)) {
@@ -1122,6 +1150,19 @@ class Run {
 }
 
 type NodeKeyboard = ViewNode['accessibility']['keyboard'];
+
+/** The language an app is shown in, or none for an app handle that cannot say. */
+export function shownLanguage(app: App): ShownLanguage {
+  try {
+    if (typeof app.language === 'function') {
+      const l = app.language();
+      if (isObject(l)) return { language: typeof l.language === 'string' ? l.language : null, direction: l.direction === 'rtl' ? 'rtl' : 'ltr', locale: String(l.locale) };
+    }
+  } catch {
+    // An app that cannot say is shown as one that declares no language.
+  }
+  return { language: null, direction: 'ltr', locale: '' };
+}
 
 /** Resolves one visit of a view. */
 export function resolveView(input: ResolveInput): ResolveOutput {

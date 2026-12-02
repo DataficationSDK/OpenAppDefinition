@@ -6,13 +6,14 @@
  * supplies locals, pointers, steps or state paths. Requests run one at a
  * time, in order, and each returns a plain result.
  */
+import { appLanguages, directionOfLanguage } from '@openappdefinition/core';
 import type { App, ConfirmPrompt } from '@openappdefinition/runtime';
 import { coreModels } from './core-models.ts';
 import { DesignContext } from './design.ts';
 import { checkFields, typeProblem } from './fields.ts';
 import { cutToFit, deepFreeze, isObject, jsonEqual, jsonText, messageOf, own, sharedValues, toJson } from './json.ts';
 import type { ControlModel, EventContext, EventNode, EventOutcome, ModelServices } from './model.ts';
-import { Evaluator, bindingContext, errorText, inputDefaults, resolveView } from './resolver.ts';
+import { Evaluator, bindingContext, errorText, inputDefaults, resolveView, shownLanguage } from './resolver.ts';
 import type { NodeRecord, OutputWrite } from './resolver.ts';
 import { surfaceForm } from './form.ts';
 import type { SurfaceForm } from './types.ts';
@@ -91,6 +92,18 @@ export const QUESTION_KINDS: readonly Question['kind'][] = ['event', 'agent', 'p
 function endReason(end: unknown): ViewEndReason | undefined {
   const reason = isObject(end) ? end['reason'] : undefined;
   return END_REASONS.find((r) => r === reason);
+}
+
+/**
+ * The surface's `language` and `direction`, from the session's app; for an
+ * app with `localization` also `locale`, and `languages` when it carries
+ * more than one.
+ */
+function languageOf(app: App): { language: string | null; direction: 'ltr' | 'rtl'; locale?: string; languages?: string[] } {
+  const l = shownLanguage(app);
+  if (l.language === null) return { language: null, direction: l.direction };
+  const tags = appLanguages(app.definition);
+  return { language: l.language, direction: l.direction, locale: l.locale, ...(tags.length > 1 ? { languages: tags } : {}) };
 }
 
 function positiveInt(v: unknown, fallback: number): number {
@@ -576,6 +589,7 @@ export class LocalSession implements ViewSession {
       action: String(prompt.action ?? '').slice(0, MAX_NAME),
       part: Array.isArray(prompt.part) ? prompt.part.map((p) => String(p).slice(0, MAX_NAME)) : [],
       description: String(prompt.description ?? '').slice(0, MAX_QUESTION_TEXT),
+      ...(typeof prompt.language === 'string' ? { descriptionDirection: directionOfLanguage(prompt.language) } : {}),
       message,
       input: carried.value,
       cut: carried.cut,
@@ -936,6 +950,8 @@ export class LocalSession implements ViewSession {
       design: this.design.resolved,
       // What reaches a painter: the presenter's own words, never the runtime's message or a value it names.
       diagnostics: all.map(publicDiagnostic),
+      // The language the app is shown in and its direction: null and ltr for an app that declares no language.
+      ...languageOf(this.app),
     };
   }
 

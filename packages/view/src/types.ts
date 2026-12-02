@@ -123,6 +123,13 @@ export interface ViewNode {
    * own first strong character.
    */
   texts?: Record<string, 'ltr' | 'rtl'>;
+  /**
+   * On the root node of an embedded part view whose part is shown in
+   * another language or direction than the app around it: the part's
+   * language (null for a part that declares none) and its direction, for
+   * the painter to set on the part's region. Absent when they are the same.
+   */
+  region?: { language: string | null; direction: 'ltr' | 'rtl' };
 }
 
 export interface TypeStyle {
@@ -284,6 +291,8 @@ export interface Question {
   /** Part path of the definition whose action it is; `[]` for the root. */
   part: string[];
   description: string;
+  /** The direction of the language `description` is written in, when it is known (an app with `localization`). */
+  descriptionDirection?: 'ltr' | 'rtl';
   /** The action's `confirm` message: `app` for the app's own words, `host` when it could not be evaluated. */
   message: { text: string; by: 'app' | 'host' } | null;
   /**
@@ -352,6 +361,15 @@ export interface ResolvedSurface {
   language?: string | null;
   /** The writing direction of `language`. When present it decides for the painter; when absent the painter uses what its host told it. */
   direction?: 'ltr' | 'rtl';
+  /**
+   * The session's `env.locale`, for an app with `localization`: a painter
+   * writes its own numbers and dates in it, so they agree with the app's
+   * expressions and follow a change of language. Absent for an app without
+   * `localization`, where the host's own setting stands.
+   */
+  locale?: string;
+  /** The app's own language tags, in the order of its table, when it carries more than one: what a language switch offers. */
+  languages?: string[];
 }
 
 export interface ViewError {
