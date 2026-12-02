@@ -515,13 +515,6 @@ function onHost(text: string): void {
   }
 }
 
-// A script of this document chooses the app's language with an `oad-language` event on the document, whose `detail` is
-// one of the app's language tags or null: the same as `shell.setLanguage`. No other document can send it.
-doc.addEventListener('oad-language', (event) => {
-  const detail = (event as CustomEvent<unknown>).detail;
-  if (detail === null || typeof detail === 'string') shell.setLanguage(detail);
-});
-
 /**
  * The language the person chose is said to the host, which moves the
  * session here to it at once and tells the page what it now shows. The

@@ -4,8 +4,10 @@
  * locale, which `navigator.languages` and `navigator.language` follow), and
  * the app is shown in the language chosen from them, laid out in its
  * direction, named in it in the bar and the tab's title, with the painter's
- * figures written as the app's own. A choice of language turns the app in
- * place and holds when the page loads again. Runs only when OAD_CHROME holds
+ * figures written as the app's own. A person chooses another language the
+ * way a person does, with a press on the globe in the bar or with the keys
+ * alone, or in App info: the choice turns the app in place and holds when
+ * the page loads again. Runs only when OAD_CHROME holds
  * the path of a Chrome binary. With OAD_PICTURES set to a folder, the
  * pictures of the app in Arabic and in Japanese and of the permission sheet
  * are written there.
@@ -112,6 +114,59 @@ async function seen(browser: Browser, test: (s: Seen) => boolean, what: string):
   }
 }
 
+/** The elements of the page, its shadow roots included, as an expression's prelude. */
+const ALL = `const all = []; const walk = (n) => { for (const c of n.querySelectorAll('*')) { all.push(c); if (c.shadowRoot) walk(c.shadowRoot); } }; walk(document);`;
+/** The element that has the keyboard focus, through shadow roots. */
+const ACTIVE = `(() => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; })()`;
+
+/**
+ * Presses the element `selector` finds as a person does, at its middle, after
+ * checking that the press lands there on it or on what it holds, and on
+ * nothing drawn over it.
+ */
+async function pressAt(browser: Browser, selector: string): Promise<void> {
+  const box = (await until(`${selector} to be shown`, () => browser.value(`(() => { ${ALL} const el = all.find((e) => e.matches && e.matches(${JSON.stringify(selector)}) && e.getClientRects().length > 0); if (!el) return null; const r = el.getBoundingClientRect(); const x = r.left + r.width / 2; const y = r.top + r.height / 2; let hit = document.elementFromPoint(x, y); while (hit && hit.shadowRoot) { const inner = hit.shadowRoot.elementFromPoint(x, y); if (!inner || inner === hit) break; hit = inner; } return hit !== null && (hit === el || el.contains(hit)) ? { x, y } : null; })()`))) as { x: number; y: number };
+  for (const type of ['mousePressed', 'mouseReleased']) await browser.send('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: 1 });
+}
+
+/** One key, as the keyboard gives it: `text` for a character, else a named key. */
+async function key(browser: Browser, name: string, text?: string): Promise<void> {
+  const codes: Record<string, number> = { Tab: 9, Enter: 13 };
+  const vk = codes[name];
+  await browser.send('Input.dispatchKeyEvent', { type: text === undefined ? 'rawKeyDown' : 'keyDown', key: name, ...(text === undefined ? {} : { text }), ...(vk === undefined ? {} : { code: name, windowsVirtualKeyCode: vk }) });
+  await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, ...(vk === undefined ? {} : { code: name, windowsVirtualKeyCode: vk }) });
+}
+
+/** Tab, as many times as it takes, until the keyboard focus is on the element `selector` finds. */
+async function tabTo(browser: Browser, selector: string): Promise<void> {
+  for (let i = 0; i < 40; i++) {
+    if ((await browser.value(`(() => { const a = ${ACTIVE}; return !!(a && a.matches && a.matches(${JSON.stringify(selector)})); })()`)) === true) return;
+    await key(browser, 'Tab');
+  }
+  throw new Error(`the keyboard did not reach ${selector}`);
+}
+
+/**
+ * Chooses in the list that has the focus the way a person does with the
+ * keyboard: the first letter of the language's name, which takes the list to
+ * it, then Enter. A browser's own list answers both whether it is open or
+ * closed. Each letter waits until the list has forgotten the one before.
+ */
+async function chooseByName(browser: Browser, name: string): Promise<void> {
+  await new Promise((r) => setTimeout(r, 1100));
+  const first = String.fromCodePoint(name.codePointAt(0)!);
+  await key(browser, first, first);
+  await key(browser, 'Enter', '\r');
+}
+
+const GLOBE = '.oad-shell-language-list';
+const FIELD = '.oad-info-language select';
+
+/** What the two lists show: the choice in force in each, and whether each is drawn. */
+async function lists(browser: Browser): Promise<{ globe: string | null; field: string | null; options: string[] }> {
+  return (await browser.value(`(() => { ${ALL} const g = all.find((e) => e.matches && e.matches(${JSON.stringify(GLOBE)})); const f = all.find((e) => e.matches && e.matches(${JSON.stringify(FIELD)})); return { globe: g ? g.value : null, field: f ? f.value : null, options: g ? Array.from(g.options).map((o) => o.textContent) : [] }; })()`)) as { globe: string | null; field: string | null; options: string[] };
+}
+
 async function picture(browser: Browser, name: string): Promise<void> {
   if (PICTURES === undefined || PICTURES === '') return;
   mkdirSync(PICTURES, { recursive: true });
@@ -164,9 +219,12 @@ test('a browser that prefers Japanese, then the person chooses Arabic: the app t
   await browser.send('Input.insertText', { text: 'Pack the camera' });
   await seen(browser, (x) => x.note === 'Pack the camera', 'the typed note');
   const viewsBefore = (await browser.value(SEEN) as Seen).views;
-  // The person chooses Arabic: the function a language switch calls (`shell.setLanguage`), reached here through the page's own event.
-  await browser.value(`document.dispatchEvent(new CustomEvent('oad-language', { detail: 'ar' }))`);
+  // The person presses the globe in the bar and chooses Arabic in the list it opens.
+  assert.deepEqual((await lists(browser)).options, ['Match my device', 'English', 'العربية', '日本語']);
+  await pressAt(browser, GLOBE);
+  await chooseByName(browser, 'العربية');
   s = await seen(browser, (x) => x.dir === 'rtl' && x.bar === AR.appName, 'the app turned to Arabic');
+  assert.equal((await lists(browser)).globe, 'ar', 'the list shows the choice');
   assert.equal(s.lang, 'ar');
   assert.equal(s.title, AR.appName);
   assert.equal(s.note, 'Pack the camera', 'what was typed is kept');
@@ -176,10 +234,45 @@ test('a browser that prefers Japanese, then the person chooses Arabic: the app t
   await browser.send('Page.reload');
   s = await seen(browser, (x) => x.dir === 'rtl' && x.stat !== '' && x.said !== '', 'the app in Arabic after a reload');
   assert.equal(s.said, 'language ar direction rtl locale ar-JP end');
-  // No choice: the person's own languages again.
-  await browser.value(`document.dispatchEvent(new CustomEvent('oad-language', { detail: null }))`);
+  // In App info the person chooses Match my device: the person's own languages again, and App info stays open.
+  await pressAt(browser, '.oad-shell-info');
+  await pressAt(browser, FIELD);
+  assert.equal((await lists(browser)).field, 'ar');
+  await chooseByName(browser, 'Match my device');
   s = await seen(browser, (x) => x.lang === 'ja' && x.dir === 'ltr' && x.bar === JA.appName, 'the app in Japanese again');
   assert.equal(s.said, 'language ja direction ltr locale ja-JP end');
+  assert.deepEqual(await lists(browser), { globe: '', field: '', options: ['Match my device', 'English', 'العربية', '日本語'] });
+  assert.match(await browser.text(), /Follows this device: 日本語 now\./);
+  // Loaded again, still Japanese.
+  await browser.send('Page.reload');
+  s = await seen(browser, (x) => x.lang === 'ja' && x.stat !== '' && x.said !== '', 'the app in Japanese after a reload');
+  assert.equal(s.said, 'language ja direction ltr locale ja-JP end');
+});
+
+test('the same with the keyboard alone: Tab to the globe and choose Arabic, then Match my device in App info', { skip: SKIP }, async (t) => {
+  const running = await start(t);
+  const browser = await chrome(t, ['ja-JP', 'ja']);
+  await browser.send('Page.navigate', { url: running.url });
+  let s = await seen(browser, (x) => x.lang === 'ja' && x.stat !== '', 'the app in Japanese');
+  await tabTo(browser, '.oad-c-button');
+  await key(browser, 'Enter', '\r');
+  await seen(browser, (x) => x.note !== null, 'the trip view');
+  await tabTo(browser, 'input.oad-input');
+  await browser.send('Input.insertText', { text: 'Pack the camera' });
+  await tabTo(browser, GLOBE);
+  await chooseByName(browser, 'العربية');
+  s = await seen(browser, (x) => x.dir === 'rtl' && x.bar === AR.appName, 'the app turned to Arabic');
+  assert.equal(s.title, AR.appName);
+  assert.equal(s.note, 'Pack the camera', 'what was typed is kept');
+  assert.match(s.nights, /ليال/, 'the same view is open');
+  await browser.send('Page.reload');
+  s = await seen(browser, (x) => x.dir === 'rtl' && x.stat !== '' && x.said !== '', 'the app in Arabic after a reload');
+  await tabTo(browser, '.oad-shell-info');
+  await key(browser, 'Enter', '\r');
+  await tabTo(browser, FIELD);
+  await chooseByName(browser, 'Match my device');
+  s = await seen(browser, (x) => x.lang === 'ja' && x.dir === 'ltr' && x.bar === JA.appName, 'the app in Japanese again');
+  assert.equal((await lists(browser)).field, '', 'App info stays open and shows the choice');
 });
 
 test('a person shown Arabic chooses English: the figures the painter writes change in place with the app’s own', { skip: SKIP }, async (t) => {
@@ -190,11 +283,15 @@ test('a person shown Arabic chooses English: the figures the painter writes chan
   const arabic = new Intl.NumberFormat('ar-EG').format(FIGURE);
   assert.equal(s.stat, arabic);
   assert.ok(s.cells.includes(arabic), `a table cell holds the figure: ${JSON.stringify(s.cells)}`);
-  await browser.value(`document.dispatchEvent(new CustomEvent('oad-language', { detail: 'en' }))`);
+  const arabicDate = s.cells[0] ?? '';
+  assert.match(arabicDate, /[\u0660-\u0669]/, 'the date cell in Arabic digits');
+  await tabTo(browser, GLOBE);
+  await chooseByName(browser, 'English');
   const english = new Intl.NumberFormat('en-EG').format(FIGURE);
   s = await seen(browser, (x) => x.lang === 'en' && x.dir === 'ltr' && x.figure === english, 'the app in English');
   assert.equal(s.stat, english, 'the painter writes the figure as the app does after the change');
   assert.ok(s.cells.includes(english) && !s.cells.includes(arabic), `the table cell is written anew: ${JSON.stringify(s.cells)}`);
+  assert.ok(s.cells[0] !== arabicDate && /[0-9]/.test(s.cells[0] ?? ''), `the date cell is written anew: ${JSON.stringify(s.cells)}`);
 });
 
 test('the permission sheet in an Arabic session: the app’s name and reason in Arabic, inside the host’s own English sheet, left to right', { skip: SKIP }, async (t) => {
