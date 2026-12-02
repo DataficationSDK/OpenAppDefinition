@@ -46,6 +46,8 @@ export { MOVE_WORDS } from './paint/move.ts';
 export { parseLocaleNumber } from './controls/inputs.ts';
 export { MAX_PAGE_LANGUAGES, pageLanguages, pagePlace } from './page-place.ts';
 export type { PagePlace } from './page-place.ts';
+export { languageChoices } from './language-names.ts';
+export type { LanguageChoice } from './language-names.ts';
 export { createShell, createShellRouter, appInfoFromApp, declinedPermissions, fileAccessFor, mountLocalApp, mountRemoteApp, sectionsOf } from './shell.ts';
 export type { AppIdentity, FileAccessOptions, FrameSection, LocalApp, LocalAppOptions, LocalInfoOptions, RemoteAppOptions, RemoteOpen, Shell, ShellOptions, ShellRouter, TurnedOffPermission } from './shell.ts';
 export { activityLine, infoPanel, limitPhrases, permissionTitle, shortTime } from './info.ts';
