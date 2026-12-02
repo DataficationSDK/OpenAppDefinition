@@ -1,6 +1,6 @@
 /**
- * An app in Arabic drawn right to left in a real browser, as a host draws it
- * when it is told the app's language and direction: the direction is set on
+ * An app that declares Arabic as its language, drawn right to left in a real
+ * browser from what its surface says: the direction is set on
  * the app's region and nowhere above it, a column of mixed Arabic and English
  * keeps one edge, figures keep their signs and symbols, the host's English
  * words keep their order, fields start at the app's edge, directional icons
@@ -10,7 +10,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MovePage, SKIP } from './move-harness.ts';
-import { RTL_ASKING, RTL_SUBJECT } from './rtl-fixture.ts';
+import { RTL_ASKING, RTL_PLAIN, RTL_SUBJECT } from './rtl-fixture.ts';
 
 let page: MovePage;
 
@@ -39,19 +39,19 @@ const open = async (config: Record<string, unknown>, width = 1280): Promise<void
 };
 
 test('the direction and the language are set on the app\'s region, and on nothing above it', { skip: SKIP }, async () => {
-  await open({ definition: RTL_SUBJECT, language: 'ar', direction: 'rtl' });
+  await open({ definition: RTL_SUBJECT });
   const at = await page.eval<Record<string, (string | null)[]>>(`(() => { const a = (s) => { const el = window.__q(s); return [el.getAttribute('dir'), el.getAttribute('lang'), getComputedStyle(el).direction]; }; return { app: a('.oad-app'), layer: a('.oad-layer'), root: a('.oad-root') }; })()`);
   assert.deepEqual(at['app'], ['rtl', 'ar', 'rtl']);
   assert.deepEqual(at['layer'], [null, null, 'ltr'], 'the host\'s layer keeps its own direction');
   assert.deepEqual(at['root'], [null, null, 'ltr']);
-  await open({ definition: RTL_SUBJECT });
+  await open({ definition: RTL_PLAIN });
   const told = await page.eval<(string | null)[]>(`[window.__q('.oad-app').getAttribute('dir'), window.__q('.oad-app').getAttribute('lang')]`);
-  assert.deepEqual(told, [null, null], 'with no language told, neither attribute is set');
+  assert.deepEqual(told, [null, null], 'an app that declares no language has neither attribute set');
 });
 
 test('a column of names in Arabic and in English keeps one edge in both directions', { skip: SKIP }, async () => {
-  for (const [direction, language] of [['rtl', 'ar'], ['ltr', 'en']] as const) {
-    await open({ definition: RTL_SUBJECT, language, direction });
+  for (const [direction, definition] of [['rtl', RTL_SUBJECT], ['ltr', RTL_PLAIN]] as const) {
+    await open({ definition });
     const edges = await page.eval<{ start: number[]; names: string[] }>(`(() => { const rtl = ${JSON.stringify(direction === 'rtl')}; const cells = Array.from(window.__qa('.oad-c-table-grid tbody tr')).map((tr) => tr.querySelector('td:not(.oad-c-pick-col) .oad-c-cell-text bdi')).filter(Boolean); return { names: cells.map((c) => c.textContent), start: cells.map((c) => { const b = c.getBoundingClientRect(); return Math.round(rtl ? b.right : b.left); }) }; })()`);
     assert.ok(edges.names.some((n) => /[\u0600-\u06ff]/u.test(n)) && edges.names.some((n) => /[A-Z]/.test(n)), `${direction}: the column holds both scripts: ${edges.names.join(', ')}`);
     assert.equal(new Set(edges.start).size, 1, `${direction}: every name starts at the same edge: ${edges.start.join(', ')}`);
@@ -59,7 +59,7 @@ test('a column of names in Arabic and in English keeps one edge in both directio
 });
 
 test('a negative amount, a negative percent and an amount of money stay whole in a cell, a stat and a slider\'s value', { skip: SKIP }, async () => {
-  await open({ definition: RTL_SUBJECT, language: 'ar', direction: 'rtl' });
+  await open({ definition: RTL_SUBJECT });
   const cells = await page.eval<number>(`window.__qa('.oad-c-table-grid tbody td bdi').length`);
 
   assert.ok(cells > 0);
@@ -84,7 +84,7 @@ test('a negative amount, a negative percent and an amount of money stay whole in
 });
 
 test('the pager\'s sentence reads in English order inside an app laid out right to left', { skip: SKIP }, async () => {
-  await open({ definition: RTL_SUBJECT, language: 'ar', direction: 'rtl' });
+  await open({ definition: RTL_SUBJECT });
   const words = await page.eval<{ text: string; dir: string | null; lang: string | null }>(`(() => { const s = window.__q('.oad-c-pager [lang="en"]'); return { text: s.textContent, dir: s.getAttribute('dir'), lang: s.getAttribute('lang') }; })()`);
   assert.equal(words.text, '1 to 5 of 7');
   assert.deepEqual([words.dir, words.lang], ['ltr', 'en']);
@@ -92,7 +92,7 @@ test('the pager\'s sentence reads in English order inside an app laid out right 
 });
 
 test('an empty field takes the app\'s direction and its edge; typed text takes its own; an email address reads left to right at the app\'s edge', { skip: SKIP }, async () => {
-  await open({ definition: RTL_SUBJECT, language: 'ar', direction: 'rtl' });
+  await open({ definition: RTL_SUBJECT });
   const fields = await page.eval<{ dir: string; align: string; bidi: string; attr: string | null }[]>(`window.__qa('input.oad-input').map((i) => { const s = getComputedStyle(i); return { dir: s.direction, align: s.textAlign, bidi: s.unicodeBidi, attr: i.getAttribute('dir') }; })`);
   const plain = fields.find((f) => f.attr === null);
   const email = fields.find((f) => f.attr === 'ltr');
@@ -100,16 +100,16 @@ test('an empty field takes the app\'s direction and its edge; typed text takes i
   assert.deepEqual(email, { dir: 'ltr', align: 'right', bidi: 'isolate', attr: 'ltr' }, 'an email address reads left to right and stays at the app\'s edge');
 });
 
-test('the directional icons turn with the app, and stay as drawn in an app with no direction told', { skip: SKIP }, async () => {
-  await open({ definition: RTL_SUBJECT, language: 'ar', direction: 'rtl' });
+test('the directional icons turn with the app, and stay as drawn in an app that declares no language', { skip: SKIP }, async () => {
+  await open({ definition: RTL_SUBJECT });
   const turned = await page.eval<string>(`getComputedStyle(window.__q('.oad-c-button .oad-icon--directional')).transform`);
   assert.equal(turned, 'matrix(-1, 0, 0, 1, 0, 0)');
-  await open({ definition: RTL_SUBJECT });
+  await open({ definition: RTL_PLAIN });
   assert.equal(await page.eval<string>(`getComputedStyle(window.__q('.oad-c-button .oad-icon--directional')).transform`), 'none');
 });
 
 test('on a narrow window the bar fades on the side that has more, and the tip under a section lands under it', { skip: SKIP }, async () => {
-  await open({ definition: RTL_SUBJECT, language: 'ar', direction: 'rtl' }, 420);
+  await open({ definition: RTL_SUBJECT }, 420);
   await page.settle(200);
   const fade = await page.eval<{ end: boolean; start: boolean; mask: string }>(`(() => { const s = Array.from(window.__qa('.oad-shell-sections')).find((u) => u.scrollWidth > u.clientWidth + 1); if (!s) return null; const m = getComputedStyle(s).maskImage || getComputedStyle(s).webkitMaskImage; return { end: s.hasAttribute('data-more-end'), start: s.hasAttribute('data-more-start'), mask: m }; })()`);
   assert.ok(fade !== null, 'the bar has more sections than it shows');

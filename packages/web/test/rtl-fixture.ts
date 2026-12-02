@@ -4,6 +4,8 @@
  * with a directional icon, a table of names in Arabic and in English with a
  * pager, and eleven more sections, so a narrow bar has more than it shows.
  * `RTL_ASKING` is the same app asking for one permission, for the sheet.
+ * Both declare Arabic as their language, which is what lays them out right
+ * to left; `RTL_PLAIN` is the first one declaring no language.
  */
 export const RTL_SUBJECT = {
   "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
@@ -15,6 +17,9 @@ export const RTL_SUBJECT = {
     "description": "تعرض الحسابات وأرقامها.",
     "license": "Apache-2.0",
     "icon": "chart"
+  },
+  "localization": {
+    "default": "ar"
   },
   "uses": {
     "catalogs": {
@@ -416,6 +421,9 @@ export const RTL_ASKING = {
     "description": "تعرض الحسابات وأرقامها.",
     "license": "Apache-2.0",
     "icon": "chart"
+  },
+  "localization": {
+    "default": "ar"
   },
   "uses": {
     "catalogs": {
@@ -828,3 +836,9 @@ export const RTL_ASKING = {
     }
   }
 };
+
+/** The same app declaring no language: it is drawn left to right, and no direction or language is set on it. */
+export const RTL_PLAIN = (() => {
+  const { localization: _none, ...rest } = RTL_SUBJECT;
+  return rest;
+})();
