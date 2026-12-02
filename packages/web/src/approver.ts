@@ -28,6 +28,7 @@
  * - Text written by the app (its name, its reasons) is always marked as the
  *   app's: a quoted name inside a host sentence, or a labelled quotation.
  */
+import { directionOfLanguage } from '@openappdefinition/core';
 import { durationNoLonger, rateNoLooser } from '@openappdefinition/grants';
 import type { AppRef, Decision, Principal } from '@openappdefinition/grants';
 import { phraseExpression } from '@openappdefinition/inspect';
@@ -48,6 +49,15 @@ export interface AppDescription {
   description?: string;
   /** The language the app is shown in, set as `lang` on the app's own words the sheet shows; `null` or absent when none is known. */
   language?: string | null;
+  /**
+   * The language `name` is written in, when the runtime says it
+   * (`ApprovalContext.meta.nameLanguage`, an app with `localization`): the
+   * name is marked with it and ordered in its direction. A name that fell
+   * back to another language than the app's is marked as what it is.
+   */
+  nameLanguage?: string;
+  /** The language `description` is written in, as for `nameLanguage`. */
+  descriptionLanguage?: string;
 }
 
 export interface ApproverOptions {
@@ -237,14 +247,27 @@ function entriesOf(requests: readonly unknown[], principal: Principal | undefine
   return { entries, unshown, declinedKeys };
 }
 
+/** The app's name in the heading, in quotation marks, in an element of its own marked with its language. */
+function sheetName(e: Elements, ctx: SheetContext): (Node | string)[] {
+  if (ctx.nameIn === undefined || ctx.shownName === null) return quotedNameParts(e, ctx.shownName, ctx.language);
+  return ['“', ordered(e, ctx.shownName, ctx.nameIn.dir, ctx.nameIn.lang), '”'];
+}
+
 /** The app's own words from the context the runtime passes; only strings are taken. */
 function metaOf(meta: unknown): AppDescription | undefined {
   if (meta === null || typeof meta !== 'object') return undefined;
-  const m = meta as { name?: unknown; description?: unknown };
+  const m = meta as { name?: unknown; description?: unknown; nameLanguage?: unknown; descriptionLanguage?: unknown };
   const out: AppDescription = {};
   if (typeof m.name === 'string') out.name = m.name;
   if (typeof m.description === 'string') out.description = m.description;
+  if (typeof m.nameLanguage === 'string' && m.nameLanguage !== '') out.nameLanguage = m.nameLanguage;
+  if (typeof m.descriptionLanguage === 'string' && m.descriptionLanguage !== '') out.descriptionLanguage = m.descriptionLanguage;
   return out.name === undefined && out.description === undefined ? undefined : out;
+}
+
+/** The language a text of the app is written in, as the runtime says it, and its direction; undefined when it says none. */
+function writtenIn(language: unknown): { lang: string; dir: 'ltr' | 'rtl' } | undefined {
+  return typeof language === 'string' && language !== '' ? { lang: language, dir: directionOfLanguage(language) } : undefined;
 }
 
 function setKey(out: Record<string, Decision>, key: string, value: Decision): void {
@@ -462,7 +485,10 @@ function requestRow(e: Elements, entry: Entry, ctx: RowContext): HTMLElement {
 
   const linesBlock = (clamped: boolean): HTMLElement | null =>
     words.lines.length === 0 ? null : h('p', { class: clamped ? 'oad-request-lines oad-request-lines--clamped' : 'oad-request-lines' }, ordered(e, words.lines.join(' '), undefined, ctx.language));
-  const reason = (): HTMLElement => claimBlock(e, 'Why, in the app’s own words', r.reason, 1200, ctx.language);
+  // The reason is marked with the language it is written in when the runtime says it (a text that fell back to another
+  // language than the app's reads in that language's order); otherwise with the app's.
+  const reasonIn = writtenIn((r as { language?: unknown }).language);
+  const reason = (): HTMLElement => claimBlock(e, 'Why, in the app’s own words', r.reason, 1200, reasonIn?.lang ?? ctx.language, reasonIn?.dir);
   const through = (): HTMLElement | null => {
     if (r.provider === undefined) return null;
     const pricing = pricingWords(r.provider.pricing);
@@ -593,6 +619,8 @@ interface SheetContext {
   shownName: string | null;
   /** The app's language, for the app's own words on the sheet. */
   language: string | null;
+  /** The language the app's name is written in and its direction, when the runtime says it. */
+  nameIn?: { lang: string; dir: 'ltr' | 'rtl' } | undefined;
   /** The app's whole name, quoted, when the heading may cut it. */
   fullName: string | undefined;
   moment: 'load' | 'update' | 'ask' | 'call' | undefined;
@@ -617,7 +645,7 @@ function buildSheet(e: Elements, entries: Entry[], ctx: SheetContext, control: D
   const optional = entries.filter((x) => !x.required);
   const opening = ctx.moment === 'load' || ctx.moment === 'update' || ctx.moment === undefined;
   const headingText = opening ? `Open ${ctx.name}?` : `Allow more for ${ctx.name}?`;
-  const heading = h('h2', { class: 'oad-sheet-title', attrs: { id: titleId, tabindex: -1, title: headingText } }, opening ? 'Open ' : 'Allow more for ', ...quotedNameParts(e, ctx.shownName, ctx.language), '?');
+  const heading = h('h2', { class: 'oad-sheet-title', attrs: { id: titleId, tabindex: -1, title: headingText } }, opening ? 'Open ' : 'Allow more for ', ...sheetName(e, ctx), '?');
   const count = required.length === 0 ? optional.length : required.length;
   const lead =
     ctx.moment === 'update'
@@ -689,7 +717,7 @@ function buildSheet(e: Elements, entries: Entry[], ctx: SheetContext, control: D
 function buildPrompt(e: Elements, entries: Entry[], ctx: SheetContext, control: DialogControl<Answer | null>): DialogContent {
   const { h } = e;
   const titleId = uniqueId('oad-prompt-title');
-  const heading = h('h2', { class: 'oad-prompt-title', attrs: { id: titleId, tabindex: -1 } }, 'Allow this for ', ...quotedNameParts(e, ctx.shownName, ctx.language), '?');
+  const heading = h('h2', { class: 'oad-prompt-title', attrs: { id: titleId, tabindex: -1 } }, 'Allow this for ', ...sheetName(e, ctx), '?');
   const rows = h('div', { class: 'oad-sheet-rows' }, ...entries.map((x) => requestRow(e, x, { ladder: ctx.ladder, language: ctx.language, optionalSwitch: false, changed: () => {}, mode: 'prompt', ...(ctx.fullName === undefined ? {} : { fullName: ctx.fullName }) })));
   const blocked = entries.some((x) => x.locked !== undefined);
   const allow = h('button', { class: 'oad-btn oad-btn--primary', attrs: { type: 'button', 'data-action': 'confirm' }, props: { disabled: blocked } }, 'Allow');
@@ -751,11 +779,14 @@ export function createApprover(root: HostRoot, options: ApproverOptions = {}): W
         app = undefined;
       }
       const moment = ctx?.moment === 'load' || ctx?.moment === 'update' || ctx?.moment === 'ask' || ctx?.moment === 'call' ? ctx.moment : undefined;
-      const rawName = app?.name ?? metaOf(ctx?.meta)?.name;
+      // The runtime says the language of the name it gives for an app with `localization`: that name, in that language.
+      const meta = metaOf(ctx?.meta);
+      const nameIn = writtenIn(meta?.nameLanguage);
+      const rawName = nameIn !== undefined ? meta?.name : (app?.name ?? meta?.name);
       const fullName = quotedName(rawName, 200);
       // The heading stays on one line and may cut a long name, so the whole name is also in each request's details.
       const inBrowser = ctx?.appInfoInBrowser ?? options.appInfoInBrowser ?? false;
-      const sheet: SheetContext = { name: quotedName(rawName), shownName: nameText(rawName), language: typeof app?.language === 'string' && app.language !== '' ? app.language : null, fullName: Array.from(fullName).length > 26 ? fullName : undefined, moment, unshown, ladder, activationDelayMs: options.activationDelayMs ?? ACTIVATION_DELAY_MS, appInfo: inBrowser === true ? 'in App info, in your browser' : 'in App info' };
+      const sheet: SheetContext = { name: quotedName(rawName), shownName: nameText(rawName), language: typeof app?.language === 'string' && app.language !== '' ? app.language : null, nameIn, fullName: Array.from(fullName).length > 26 ? fullName : undefined, moment, unshown, ladder, activationDelayMs: options.activationDelayMs ?? ACTIVATION_DELAY_MS, appInfo: inBrowser === true ? 'in App info, in your browser' : 'in App info' };
       const shown = ctx?.shown;
       const later = moment === 'call';
       const handle = root.openDialog<Answer | null>({
@@ -811,13 +842,13 @@ export function createApprover(root: HostRoot, options: ApproverOptions = {}): W
 }
 
 /** An app's own words: labelled, quoted, isolated for direction, and marked as not checked by the host. */
-export function claimBlock(e: Elements, label: string, value: unknown, max = 1200, lang?: string | null): HTMLElement {
+export function claimBlock(e: Elements, label: string, value: unknown, max = 1200, lang?: string | null, known?: 'ltr' | 'rtl' | null): HTMLElement {
   const { text, shortened } = displayText(value, max);
   return e.h(
     'figure',
     { class: 'oad-claim', attrs: { 'data-source': 'app' } },
     e.h('figcaption', { class: 'oad-claim-label' }, label),
-    e.h('blockquote', { class: 'oad-claim-text' }, '“', text.trim() === '' ? '(nothing written)' : ordered(e, text, undefined, lang), '”'),
+    e.h('blockquote', { class: 'oad-claim-text' }, '“', text.trim() === '' ? '(nothing written)' : ordered(e, text, known, lang), '”'),
     shortened ? e.h('span', { class: 'oad-claim-note' }, 'Shortened here because it is very long.') : null,
   );
 }

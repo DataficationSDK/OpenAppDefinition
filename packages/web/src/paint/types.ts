@@ -39,16 +39,26 @@ export interface MountOptions {
   renderers?: Record<string, ControlRenderer>;
   /** How host-issued file references become something the page can show, and how chosen files become references. */
   files?: FileAccess;
+  /**
+   * The locale the painter writes its own numbers and dates in (a stat, a
+   * table cell, a slider's output): the person's. A surface that carries a
+   * `locale` (an app with `localization`) decides instead, so the painter's
+   * figures agree with the app's expressions and follow a change of
+   * language.
+   */
   locale?: string;
   /**
    * The language the app is shown in (a BCP 47 tag), or `null` for an app
-   * that declares none. The painter sets it as `lang` on the app's region,
-   * with `direction` as `dir`; with no language neither is set and the
-   * region follows the page around it. A surface that carries `language`
-   * and `direction` of its own decides instead.
+   * that declares none, until the first surface arrives. The painter sets it
+   * as `lang` on the app's region, with `direction` as `dir`; with no
+   * language neither is set and the region follows the page around it. A
+   * surface always carries `language` and `direction` of its own, which
+   * decide from then on. A host does not pass them: the shell passes what
+   * the app's session said (`Shell.setIdentity`), and a painter drawn on its
+   * own (a test, a static picture) may pass them.
    */
   language?: string | null;
-  /** The writing direction of `language`. Used only with a language. */
+  /** The writing direction of `language`, with `language` and until the first surface arrives. */
   direction?: 'ltr' | 'rtl';
   timeZone?: string;
   /**

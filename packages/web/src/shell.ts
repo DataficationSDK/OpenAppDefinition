@@ -19,11 +19,12 @@ import type { FileRef, FileStore, InteractionHost, InteractionRequest, Interacti
 import type { App, ApprovalContext, ApprovalRequest, Approver, Decision, DeclinedAtLoad, Host, LoadOptions, LoadResult } from '@openappdefinition/runtime';
 import { connectSession, createSession, surfaceForm } from '@openappdefinition/view';
 import type { LocalSession, NavigationSectionItem, Question, ResolvedNavigation, ResolvedSurface, Section, SessionOptions, ViewSession, ViewTransport } from '@openappdefinition/view';
-import { link, looksLikeAssetRef } from '@openappdefinition/core';
+import { fixedText, languageSetting, link, looksLikeAssetRef } from '@openappdefinition/core';
 import type { AssetSource, Definition, Linked, Registry } from '@openappdefinition/core';
 import { AssetBytes, assetEntryAt, takeApartAssets } from './assets.ts';
 import { clean, elements, exactString, setAttr, uniqueId } from './dom.ts';
 import { appLanguage, directionOf, hostWords, ordered, quotedNameParts, setAppLanguage, showOrdered } from './text-order.ts';
+import type { AppLanguage } from './text-order.ts';
 import { applyAppDesign } from './theme.ts';
 import { createApprover } from './approver.ts';
 import type { WebApprover } from './approver.ts';
@@ -36,6 +37,7 @@ import { infoPanel, permissionTitle } from './info.ts';
 import type { AppInfoSource, InfoPart, PermissionEntry } from './info.ts';
 import { createInteractionHost, hostLine } from './interactions.ts';
 import { createNotices } from './notices.ts';
+import { pageLanguages } from './page-place.ts';
 import type { NotificationSource, Notices } from './notices.ts';
 import { mount } from './paint/mount.ts';
 import { installFonts } from './paint/fonts.ts';
@@ -59,8 +61,20 @@ export interface ShellOptions extends Omit<HostRootOptions, 'label'> {
   developer?: boolean;
   /** How long after a host dialog, sheet or in-place confirmation appears its approving button ignores activation. Default 500 ms. */
   activationDelayMs?: number;
-  /** Options for drawing the app's views (files, locale, renderers, assets and so on). */
-  paint?: MountOptions;
+  /**
+   * Options for drawing the app's views (files, locale, renderers, assets and
+   * so on). The app's language and direction are not among them: they come
+   * from the session (its surface, and before it `setIdentity`).
+   */
+  paint?: Omit<MountOptions, 'language' | 'direction'>;
+  /**
+   * Called when the person chooses the language of the app on this device
+   * (`Shell.setLanguage`), after the choice is kept: the host gives it to the
+   * app's session (`SessionEnvironmentPatch.language`), which shows the app
+   * in it when it is one of the app's own languages. `null` is "follow my
+   * device".
+   */
+  onLanguage?: (language: string | null) => void;
   /** Called when the app's name or icon changes, so a host can set the page's title and icon. */
   onIdentity?: (identity: AppIdentity) => void;
   /**
@@ -167,9 +181,26 @@ export interface Shell {
   /** The app's notifications shown at the top of the page; a host adds those it is sent (see notices.ts). */
   readonly notices: Notices;
   readonly identity: AppIdentity;
-  setIdentity(app: Partial<AppIdentity>): void;
+  /**
+   * Names the app in the frame and the page's title. `shown`, from the app
+   * handle (`App.language()`) or from what the host worked out for the
+   * session, is the language the app is shown in and its direction: the
+   * frame takes them until the session's surface says its own.
+   */
+  setIdentity(app: Partial<AppIdentity>, shown?: { language: string | null; direction: 'ltr' | 'rtl' }): void;
+  /**
+   * The person's choice of the app's language on this device: one of the
+   * app's own language tags (`ResolvedSurface.languages`), or `null` to
+   * follow the languages of their device. The choice is kept on this device
+   * under the app's key (`ShellOptions.appKey`), and `ShellOptions.onLanguage`
+   * gives it to the session, which turns the app's texts and direction in
+   * place.
+   */
+  setLanguage(language: string | null): void;
+  /** The language the person chose for the app on this device, kept by `setLanguage`; `null` when none. */
+  keptLanguage(): string | null;
   /** Draws a session's surface in the shell, with what App info reads. */
-  connect(session: ViewSession, info?: AppInfoSource, paint?: MountOptions): void;
+  connect(session: ViewSession, info?: AppInfoSource, paint?: Omit<MountOptions, 'language' | 'direction'>): void;
   /** The app did not open, or stays closed: says so in the host's words. */
   showClosed(text: string): void;
   /**
@@ -236,9 +267,9 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   if (options.paint?.assets !== undefined) installFonts(root.document, options.paint.assets);
   const e = elements(root.document);
   const { h } = e;
-  // The app's language and direction as the host told them: the frame turns with the app from the first moment.
-  const told = appLanguage(undefined, options.paint ?? {});
-  setAppLanguage(root.app, told);
+  // The app's language and direction, as the app's session says them (`setIdentity`, then each surface): none until then,
+  // and none ever for an app without `localization`.
+  let told: AppLanguage = { language: null, direction: null };
   let identity: AppIdentity = { name: clean(options.app?.name ?? '', 120) || 'App', icon: typeof options.app?.icon === 'string' ? options.app.icon : null };
   const developer = options.developer === true;
   const delay = options.activationDelayMs;
@@ -279,11 +310,13 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   const banner = h('div', { class: 'oad-host-banner', attrs: { role: 'status', hidden: true } });
   const notice = h('div', { class: 'oad-host-notice', attrs: { hidden: true } });
   root.layer.append(banner, notice);
-  const notices = createNotices(root, { ...notifyOptions(options, () => identity, (part) => openInfo(part)), keepClear: () => (withInfo ? [infoButton] : []) });
+  const notices = createNotices(root, { ...notifyOptions(options, () => identity, () => told.language, (part) => openInfo(part)), keepClear: () => (withInfo ? [infoButton] : []) });
 
   let session: ViewSession | undefined;
   let info: AppInfoSource | undefined;
   let painted: Mounted | undefined;
+  /** Whether a surface of the session drawn now said the app's language: from then on it decides. */
+  let surfaced = false;
   let unsubscribe: (() => void) | undefined;
   let simplified: readonly SimplifiedPart[] = [];
   let missing: string[] = [];
@@ -395,6 +428,8 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       return null;
     }
   };
+  // The language the person chose for the app: kept on this device under the app's key too, read when a session opens.
+  const languageKey = `oad.language:${clean(options.appKey ?? identity.name, 200)}`;
   let folded = false;
   try {
     folded = store()?.getItem(foldKey) === '1';
@@ -753,7 +788,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       const controller = new AbortController();
       agentQuestions.set(q.id, controller);
       const ask = createConfirm(root, { appName: identity.name, signal: controller.signal, ...(delay === undefined ? {} : { activationDelayMs: delay }) });
-      void ask({ action: q.action, part: Array.isArray(q.part) ? q.part : [], description: q.description, input: q.input, agent: q.kind === 'agent' ? q.agent : null, elsewhere: q.kind === 'person', message: q.message, ...(Array.isArray((q as { cut?: unknown }).cut) ? { cut: (q as { cut: { pointer: string; length: number }[] }).cut } : {}) }).then((yes) => {
+      void ask({ action: q.action, part: Array.isArray(q.part) ? q.part : [], description: q.description, ...(q.descriptionDirection === 'ltr' || q.descriptionDirection === 'rtl' ? { descriptionDirection: q.descriptionDirection } : {}), input: q.input, agent: q.kind === 'agent' ? q.agent : null, elsewhere: q.kind === 'person', message: q.message, ...(Array.isArray((q as { cut?: unknown }).cut) ? { cut: (q as { cut: { pointer: string; length: number }[] }).cut } : {}) }).then((yes) => {
         if (controller.signal.aborted || session === undefined) return;
         void session.answer(q.id, yes);
       });
@@ -854,6 +889,12 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     if (disposed) return;
     // The surface before the first one arrives says nothing of the app: the form given at the start stays until then.
     if (s.revision > 0) drawForm(s.form === 'card' ? 'card' : 'page');
+    // The surface says the app's language and direction (the painter sets them on the app's region); the frame's own
+    // readers (the sheet, the notices) follow.
+    if (s.language !== undefined || s.direction !== undefined) {
+      told = appLanguage(s, told.direction === null ? {} : { language: told.language, direction: told.direction });
+      surfaced = true;
+    }
     design = s.design;
     drawDesign();
     drawSections(s.sections, s.navigation ?? null);
@@ -1003,9 +1044,37 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     get identity() {
       return { ...identity };
     },
-    setIdentity(app) {
+    setIdentity(app, shown) {
       identity = { name: clean(app.name ?? identity.name, 120) || identity.name, icon: app.icon === undefined ? identity.icon : app.icon };
+      if (shown !== undefined && shown !== null && typeof shown === 'object') {
+        told = appLanguage({ language: shown.language ?? null, direction: shown.direction === 'rtl' ? 'rtl' : 'ltr' });
+        // Until a surface arrives the frame is the app's region: it turns with the app from the first moment.
+        if (!surfaced) setAppLanguage(root.app, told);
+      }
       drawIdentity();
+    },
+    setLanguage(language) {
+      if (disposed) return;
+      const chosen = language === null ? null : keptTag(language);
+      if (language !== null && chosen === null) return;
+      try {
+        if (chosen === null) store()?.removeItem(languageKey);
+        else store()?.setItem(languageKey, chosen);
+      } catch {
+        // Not kept on this device: the choice still holds for this session.
+      }
+      try {
+        options.onLanguage?.(chosen);
+      } catch {
+        // A failing callback changes nothing here.
+      }
+    },
+    keptLanguage() {
+      try {
+        return keptTag(store()?.getItem(languageKey));
+      } catch {
+        return null;
+      }
     },
     connect(next, source, paint) {
       if (disposed) return;
@@ -1019,7 +1088,10 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       notice.replaceChildren();
       frame.setAttribute('data-state', 'open');
       main.replaceChildren();
-      const opts: MountOptions = { ...(options.paint ?? {}), ...(paint ?? {}) };
+      surfaced = false;
+      // The painter is told the language the frame holds now, until the session's own surface says it.
+      const { language: _language, direction: _direction, ...given } = { ...(options.paint ?? {}), ...(paint ?? {}) } as MountOptions;
+      const opts: MountOptions = { ...given, language: told.language, ...(told.direction === null ? {} : { direction: told.direction }) };
       const userSimplified = opts.onSimplified;
       painted = mount(next, root, {
         ...opts,
@@ -1097,10 +1169,14 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   return shell;
 }
 
+/** A language tag as a choice is kept: letters, digits and hyphens, at most 35 characters; `null` for anything else. */
+function keptTag(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 && value.length <= 35 && /^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/.test(value) ? value : null;
+}
+
 /** What the notices are given: where the notifications are kept, the app's name and icon, and the way to the list. */
-function notifyOptions(options: ShellOptions, identity: () => AppIdentity, openInfo: (part: InfoPart) => void): Parameters<typeof createNotices>[1] {
-  const language = appLanguage(undefined, options.paint ?? {}).language;
-  return { ...(options.notifications === undefined ? {} : { source: options.notifications }), identity: () => ({ ...identity(), language }), openList: () => openInfo('notifications') };
+function notifyOptions(options: ShellOptions, identity: () => AppIdentity, language: () => string | null, openInfo: (part: InfoPart) => void): Parameters<typeof createNotices>[1] {
+  return { ...(options.notifications === undefined ? {} : { source: options.notifications }), identity: () => ({ ...identity(), language: language() }), openList: () => openInfo('notifications') };
 }
 
 /** The person whose App info this is, when the source says. */
@@ -1446,18 +1522,49 @@ export async function mountLocalApp(container: Element, options: LocalAppOptions
   // The door: the definition and the included ones are taken apart before anything else reads them.
   const taken = takeApartWithParts(options.definition, options.registry);
   const meta = (options.definition as { meta?: { name?: unknown; icon?: unknown } } | null)?.meta;
+  const rawName = typeof meta?.name === 'string' ? meta.name : undefined;
+  const appKey = options.appKey ?? (typeof (options.definition as { id?: unknown } | null)?.id === 'string' ? (options.definition as { id: string }).id : undefined);
+  let app: App | undefined;
+  // Until the app is loaded, its name and language as its session will show them, by the same rule (the sheet may
+  // come first): from the person's languages the session is given, else this browser's, and the language chosen.
+  const shownBefore = (choice: string | null): { name: string; language: string; direction: 'ltr' | 'rtl' } | undefined => {
+    if (rawName === undefined) return undefined;
+    try {
+      const setting = languageSetting(options.definition as Definition, options.load.env?.languages ?? pageLanguages(), choice);
+      return setting.language === null ? undefined : { name: fixedText(options.definition as Definition, rawName, setting.language), language: setting.language, direction: setting.direction };
+    } catch {
+      // A definition the load refuses: the name stays as written.
+      return undefined;
+    }
+  };
+  const named = shownBefore(options.load.env?.language ?? null);
   const shell = createShell(container, {
     ...options,
-    app: { name: typeof meta?.name === 'string' ? meta.name : options.app?.name, icon: typeof meta?.icon === 'string' ? meta.icon : (options.app?.icon ?? null) },
+    app: { name: named?.name ?? rawName ?? options.app?.name, icon: typeof meta?.icon === 'string' ? meta.icon : (options.app?.icon ?? null) },
     sections: options.sections ?? sectionsOf(options.definition),
     form: options.form ?? surfaceForm(options.definition),
-    appKey: options.appKey ?? (typeof (options.definition as { id?: unknown } | null)?.id === 'string' ? (options.definition as { id: string }).id : undefined),
+    ...(appKey === undefined ? {} : { appKey }),
+    // The person's choice of language goes to the app's session, which turns the app in place.
+    onLanguage: (language) => {
+      try {
+        app?.setEnvironment({ language });
+      } catch {
+        // A session that has ended takes nothing more.
+      }
+      options.onLanguage?.(language);
+    },
   });
+  // The language the person chose here before, kept on this device: the session opens in it.
+  const kept = shell.keptLanguage();
+  const load: LoadOptions = kept === null || (options.load.env !== undefined && Object.hasOwn(options.load.env, 'language')) ? options.load : { ...options.load, env: { ...(options.load.env ?? {}), language: kept } };
+  const first = load === options.load ? named : shownBefore(load.env?.language ?? null);
+  if (first !== undefined) shell.setIdentity({ name: first.name }, { language: first.language, direction: first.direction });
   const personId = options.load.principal.kind === 'person' ? options.load.principal.id : undefined;
   const unroute = options.router !== undefined && personId !== undefined ? options.router.add(personId, shell) : undefined;
   let loaded!: LoadResult;
-  let app: App | undefined;
   let session: LocalSession | undefined;
+  /** Stops following the language of the session drawn now. */
+  let unfollow: (() => void) | undefined;
   let access: (FileAccess & { dispose(): void }) | undefined;
   let gone = false;
 
@@ -1469,7 +1576,7 @@ export async function mountLocalApp(container: Element, options: LocalAppOptions
     }
     let result: LoadResult;
     try {
-      result = await options.host.load(taken.definition, allow === undefined ? options.load : { ...options.load, allow: [...(options.load.allow ?? []), ...allow] });
+      result = await options.host.load(taken.definition, allow === undefined ? load : { ...load, allow: [...(load.allow ?? []), ...allow] });
     } catch (err) {
       result = { ok: false, report: { ok: false, items: [] }, diagnostics: [], error: { code: 'action.failed', message: err instanceof Error ? err.message : String(err) } } as LoadResult;
     }
@@ -1501,6 +1608,20 @@ export async function mountLocalApp(container: Element, options: LocalAppOptions
     });
     app = opened;
     session = made;
+    // The app's name and language from its session: at once, and again whenever the language it is shown in changes.
+    unfollow?.();
+    unfollow = undefined;
+    if (rawName !== undefined && opened.language().language !== null) {
+      let shownLanguage: string | null | undefined;
+      const follow = (): void => {
+        const now = opened.language();
+        if (now.language === shownLanguage) return;
+        shownLanguage = now.language;
+        shell.setIdentity({ name: opened.fixedText(rawName) }, now);
+      };
+      follow();
+      unfollow = made.subscribe(() => follow());
+    }
     access?.dispose();
     access = fileAccessFor(files, opened, { assetBytes: taken.bytes, ...(options.assetSource === undefined ? {} : { assetSource: options.assetSource }) });
     // The presenter's surface says when, and why, the session ended; the shell shows it from there.
@@ -1523,6 +1644,7 @@ export async function mountLocalApp(container: Element, options: LocalAppOptions
       if (gone) return;
       gone = true;
       unroute?.();
+      unfollow?.();
       shell.dispose();
       access?.dispose();
       await session?.dispose();

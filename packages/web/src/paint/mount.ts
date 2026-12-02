@@ -301,7 +301,17 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   const { h } = e;
   const renderers: Record<string, ControlRenderer> = { ...coreRenderers() };
   for (const [name, r] of Object.entries(options.renderers ?? {})) if (typeof r === 'function') renderers[name] = r;
-  const formats = createFormats({ locale: options.locale, timeZone: options.timeZone, currency: options.currency });
+  // The painter's own figures (a stat, a table cell, a slider's output) are written in the locale of the session's surface
+  // when it says one (an app with `localization`: the locale its texts are formatted in), so they agree with the app's
+  // expressions and follow a change of language; otherwise in the locale the host gives.
+  let formatsLocale = options.locale;
+  let formats = createFormats({ locale: options.locale, timeZone: options.timeZone, currency: options.currency });
+  const formatIn = (s: ResolvedSurface): void => {
+    const locale = typeof s.locale === 'string' && s.locale !== '' ? s.locale : options.locale;
+    if (locale === formatsLocale) return;
+    formatsLocale = locale;
+    formats = createFormats({ locale, timeZone: options.timeZone, currency: options.currency });
+  };
   const delay = typeof options.inputDelayMs === 'number' && Number.isFinite(options.inputDelayMs) && options.inputDelayMs >= 0 ? Math.min(options.inputDelayMs, 5000) : 300;
 
   // The typefaces of the design, from the host's own origin when it says where the package's assets are served.
@@ -702,6 +712,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     const detailsId = uniqueId('oad-ask-details');
     const message = q.message !== null && isPlain(q.message) && typeof q.message.text === 'string' ? q.message : null;
     const description = clean(typeof q.description === 'string' ? q.description : '', 300).trim();
+    // The direction of the language the description is written in, when the runtime says it.
+    const descriptionDirection = q.descriptionDirection === 'ltr' || q.descriptionDirection === 'rtl' ? q.descriptionDirection : undefined;
     const act = askActWords(target?.accessibility?.label);
     let entry: AskEntry;
     const answer = (yes: boolean): void => {
@@ -720,7 +732,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
           ? h('p', { class: 'oad-ask-message', attrs: { id: msgId, 'data-by': 'app' } }, ordered(e, clean(message.text, 500)))
           : h('p', { class: 'oad-ask-message oad-hosted', attrs: { id: msgId, 'data-by': 'host' } }, ...hostWords(e, clean(message.text, 500)))
         : description !== ''
-          ? h('p', { class: 'oad-ask-message', attrs: { id: msgId, 'data-by': 'app' } }, ordered(e, description.replace(/[.?!]+$/, '')), '?')
+          ? h('p', { class: 'oad-ask-message', attrs: { id: msgId, 'data-by': 'app' } }, ordered(e, description.replace(/[.?!]+$/, ''), descriptionDirection), '?')
           : h('p', { class: 'oad-ask-message oad-hosted', attrs: { id: msgId, 'data-by': 'host' } }, ...hostWords(e, 'Run this action?'));
     // The details, drawn only when the person opens them: the values are not repeated to them unasked.
     const region = h('div', { class: 'oad-ask-details', attrs: { id: detailsId, hidden: true } });
@@ -733,7 +745,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         const cut = Array.isArray((q as { cut?: unknown }).cut) ? ((q as { cut?: unknown }).cut as { pointer: string; length: number }[]) : undefined;
         const hasInput = !(q.input === null || q.input === undefined || (isPlain(q.input) && Object.keys(q.input).length === 0));
         region.append(
-          description === '' ? h('p', { class: 'oad-muted' }, 'The app does not say what this action does.') : h('div', { class: 'oad-ask-fact' }, h('span', { class: 'oad-ask-label' }, 'What it does, in the app’s words'), h('p', { class: 'oad-ask-app', attrs: { 'data-by': 'app' } }, ordered(e, description))),
+          description === '' ? h('p', { class: 'oad-muted' }, 'The app does not say what this action does.') : h('div', { class: 'oad-ask-fact' }, h('span', { class: 'oad-ask-label' }, 'What it does, in the app’s words'), h('p', { class: 'oad-ask-app', attrs: { 'data-by': 'app' } }, ordered(e, description, descriptionDirection))),
           h('p', { class: 'oad-ask-id' }, 'Action ', idText(e, name, 160)),
           h('div', { class: 'oad-ask-input' }, h('span', { class: 'oad-ask-label' }, hasInput ? 'With these values' : 'With no values'), hasInput ? valuesBox(e, q.input, cut) : null),
         );
@@ -820,11 +832,17 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         for (let p = v.parent; p !== undefined; p = p.parent) out.push(p.node);
         return out;
       },
-      format: formats as Formats,
+      // Read when used, never kept: the formats follow the surface's locale, and a control drawn before a change of
+      // language writes its next figure in the new one.
+      get format() {
+        return formats as Formats;
+      },
       files: options.files,
       ...(typeof options.holdLinks === 'function' ? { holdLinks: options.holdLinks } : {}),
       ...(typeof options.holdPictures === 'function' ? { holdPictures: options.holdPictures } : {}),
-      currency: formats.defaultCurrency,
+      get currency() {
+        return formats.defaultCurrency;
+      },
       colorVar(name, fallback = '--oad-ui-text') {
         const fb = /^--oad-[a-z0-9-]{1,64}$/.test(fallback) ? fallback : '--oad-ui-text';
         if (typeof name !== 'string' || !TOKEN_NAME.test(name)) return `var(${fb})`;
@@ -1263,6 +1281,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     if (!isPlain(s)) return;
     current = s;
     setAppLanguage(root.app, appLanguage(s, options));
+    formatIn(s);
     seen = new Set();
     noteItems = [];
     placed = new Set();

@@ -502,7 +502,8 @@ export const table: ControlRenderer = (ctx) => {
 
   /** A cell's value by its column's format. Everything is text: nothing from the value becomes markup. */
   function drawCell(td: HTMLElement, value: unknown, col: Column): void {
-    const sig = JSON.stringify([value ?? null, col.format, col.currency ?? null, col.digits ?? null]);
+    // The locale is part of what was drawn: the same value is written anew when the language the app is shown in changes.
+    const sig = JSON.stringify([value ?? null, col.format, col.currency ?? null, col.digits ?? null, ctx.format.locale]);
     if (drawn.get(td) === sig) return;
     drawn.set(td, sig);
     const t = formatCell(ctx, value, col.format, col.currency ?? ctx.currency, col.digits);

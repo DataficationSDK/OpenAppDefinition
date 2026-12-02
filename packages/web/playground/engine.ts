@@ -22,7 +22,7 @@ import { Host } from '@openappdefinition/runtime';
 import type { CodeRunner } from '@openappdefinition/runtime';
 import { renderText } from '@openappdefinition/view';
 import type { ResolvedSurface } from '@openappdefinition/view';
-import { createShellRouter, createWorkerCodeRunner, hasIcon, installFontData, mountLocalApp, pagePlace, webControls } from '../src/index.ts';
+import { createShellRouter, createWorkerCodeRunner, hasIcon, installFontData, mountLocalApp, pageLanguages, pagePlace, webControls } from '../src/index.ts';
 import type { LocalApp, WorkerCodeRunner } from '../src/index.ts';
 import { HELD_DOCUMENTS, OWN, fontData } from './common.ts';
 export { beyondHosts, locatedPictures, pictureSource, takePictures, withPictures } from './picture-bytes.ts';
@@ -287,6 +287,9 @@ export async function run(o: RunOptions): Promise<Running> {
   });
   // The zone and locale of this run, read once: the app's `env` and the drawing of its dates and numbers both take them from here.
   const place = samplePlace(o.sample.name, pagePlace());
+  // The person's languages, as their browser gives them: an app with `localization` is shown in the language chosen
+  // from them, and one without is unchanged.
+  const env = { timezone: place.timeZone, locale: place.locale, languages: pageLanguages() };
   const host = new Host({
     registry: o.sample.registry,
     providers: set.providers,
@@ -302,7 +305,7 @@ export async function run(o: RunOptions): Promise<Running> {
     // ticks every 50 ms keeps its pace. A rule cannot keep the page busy all the same: a firing that falls due while
     // the app's work runs is folded into one, and between two firings input and drawing get their turn.
     minIntervalMs: 16,
-    env: { timezone: place.timeZone, locale: place.locale },
+    env,
   });
   const principal = (p: SamplePerson): Principal => ({ id: p.id, kind: 'person', name: p.name, roles: [], onBehalfOf: null });
   const nameOf = (id: string): string | undefined => o.people.find((p) => p.id === id)?.name;

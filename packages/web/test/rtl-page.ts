@@ -1,21 +1,20 @@
 /**
  * The page the right-to-left browser tests draw: a real definition loaded by
- * the real runtime and drawn by the real shell and painter, told the app's
- * language and direction as a host tells them. With `ask`, the person's
- * sheet is drawn and left open; without it every request is allowed.
+ * the real runtime and drawn by the real shell and painter, in the language
+ * the definition declares. With `ask`, the person's sheet is drawn and left
+ * open; without it every request is allowed.
  */
 import { MemoryRegistry } from '@openappdefinition/core';
 import { Host } from '@openappdefinition/runtime';
 import type { ApprovalRequest, Approver } from '@openappdefinition/runtime';
 import { createShellRouter, mountLocalApp, requestKey, webControls } from '../src/index.ts';
 import type { LocalApp } from '../src/index.ts';
+import { createFormats } from '../src/paint/format.ts';
 import coreCatalog from '../../../catalogs/core/core.oadcatalog.json' with { type: 'json' };
 import defaultDesign from '../../../catalogs/core/default.oaddesign.json' with { type: 'json' };
 
 interface RtlPageConfig {
   definition: unknown;
-  language?: string | null;
-  direction?: 'ltr' | 'rtl';
   ask?: boolean;
 }
 
@@ -52,8 +51,7 @@ window.__painted = () => frames(2);
   const stage = document.getElementById('stage') as HTMLElement;
   stage.replaceChildren();
   const person = { id: 'alice', kind: 'person' as const, name: 'Alice', roles: [], onBehalfOf: null };
-  const paint = { ...(cfg.language === undefined ? {} : { language: cfg.language }), ...(cfg.direction === undefined ? {} : { direction: cfg.direction }) };
-  const loading = mountLocalApp(stage, { host, router, definition: cfg.definition, load: { principal: person, instance: 'rtl' }, registry: reg, mode: 'light', paint });
+  const loading = mountLocalApp(stage, { host, router, definition: cfg.definition, load: { principal: person, instance: 'rtl' }, registry: reg, mode: 'light' });
   if (cfg.ask === true) {
     for (let i = 0; i < 300 && shadow().querySelector('.oad-sheet-title') === null; i++) await frames(1);
     await frames(4);
@@ -78,3 +76,7 @@ window.__active = () => {
   return a;
 };
 window.__state = () => (local?.app?.snapshot().state ?? {}) as Record<string, unknown>;
+// A figure as the painter writes it in the locale the session's surface says (the locale of the app's own formats).
+(window as unknown as { __figure(value: number, format: string, currency?: string): string }).__figure = (value, format, currency) =>
+  createFormats({ locale: local?.session?.current().locale }).number(value, format as never, currency);
+(window as unknown as { __locale(): string | undefined }).__locale = () => local?.session?.current().locale;

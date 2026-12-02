@@ -27,10 +27,11 @@ after(async () => {
  * The left edge of each character of an element's text that is drawn, in
  * the order of the text. A text read left to right has them increasing.
  */
-const LEFTS = `(el) => { const out = []; const w = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { for (let i = 0; i < n.data.length; i++) { if (/\\s/.test(n.data[i])) continue; const r = el.ownerDocument.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getBoundingClientRect(); if (b.width > 0) out.push(b.left); } } return out; }`;
+const LEFTS = `(el, only) => { const out = []; const w = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { for (let i = 0; i < n.data.length; i++) { if (/\\s/.test(n.data[i]) || (only !== undefined && !only.test(n.data[i]))) continue; const r = el.ownerDocument.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getBoundingClientRect(); if (b.width > 0) out.push(b.left); } } return out; }`;
 
-async function leftToRight(expression: string): Promise<{ text: string; ordered: boolean }> {
-  return page.eval<{ text: string; ordered: boolean }>(`(() => { const el = ${expression}; const xs = (${LEFTS})(el); return { text: el.textContent, ordered: xs.length > 1 && xs.every((x, i) => i === 0 || x > xs[i - 1] - 0.5) }; })()`);
+/** Whether the characters of an element (those `only` matches, when given) are drawn from left to right in the order they are written. */
+async function leftToRight(expression: string, only?: string): Promise<{ text: string; ordered: boolean }> {
+  return page.eval<{ text: string; ordered: boolean }>(`(() => { const el = ${expression}; const xs = (${LEFTS})(el${only === undefined ? '' : `, ${only}`}); return { text: el.textContent, ordered: xs.length > 1 && xs.every((x, i) => i === 0 || x > xs[i - 1] - 0.5) }; })()`);
 }
 
 const open = async (config: Record<string, unknown>, width = 1280): Promise<void> => {
@@ -63,22 +64,32 @@ test('a negative amount, a negative percent and an amount of money stay whole in
   const cells = await page.eval<number>(`window.__qa('.oad-c-table-grid tbody td bdi').length`);
 
   assert.ok(cells > 0);
+  // The painter writes its figures in the locale of the app's own formats, which the session's surface says: Arabic
+  // with the person's region (the page's host gives the person en-US).
+  assert.equal(await page.eval<string>(`window.__locale()`), 'ar-US');
+  const figure = (value: number, format: string, currency?: string): Promise<string> => page.eval<string>(`window.__figure(${value}, ${JSON.stringify(format)}${currency === undefined ? '' : `, ${JSON.stringify(currency)}`})`);
+  const money = await figure(-1250, 'currency', 'USD');
+  assert.equal(money, new Intl.NumberFormat('ar-US', { style: 'currency', currency: 'USD' }).format(-1250));
+  const cell = (text: string): string => `Array.from(window.__qa('.oad-c-table-grid tbody td bdi')).find((b) => b.textContent === ${JSON.stringify(text)})`;
+  const stat = (text: string): string => `Array.from(window.__qa('.oad-c-stat-value bdi')).find((b) => b.textContent === ${JSON.stringify(text)})`;
   const figures = [
-    `Array.from(window.__qa('.oad-c-table-grid tbody td bdi')).find((b) => b.textContent === '-$1,250.00')`,
-    `Array.from(window.__qa('.oad-c-table-grid tbody td bdi')).find((b) => b.textContent === '-12%')`,
-    `Array.from(window.__qa('.oad-c-table-grid tbody td bdi')).find((b) => b.textContent === '-1250')`,
-    `Array.from(window.__qa('.oad-c-stat-value bdi')).find((b) => b.textContent === '-1,250')`,
-    `Array.from(window.__qa('.oad-c-stat-value bdi')).find((b) => b.textContent === '-12%')`,
-    `Array.from(window.__qa('.oad-c-stat-value bdi')).find((b) => b.textContent === '-$40.50')`,
+    cell(money),
+    cell(await figure(-0.12, 'percent')),
+    cell('-1250'),
+    stat(await figure(-1250, 'plain')),
+    stat(await figure(-0.12, 'percent')),
+    stat(await figure(-40.5, 'currency', 'USD')),
     `window.__q('.oad-c-range-value')`,
   ];
   for (const f of figures) {
     const found = await page.eval<boolean>(`Boolean(${f})`);
     assert.ok(found, `found: ${f}`);
-    const r = await leftToRight(f);
-    assert.ok(r.ordered, `"${r.text}" reads in one piece, its sign and symbol with its digits`);
+    // The sign, the digits, their separators and a percent sign stay in one piece, in their order; where Arabic puts
+    // the currency's symbol is the locale's own.
+    const r = await leftToRight(f, '/[-+\\u2212%.,0-9\\u0660-\\u066c]/');
+    assert.ok(r.ordered, `"${r.text}" reads in one piece, its sign with its digits`);
   }
-  assert.equal(await page.eval<string>(`window.__q('.oad-c-range-value').textContent`), '-12');
+  assert.equal(await page.eval<string>(`window.__q('.oad-c-range-value').textContent`), new Intl.NumberFormat('ar-US').format(-12), 'the slider writes its value in the same locale');
   // The figures keep the text a person copies: no character is added to them.
   assert.equal(await page.eval<boolean>(`window.__qa('.oad-c-stat-value, .oad-c-table-grid td, .oad-c-range-value').every((el) => !/[\\u2066-\\u2069]/u.test(el.textContent))`), true);
 });
@@ -127,7 +138,7 @@ test('on a narrow window the bar fades on the side that has more, and the tip un
 });
 
 test('the permission sheet over an app in Arabic reads as over an app in English, with the app\'s name and reason in one piece inside it', { skip: SKIP }, async () => {
-  await open({ definition: RTL_ASKING, language: 'ar', direction: 'rtl', ask: true });
+  await open({ definition: RTL_ASKING, ask: true });
   const sheet = await page.eval<{ dir: string; first: string; nameDir: string | null; nameLang: string | null; name: string; rects: number; reasonLang: string | null; reasonDir: string | null; title: string }>(`(() => {
     const h = window.__q('.oad-sheet-title');
     const name = h.querySelector('bdi');

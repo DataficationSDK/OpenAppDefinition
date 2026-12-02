@@ -26,6 +26,8 @@ export interface ConfirmPrompt {
   /** The path of the part that declares the action, outermost first; empty for the app's own. */
   part?: readonly string[];
   description: string;
+  /** The direction of the language `description` is written in, when the runtime says it (`Question.descriptionDirection`). */
+  descriptionDirection?: 'ltr' | 'rtl';
   input: unknown;
   /** Who is invoking, as the runtime passes it. */
   principal?: Principal;
@@ -272,7 +274,7 @@ export function createConfirm(root: HostRoot, options: ConfirmOptions = {}): Con
               h(
                 'div',
                 { class: 'oad-confirm-action' },
-                description.trim() === '' ? h('p', { class: 'oad-muted' }, 'The app does not say what this action does.') : claimBlock(e, 'What it does, in the app’s words', description),
+                description.trim() === '' ? h('p', { class: 'oad-muted' }, 'The app does not say what this action does.') : claimBlock(e, 'What it does, in the app’s words', description, undefined, undefined, prompt?.descriptionDirection === 'rtl' || prompt?.descriptionDirection === 'ltr' ? prompt.descriptionDirection : undefined),
                 h('p', { class: 'oad-confirm-id' }, 'Action ', idText(e, [...part, actionName].filter((p) => p !== '').join('.'), 160)),
               ),
               message === undefined ? null : message.by === 'app' ? claimBlock(e, 'What the app says about it', message.text) : h('p', { class: 'oad-host-words oad-hosted' }, clean(message.text, 500)),
