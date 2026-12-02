@@ -43,6 +43,8 @@ import type { ControlRenderer, ControlView, Formats, MountOptions, Mounted, Pace
 
 const TOKEN_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 const HEX = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
+/** A language tag as an element's `lang` takes it: letters, digits and hyphens, at most 35 characters. */
+const LANGUAGE_TAG = /^[A-Za-z0-9]{1,8}(?:-[A-Za-z0-9]{1,8}){0,4}$/;
 
 /** The relative luminance of a color written #rrggbb, from 0 for black to 1 for white. */
 function lightness(hex: string): number {
@@ -640,6 +642,34 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     return Object.hasOwn(renderers, node.control) ? node.control : `#missing:${node.control}`;
   };
 
+  /*
+   * An embedded part shown in another language or direction than the app
+   * around it: the element of its view's root carries the part's language
+   * and direction, so everything inside reads as the part's region as the
+   * app's own reads as the app's. A part that declares no language gets an
+   * empty `lang`, so it does not take the app's. Only what was set here is
+   * taken away again; a node without `region` is drawn as before.
+   */
+  const regions = new WeakSet<Element>();
+  const markRegion = (el: HTMLElement, node: ViewNode): void => {
+    const region = isPlain(node.region) ? node.region : undefined;
+    const direction = region?.direction === 'rtl' || region?.direction === 'ltr' ? region.direction : undefined;
+    if (region === undefined || direction === undefined) {
+      if (regions.has(el)) {
+        regions.delete(el);
+        el.removeAttribute('lang');
+        el.removeAttribute('dir');
+        el.removeAttribute('data-oad-region');
+      }
+      return;
+    }
+    const language = typeof region.language === 'string' && LANGUAGE_TAG.test(region.language) ? region.language : '';
+    regions.add(el);
+    if (el.getAttribute('lang') !== language) el.setAttribute('lang', language);
+    if (el.getAttribute('dir') !== direction) el.setAttribute('dir', direction);
+    if (!el.hasAttribute('data-oad-region')) el.setAttribute('data-oad-region', '');
+  };
+
   const markCommon = (v: NodeView): void => {
     const el = v.view.element;
     const node = v.node;
@@ -647,6 +677,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     if (node.control !== null) el.setAttribute('data-oad-control', node.control);
     else el.removeAttribute('data-oad-control');
     setAttr(el, 'hidden', node.hidden || el.hasAttribute('data-oad-self-hidden'));
+    markRegion(el, node);
     const degraded = node.replaced !== null || node.degraded.length > 0;
     setAttr(el, 'data-oad-degraded', degraded);
     setAttr(el, 'data-oad-replaced', node.replaced === null ? null : clean(node.replaced.by, 32));
@@ -932,9 +963,11 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       },
       ordered: (text, known) => ordered(e, text, known),
       hostWords: (...children) => englishWords(e, ...children),
+      // The computed direction of the control's own element: the app's region's, or the region of the part it is in.
       direction() {
         try {
-          return directionOf(surface);
+          const own = v.view?.element;
+          return directionOf(own !== undefined && isElement(own) && own.isConnected ? own : surface);
         } catch {
           return 'ltr';
         }

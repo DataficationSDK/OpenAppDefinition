@@ -1229,6 +1229,8 @@ const RULES = `
   /* App info stays reachable from the strip, as its icon. */
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-info { width: 44px; height: 44px; padding: 0; justify-content: center; }
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-info-mark { position: absolute; top: 7px; inset-inline-end: 7px; }
+  /* The globe stands at the foot of the sidebar, on its own line just above App info; in the strip, as one more icon. */
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-language { align-self: flex-start; margin-bottom: -12px; }
 }
 /* The change of width takes a moment, and nothing else moves. */
 @media (prefers-reduced-motion: no-preference) {
@@ -1241,6 +1243,17 @@ const RULES = `
 .oad-root .oad-shell-info:hover { color: var(--oad-ui-text); border-color: var(--oad-ui-control); }
 .oad-root .oad-shell[data-nav="top"] .oad-shell-info { border-radius: 999px; }
 .oad-root .oad-shell-info-mark { width: 8px; height: 8px; border-radius: 999px; background: var(--oad-ui-warning); flex: none; }
+/* The choice of the app's language: a quiet globe beside App info. The browser's own list lies over it, unseen, and a
+   press opens the list the system draws, which nothing in the page clips; its name is its tip. */
+.oad-root .oad-shell-language { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 999px; color: var(--oad-ui-secondary); }
+.oad-root .oad-shell-language > svg { width: 18px; height: 18px; flex: none; pointer-events: none; }
+.oad-root .oad-shell-language:hover { background: var(--oad-ui-hover); color: var(--oad-ui-text); }
+.oad-root .oad-shell-language:has(> .oad-shell-language-list:focus-visible) { outline: 2px solid var(--oad-ui-focus); outline-offset: 2px; }
+.oad-root .oad-shell-language-list { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: inherit; opacity: 0; cursor: pointer; font: inherit; font-size: 16px; color: var(--oad-ui-text); background: var(--oad-ui-surface); -webkit-appearance: none; appearance: none; }
+.oad-root .oad-shell-language-list:focus-visible { outline: none; }
+/* In the bar on top: at its end, just before App info. */
+.oad-root .oad-shell[data-nav="top"] .oad-shell-nav[data-language] { position: relative; }
+.oad-root .oad-shell[data-nav="top"] .oad-shell-language { margin-inline-start: auto; margin-inline-end: -12px; }
 .oad-root .oad-shell-main { position: relative; contain: layout paint; isolation: isolate; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .oad-root .oad-shell-main > .oad-surface { min-height: 0; flex: 1 1 auto; }
 .oad-root .oad-shell[data-nav="top"] .oad-surface-main { padding-top: 20px; }
@@ -1278,6 +1291,10 @@ const RULES = `
   .oad-root .oad-shell-sections[data-more-start]:dir(rtl) { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
   .oad-root .oad-shell-sections[data-more-start][data-more-end]:dir(rtl) { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
   .oad-root .oad-shell[data-nav="side"] .oad-shell-info, .oad-root .oad-shell[data-nav="top"] .oad-shell-info { grid-column: 2; grid-row: 1; border-radius: 999px; padding: 0 12px; }
+  /* The globe takes a column of its own between the app's name and App info, which keeps its place at the end. */
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav[data-language] { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav[data-language] > .oad-shell-language { grid-column: 2; grid-row: 1; margin: 0; margin-inline-end: -4px; }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav[data-language] > .oad-shell-info { grid-column: 3; }
   .oad-root .oad-shell[data-nav="top"] .oad-shell-nav { padding: 12px 16px 0; }
   /* A navigation of groups or many sections: one control shows the chosen section and opens the whole navigation as a panel under it. */
   .oad-root .oad-shell[data-nav="side"][data-nav-form="menu"] .oad-shell-nav { position: relative; z-index: 3; overflow: visible; }

@@ -7,6 +7,12 @@
  * references, and one text only English has. Without `localization` (see
  * `languagesApp(false)`) it is the same app in English alone. The host's
  * tests use it too.
+ *
+ * With `figures`, it opens on a view of every other figure the painter
+ * writes itself: a chart's axis and values, a slider's output, a progress
+ * amount, an amount with its currency symbol beside an input. With `part`,
+ * that view also shows a part in its own language (`languagesPart`, in
+ * Japanese and English, and `plainPart`, which declares no language).
  */
 const CORE = { id: 'org.openappdefinition.core', version: '^0.2.0' };
 
@@ -63,15 +69,69 @@ function texts(localized: boolean): { t: (key: keyof typeof LANGUAGES_STRINGS.en
   };
 }
 
-export function languagesApp(localized = true): Record<string, unknown> {
+/** A part that carries its texts in Japanese (its default) and English. */
+export function languagesPart(): Record<string, unknown> {
+  return {
+    oad: '0.2',
+    id: 'com.example.greeter',
+    version: '1.0.0',
+    meta: { name: 'Greeter', description: 'Greets.' },
+    uses: { catalogs: { core: CORE } },
+    localization: { default: 'ja', strings: { ja: { hi: 'こんにちは' }, en: { hi: 'Hello' } } },
+    exports: { views: ['hello'] },
+    surfaces: { visual: { start: 'hello', views: { hello: { body: { control: 'core:stack', children: [{ control: 'core:text', id: 'hi', props: { value: "=t('hi')" } }] } } } } },
+  };
+}
+
+/** A part that declares no language. */
+export function plainPart(): Record<string, unknown> {
+  return {
+    oad: '0.2',
+    id: 'com.example.plain',
+    version: '1.0.0',
+    meta: { name: 'Plain', description: 'Plain.' },
+    uses: { catalogs: { core: CORE } },
+    exports: { views: ['hello'] },
+    surfaces: { visual: { start: 'hello', views: { hello: { body: { control: 'core:text', id: 'plainHi', props: { value: 'Hi' } } } } } },
+  };
+}
+
+/** The second figure of the chart. */
+export const SECOND = 2345678;
+
+function figuresView(localized: boolean, part: boolean): Record<string, unknown> {
   const { t, fixed } = texts(localized);
+  return {
+    title: fixed('saved'),
+    body: {
+      control: 'core:stack',
+      children: [
+        {
+          control: 'core:chart',
+          id: 'chart',
+          props: { kind: 'bar', label: t('saved'), items: `=[{day: '2026-12-01', amount: ${FIGURE}}, {day: '2026-12-02', amount: ${SECOND}}]`, category: 'day', series: [{ field: 'amount', label: 'Amount' }] },
+        },
+        { control: 'core:slider', id: 'level', props: { label: t('saved'), min: 0, max: 2000000, step: 1000, value: 1234000 } },
+        { control: 'core:progress', id: 'progress', props: { label: t('saved'), value: FIGURE, max: 2000000, format: 'currency', currency: 'EUR' } },
+        { control: 'core:numberInput', id: 'budget', props: { label: t('saved'), value: 1234.5, format: 'currency', currency: 'EUR' } },
+        ...(part ? [{ part: 'g', view: 'hello', id: 'greeter' }, { part: 'p', view: 'hello', id: 'plain' }] : []),
+      ],
+    },
+  };
+}
+
+export function languagesApp(localized = true, options: { figures?: boolean; part?: boolean } = {}): Record<string, unknown> {
+  const { t, fixed } = texts(localized);
+  const figures = options.figures === true || options.part === true;
+  const part = options.part === true;
   return {
     oad: '0.2',
     id: 'com.example.languages',
     version: '1.0.0',
     meta: { name: fixed('appName'), description: fixed('appAbout'), icon: 'calendar' },
     ...(localized ? { localization: { default: 'en', strings: LANGUAGES_STRINGS } } : {}),
-    uses: { catalogs: { core: CORE } },
+    uses: { catalogs: { core: CORE }, ...(part ? { definitions: { greeter: { id: 'com.example.greeter', version: '^1.0.0' }, plain: { id: 'com.example.plain', version: '^1.0.0' } } } : {}) },
+    ...(part ? { parts: { g: { definition: 'greeter' }, p: { definition: 'plain' } } } : {}),
     capabilities: { notify: { contract: 'core:notify', description: 'Tells you about your trips.', required: true } },
     grants: {
       // Notifying other people reaches beyond the app, so the host asks for this.
@@ -88,8 +148,9 @@ export function languagesApp(localized = true): Record<string, unknown> {
     },
     surfaces: {
       visual: {
-        start: 'home',
+        start: figures ? 'figures' : 'home',
         views: {
+          ...(figures ? { figures: figuresView(localized, part) } : {}),
           home: {
             title: fixed('appName'),
             body: {

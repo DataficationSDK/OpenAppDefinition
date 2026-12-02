@@ -33,8 +33,8 @@ import { createDeviceHost } from './device.ts';
 import type { DeviceHost } from './device.ts';
 import { iconElement } from './controls/icons.ts';
 import { webControls } from './controls/index.ts';
-import { infoPanel, permissionTitle } from './info.ts';
-import type { AppInfoSource, InfoPart, PermissionEntry } from './info.ts';
+import { LANGUAGE_WORDS, fillLanguageOptions, infoPanel, languageRow, permissionTitle } from './info.ts';
+import type { AppInfoSource, InfoPart, LanguageOffer, LanguageRow, PermissionEntry } from './info.ts';
 import { createInteractionHost, hostLine } from './interactions.ts';
 import { createNotices } from './notices.ts';
 import { pageLanguages } from './page-place.ts';
@@ -77,7 +77,11 @@ export interface ShellOptions extends Omit<HostRootOptions, 'label'> {
   onLanguage?: (language: string | null) => void;
   /**
    * Whether the frame itself offers the person the choice of the app's
-   * language. Default true. A host that draws that choice in its own
+   * language. Default true. With `onLanguage`, and while the app carries
+   * more than one language, the frame then draws a globe beside App info in
+   * its bar and a `Language` row in App info, each the browser's own list:
+   * `Match my device`, then the app's languages by their own names. A host
+   * that draws that choice in its own
    * interface around the frame passes `false`, so the person meets one
    * control and not two; `Shell.setLanguage` still keeps and gives a choice.
    */
@@ -292,6 +296,13 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   const infoMark = h('span', { class: 'oad-shell-info-mark', attrs: { hidden: true } }, h('span', { class: 'oad-visually-hidden' }, ', with notes about this computer'));
   const infoButton = h('button', { class: 'oad-shell-info oad-hosted', attrs: { type: 'button', 'data-action': 'app-info', 'aria-haspopup': 'dialog' } }, iconElement(e, 'shield', undefined, true) ?? '', hostWords(e, 'App info'), infoMark) as HTMLButtonElement;
   const withInfo = options.appInfo !== false;
+  let infoRenamed: (() => void) | undefined;
+  // The choice of the language the app is shown in: a globe beside App info, over which the browser's own list lies
+  // unseen, so the system draws the list where nothing clips it. Only for a host that carries the choice to the session
+  // and draws no choice of its own around the frame; shown only while the app carries more than one language.
+  const offersLanguage = typeof options.onLanguage === 'function' && options.languageControl !== false;
+  const languageSelect = h('select', { class: 'oad-shell-language-list', attrs: { 'aria-label': LANGUAGE_WORDS.label, 'data-action': 'language', dir: 'ltr', lang: 'en' } }) as HTMLSelectElement;
+  const globe = h('span', { class: 'oad-shell-language oad-hosted' }, iconElement(e, 'globe', undefined, true) ?? '', languageSelect);
   const barOnlyForSections = options.bar === 'sections';
   const nav = h('nav', { class: 'oad-shell-nav' }, brand, menuButton, sections, withInfo ? infoButton : null);
   const main = h('div', { class: 'oad-shell-main' });
@@ -345,6 +356,8 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     // A long name is cut with an ellipsis in the frame; the whole of it is a hover away and in App info.
     name.setAttribute('title', exactString(identity.name, 120));
     nav.setAttribute('aria-label', identity.name);
+    // App info, while open, names the app as the frame now does.
+    infoRenamed?.();
     try {
       options.onIdentity?.({ ...identity });
     } catch {
@@ -481,6 +494,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   }
   const tipText = (target: Element): string | null => {
     if (target === foldButton) return foldButton.getAttribute('aria-label');
+    if (target === globe) return LANGUAGE_WORDS.label;
     const wide = !narrow();
     if (target === infoButton) return wide && folded ? 'App info' : null;
     const label = target.querySelector('.oad-shell-label') as HTMLElement | null;
@@ -497,7 +511,8 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     try {
       const n = nav.getBoundingClientRect();
       const r = target.getBoundingClientRect();
-      const side = !narrow();
+      // Beside the sidebar and the strip; under a control of a bar.
+      const side = frame.getAttribute('data-nav') === 'side' && !narrow();
       setAttr(tip, 'data-place', side ? 'side' : 'below');
       tip.style.setProperty('--oad-tip-top', `${Math.round(side ? r.top - n.top + r.height / 2 : r.bottom - n.top + 4)}px`);
       tip.style.setProperty('--oad-tip-start', `${Math.round(side ? 0 : directionOf(nav) === 'rtl' ? n.right - r.right : r.left - n.left)}px`);
@@ -507,7 +522,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   };
   const tipTarget = (event: Event): HTMLElement | null => {
     const t = event.target as Element | null;
-    const found = t?.closest?.('.oad-shell-section, .oad-shell-fold, .oad-shell-info') ?? null;
+    const found = t?.closest?.('.oad-shell-section, .oad-shell-fold, .oad-shell-info, .oad-shell-language') ?? null;
     return found !== null && nav.contains(found) ? (found as HTMLElement) : null;
   };
   nav.addEventListener('pointerover', (event) => {
@@ -518,9 +533,16 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     tipTimer = setTimeout(() => showTip(target), 400);
   });
   nav.addEventListener('pointerleave', hideTip);
+  // The list a press on the globe opens is the system's: no tip is shown over it.
+  let globePressedAt = -Infinity;
+  globe.addEventListener('pointerdown', () => {
+    globePressedAt = root.now();
+    hideTip();
+  });
   nav.addEventListener('focusin', (event) => {
     const target = tipTarget(event);
     hideTip();
+    if (target === globe && root.now() - globePressedAt < 1000) return;
     let visible = true;
     try {
       visible = target?.matches(':focus-visible') ?? false;
@@ -892,6 +914,54 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     else if (!barOnlyForSections) setAttr(nav, 'hidden', false);
   };
   drawForm(form);
+
+  /*
+   * The choice of the app's language. The surface says the app's own
+   * languages (`languages`, only when there are more than one) and the one
+   * shown; the list offers `Match my device`, then those languages. The
+   * choice in force is the one kept on this device when it is one of them.
+   * A choice made here is held for this shell too, for a device that keeps
+   * nothing.
+   */
+  let offered: readonly string[] = [];
+  let shownLanguage: string | null = null;
+  let chosenHere: string | null | undefined;
+  let infoLanguage: LanguageRow | undefined;
+  const readKept = (): string | null => {
+    try {
+      return keptTag(store()?.getItem(languageKey));
+    } catch {
+      return null;
+    }
+  };
+  const languageOffer = (): LanguageOffer | null => {
+    if (!offersLanguage || offered.length < 2) return null;
+    const kept = chosenHere !== undefined ? chosenHere : readKept();
+    return { languages: offered, chosen: kept !== null && offered.includes(kept) ? kept : '', shown: shownLanguage };
+  };
+  const chooseLanguage = (language: string | null): void => shell.setLanguage(language);
+  /** Shows the globe in the bar and the row in App info while there is a choice, each with the choice in force. */
+  const drawLanguage = (): void => {
+    const offer = languageOffer();
+    if (offer === null) {
+      if (globe.parentNode !== null) {
+        globe.remove();
+        setAttr(nav, 'data-language', false);
+      }
+    } else {
+      fillLanguageOptions(e, languageSelect, offer);
+      // Beside App info and before it in reading order; where the frame has no App info, at the end of the bar.
+      const before = withInfo && infoButton.parentNode === nav ? infoButton : tip.parentNode === nav ? tip : null;
+      if (globe.parentNode !== nav || globe.nextSibling !== before) nav.insertBefore(globe, before);
+      setAttr(nav, 'data-language', true);
+    }
+    infoLanguage?.update(offer);
+  };
+  languageSelect.addEventListener('change', () => {
+    hideTip();
+    chooseLanguage(languageSelect.value === '' ? null : languageSelect.value);
+  });
+
   const onSurface = (s: ResolvedSurface): void => {
     if (disposed) return;
     // The surface before the first one arrives says nothing of the app: the form given at the start stays until then.
@@ -905,6 +975,9 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     design = s.design;
     drawDesign();
     drawSections(s.sections, s.navigation ?? null);
+    offered = Array.isArray(s.languages) ? s.languages.filter((tag): tag is string => keptTag(tag) !== null).slice(0, 64) : [];
+    shownLanguage = typeof s.language === 'string' ? s.language : null;
+    drawLanguage();
     drawAgentQuestions(Array.isArray(s.questions) ? s.questions : []);
     // While a question of this person's own event waits, choosing a section is refused anyway.
     setAttr(sections, 'inert', Array.isArray(s.questions) && s.questions.some((q) => q.kind === 'event'));
@@ -944,7 +1017,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       build: (control) => {
         const panel = infoPanel(e, {
           source: info ?? {},
-          appName: quotedName(identity.name, 120),
+          appName: () => quotedName(identity.name, 120),
           you: session === undefined ? undefined : youOf(info),
           developer,
           simplified,
@@ -968,8 +1041,15 @@ export function createShell(container: Element, options: ShellOptions = {}): She
             control.dialog.setAttribute('data-part', p);
           },
           ...(options.notifications === undefined ? {} : { notifications: { source: options.notifications, browser: notices.browser, identity: () => identity } }),
+          language: () => {
+            const offer = languageOffer();
+            if (offer === null || disposed) return null;
+            infoLanguage = languageRow(e, offer, chooseLanguage);
+            return infoLanguage.element;
+          },
         });
         control.dialog.classList.add('oad-info-dialog');
+        infoRenamed = panel.renamed;
         return { content: panel.content, labelledBy: panel.titleId, initialFocus: panel.heading };
       },
     });
@@ -977,6 +1057,8 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     setAttr(infoButton, 'aria-expanded', 'true');
     void handle.result.then(() => {
       infoOpen = undefined;
+      infoLanguage = undefined;
+      infoRenamed = undefined;
       setAttr(infoButton, 'aria-expanded', null);
     });
   };
@@ -1070,6 +1152,8 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       } catch {
         // Not kept on this device: the choice still holds for this session.
       }
+      chosenHere = chosen;
+      drawLanguage();
       try {
         options.onLanguage?.(chosen);
       } catch {
@@ -1077,11 +1161,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       }
     },
     keptLanguage() {
-      try {
-        return keptTag(store()?.getItem(languageKey));
-      } catch {
-        return null;
-      }
+      return readKept();
     },
     connect(next, source, paint) {
       if (disposed) return;

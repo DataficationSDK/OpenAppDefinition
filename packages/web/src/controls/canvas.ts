@@ -2065,9 +2065,10 @@ export const canvas: ControlRenderer = (ctx) => {
       const n = barNodes.get(key);
       if (n === undefined) continue;
       live.add(key);
-      // The widest value is kept for as long as the range, its format and the value's font stay as they are.
+      // The widest value is kept for as long as the range, its format, the locale it is written in and the value's font
+      // stay as they are: after a change of language the values are measured again in the new one.
       const style = view?.getComputedStyle(output);
-      const sig = JSON.stringify([n.props['min'], n.props['max'], n.props['step'], n.props['format'], n.props['currency'], style?.font, style?.fontVariantNumeric, style?.letterSpacing]);
+      const sig = JSON.stringify([n.props['min'], n.props['max'], n.props['step'], n.props['format'], n.props['currency'], ctx.format.locale, style?.font, style?.fontVariantNumeric, style?.letterSpacing]);
       const known = widest.get(key);
       if (known !== undefined && known.sig === sig) value = Math.max(value, known.width);
       else missing.push({ output, key, sig, words: valueWords(n) });

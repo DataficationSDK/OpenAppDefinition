@@ -81,6 +81,8 @@ const HOST_ICONS: Readonly<Record<string, string>> = Object.freeze({
   app: 'M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z',
   // Six dots in two columns: the grip an item is moved by.
   grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
+  // A globe: its outline, one meridian and the equator. The choice of the language an app is shown in.
+  globe: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9c-2.4-2.5-3.6-5.5-3.6-9s1.2-6.5 3.6-9z',
 });
 
 /** Icons that point along the reading direction and are mirrored in right-to-left text. */

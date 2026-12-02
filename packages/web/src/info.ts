@@ -29,8 +29,79 @@ import { CODE_TITLE, durationWords, rateWords, shortTitle, timeWords, titleCase 
 import type { SimplifiedPart } from './paint/types.ts';
 import { notificationsPart } from './notices.ts';
 import type { BrowserNotifications, NotificationSource } from './notices.ts';
+import { languageChoices } from './language-names.ts';
 
 type Maybe<T> = T | Promise<T>;
+
+/** The host's own words for the choice of the language an app is shown in. */
+export const LANGUAGE_WORDS = Object.freeze({ label: 'Language', device: 'Match my device' });
+
+/** What a control for the choice of an app's language shows. */
+export interface LanguageOffer {
+  /** The app's own language tags, in the order of its table: more than one. */
+  languages: readonly string[];
+  /** The choice in force: one of `languages`, or `''` for `Match my device`. */
+  chosen: string;
+  /** The language the app is shown in now, or `null` when the session has not said it. */
+  shown: string | null;
+}
+
+/**
+ * Fills a `select` with the choice of an app's language: `Match my device`
+ * first (the value `''`), then each of the app's languages by its name in
+ * that language, each option marked with its own language and direction.
+ * The options are built again only when the languages change, so a list a
+ * person has open is not taken from under them; the value is set each time.
+ */
+export function fillLanguageOptions(e: Elements, select: HTMLSelectElement, offer: LanguageOffer): void {
+  const key = offer.languages.join(' ');
+  if (select.getAttribute('data-languages') !== key || select.options.length !== offer.languages.length + 1) {
+    select.replaceChildren(
+      e.h('option', { attrs: { value: '' } }, LANGUAGE_WORDS.device),
+      ...languageChoices(offer.languages).map((c) => e.h('option', { attrs: { value: c.tag, lang: c.tag, dir: c.direction } }, c.name)),
+    );
+    select.setAttribute('data-languages', key);
+  }
+  const value = offer.chosen !== '' && offer.languages.includes(offer.chosen) ? offer.chosen : '';
+  if (select.value !== value) select.value = value;
+}
+
+/** The row of App info where a person chooses the language the app is shown in. */
+export interface LanguageRow {
+  element: HTMLElement;
+  update(offer: LanguageOffer | null): void;
+}
+
+/**
+ * The `Language` row of App info: the same list as the globe in the bar, as
+ * a labelled field that shows the choice in force. Under it, while the choice
+ * is `Match my device`, one quiet line says which language that gives now.
+ * The host's words are English and read left to right; each language's name
+ * is marked with its own. `null` hides the row.
+ */
+export function languageRow(e: Elements, offer: LanguageOffer, choose: (language: string | null) => void): LanguageRow {
+  const { h } = e;
+  const id = uniqueId('oad-info-language');
+  const select = h('select', { class: 'oad-select', attrs: { id, 'data-action': 'language' } }) as HTMLSelectElement;
+  const now = h('p', { class: 'oad-muted oad-small', attrs: { 'data-language-now': '' } });
+  const element = h('div', { class: 'oad-field oad-info-language', attrs: { dir: 'ltr', lang: 'en' } }, h('label', { class: 'oad-label', attrs: { for: id } }, LANGUAGE_WORDS.label), select, now);
+  select.addEventListener('change', () => choose(select.value === '' ? null : select.value));
+  const update = (next: LanguageOffer | null): void => {
+    setAttr(element, 'hidden', next === null);
+    if (next === null) return;
+    fillLanguageOptions(e, select, next);
+    const shown = next.shown !== null ? languageChoices([next.shown])[0] : undefined;
+    if (select.value !== '' || shown === undefined) {
+      setAttr(now, 'hidden', true);
+      now.replaceChildren();
+      return;
+    }
+    setAttr(now, 'hidden', false);
+    now.replaceChildren('Follows this device: ', h('span', { attrs: { lang: shown.tag, dir: shown.direction } }, shown.name), ' now.');
+  };
+  update(offer);
+  return { element, update };
+}
 
 /** One grant request as the App info panel shows it. */
 export interface PermissionEntry {
@@ -359,7 +430,8 @@ export function infoPanel(
   e: Elements,
   ctx: {
     source: AppInfoSource;
-    appName: string;
+    /** The app's name as the panel's sentences show it. A function is read each time the name is written, so the panel follows a change of the app's language (`renamed`). */
+    appName: string | (() => string);
     you: string | undefined;
     developer: boolean;
     simplified: readonly SimplifiedPart[];
@@ -375,12 +447,21 @@ export function infoPanel(
     askFor?: (key: string) => void;
     /** The person's notifications, where the host shows them: the Notifications part reads them. */
     notifications?: { source: NotificationSource; browser: BrowserNotifications | null; identity: () => { name: string; icon: string | null } };
+    /** The row where the person chooses the app's language, drawn in the first part after its summary; `null` for none. */
+    language?: () => HTMLElement | null;
   },
-): { content: HTMLElement; heading: HTMLElement; titleId: string; ready: Promise<void> } {
+): { content: HTMLElement; heading: HTMLElement; titleId: string; ready: Promise<void>; renamed: () => void } {
   const { h } = e;
+  const appName = (): string => (typeof ctx.appName === 'function' ? ctx.appName() : ctx.appName);
   const titleId = uniqueId('oad-info-title');
   const heading = h('h2', { class: 'oad-info-title', attrs: { id: titleId, tabindex: -1 } }, 'App info');
-  const sub = h('p', { class: 'oad-info-sub' }, `${ctx.appName} runs on this computer. Shown by this computer, not by the app.`);
+  const subWords = (): string => `${appName()} runs on this computer. Shown by this computer, not by the app.`;
+  const sub = h('p', { class: 'oad-info-sub' }, subWords());
+  /** The app's name changed while the panel is open: the sentence under the heading says the new one. */
+  const renamed = (): void => {
+    const words = subWords();
+    if (sub.textContent !== words) sub.textContent = words;
+  };
   const close = h('button', { class: 'oad-btn oad-btn--quiet oad-icon-btn', attrs: { type: 'button', 'aria-label': 'Close app info', 'data-action': 'close' }, on: { click: () => ctx.close() } }, '✕');
   const tablist = h('div', { class: 'oad-info-tabs', attrs: { role: 'tablist', 'aria-label': 'App info' } });
   const panels = h('div', { class: 'oad-info-panels' });
@@ -469,7 +550,7 @@ export function infoPanel(
       h('h3', { class: 'oad-h4' }, 'On this computer'),
       h('ul', { class: 'oad-lines' }, ...ctx.missing.map((m) => h('li', null, m)), ...ctx.simplified.slice(0, 20).map((s) => h('li', null, ordered(e, s.label), ` ${s.note}`))),
     );
-    fill('what', summary, simpler, full, await downloadBlock());
+    fill('what', summary, ctx.language?.() ?? null, simpler, full, await downloadBlock());
   };
 
   /** `Download this app`, for the person the host offers the definition to; the host saves it, and the panel holds no address. */
@@ -531,7 +612,7 @@ export function infoPanel(
           // A permission the app needs: asked once, here, that the app will not open without it.
           const keep = h('button', { class: 'oad-btn oad-btn--small', attrs: { type: 'button', 'data-action': 'keep-on' } }, 'Keep it on') as HTMLButtonElement;
           const off = h('button', { class: 'oad-btn oad-btn--small oad-btn--danger', attrs: { type: 'button', 'data-action': 'turn-off' } }, 'Turn off') as HTMLButtonElement;
-          const ask = h('div', { class: 'oad-info-row-ask', attrs: { role: 'group', 'data-permission': clean(p.key, 120) } }, h('p', { class: 'oad-small' }, `${ctx.appName} will not open without this permission. Turn it off anyway?`), h('div', { class: 'oad-info-row-ask-actions' }, keep, off));
+          const ask = h('div', { class: 'oad-info-row-ask', attrs: { role: 'group', 'data-permission': clean(p.key, 120) } }, h('p', { class: 'oad-small' }, `${appName()} will not open without this permission. Turn it off anyway?`), h('div', { class: 'oad-info-row-ask-actions' }, keep, off));
           keep.addEventListener('click', () => {
             holder.replaceChildren(button);
             button.focus();
@@ -658,7 +739,7 @@ export function infoPanel(
   const ready = Promise.all([drawWhat(), drawPermissions(), drawActivity(), notes?.ready ?? Promise.resolve(), ctx.developer ? drawDeveloper() : Promise.resolve(), drawPeople()]).then(() => {
     select(current, false);
   });
-  return { content, heading, titleId, ready };
+  return { content, heading, titleId, ready, renamed };
 }
 
 export { PART_LABELS as INFO_PART_LABELS };

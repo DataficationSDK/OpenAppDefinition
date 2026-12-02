@@ -316,6 +316,14 @@ export class MovePage {
     await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }, this.page);
   }
 
+  /** Types `text` as the keyboard gives it: one key for each character, with that character as its text. */
+  async type(text: string): Promise<void> {
+    for (const ch of text) {
+      await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch }, this.page);
+      await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch }, this.page);
+    }
+  }
+
   /** Holds a key down as a person does: a first press, then `repeats` presses that repeat it, `every` ms apart, then lets it go. */
   async holdKey(name: string, repeats: number, every: number, held: { shift?: boolean; alt?: boolean } = {}): Promise<void> {
     const k = KEYS[name];
