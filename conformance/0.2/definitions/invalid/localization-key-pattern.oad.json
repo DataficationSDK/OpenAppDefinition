@@ -1,0 +1,17 @@
+{
+  "oad": "0.2",
+  "id": "com.example.localization-key-pattern",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Trip planner",
+    "description": "Keeps its texts in several languages."
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "app-name": "Trip planner"
+      }
+    }
+  }
+}

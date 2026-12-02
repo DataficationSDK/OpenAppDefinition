@@ -103,3 +103,25 @@ export { expressionSites, walkDefinition, ROOT_NAMES, BASE_ROOTS } from './sites
 export { TypeComparer, MAX_COMPARE_DEPTH, MAX_COMPARE_PAIRS, MAX_COMPARER_PAIRS, unionMany, ENV_TYPE, USER_TYPE, ERROR_TYPE, FLOW_EVENT_TYPE } from './typing.ts';
 export type { Compatibility } from './typing.ts';
 export type { ExpressionSite, SiteContext, SiteVisitor, SitePosition, LocalBinding, BindingKind, ElementSource } from './sites.ts';
+export {
+  LANGUAGE_TABLES,
+  LANGUAGE_TAG_PATTERN,
+  LOCALIZATION_KEY_PATTERN,
+  FIXED_TEXT_REFERENCE,
+  LOCALIZATION_NOTE_MAX_CHARS,
+  FLOOR_LOCALIZATION_LANGUAGES,
+  FLOOR_LOCALIZATION_KEYS,
+  FLOOR_LOCALIZATION_TEXT_CHARS,
+  FLOOR_LOCALIZATION_FORMS,
+  parseLanguageTag,
+  suggestLanguageTag,
+  appLanguages,
+  chooseLanguage,
+  directionOfLanguage,
+  textChain,
+  formattingLocale,
+  languageSetting,
+  lookupText,
+  fixedText,
+} from './localization.ts';
+export type { LanguageTables, ScriptRow, LanguageTag, LanguageSetting, TextEntry } from './localization.ts';

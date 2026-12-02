@@ -938,5 +938,25 @@
     "file": "assets-not-object.oad.json",
     "violates": "assets is an object keyed by asset name.",
     "pointer": "/assets"
+  },
+  {
+    "file": "localization-missing-default.oad.json",
+    "violates": "localization requires default, the language of the plain texts.",
+    "pointer": "/localization"
+  },
+  {
+    "file": "localization-key-pattern.oad.json",
+    "violates": "A key is an ASCII letter followed by ASCII letters, digits, _ or ., at most 80 characters.",
+    "pointer": "/localization/strings/en/app-name"
+  },
+  {
+    "file": "localization-entry-unknown-member.oad.json",
+    "violates": "An entry is a text, or forms with by and forms and no other member.",
+    "pointer": "/localization/strings/en/nights"
+  },
+  {
+    "file": "localization-unknown-member.oad.json",
+    "violates": "localization has default, strings and notes and no other member; direction follows from the language.",
+    "pointer": "/localization/direction"
   }
 ]

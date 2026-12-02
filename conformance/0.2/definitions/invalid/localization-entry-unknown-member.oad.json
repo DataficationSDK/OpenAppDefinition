@@ -1,0 +1,23 @@
+{
+  "oad": "0.2",
+  "id": "com.example.localization-entry-unknown-member",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Trip planner",
+    "description": "Keeps its texts in several languages."
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "nights": {
+          "by": "count",
+          "forms": {
+            "other": "{count} nights"
+          },
+          "plural": "cardinal"
+        }
+      }
+    }
+  }
+}

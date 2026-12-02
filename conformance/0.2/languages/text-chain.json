@@ -1,0 +1,13 @@
+[
+  {"language":"es-MX","languages":["en","es","es-419","es-MX"],"default":"en","expect":["es-MX","es-419","es","en"],"note":"the parent es-419, then the plain language, then the default"},
+  {"language":"pt-PT","languages":["en","pt","pt-BR","pt-PT"],"default":"en","expect":["pt-PT","pt","en"],"note":"pt-BR is another region, not on the chain"},
+  {"language":"en-AU","languages":["de","en","en-001","en-AU","en-GB"],"default":"de","expect":["en-AU","en-001","en","de"],"note":"the parent en-001, then the plain language; en-GB is not on the chain"},
+  {"language":"zh-Hant-HK","languages":["en","zh","zh-Hant","zh-Hant-HK"],"default":"en","expect":["zh-Hant-HK","zh-Hant","en"],"note":"a bare zh is Simplified and is passed over"},
+  {"language":"zh-HK","languages":["en","zh","zh-TW","zh-Hant"],"default":"en","expect":["zh-HK","zh-Hant","en"],"note":"zh-Hant has no region and ends the regions; zh-TW is another region and zh is Simplified"},
+  {"language":"en","languages":["en","de"],"default":"en","expect":["en"],"note":"the shown language is the default"},
+  {"language":"ar","languages":["en","ar"],"default":"en","expect":["ar","en"],"note":"no other tag of the language: the default follows"},
+  {"language":"no","languages":["en","nb","no"],"default":"en","expect":["no","nb","en"],"note":"no and nb are one language"},
+  {"language":"es-419","languages":["es","es-419","es-ES"],"default":"es","expect":["es-419","es"],"note":"the default, of the same language, is listed once; es-ES is another region"},
+  {"language":"nb-NO","languages":["en","no","nb","nb-NO"],"default":"en","expect":["nb-NO","nb","no","en"],"note":"several tags at one step: shortest first, then code point order"},
+  {"language":"xyz-Arab","languages":["en","xyz","xyz-Latn","xyz-Arab"],"default":"en","expect":["xyz-Arab","xyz","en"],"note":"a language outside the table: xyz goes with either script, xyz-Latn differs from xyz-Arab"}
+]

@@ -547,6 +547,63 @@ function valid(): Record<string, Doc> {
     'list-move-board.oad.json': moveBoard(),
     'list-reorder-board.oad.json': reorderBoard(),
     'assets-carried.oad.json': assetsCarried(),
+    'localization-texts.oad.json': localizationTexts(),
+    'localization-default-only.oad.json': localizationDefaultOnly(),
+  };
+}
+
+/**
+ * Texts in three languages, each key of the default language named by a
+ * fixed-text reference, every language complete, and no translation the same
+ * as its default text.
+ */
+function localizationTexts(): Doc {
+  return {
+    oad: '0.2',
+    id: 'com.example.semantic-localization-texts',
+    version: '1.0.0',
+    meta: { name: "=t('appName')", description: "=t('appDescription')" },
+    state: { trips: { type: 'number', initial: 0, description: "=t('tripsDescription')" } },
+    actions: { addTrip: { description: "=t('addTripDescription')", steps: [{ set: 'state.trips', to: '=state.trips + 1' }] } },
+    localization: {
+      default: 'en',
+      strings: {
+        en: {
+          appName: 'Trip counter',
+          appDescription: 'Counts the trips you plan.',
+          tripsDescription: 'How many trips are planned',
+          addTripDescription: 'Add one planned trip.',
+        },
+        ar: {
+          appName: 'عداد الرحلات',
+          appDescription: 'يعد الرحلات التي تخطط لها.',
+          tripsDescription: 'عدد الرحلات المخطط لها',
+          addTripDescription: 'أضف رحلة مخططًا لها.',
+        },
+        'zh-Hant': {
+          appName: '旅程計數器',
+          appDescription: '計算你計劃的旅程。',
+          tripsDescription: '已計劃的旅程數目',
+          addTripDescription: '新增一個計劃的旅程。',
+        },
+      },
+      notes: {
+        appName: 'The name of the app, shown in lists of apps and as the title of its page.',
+        appDescription: 'One sentence, shown under the name.',
+      },
+    },
+  };
+}
+
+/** A definition that declares the language of its plain texts and carries no table. */
+function localizationDefaultOnly(): Doc {
+  return {
+    oad: '0.2',
+    id: 'com.example.semantic-localization-default-only',
+    version: '1.0.0',
+    meta: { name: 'دفتر الملاحظات', description: 'يحفظ ملاحظاتك القصيرة.' },
+    state: { notes: { type: 'string[]', initial: [], description: 'الملاحظات المحفوظة' } },
+    localization: { default: 'ar' },
   };
 }
 

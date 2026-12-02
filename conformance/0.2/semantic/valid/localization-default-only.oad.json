@@ -1,0 +1,19 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-localization-default-only",
+  "version": "1.0.0",
+  "meta": {
+    "name": "دفتر الملاحظات",
+    "description": "يحفظ ملاحظاتك القصيرة."
+  },
+  "state": {
+    "notes": {
+      "type": "string[]",
+      "initial": [],
+      "description": "الملاحظات المحفوظة"
+    }
+  },
+  "localization": {
+    "default": "ar"
+  }
+}
