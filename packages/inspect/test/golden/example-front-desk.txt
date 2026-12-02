@@ -1,0 +1,151 @@
+App: “Front desk”
+=================
+
+SUMMARY
+-------
+
+- “Front desk” is an app with the id “com.example.front-desk”, version “1.0.0”.
+- Its author describes it as: “The sign-in book at the entrance of an office: each visitor signs in in their own language and is given a badge number, and the desk sees who is in the building today.”
+- Its texts are in 3 languages: “en” (the default), “ar” and “ja”. This explanation quotes the default language.
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 4 values and offers 2 actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- People use it on 2 screens.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (4)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Visitors
+    Described as: “Every visitor who has signed in, with when they came and left.”
+    - Stored. It starts as a list of (a record with id set to “v1”, name set to “Dana Whitfield”, visiting set to “Priya Nair”, reason set to “meeting”, badge set to 101, signed in set to (the moment it is “09:05” on today's date in the user's time zone) and signed out set to nothing), (a record with id set to “v2”, name set to “ليلى حداد”, visiting set to “Omar Saleh”, reason set to “delivery”, badge set to 102, signed in set to (the moment it is “09:40” on today's date in the user's time zone) and signed out set to nothing) and (a record with id set to “v3”, name set to “佐藤 健”, visiting set to “Mika Tanaka”, reason set to “interview”, badge set to 103, signed in set to (the moment it is “10:15” on today's date in the user's time zone) and signed out set to nothing).
+    - Shared: one value for everyone who uses this copy of the app.
+    - It holds a list of visitors.
+
+* Next badge
+    Described as: “The badge number the next visitor is given.”
+    - Stored. It starts as 104.
+    - Shared: one value for everyone who uses this copy of the app.
+    - It holds a whole number.
+
+* This year
+    Described as: “How many visitors have signed in this year.”
+    - Stored. It starts as 1284.
+    - Shared: one value for everyone who uses this copy of the app.
+    - It holds a whole number.
+
+* Today
+    Described as: “The visitors who signed in today.”
+    - Calculated: visitors where (the calendar date of its signed in in the user's time zone) is today's date.
+    - It holds a list of visitors.
+
+WHAT IT CAN DO (2)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Sign in
+    Described as: “Sign a visitor in and give them the next badge number.”
+    - It needs:
+        - Name: text. Described as: “The visitor's name, as they wrote it.”
+        - Visiting: text. Described as: “The person the visitor has come to see.”
+        - Reason: one of “meeting”, “delivery”, “interview” or “maintenance”. Described as: “The reason for the visit.”
+    - It gives back a visitor.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - (the length of the name given without spaces at either end) is more than 0. Otherwise it is refused with the message the app's text “signIn.nameMissing” in the user's language.
+        - (the length of the visiting given without spaces at either end) is more than 0. Otherwise it is refused with the message the app's text “signIn.visitingMissing” in the user's language.
+    - It does not ask for confirmation.
+    - What it does:
+        - Keep a record as visitor for the steps that follow, with:
+            - Id: a new unique id
+            - Name: the name given without spaces at either end
+            - Visiting: the visiting given without spaces at either end
+            - Reason: the reason given
+            - Badge: next badge
+            - Signed in: the current time
+            - Signed out: nothing
+        - Add visitor to visitors
+        - Set next badge to next badge plus 1
+        - Set this year to this year plus 1
+        - Finish, giving back visitor
+
+* Sign out
+    Described as: “Sign a visitor out as they leave the building.”
+    - It needs:
+        - Id: text. Described as: “Which visitor.”
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - In visitors, change every entry where its id is the id given and its signed out is not set, setting:
+            - Signed out: the current time
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (3)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* Main sections
+    - Its main sections, in this order:
+        - The screen sign in, with the icon “user”, labelled the app's text “nav.signIn” in the user's language.
+        - The screen today, with the icon “calendar”, labelled the app's text “today.title” in the user's language.
+    - Choosing a section opens its screen afresh. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.
+
+* The screen sign in
+    - This is the first screen.
+    - Its title is the app's text “signIn.title” in the user's language.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Name: text, or nothing (it starts empty). Described as: “The visitor's name, as they wrote it.”
+        - Visiting: text, or nothing (it starts empty). Described as: “The person the visitor has come to see.”
+        - Reason: text (it starts as “meeting”). Described as: “The reason for the visit.”
+        - Signed: a visitor, or nothing (it starts empty). Described as: “The visitor who has just signed in, to thank by name.”
+    - From here you can start: sign in.
+
+* The screen today
+    - Its title is the app's text “today.title” in the user's language.
+    - From here you can start: sign out.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

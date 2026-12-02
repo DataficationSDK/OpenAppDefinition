@@ -167,7 +167,7 @@ test('validateSample: the sample of every example has no problems', (t) => {
   const reg = exampleRegistry();
   let total = 0;
   const names = readdirSync(join(repo, 'examples')).filter((n) => existsSync(join(repo, `examples/${n}/${n}.oad.json`)));
-  assert.equal(names.length, 16);
+  assert.equal(names.length, 17);
   for (const name of names) {
     const r = check(readJson(join(repo, `examples/${name}/${name}.oad.json`)), reg);
     assert.ok(r.linked !== undefined, `${name} does not link`);

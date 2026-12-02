@@ -1,0 +1,10 @@
+sections: *"Sign in" (signIn, icon user), "Today" (today, icon calendar)
+language en, left to right, numbers and dates for en-US, of en, ar, ja
+view signIn "Welcome"
+design org.openappdefinition.design.default 0.2.0
+- generic (stack)
+  - paragraph (text) "Please sign in, then collect your badge at the desk."
+  - form (form) "Visitor sign-in" not valid submit "Sign in" [on submit]
+    - textbox (textInput) "Your name" value null required [problem: "Enter a value."] [bound value]
+    - textbox (textInput) "Who are you visiting?" value null required [problem: "Enter a value."] [bound value]
+    - listbox (choice) "Reason for your visit" value "Meeting" options "Meeting", "Delivery", "Interview", "Maintenance" required [bound value]

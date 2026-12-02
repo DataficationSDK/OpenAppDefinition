@@ -1,0 +1,35 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.front-desk",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Front desk",
+    "description": "The sign-in book at the entrance of an office: each visitor signs in in their own language and is given a badge number, and the desk sees who is in the building today.",
+    "license": "Apache-2.0",
+    "tags": [
+      "visitors",
+      "reception",
+      "languages"
+    ],
+    "icon": "users"
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "navigation": [
+    {
+      "view": "signIn",
+      "label": "the app's text “nav.signIn” in the user's language",
+      "labelComputed": true,
+      "icon": "user"
+    },
+    {
+      "view": "today",
+      "label": "the app's text “today.title” in the user's language",
+      "labelComputed": true,
+      "icon": "calendar"
+    }
+  ],
+  "grants": null
+}

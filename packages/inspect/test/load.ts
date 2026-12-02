@@ -61,7 +61,7 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
 };
 
 /** The example apps, each of which must pass `check` and has golden files. */
-export const EXAMPLES: readonly string[] = ['component-gallery', 'expense-agent', 'five-in-a-row', 'grid-sketch', 'orrery', 'purchase-approval', 'rosette', 'site-inspection', 'slide', 'stackfall', 'support-dashboard', 'support-dashboard-premium', 'table-for-two', 'trip-planner', 'trip-savings', 'word-game'];
+export const EXAMPLES: readonly string[] = ['component-gallery', 'expense-agent', 'five-in-a-row', 'front-desk', 'grid-sketch', 'orrery', 'purchase-approval', 'rosette', 'site-inspection', 'slide', 'stackfall', 'support-dashboard', 'support-dashboard-premium', 'table-for-two', 'trip-planner', 'trip-savings', 'word-game'];
 
 /**
  * Definitions with golden files: every semantic fixture, every structural
