@@ -56,7 +56,7 @@
  * the sample's `uri` (or its `id` when it has no `uri`); without an entry, an
  * image gets a small SVG showing the file name and anything else is empty.
  */
-import { capabilityContract, catalogTypeContext, validateValue } from '@openappdefinition/core';
+import { capabilityContract, catalogTypeContext, fixedText, validateValue } from '@openappdefinition/core';
 import type { CapabilityContract, Catalog, Linked } from '@openappdefinition/core';
 import { SystemClock } from '@openappdefinition/runtime';
 import type { AppRef, CapabilityProvider, Clock, EventContext, PersonRef, Principal, ProviderInstance } from '@openappdefinition/runtime';
@@ -309,7 +309,8 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
   const perPerson = new Map<string, SampleDocument>();
   const byPerson = doc[PERSON_SAMPLES];
   if (isObject(byPerson)) for (const [id, d] of Object.entries(byPerson)) if (isObject(d)) perPerson.set(id, d as SampleDocument);
-  const appName = typeof linked.definition.meta?.name === 'string' ? linked.definition.meta.name : undefined;
+  // The same for every session: a name written as a reference (`=t('key')`) is the default language's text.
+  const appName = typeof linked.definition.meta?.name === 'string' ? fixedText(linked.definition, linked.definition.meta.name, null) : undefined;
   const handlers = new Map<string, ScriptedHandler>(Object.entries(options.handlers ?? {}));
   const asOf = typeof doc[SAMPLE_AS_OF] === 'string' && asOfProblem(doc[SAMPLE_AS_OF]) === undefined ? (doc[SAMPLE_AS_OF] as unknown as string) : undefined;
   const clock = options.clock ?? new SystemClock();

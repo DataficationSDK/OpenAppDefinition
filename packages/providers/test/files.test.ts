@@ -604,3 +604,26 @@ test('file store: the host\'s check is asked for a file a sample produces for th
   assert.deepEqual(told, ['sample bob']);
   assert.equal(s.list().length, 0);
 });
+
+test('the app’s name a person is shown when asked to share is the default language’s text of a name written as a reference, the same for every session', async () => {
+  const definition = {
+    oad: '0.2',
+    id: 'com.example.trips',
+    version: '1.0.0',
+    meta: { name: "=t('appName')" },
+    localization: { default: 'en', strings: { en: { appName: 'Trip planner' }, ar: { appName: 'مخطط الرحلات' } } },
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
+    capabilities: { share: { contract: 'core:share' } },
+  };
+  const { check } = await import('@openappdefinition/core');
+  const { exampleRegistry } = await import('./helpers.ts');
+  const { providersFor } = await import('../src/index.ts');
+  const checked = check(definition as never, exampleRegistry());
+  assert.ok(checked.linked !== undefined, JSON.stringify(checked.diagnostics.filter((d) => d.severity === 'error')));
+  const person = asks({ answers: { share: { done: true } } });
+  const set = providersFor(checked.linked, { clock: new ManualClock(), newId: counter('n'), interactions: person });
+  const share = set.providers.find((p) => p.contract === 'org.openappdefinition.core:share')!;
+  const instance = await share.connect({}, { app: appA, alias: 'share' });
+  assert.equal(await instance.call('send', { text: 'hello' }, ctx()), true);
+  assert.equal(person.asked()[0]!.app?.name, 'Trip planner');
+});

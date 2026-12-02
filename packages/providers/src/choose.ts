@@ -29,6 +29,7 @@
  * the `interactions` option; without it they fail with
  * `capability.unavailable`.
  */
+import { fixedText } from '@openappdefinition/core';
 import type { Linked } from '@openappdefinition/core';
 import { SystemClock } from '@openappdefinition/runtime';
 import type { AppRef, CapabilityProvider, Clock } from '@openappdefinition/runtime';
@@ -189,7 +190,9 @@ export function providersFor(linked: Linked, options: ProvidersForOptions = {}):
   const demo: DemoProvider[] = [];
   const reference: ReferenceProviders = {};
   // The name a person is shown when asked: the root definition's, as every connection is made for an instance of it.
-  const rootName = typeof linked.definition.meta?.name === 'string' ? linked.definition.meta.name : undefined;
+  // The providers serve every session of the instance alike, so a name written as a reference (`=t('key')`) is the
+  // default language's text, never the characters of the reference.
+  const rootName = typeof linked.definition.meta?.name === 'string' ? fixedText(linked.definition, linked.definition.meta.name, null) : undefined;
   const appName = (): string | undefined => rootName;
   /** The definition of a part path. */
   const nodeAt = (path: string[]): Linked | undefined => path.reduce<Linked | undefined>((node, name) => node?.parts?.[name], linked);
