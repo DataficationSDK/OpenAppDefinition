@@ -13,11 +13,17 @@
  * host's questions to the device through the shell (`shell.device`). It
  * also says there that it shows the host's notifications, which the shell
  * draws (`shell.notices`); opening, dismissing and what the person saw go
- * back to the host. And it says there its time zone and language
- * (`pagePlace`), which the host checks and gives this person's session on
- * this device; the page paints the app with the zone and language the host
- * answers it holds for that session, so that what the app formats itself
- * and what the painter formats agree.
+ * back to the host. And it says there its time zone and languages
+ * (`pagePlace`, `pageLanguages`), with the language the person chose for
+ * this app on this device (`shell.keptLanguage`), which the host checks and
+ * gives this person's session on this device; the page paints the app with
+ * the zone and language the host answers it holds for that session, so that
+ * what the app formats itself and what the painter formats agree. For an
+ * app with `localization` the host also says the language the session shows
+ * the app in and the app's name in it, so the frame, the bar and the title
+ * are the app's from the first moment. A language the person chooses
+ * (`shell.setLanguage`) is told to the host, which moves the session to it,
+ * and every stream the page opens after says it.
  *
  * Every address is relative to the page, whose path carries this person's
  * token, so no request leaves without it and none can name another origin
@@ -29,7 +35,7 @@
  */
 import { connectSession } from '@openappdefinition/view';
 import type { FileRefLike, RemoteSession, ViewTransport } from '@openappdefinition/view';
-import { FONT_FILES, createShell, declinedPermissions, pagePlace, quotedName } from '@openappdefinition/web';
+import { FONT_FILES, createShell, declinedPermissions, pageLanguages, pagePlace, quotedName } from '@openappdefinition/web';
 import type { AppInfoSource, NoticePage, NotificationSource, PagePlace, Shell } from '@openappdefinition/web';
 import type { DeclinedAtLoad } from '@openappdefinition/runtime';
 import { refusalText, refusalWords } from './refusal.ts';
@@ -49,6 +55,7 @@ function filesPath(uri: string, from: { part: readonly string[] } | undefined): 
 
 interface PageData {
   name: string;
+  id: string;
   icon: string | null;
   sections: { view: string; label?: string | null; icon?: string | null }[];
   form: 'card' | 'page';
@@ -67,9 +74,9 @@ const doc = document;
 function readData(): PageData {
   try {
     const v = JSON.parse(doc.getElementById('oad-app')?.textContent ?? '{}') as Partial<PageData>;
-    return { name: String(v.name ?? ''), icon: typeof v.icon === 'string' ? v.icon : null, sections: Array.isArray(v.sections) ? v.sections : [], form: v.form === 'card' ? 'card' : 'page', you: String(v.you ?? ''), developer: v.developer === true, run: typeof v.run === 'number' ? v.run : null, mark: typeof v.mark === 'string' ? v.mark : null };
+    return { name: String(v.name ?? ''), id: typeof v.id === 'string' ? v.id : '', icon: typeof v.icon === 'string' ? v.icon : null, sections: Array.isArray(v.sections) ? v.sections : [], form: v.form === 'card' ? 'card' : 'page', you: String(v.you ?? ''), developer: v.developer === true, run: typeof v.run === 'number' ? v.run : null, mark: typeof v.mark === 'string' ? v.mark : null };
   } catch {
-    return { name: '', icon: null, sections: [], form: 'page', you: '', developer: false, run: null, mark: null };
+    return { name: '', id: '', icon: null, sections: [], form: 'page', you: '', developer: false, run: null, mark: null };
   }
 }
 
@@ -142,6 +149,18 @@ function heldPlace(raw: unknown): PagePlace | undefined {
   return { timeZone: timezone, locale };
 }
 
+/**
+ * The language the host says the session here shows the app in, and the
+ * app's name in it: the frame takes them at once, before the session's first
+ * view arrives. Said only for an app with `localization`.
+ */
+function showIn(raw: unknown): void {
+  if (raw === null || typeof raw !== 'object') return;
+  const { language, direction, name } = raw as Record<string, unknown>;
+  if (typeof language !== 'string' || (direction !== 'ltr' && direction !== 'rtl')) return;
+  shell.setIdentity(typeof name === 'string' && name.trim() !== '' ? { name } : {}, { language, direction });
+}
+
 /** The place to paint with is the one the host holds; a session on screen is painted again with it when it changed. */
 function paintWith(raw: unknown): void {
   const held = heldPlace(raw);
@@ -180,6 +199,9 @@ const notifications: NotificationSource = {
 const shell: Shell = createShell(container, {
   notifications,
   app: { name: data.name, icon: data.icon },
+  ...(data.id === '' ? {} : { appKey: data.id }),
+  // A language the person chooses: the host moves the session here to it, and every stream opened after says it.
+  onLanguage: (language) => void chooseLanguage(language),
   sections: data.sections,
   form: data.form,
   developer: data.developer,
@@ -344,7 +366,10 @@ const life = pageLife({
   mark: data.mark,
   ask: (signal) => askPage(base.href, signal),
   reload: () => location.reload(),
-  closeStream: () => events.close(),
+  closeStream: () => {
+    streamStopped = true;
+    events.close();
+  },
   showEnded: (reason) => {
     letGoOfManifest();
     shell.showEnded(reason);
@@ -484,68 +509,121 @@ function onHost(text: string): void {
   else if (msg['type'] === 'notifications') shell.notices.add(msg['added'], msg['more']);
   else if (msg['type'] === 'notificationsSeen') shell.notices.drop(msg['ids']);
   else if (msg['type'] === 'notificationsCleared') shell.notices.clear();
-  else if (msg['type'] === 'place') paintWith(msg);
+  else if (msg['type'] === 'place') {
+    showIn(msg['shown']);
+    paintWith(msg);
+  }
+}
+
+// A script of this document chooses the app's language with an `oad-language` event on the document, whose `detail` is
+// one of the app's language tags or null: the same as `shell.setLanguage`. No other document can send it.
+doc.addEventListener('oad-language', (event) => {
+  const detail = (event as CustomEvent<unknown>).detail;
+  if (detail === null || typeof detail === 'string') shell.setLanguage(detail);
+});
+
+/**
+ * The language the person chose is said to the host, which moves the
+ * session here to it at once and tells the page what it now shows. The
+ * stream open now still says the choice it opened with, so when it is lost
+ * the page opens the next one itself, at the address that says the new one.
+ */
+async function chooseLanguage(language: string | null): Promise<void> {
+  try {
+    const answer = (await postJson('language', { language })) as Record<string, unknown>;
+    showIn(answer['shown']);
+    paintWith(answer['place']);
+  } catch {
+    // Not said now: the next stream says it.
+  }
 }
 
 // What this browser lets the page do with the device is said in the address of the stream itself, so the host knows it
 // from the first moment of every connection, also for what the app does as it opens. This page always shows the host's
-// notifications, so it always says `notify`. Its language and time zone follow, the zone's own slashes kept.
+// notifications, so it always says `notify`. Its languages (its locale first, then the person's other languages, then
+// the language the person chose for this app after a tilde) and time zone follow, the zone's own slashes kept.
 const can = shell.device.can();
 const said = [can.position ? 'position' : '', can.clipboardWrite ? 'copy' : '', can.clipboardRead ? 'paste' : '', 'notify'].filter((word) => word !== '').join('+');
-const where = [ownPlace.locale, ...ownPlace.timeZone.split('/')].map((part) => encodeURIComponent(part)).join('/');
-const events = new EventSource(at(`events/${said}/${where}`));
-events.addEventListener('open', () => {
-  // Nothing on a stream is acted on, and nothing is sent, until its first event proved it the host's; the connection
-  // is shown as back only then.
-  life.opened();
-});
-events.addEventListener('connection', (event) => {
-  const text = (event as MessageEvent<string>).data;
-  // Not the app's stream, or one that reached an app started in place of the one that served this page: `life` acts on it.
-  if (!life.event('connection', text)) return;
-  let first: Record<string, unknown>;
-  try {
-    first = JSON.parse(text) as Record<string, unknown>;
-  } catch {
-    return;
-  }
-  if (first === null || typeof first !== 'object') return;
-  const id = first['id'];
-  if (typeof id !== 'string') return;
-  // A new stream is a new connection: the session starts again over it once the host says the app is open.
-  stopSession();
-  endDeviceQuestions();
-  // The host shows a new connection every notification not seen yet, so the notices of the stream before are taken down first:
-  // none shows twice, and the line for those beyond the ones shown counts each once.
-  shell.notices.clear();
-  connection = id;
-  lastState = undefined;
-  // The session over this stream is painted with the place the host holds for it.
-  paintWith(first['place']);
-  putBackManifest();
-  shell.setConnection(true);
-});
-events.addEventListener('view', (event) => {
-  const text = (event as MessageEvent<string>).data;
-  if (life.event('view', text)) deliver?.(text);
-});
-events.addEventListener('host', (event) => {
-  const text = (event as MessageEvent<string>).data;
-  if (life.event('host', text)) onHost(text);
-});
-// The host names every event it sends; an unnamed one first on a stream is not the host's.
-events.addEventListener('message', (event) => void life.event('message', (event as MessageEvent<string>).data));
-events.addEventListener('error', () => {
-  // A stream the browser gave up for good (it was answered with something other than a stream) is decided in `life`,
-  // which first stops the page sending anything.
-  life.streamFailed(events.readyState === EventSource.CLOSED);
-  // The session over that stream is over: a new one starts once another stream's first event proved it and the host
-  // says the app is open.
-  stopSession();
-  endDeviceQuestions();
-  connection = undefined;
-  // Nothing is shown about the connection until it is lost. From now on the view that stays is inert and loads nothing
-  // more, until a view is drawn again over a stream that proved itself.
-  letGoOfManifest();
-  shell.setConnection(false);
-});
+function streamAddress(): string {
+  // Each tag is escaped on its own: the commas and the tilde between them are what the host reads them by.
+  const languages = [ownPlace.locale, ...pageLanguages().filter((l) => l !== ownPlace.locale)].slice(0, 8).map((tag) => encodeURIComponent(tag)).join(',');
+  const chosen = shell.keptLanguage();
+  const where = [`${languages}${chosen === null ? '' : `~${encodeURIComponent(chosen)}`}`, ...ownPlace.timeZone.split('/').map((part) => encodeURIComponent(part))].join('/');
+  return at(`events/${said}/${where}`);
+}
+/** How long the page waits before it opens a stream in place of one that was lost, as the host tells the browser to. */
+const STREAM_RETRY_MS = 2000;
+let events = new EventSource(streamAddress());
+/** Set once the page stopped its stream for good; no stream is opened after. */
+let streamStopped = false;
+listen(events);
+
+/** Acts on what arrives on a stream of the page. */
+function listen(stream: EventSource): void {
+  stream.addEventListener('open', () => {
+    // Nothing on a stream is acted on, and nothing is sent, until its first event proved it the host's; the connection
+    // is shown as back only then.
+    life.opened();
+  });
+  stream.addEventListener('connection', (event) => {
+    const text = (event as MessageEvent<string>).data;
+    // Not the app's stream, or one that reached an app started in place of the one that served this page: `life` acts on it.
+    if (!life.event('connection', text)) return;
+    let first: Record<string, unknown>;
+    try {
+      first = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (first === null || typeof first !== 'object') return;
+    const id = first['id'];
+    if (typeof id !== 'string') return;
+    // A new stream is a new connection: the session starts again over it once the host says the app is open.
+    stopSession();
+    endDeviceQuestions();
+    // The host shows a new connection every notification not seen yet, so the notices of the stream before are taken down first:
+    // none shows twice, and the line for those beyond the ones shown counts each once.
+    shell.notices.clear();
+    connection = id;
+    lastState = undefined;
+    // The session over this stream is painted with the place the host holds for it, and named in its language.
+    showIn(first['shown']);
+    paintWith(first['place']);
+    putBackManifest();
+    shell.setConnection(true);
+  });
+  stream.addEventListener('view', (event) => {
+    const text = (event as MessageEvent<string>).data;
+    if (life.event('view', text)) deliver?.(text);
+  });
+  stream.addEventListener('host', (event) => {
+    const text = (event as MessageEvent<string>).data;
+    if (life.event('host', text)) onHost(text);
+  });
+  // The host names every event it sends; an unnamed one first on a stream is not the host's.
+  stream.addEventListener('message', (event) => void life.event('message', (event as MessageEvent<string>).data));
+  stream.addEventListener('error', () => {
+    // A stream the browser gave up for good (it was answered with something other than a stream) is decided in `life`,
+    // which first stops the page sending anything.
+    life.streamFailed(stream.readyState === EventSource.CLOSED);
+    // The session over that stream is over: a new one starts once another stream's first event proved it and the host
+    // says the app is open.
+    stopSession();
+    endDeviceQuestions();
+    connection = undefined;
+    // Nothing is shown about the connection until it is lost. From now on the view that stays is inert and loads nothing
+    // more, until a view is drawn again over a stream that proved itself.
+    letGoOfManifest();
+    shell.setConnection(false);
+    // A stream whose address no longer says what the page says now (the person chose another language since it opened)
+    // is not left to connect again at its old address: the page opens the next one itself, after the same wait.
+    if (stream === events && stream.readyState !== EventSource.CLOSED && streamAddress() !== stream.url) {
+      stream.close();
+      setTimeout(() => {
+        if (streamStopped || stream !== events) return;
+        events = new EventSource(streamAddress());
+        listen(events);
+      }, STREAM_RETRY_MS);
+    }
+  });
+}

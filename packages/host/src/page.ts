@@ -195,8 +195,14 @@ export function fontFiles(): Map<string, Buffer> {
 
 /** What the page is told before its script runs, as a JSON data block (never run as script). */
 export interface PageData {
-  /** The app's name, as the app gives it; the shell cleans it again for display. */
+  /**
+   * The app's name, as the person in front of the host reads it, until the
+   * page is told the language of its own session; the shell cleans it again
+   * for display.
+   */
   name: string;
+  /** The definition's `id`: what the page keeps on this device for the app (the sidebar folded, a chosen language) is kept under it. */
+  id: string;
   /** The app's semantic icon name (`meta.icon`), or null. */
   icon: string | null;
   /** The app's main sections, so the frame does not change when the first tree arrives. */

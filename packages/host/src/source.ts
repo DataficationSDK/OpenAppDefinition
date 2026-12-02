@@ -37,6 +37,7 @@ import type { SampleDocument } from '@openappdefinition/providers';
 import type { Principal } from '@openappdefinition/runtime';
 import { AssetBytes, takeApartAssets } from '@openappdefinition/web';
 import { HostError, messageOf } from './errors.ts';
+import { MAX_PAGE_LANGUAGES, localeSaid } from './place.ts';
 import { limitWords, sizeWords } from './text.ts';
 import { readConfig } from './assemble.ts';
 
@@ -72,6 +73,16 @@ export interface AppSource {
    * is false, and leaving out a required one fails the load.
    */
   without?: string[];
+  /**
+   * The languages of the person in front of this host, in their order of
+   * preference (BCP 47 tags in canonical form, at most 8): the languages of a
+   * session whose page says none of its own, and of what the host prints in
+   * the terminal. Default: the locale of this process alone. An app with
+   * `localization` is shown in the language chosen from them; one without is
+   * unchanged. Never an agent's session, which reads the app's default
+   * language.
+   */
+  languages?: string[];
   /**
    * Read only what belongs to the app, whatever the other options say. The
    * app's folder is the folder of the definition's real path (symbolic links
@@ -148,6 +159,8 @@ export interface LoadedSource {
   config: Record<string, unknown>;
   /** Capabilities left unbound, as `AppSource.without` named them. */
   without: string[];
+  /** `AppSource.languages`, checked; undefined when none were given. */
+  languages?: string[];
   /** Problems that did not stop the load: unreadable registry files, sample entries that do not fit. */
   warnings: string[];
   /** Warnings of the definition's checks. */
@@ -944,6 +957,15 @@ function describeDiagnostics(diagnostics: readonly Diagnostic[]): string {
 
 const CAPABILITY_NAME = /^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*){0,16}$/;
 
+/** The person's languages as `AppSource.languages` gives them: each a tag in canonical form, as a page's are checked. */
+function readLanguages(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_PAGE_LANGUAGES || !value.every((t) => typeof t === 'string' && localeSaid(t) === t)) {
+    throw new HostError('host.options', `languages must be a list of 1 to ${MAX_PAGE_LANGUAGES} language tags in their canonical form, such as ar-EG or en.`);
+  }
+  return [...new Set(value as string[])];
+}
+
 function readWithout(value: unknown): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > 64 || !value.every((n) => typeof n === 'string' && n.length <= 256 && CAPABILITY_NAME.test(n))) {
@@ -1115,6 +1137,7 @@ export async function loadSource(source: AppSource, bounds: LoadBounds = {}): Pr
     }
   }
   const without = readWithout(source.without);
+  const languages = readLanguages(source.languages);
   const people = peopleOf(source);
   const person = people[0]!.principal;
   const config = readConfig(source.config);
@@ -1179,6 +1202,7 @@ export async function loadSource(source: AppSource, bounds: LoadBounds = {}): Pr
       people,
       config,
       without,
+      ...(languages === undefined ? {} : { languages }),
       warnings,
       diagnostics: checked.diagnostics.filter((d) => d.severity !== 'error'),
       assetBytes: pictures,

@@ -4,7 +4,11 @@
  * every other control character becomes a space, and characters that change
  * text direction or are invisible are removed, so an app cannot move the
  * cursor, recolour or clear the screen, rewrite an earlier line or forge a
- * prompt.
+ * prompt. Direction marks and isolates go too: a text an app puts together
+ * holds isolates around the values it inserts, which a terminal does not
+ * read. The zero width non-joiner and joiner (U+200C, U+200D) are kept: they
+ * are part of how Persian and other languages are written, and of emoji
+ * made of several.
  */
 
 /** A character class from code point ranges, so the source holds no unusual characters. */
@@ -32,7 +36,8 @@ const INVISIBLE = new RegExp(
     [0x115f, 0x1160],
     [0x17b4, 0x17b5],
     [0x180e, 0x180e],
-    [0x200b, 0x200f],
+    [0x200b, 0x200b],
+    [0x200e, 0x200f],
     [0x202a, 0x202e],
     [0x2060, 0x206f],
     [0x3164, 0x3164],

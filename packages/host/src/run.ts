@@ -17,13 +17,14 @@
  *   GET  /<token>/oad/fonts/<file>          the bundled typefaces
  *   GET  /<token>/events                    server-sent events: `connection`, `view`, `host`
  *   GET  /<token>/events/<can>              the same, for a page that says what it can do: `position`, `copy`, `paste`, `notify`, joined by `+`
- *   GET  /<token>/events/<can>/<locale>/<zone>  the same, for a page that also says its language and time zone, the zone's slashes kept (place.ts)
+ *   GET  /<token>/events/<can>/<languages>/<zone>  the same, for a page that also says its languages and time zone, the zone's slashes kept (place.ts)
  *   POST /<token>/view/<connection>         one view session protocol message
  *   POST /<token>/answer                    `{ id, answer, connection? }` for a request to this person
  *   POST /<token>/device/<connection>       `{ position, clipboardWrite, clipboardRead, notify }`: what the page can do, said after it connected
  *   POST /<token>/notifications             `{ do, ... }`: this person's notifications: list, seen, dismiss, open, clear
  *   POST /<token>/info                      `{ part, ... }`: App info, read as this person
  *   POST /<token>/reopen                    `{ allow }`: open again with declined requests allowed
+ *   POST /<token>/language                  `{ language }`: the language this person chose for the app here, or null to follow their own
  *   GET  /<token>/files/<uri>               a stored file this instance was given
  *   GET  /<token>/files/<part>/.../asset:<name>  a picture the app carries: the asset of that name in the
  *                                           definition of the part (none for the app itself); for everyone it is served to
@@ -47,12 +48,12 @@ import type { AgentServer, EndReason } from '@openappdefinition/mcp';
 import type { App, ApprovalContext, ApprovalRequest, Approver, Clock, DeclinedAtLoad, Decision, HostConfig, LoadResult, Principal, Surface } from '@openappdefinition/runtime';
 import { createSession, serveSession, surfaceForm } from '@openappdefinition/view';
 import type { LocalSession, SessionServer, ViewTransport } from '@openappdefinition/view';
-import { joinAssets, looksLikeAssetRef } from '@openappdefinition/core';
-import type { AssetEntry } from '@openappdefinition/core';
+import { fixedText, joinAssets, languageSetting, looksLikeAssetRef } from '@openappdefinition/core';
+import type { AssetEntry, Definition } from '@openappdefinition/core';
 import { AssetBytes, assetEntryAt, sectionsOf } from '@openappdefinition/web';
 import { agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
 import type { AgentOptions, Delegation } from './agent.ts';
-import { DEFAULT_CLOSE_MS, agentFiles, assembleHost, checkInstance, checkPeople, loadFailure, loadInstance, sameRoles, servedSurfaces, settleWork } from './assemble.ts';
+import { AGENT_ENV, DEFAULT_CLOSE_MS, agentFiles, assembleHost, checkInstance, checkPeople, loadFailure, loadInstance, sameRoles, servedSurfaces, settleWork } from './assemble.ts';
 import type { Assembled, HostBounds } from './assemble.ts';
 import { openAppData } from './data.ts';
 import type { AppData } from './data.ts';
@@ -71,7 +72,7 @@ import { MARK_HEADER, RUN_HEADER } from './browser/rejoin.ts';
 import { FILE_CSP, PAGE_CSS, fontFiles, iconSvg, manifestJson, pageBundle, pageCsp, pageHtml } from './page.ts';
 import type { PageData } from './page.ts';
 import { painterControls } from './painter.ts';
-import { placeOf, placeSaid, samePlace } from './place.ts';
+import { hostPlace, languagesOf, localeSaid, placeOf, placeSaid, samePlace } from './place.ts';
 import type { Place } from './place.ts';
 import { PageViews } from './shown.ts';
 import type { PageView } from './shown.ts';
@@ -260,7 +261,12 @@ export interface PersonAddresses {
 }
 
 export interface RunningApp {
-  /** The app's name as the definition gives it (`meta.name`), not cleaned: a caller that prints it cleans it. */
+  /**
+   * The app's name (`meta.name`) as the person in front of this host reads
+   * it: for an app with `localization`, in the language chosen from the
+   * host's own languages (`AppSource.languages`, else this process's
+   * locale). Not cleaned: a caller that prints it cleans it.
+   */
   name: string;
   /** The definition's `id`. */
   readonly id: string;
@@ -437,6 +443,33 @@ function personIdOf(p: Principal | undefined): string | undefined {
   return undefined;
 }
 
+/** The language a session in a place shows the app in, as the runtime works it out, and the app's name in that language. */
+export interface ShownIn {
+  /** One of the app's own language tags, or null for an app without `localization`. */
+  language: string | null;
+  direction: 'ltr' | 'rtl';
+  /** The app's name (`meta.name`) as a person in that place reads it. */
+  name: string;
+}
+
+/**
+ * The shown language of a session in `place` and the app's name in it: the
+ * rule the runtime applies to the session (`languageSetting`), worked out
+ * here so a page knows it before the session has opened. For an app without
+ * `localization`, no language, left to right, and the name as written.
+ */
+export function shownIn(definition: Definition, place: Place): ShownIn {
+  const raw = (definition as { meta?: { name?: unknown } }).meta?.name;
+  const name = typeof raw === 'string' ? raw : '';
+  let setting: { language: string | null; direction: 'ltr' | 'rtl' };
+  try {
+    setting = languageSetting(definition, languagesOf(place), place.language ?? null);
+  } catch {
+    setting = { language: null, direction: 'ltr' };
+  }
+  return { language: setting.language, direction: setting.direction, name: setting.language === null ? name : fixedText(definition, name, setting.language) };
+}
+
 /** `Content-Disposition` for a stored file: inline only for media a browser shows without running anything. */
 function disposition(name: string, mediaType: string): string {
   const type = mediaType.split(';')[0]!.trim().toLowerCase();
@@ -522,6 +555,8 @@ interface Seat {
    * here paints with it.
    */
   place?: Place;
+  /** The place the session here was loaded with or last moved to, so that only what changed is given to it again. */
+  given?: Place;
 }
 
 interface AgentSession {
@@ -815,8 +850,10 @@ class AppServer {
       this.agentSecret = new Secret(this.agentToken);
     }
     const meta = (this.source.definition as { meta?: { name?: unknown; icon?: unknown } }).meta ?? {};
-    // The app's name as the page's title, cleaned as the terminal cleans text from a definition.
-    this.appName = terminalText(typeof meta.name === 'string' ? meta.name : '', 120).trim() || 'App';
+    // The app's name as the person in front of this host reads it (the host's own languages), until a page says its own:
+    // the page's first title, its manifest and the host's words to a person. Cleaned as the terminal cleans text from a definition.
+    const ownName = shownIn(this.source.definition, hostPlace(this.source.languages)).name;
+    this.appName = terminalText(ownName, 120).trim() || 'App';
     const icon = typeof meta.icon === 'string' ? meta.icon : null;
     const fonts = fontFiles();
     this.statics = new Map([
@@ -834,7 +871,7 @@ class AppServer {
         // A seat's token and mark are made together, each from its own random bytes, and travel together.
         const keys = takeover?.tokens.get(seatKey(person.id, device)) ?? { token: newSecret(), mark: newSecret() };
         const token = keys.token;
-        const data: PageData = { name: typeof meta.name === 'string' ? meta.name : '', icon, sections, form: surfaceForm(this.source.definition), you: person.id, developer: this.developer, run: this.run, mark: keys.mark };
+        const data: PageData = { name: ownName, id: (this.source.definition as { id?: unknown }).id as string, icon, sections, form: surfaceForm(this.source.definition), you: person.id, developer: this.developer, run: this.run, mark: keys.mark };
         this.seats.push({
           person,
           device,
@@ -953,10 +990,9 @@ class AppServer {
     return `${this.listening!.origin}/${seat.token}/`;
   }
 
-  /** The app's name as the definition gives it, not cleaned. */
+  /** The app's name as the person in front of this host reads it (in the host's own languages), not cleaned. */
   get definitionName(): string {
-    const name = (this.source.definition as { meta?: { name?: unknown } }).meta?.name;
-    return typeof name === 'string' ? name : '';
+    return shownIn(this.source.definition, this.assembled.place).name;
   }
 
   get agentUrl(): string {
@@ -1210,6 +1246,7 @@ class AppServer {
     seat.declined = undefined;
     this.setStatus(seat, { state: 'loading' });
     const owner = seat.person.owner;
+    seat.given = seat.place ?? this.assembled.place;
     const result: LoadResult = await loadInstance(this.assembled, this.source, this.data, {
       principal: seat.person.principal,
       device: seat.device,
@@ -1301,7 +1338,25 @@ class AppServer {
     } catch {
       return;
     }
-    const patch = { ...(env['timezone'] === place.timezone ? {} : { timezone: place.timezone }), ...(env['locale'] === place.locale ? {} : { locale: place.locale }) };
+    // An app with `localization` shows a locale of its own in `env.locale` (the one its texts are formatted in), so
+    // there the locale the session was given is what is compared; so are the languages and the chosen language.
+    const given = seat.given ?? this.assembled.place;
+    let localized = false;
+    try {
+      localized = app.language().language !== null;
+    } catch {
+      localized = false;
+    }
+    const languages = languagesOf(place);
+    const before = languagesOf(given);
+    const saidLanguages = place.languages !== undefined || given.languages !== undefined;
+    const patch = {
+      ...(env['timezone'] === place.timezone ? {} : { timezone: place.timezone }),
+      ...((localized ? given.locale : env['locale']) === place.locale ? {} : { locale: place.locale }),
+      ...(saidLanguages && (languages.length !== before.length || languages.some((l, i) => l !== before[i])) ? { languages } : {}),
+      ...((given.language ?? null) === (place.language ?? null) ? {} : { language: place.language ?? null }),
+    };
+    seat.given = place;
     if (Object.keys(patch).length === 0) return;
     try {
       app.setEnvironment(patch);
@@ -1589,10 +1644,13 @@ class AppServer {
     seat.place = place;
     // The mark proves the stream the host's; the run number tells a page that connects again whether the app it loaded is the one that serves now.
     // The place is the one the host holds for the session here, which the page paints with.
-    this.send(conn, 'connection', JSON.stringify({ id: conn.id, run: this.run, mark: seat.mark, place }));
+    // For an app with `localization`, `shown` is the language the session here shows the app in and the app's name in
+    // it, so the page names the app and turns its frame before the session has opened.
+    const shown = this.shownFor(place);
+    this.send(conn, 'connection', JSON.stringify({ id: conn.id, run: this.run, mark: seat.mark, place, ...(shown === undefined ? {} : { shown }) }));
     if (moved) {
       // The other pages here paint with the place the session now runs in.
-      const text = JSON.stringify({ type: 'place', ...place });
+      const text = JSON.stringify({ type: 'place', ...place, ...(shown === undefined ? {} : { shown }) });
       for (const other of seat.pages.values()) if (other !== conn) this.send(other, 'host', text);
     }
     this.followPlace(seat);
@@ -1603,6 +1661,37 @@ class AppServer {
     this.log(`a page connected for ${seat.person.name} (${seat.pages.size} open)`);
     if (can !== NO_ABILITIES) this.logAbilities(conn);
     this.pagesChanged(seat);
+  }
+
+  /** What a page is told of the language a session in `place` shows the app in; undefined for an app without `localization`. */
+  private shownFor(place: Place): ShownIn | undefined {
+    const shown = shownIn(this.source.definition, place);
+    return shown.language === null ? undefined : shown;
+  }
+
+  /**
+   * The language this person chose for the app on this device, said by one of
+   * their pages: a tag checked as a page's languages are (the runtime takes it
+   * only when it is one of the app's own), or null to follow their own
+   * languages again. The session here is moved to it, and every page here is
+   * told, as for a place said on a stream; the page that said it keeps it and
+   * says it in the address of every stream it opens after.
+   */
+  private chooseLanguage(seat: Seat, v: Record<string, unknown>, res: ServerResponse): void {
+    const raw = v['language'];
+    const chosen = raw === null ? null : typeof raw === 'string' ? localeSaid(raw) : undefined;
+    if (chosen === undefined) return plain(res, 400, 'Send a language tag, or null.');
+    const { language: _before, ...rest } = seat.place ?? this.assembled.place;
+    const place: Place = chosen === null ? rest : { ...rest, language: chosen };
+    const moved = seat.place === undefined || !samePlace(seat.place, place);
+    seat.place = place;
+    this.followPlace(seat);
+    const shown = this.shownFor(place);
+    if (moved) {
+      const text = JSON.stringify({ type: 'place', ...place, ...(shown === undefined ? {} : { shown }) });
+      for (const page of seat.pages.values()) this.send(page, 'host', text);
+    }
+    json(res, 200, { place, ...(shown === undefined ? {} : { shown }) });
   }
 
   // Routing
@@ -1677,7 +1766,7 @@ class AppServer {
       return notFound(res);
     }
     if (method === 'POST') {
-      const kind = rest.length === 2 && (rest[0] === 'view' || rest[0] === 'device') ? rest[0] : rest.length === 1 && ['answer', 'upload', 'info', 'reopen', 'notifications'].includes(rest[0]!) ? rest[0]! : undefined;
+      const kind = rest.length === 2 && (rest[0] === 'view' || rest[0] === 'device') ? rest[0] : rest.length === 1 && ['answer', 'upload', 'info', 'reopen', 'notifications', 'language'].includes(rest[0]!) ? rest[0]! : undefined;
       if (kind === undefined) return notFound(res);
       if (!isJsonContentType(req.headers['content-type'])) return plain(res, 415, 'Send JSON.');
       void this.post(seat, kind, rest[1], req, res).catch((e: unknown) => {
@@ -1846,6 +1935,7 @@ class AppServer {
       return this.reopen(seat, v, res);
     }
     if (kind === 'notifications') return this.noticeRequest(seat, v, res);
+    if (kind === 'language') return this.chooseLanguage(seat, v, res);
     const app = seat.app;
     if (app === undefined || seat.state !== 'ready') return plain(res, 503, 'The app is not open here.');
     const answer = await answerInfo(app, v, { developer: this.developer, ...(seat.person.owner ? { download: this.downloadName() } : {}) });
@@ -2157,7 +2247,7 @@ class AppServer {
    * again means a new session and a new adapter.
    */
   private async startAgentSession(req: IncomingMessage, res: ServerResponse, message: unknown): Promise<void> {
-    const loaded = await this.assembled.host.load(this.source.definition, { principal: this.agent!, instance: this.data.instance });
+    const loaded = await this.assembled.host.load(this.source.definition, { principal: this.agent!, instance: this.data.instance, env: AGENT_ENV });
     if (!loaded.ok) {
       this.log(`the agent's session did not open: ${loaded.error.message.split('\n')[0]}`);
       return json(res, 503, { jsonrpc: '2.0', error: { code: -32000, message: 'The agent holds no access to this app now.' }, id: null });

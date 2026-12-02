@@ -20,7 +20,7 @@ import type { AppData } from './data.ts';
 import { HostError, messageOf } from './errors.ts';
 import type { LoadedSource } from './source.ts';
 import { MAX_DEVICES } from './source.ts';
-import { hostPlace, samePlace } from './place.ts';
+import { hostPlace, languagesOf, samePlace } from './place.ts';
 import type { Place } from './place.ts';
 import { terminalText } from './text.ts';
 import { WaitingUploads, membersShare } from './uploads.ts';
@@ -360,7 +360,7 @@ export function assembleHost(source: LoadedSource, data: AppData, options: Assem
   data.holdWakesWhile(() => work.busy);
   const runner = createNodeCodeRunner();
   // The machine's zone and language: the host's own environment, and every session's unless its page says its own place.
-  const place = hostPlace();
+  const place = hostPlace(source.languages);
   const supplied = options.config ?? {};
   const config: HostConfig = {
     registry: source.registry,
@@ -380,7 +380,7 @@ export function assembleHost(source: LoadedSource, data: AppData, options: Assem
       const key = [...ctx.part, ctx.alias, ctx.field].join('.');
       return Object.hasOwn(supplied, key) ? supplied[key] : undefined;
     },
-    env: { timezone: place.timezone, locale: place.locale, online, host: { name: 'oad-host', version: VERSION } },
+    env: { timezone: place.timezone, locale: place.locale, ...(place.languages === undefined ? {} : { languages: [...place.languages] }), online, host: { name: 'oad-host', version: VERSION } },
     ...(options.surfaces === undefined ? {} : { surfaces: [...options.surfaces] }),
     ...(options.controls === undefined ? {} : { controls: options.controls }),
     // A person on every device they may have, with as many agent sessions beside them as the host serves.
@@ -491,7 +491,7 @@ export async function loadInstance(assembled: Assembled, source: LoadedSource, d
   // The session's own place, for each field where it is not the host's.
   const own = assembled.place;
   const at = options.place;
-  const env = at === undefined || samePlace(at, own) ? undefined : { ...(at.timezone === own.timezone ? {} : { timezone: at.timezone }), ...(at.locale === own.locale ? {} : { locale: at.locale }) };
+  const env = at === undefined || samePlace(at, own) ? undefined : placeEnv(at, own);
   return assembled.host.load(source.definition, {
     principal,
     instance: data.instance,
@@ -501,6 +501,31 @@ export async function loadInstance(assembled: Assembled, source: LoadedSource, d
     ...(env === undefined ? {} : { env }),
   });
 }
+
+/**
+ * The session's own environment for a place: each field where it is not the
+ * host's. A page that said its locale alone has the person's languages
+ * `[locale]`, so the host's own languages do not stand for them.
+ */
+export function placeEnv(at: Place, own: Place): { timezone?: string; locale?: string; languages?: string[]; language?: string } {
+  const languages = languagesOf(at);
+  const ownLanguages = languagesOf(own);
+  const sameLanguages = languages.length === ownLanguages.length && languages.every((l, i) => l === ownLanguages[i]);
+  return {
+    ...(at.timezone === own.timezone ? {} : { timezone: at.timezone }),
+    ...(at.locale === own.locale ? {} : { locale: at.locale }),
+    ...(sameLanguages || (at.languages === undefined && own.languages === undefined) ? {} : { languages }),
+    ...(at.language === undefined ? {} : { language: at.language }),
+  };
+}
+
+/**
+ * The environment of an agent's session: no person reads its texts, so it
+ * has no languages of a person, and an app with `localization` is in its
+ * default language there whatever the languages of the host, its pages or
+ * the machine are. An app without `localization` is unchanged.
+ */
+export const AGENT_ENV: Readonly<{ languages: string[] }> = Object.freeze({ languages: Object.freeze([]) as unknown as string[] });
 
 /** The keys of the grant requests a failed load was missing, as the report names them. */
 export function missingRequired(result: LoadResult): string[] {

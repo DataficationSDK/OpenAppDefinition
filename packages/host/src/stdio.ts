@@ -19,7 +19,7 @@ import type { App, ApprovalRequest, Approver, Decision } from '@openappdefinitio
 import { requestKey } from '@openappdefinition/web';
 import { agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
 import type { AgentOptions } from './agent.ts';
-import { agentFiles, assembleHost, checkInstance, checkPeople, closeMsOf, loadFailure, loadInstance, missingRequired, servedSurfaces, settleWork } from './assemble.ts';
+import { AGENT_ENV, agentFiles, assembleHost, checkInstance, checkPeople, closeMsOf, loadFailure, loadInstance, missingRequired, servedSurfaces, settleWork } from './assemble.ts';
 import type { Assembled } from './assemble.ts';
 import { openAppData } from './data.ts';
 import type { AppData } from './data.ts';
@@ -113,7 +113,7 @@ export async function serveAgentStdio(options: AgentStdioOptions): Promise<Serve
     const delegation = delegateToAgent(data.grants, app.ref, source.linked, source.person, agent, options.agent);
     if (delegation.ignored.length > 0) log(`the agent surface does not offer ${delegation.ignored.length} of the names asked for; they were left out`);
     log(`the agent may use ${delegation.actions.length} tools and read ${delegation.resources.length} resources`);
-    const loaded = await assembled.host.load(source.definition, { principal: agent, instance: data.instance });
+    const loaded = await assembled.host.load(source.definition, { principal: agent, instance: data.instance, env: AGENT_ENV });
     if (!loaded.ok) throw new HostError('host.agent', `The agent's session could not be opened: ${loaded.error.message}`);
     agentApp = loaded.app;
   } catch (e) {
