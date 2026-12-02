@@ -72,6 +72,8 @@ export interface AppSource {
   config?: Record<string, unknown>;
   /** Capabilities to leave unbound, by alias (or part.alias). */
   without?: string[];
+  /** The languages of the person in front of the host, in order of preference; by default this process's locale alone. */
+  languages?: string[];
 }
 
 export interface AgentOptions {
@@ -146,7 +148,7 @@ export interface PersonAddresses {
 }
 
 export interface RunningApp {
-  /** The app's name as the definition gives it, not cleaned: a caller that prints it cleans it. */
+  /** The app's name as the person in front of the host reads it (in its languages), not cleaned: a caller that prints it cleans it. */
   name: string;
   /** The definition's id and version, which the host gives. */
   readonly id?: string;

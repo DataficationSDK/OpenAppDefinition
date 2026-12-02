@@ -1,5 +1,5 @@
 /** `oad validate <file>...`: check documents and report their diagnostics. */
-import { assetLocationWarning, assetsWithLocation, escapePointerToken } from '@openappdefinition/core';
+import { assetLocationWarning, assetsWithLocation, escapePointerToken, languageCoverage } from '@openappdefinition/core';
 import type { Diagnostic } from '@openappdefinition/core';
 import { UsageError, expectPositionals, parseArgs } from '../args.ts';
 import type { OptionSpecs } from '../args.ts';
@@ -7,7 +7,7 @@ import { EXIT_OK, EXIT_PROBLEM, EXIT_USAGE, registries, shown } from '../context
 import type { Context } from '../context.ts';
 import { checkDocument, checkSidecar, counts, formatDiagnostic, inputDiagnostic, kindOf, missingHint, plural, sidecarKind } from '../document.ts';
 import { InputError, readCapped, parseJson } from '../files.ts';
-import { json } from '../text.ts';
+import { inline, json } from '../text.ts';
 
 export const VALIDATE_OPTIONS: OptionSpecs = {
   help: {},
@@ -25,6 +25,35 @@ interface FileResult {
   diagnostics: Diagnostic[];
   /** Set when the file could not be read at all. */
   unreadable?: string;
+  /** For a definition whose `localization.strings` holds more than one language: how many of the default language's keys each has a text for. */
+  languages?: LanguageCount[];
+}
+
+/** How many of the default language's keys one language of a definition has a text for. */
+interface LanguageCount {
+  language: string;
+  default: boolean;
+  /** Keys of the default language a person shown this language reads in it (or in a table of the same language and script). */
+  texts: number;
+  /** Keys of the default language. */
+  keys: number;
+}
+
+/**
+ * For each language of a definition whose `localization.strings` holds more
+ * than one, how many keys of the default language it has a text for, as
+ * core counts them (`languageCoverage`, the rule of the
+ * `localization.untranslated` warning). Undefined for any other document,
+ * and for a table that cannot be read.
+ */
+export function languageCounts(doc: unknown): LanguageCount[] | undefined {
+  try {
+    const coverage = languageCoverage(doc);
+    if (coverage.length < 2) return undefined;
+    return coverage.map((c) => ({ language: c.language, default: c.isDefault, texts: c.texts, keys: c.of }));
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -70,7 +99,8 @@ export async function validateCommand(argv: readonly string[], ctx: Context): Pr
     const result = sidecar !== undefined ? { diagnostics: await checkSidecar(doc, sidecar) } : checkDocument(doc, path, await regs.for(path));
     if (sidecar === undefined && kindOf(doc, path) === 'definition') result.diagnostics = [...result.diagnostics, ...locationWarnings(doc)];
     const { errors, warnings } = counts(result.diagnostics);
-    const entry: FileResult = { file, kind: sidecar ?? kindOf(doc, path), ok: errors === 0 && (!strict || warnings === 0), errors, warnings, diagnostics: result.diagnostics };
+    const languages = sidecar === undefined && kindOf(doc, path) === 'definition' ? languageCounts(doc) : undefined;
+    const entry: FileResult = { file, kind: sidecar ?? kindOf(doc, path), ok: errors === 0 && (!strict || warnings === 0), errors, warnings, diagnostics: result.diagnostics, ...(languages === undefined ? {} : { languages }) };
     results.push(entry);
     const hint = missingHint(doc, result.diagnostics);
     if (hint !== undefined) hints.set(entry, hint);
@@ -92,6 +122,7 @@ export async function validateCommand(argv: readonly string[], ctx: Context): Pr
       for (const d of r.diagnostics) ctx.out(`${formatDiagnostic(d, p)}\n`);
       const hint = hints.get(r);
       if (hint !== undefined) ctx.out(`${hint}\n`);
+      for (const l of r.languages ?? []) ctx.out(`${shown(r.file)}: ${inline(l.language, 40)}${l.default ? ' (the default language)' : ''} has a text for ${l.texts} of the ${plural(l.keys, 'key')}\n`);
       const what = r.kind ?? 'document';
       const tally = `${plural(r.errors, 'error')}, ${plural(r.warnings, 'warning')}`;
       const verdict = r.ok ? p('green', 'passes') : p('red', 'fails');

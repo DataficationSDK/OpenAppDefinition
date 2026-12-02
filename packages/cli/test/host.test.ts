@@ -542,3 +542,31 @@ test('run names the app as the host gives it, not as it reads the definition its
   assert.match(r.stdout, /^Running A name the host gives\S+\.\n/);
   assert.ok(!r.stdout.includes(ESC), 'cleaned as every other text');
 });
+
+test('--language gives the host the languages of the person who runs it, for run and approve; a tag that is not canonical is refused, and serve-mcp, an agent, takes none', async () => {
+  const s = standIn({ name: 'مخطط \u2068الرحلات\u2069 \u200fمی\u200cخواهم' });
+  const sig = signals();
+  const pending = run(['run', FILE, '--language', 'ar-EG,en'], { host: s.host, onSignal: sig.onSignal });
+  await until(sig.subscribed);
+  sig.fire('SIGINT');
+  const r = await pending;
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(withoutLog(s.calls.runApp[0]!), { definition: ABS, languages: ['ar-EG', 'en'] });
+  // The name the host gives, as the person reads it: isolates and marks are not printed, the joiner is kept.
+  assert.ok(r.stdout.includes('مخطط الرحلات می\u200cخواهم'), r.stdout);
+  assert.doesNotMatch(r.stdout, /[\u200e\u200f\u2066-\u2069]|\\u2068|\\u200f/);
+
+  const a = standIn();
+  const approved = await run(['approve', FILE, '--language', 'ar'], { host: a.host, stdin: Readable.from([]) });
+  assert.equal(approved.code, 0, approved.stderr);
+  const { input: _i, output: _o, ...rest } = a.calls.approve[0]!;
+  assert.deepEqual(rest, { definition: ABS, languages: ['ar'] });
+
+  for (const bad of ['ar_EG', 'en-us', 'ar,', 'a,b,c,d,e,f,g,h,i'.replace(/[a-i]/g, (c) => `${c}${c}`)]) {
+    const refused = await run(['run', FILE, '--language', bad], { host: standIn().host });
+    assert.equal(refused.code, 2, bad);
+    assert.match(refused.stderr, /--language takes 1 to 8 language tags/, bad);
+  }
+  const agent = await run(['serve-mcp', FILE, '--language', 'ar'], { host: standIn().host, stdin: Readable.from([]) });
+  assert.equal(agent.code, 2, 'an agent reads the app’s default language');
+});

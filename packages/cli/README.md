@@ -659,6 +659,7 @@ on standard error, one line each.
 | `--dev` | show the developer part of App info: the resolution report and the log |
 | `--open` | open the owner's address in the default browser |
 | `--offline` | start with no network connection: `env.online` is false and every service the app reaches fails as unreachable, while device capabilities keep working |
+| `--language <tag,tag>` | the languages of the person who runs it, in order of preference (`ar-EG,en`): an app that carries its texts in several languages is shown in the one chosen from them in the terminal and on a page that says none of its own (default: this computer's locale). A page in a browser says its browser's languages; an agent always reads the app's default language. Also taken by `oad approve` |
 | `--watch` | watch the definition and the sample document, and start the new version at the same addresses when they change (see below) |
 
 The colour mode follows the system's setting; `--mode` is no longer taken,

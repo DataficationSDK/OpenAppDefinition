@@ -8,7 +8,13 @@
  * printed for people passes through `inline` (one line) or `block` (several
  * lines), which replace those characters with visible escapes such as
  * `\u001b`. Showing them, rather than dropping them, lets a reader see that
- * the file holds something unusual.
+ * the file holds something unusual. Two kinds are treated otherwise. Direction
+ * marks and isolates are dropped from printed text: a text an app puts
+ * together holds isolates around the values it inserts, and they say nothing
+ * to a reader of a terminal (JSON output still escapes them, so its values
+ * are unchanged). The zero width non-joiner and joiner (U+200C, U+200D) are
+ * kept as they are: they are part of how Persian and other languages are
+ * written, and of emoji made of several.
  */
 import type { Io } from './types.ts';
 
@@ -33,15 +39,20 @@ function unsafe(c: number): boolean {
     c === 0x200f ||
     (c >= 0x202a && c <= 0x202e) ||
     (c >= 0x2066 && c <= 0x2069) ||
-    // Zero-width and invisible characters, which hide or join text.
-    (c >= 0x200b && c <= 0x200d) ||
+    // Zero-width and invisible characters, which hide text. The joiners U+200C and U+200D are written text, and kept.
+    c === 0x200b ||
     c === 0x2060 ||
     c === 0x180e ||
     c === 0xfeff ||
     // Lone surrogates cannot be encoded and would be replaced unpredictably.
     (c >= 0xd800 && c <= 0xdfff) ||
-    (c >= 0xa0 && INVISIBLE.test(String.fromCodePoint(c)))
+    (c >= 0xa0 && c !== 0x200c && c !== 0x200d && INVISIBLE.test(String.fromCodePoint(c)))
   );
+}
+
+/** Direction marks and isolates: dropped from printed text rather than shown as escapes. */
+function directionMark(c: number): boolean {
+  return c === 0x061c || c === 0x200e || c === 0x200f || (c >= 0x2066 && c <= 0x2069);
 }
 
 function escapeChar(c: number): string {
@@ -67,6 +78,7 @@ function sanitize(text: string, keepNewlines: boolean, max: number): string {
     if (count >= max) return out + SHORTENED;
     const c = ch.codePointAt(0)!;
     if (keepNewlines && c === 0x0a) out += '\n';
+    else if (directionMark(c)) continue;
     else if (unsafe(c)) out += escapeChar(c);
     else out += ch;
     count++;

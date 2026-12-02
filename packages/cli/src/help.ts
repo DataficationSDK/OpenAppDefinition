@@ -503,6 +503,14 @@ ${APP_OPTIONS}
   --watch                 watch the definition and the sample document and
                           start the new version at the same addresses when
                           they change
+  --language <tag,tag>    the languages of the person who runs it, in order
+                          of preference (such as ar-EG,en): an app that
+                          carries its texts in several languages is shown in
+                          the one chosen from them, in the terminal and on a
+                          page that does not say its own (default: this
+                          computer's locale); a page in a browser says the
+                          languages of its browser. An agent always reads
+                          the app's default language
   -h, --help              show this help
 
 The colour mode follows the system's setting.
@@ -565,6 +573,11 @@ ${APP_OPTIONS}
   --approve-all           allow everything without asking (for testing
                           only)
   --json                  print the result as JSON
+  --language <tag,tag>    the languages of the person who answers, in order
+                          of preference (such as ar-EG,en): an app that
+                          carries its texts in several languages names
+                          itself and gives its reasons in the one chosen
+                          from them (default: this computer's locale)
   -h, --help              show this help
 
 Example:

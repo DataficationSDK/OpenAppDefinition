@@ -437,3 +437,15 @@ test('run, approve and serve-mcp never print a control character from the people
     t.done();
   }
 });
+
+test('text for a terminal keeps the zero width non-joiner and joiner as written, and drops direction marks and isolates; JSON keeps the value', () => {
+  const persian = 'می\u200cخواهم';
+  const emoji = '👩\u200d💻';
+  assert.equal(inline(`${persian} \u2068Ana\u2069 \u200f${emoji}\u061c\u200e`), `${persian} Ana ${emoji}`);
+  assert.equal(block(`\u2066a\u2069\n${persian}`), `a\n${persian}`);
+  assert.equal(inline('x\u200by'), 'x\\u200by', 'the zero width space is still shown as an escape');
+  const out = json({ name: `${persian} \u2068Ana\u2069` });
+  assert.ok(out.includes(persian), 'the joiner is written as it is');
+  assert.deepEqual(JSON.parse(out), { name: `${persian} \u2068Ana\u2069` }, 'JSON escapes the isolates and parses to the same value');
+  assert.doesNotMatch(out, /[\u2066-\u2069]/);
+});

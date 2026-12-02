@@ -4,6 +4,7 @@ import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from '@openappdefinition/core';
 import { repo, run, readJson, tempDir, writeJson } from './helpers.ts';
+import { languagesApp } from '../../web/test/languages-fixture.ts';
 
 const conformance = join(repo, 'conformance/0.2');
 // Valid, with exactly one warning: a repeating rule that runs only while the app is open, without saying that is intended.
@@ -341,5 +342,34 @@ test('a history or a signature is told by its version marker and checked against
     }
   } finally {
     t.done();
+  }
+});
+
+test('a definition in several languages: after its diagnostics, one line for each language with how many of the default language’s keys it has a text for', async () => {
+  const { dir, done } = tempDir();
+  try {
+    const file = join(dir, 'trips.oad.json');
+    writeJson(file, languagesApp());
+    const r = await run(['validate', file]);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    const lines = r.stdout.trim().split('\n');
+    const counts = lines.filter((l) => / has a text for /.test(l)).map((l) => l.slice(l.indexOf(': ') + 2));
+    assert.deepEqual(counts, ['en (the default language) has a text for 12 of the 12 keys', 'ar has a text for 11 of the 12 keys', 'ja has a text for 10 of the 12 keys']);
+    const last = lines.findIndex((l) => / has a text for /.test(l));
+    assert.ok(lines.slice(0, last).some((l) => l.includes('localization.untranslated')), 'after the diagnostics');
+    assert.match(lines[lines.length - 1]!, /definition passes/);
+    const j = JSON.parse((await run(['validate', file, '--json'])).stdout) as { files: { languages?: unknown }[] };
+    assert.deepEqual(j.files[0]!.languages, [
+      { language: 'en', default: true, texts: 12, keys: 12 },
+      { language: 'ar', default: false, texts: 11, keys: 12 },
+      { language: 'ja', default: false, texts: 10, keys: 12 },
+    ]);
+    // One language, or none: no such line, and the JSON as before.
+    writeJson(file, languagesApp(false));
+    const plain = await run(['validate', file]);
+    assert.doesNotMatch(plain.stdout, / has a text for /);
+    assert.equal((JSON.parse((await run(['validate', file, '--json'])).stdout) as { files: Record<string, unknown>[] }).files[0]!['languages'], undefined);
+  } finally {
+    done();
   }
 });
