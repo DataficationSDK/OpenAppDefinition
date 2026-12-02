@@ -1,5 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { fixedText } from '@openappdefinition/core';
 import { REDACTED } from '@openappdefinition/grants';
 import type { AuditEntry } from '@openappdefinition/grants';
 import { explain } from '@openappdefinition/inspect';
@@ -35,7 +36,9 @@ test('the explanation of every example is drawn as headings and lists, with the 
     assert.ok(view.querySelectorAll('ul.oad-lines > li').length > 0);
     const authored = view.querySelectorAll('q[data-source="author"]');
     assert.ok(authored.length > 0, name);
-    assert.ok(Array.from(authored).some((q) => q.textContent === definition.meta.name));
+    // A name that refers to the app's table of texts is explained in its default language.
+    const appName = fixedText(definition, definition.meta.name, null);
+    assert.ok(Array.from(authored).some((q) => q.textContent === appName), `${name}: ${appName}`);
     // No markup was ever parsed from the text.
     assert.equal(view.querySelectorAll('script, img, a, iframe').length, 0);
     for (const h of Array.from(view.querySelectorAll('h3'))) assert.equal(h.querySelectorAll('q').length, 0, `${name}: a section title holds author text`);
