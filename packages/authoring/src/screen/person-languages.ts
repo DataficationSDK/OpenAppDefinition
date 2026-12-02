@@ -15,6 +15,16 @@ export function pageLanguages(view: unknown = globalThis): string[] {
   }
 }
 
+/** The page's own time zone, or undefined where it cannot be read. */
+export function pageZone(): string | undefined {
+  try {
+    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return typeof zone === 'string' && zone !== '' ? zone : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The person's languages for an app of the page, in order: the locale the
  * chat's host says (`locale`), then the page's own languages, each once

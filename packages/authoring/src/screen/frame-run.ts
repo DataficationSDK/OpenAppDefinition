@@ -29,7 +29,9 @@ import { startLive } from './live.ts';
 import type { LiveApp, LiveOptions } from './live.ts';
 import type { RunningApp, ScreenData, ScreenMarker, StartApp } from './types.ts';
 import { cannotStart, cleanText, COULD_NOT_OPEN, DOWNLOADED, downloadedWithout, ifNotOpenLine, NOT_DOWNLOADED, lineText, MAX_LINE, MAX_NAME, notStartedLine, QUIET_CANCELLED, QUIET_ERROR, QUIET_NO_HOST, QUIET_NOTHING, TOO_LARGE, toolsDidNotAnswer } from './words.ts';
-import { pageLanguages, personLanguages } from './person-languages.ts';
+import { pageLanguages, pageZone, personLanguages } from './person-languages.ts';
+import { languageChoices } from '@openappdefinition/web';
+import type { LanguagesShown } from './types.ts';
 
 export interface ScreenOptions {
   window: Window;
@@ -226,6 +228,7 @@ export function runScreen(options: ScreenOptions): Screen {
     });
   };
   const measureSoon = (): void => {
+    chrome.fit();
     heights.schedule();
     paintGround();
   };
@@ -265,6 +268,29 @@ export function runScreen(options: ScreenOptions): Screen {
   let saidMode: HostContext['displayMode'];
   /** The locale the host's context said when the app of the page was started, or last given it. */
   let startedLocale: string | undefined;
+  /** The time zone the host's context said when the app that runs on this computer was painted, or last given it. */
+  let startedZone: string | undefined;
+
+  /** The person's place for the app that runs on this computer: their languages, at most eight, and their time zone, the host's else the page's. */
+  function livePlace(ctx: HostContext): { languages: string[]; zone: string | undefined } {
+    return { languages: personLanguages(ctx.locale, pageLanguages(win)).slice(0, 8), zone: ctx.timeZone ?? pageZone() };
+  }
+
+  /** Gives the app that runs on this computer the person's place anew, when the host said another locale or time zone. */
+  function followPlace(ctx: HostContext): void {
+    if (liveApp === undefined || (ctx.locale === startedLocale && ctx.timeZone === startedZone)) return;
+    startedLocale = ctx.locale;
+    startedZone = ctx.timeZone;
+    const place = livePlace(ctx);
+    liveApp.setPlace(place.languages, place.zone);
+  }
+
+  /** The strip's entry of the app's languages, as the app now says them. */
+  function showLanguages(shown: LanguagesShown | undefined): void {
+    if (state === 'stopped') return;
+    chrome.setLanguages(shown === undefined ? undefined : { choices: languageChoices(shown.languages), shown: shown.shown, chosen: shown.chosen });
+    measureSoon();
+  }
 
   function applyContext(ctx: HostContext): void {
     if (ctx.theme !== colour && ctx.theme !== undefined) {
@@ -278,6 +304,7 @@ export function runScreen(options: ScreenOptions): Screen {
       startedLocale = ctx.locale;
       app.setLanguages(personLanguages(ctx.locale, pageLanguages(win)));
     }
+    followPlace(ctx);
     chrome.setInsets(ctx.safeAreaInsets);
     const cap = capFor(ctx.containerDimensions);
     chrome.setCap(cap);
@@ -423,6 +450,12 @@ export function runScreen(options: ScreenOptions): Screen {
     chrome.onSwitch(() => void switchPressed());
     chrome.onDownload((event) => void downloadPressed(event));
     chrome.setDownloadable(bridge.canDownload);
+    // A language chosen from the strip: the tools move the app that runs on this computer to it; the app of the page is moved by the shell.
+    chrome.onLanguage((language) => {
+      if (state !== 'running') return;
+      if (liveApp !== undefined) void liveApp.choose(language);
+      else app?.choose?.(language);
+    });
   }
 
   async function switchPressed(): Promise<void> {
@@ -474,6 +507,7 @@ export function runScreen(options: ScreenOptions): Screen {
       },
       // The pictures the app carries, by digest through the tools, where the page can call them.
       ...(bridge.canCall ? { pictures: { get: (digest: string) => bridge.carried.byDigest(digest) } } : {}),
+      languagesShown: showLanguages,
     }).catch(() => undefined);
     const started = await starting;
     if (state === 'stopped') return;
@@ -501,6 +535,9 @@ export function runScreen(options: ScreenOptions): Screen {
     data = { oadScreen: 1, app: d.app, definition: isPlain(d.definition) ? d.definition : {}, ...(address === undefined ? {} : { address }) };
     const ctx = bridge.context;
     heights.begin();
+    startedLocale = ctx.locale;
+    startedZone = ctx.timeZone;
+    const place = livePlace(ctx);
     living = live({
       window: win,
       bridge,
@@ -512,6 +549,10 @@ export function runScreen(options: ScreenOptions): Screen {
       ...(colour !== undefined ? { mode: colour } : {}),
       ...(ctx.locale !== undefined ? { locale: ctx.locale } : {}),
       ...(ctx.timeZone !== undefined ? { timeZone: ctx.timeZone } : {}),
+      // Where the person is, said to the tools for an app that carries languages of its own.
+      languages: place.languages,
+      ...(place.zone !== undefined ? { zone: place.zone } : {}),
+      languagesShown: showLanguages,
       changed: measureSoon,
       openInBrowser: () => void openPressed(),
       signal: ending.signal,
@@ -528,6 +569,8 @@ export function runScreen(options: ScreenOptions): Screen {
     liveApp = started;
     state = 'running';
     if (colour !== undefined) started.setMode(colour);
+    // A locale or time zone the host said while the first call was under way.
+    followPlace(bridge.context);
     wireStrip();
     watchSize();
     heights.begin();

@@ -81,6 +81,15 @@ export interface StartOptions {
    * alternative.
    */
   pictures?: AssetSource;
+  /** Told the app's languages, the one it is shown in and the person's choice, each time one of them changes; undefined for an app that carries one language or none. */
+  languagesShown?: (shown: LanguagesShown | undefined) => void;
+}
+
+/** What the frame's language entry shows: the app's languages in its order, the one it is shown in, and the language the person chose (null: their own languages). */
+export interface LanguagesShown {
+  languages: readonly string[];
+  shown: string;
+  chosen: string | null;
 }
 
 /** An app started in the page. */
@@ -97,6 +106,12 @@ export interface RunningApp {
   setPaused(paused: boolean): void;
   /** Gives the app the person's languages anew, as the chat's host said another locale: an app that carries several languages may show another. */
   setLanguages(languages: readonly string[]): void;
+  /**
+   * The person chose a language for the app, or their own languages again
+   * (null): kept on this device where the page may keep it, and for as long
+   * as the frame is open where it may not, and the app is shown in it.
+   */
+  choose?(language: string | null): void;
   /** Ends the app and makes its region inert. What is drawn stays. */
   stop(): Promise<void>;
 }

@@ -93,8 +93,15 @@ test('a part in the chat: the frame draws the part\'s view inside the parent, a 
     await page.settle();
     assert.ok(await g.moveTo('New quote for the morning'), 'the parent\'s button is drawn');
     await sleep(800);
+    const pressed = Date.now();
     await g.pressHere();
-    await g.waitText('Quotes read: 2', 15_000);
+    try {
+      await g.waitText('Quotes read: 2', 15_000);
+    } catch (e) {
+      // Seen now and then on a busy computer: what the frame held and what it sent says which step did not happen.
+      t.diagnostic(`the press did not show (load ${load()}):\n${await g.explain(pressed - 5000)}`);
+      throw e;
+    }
     assert.deepEqual(page.errors(), []);
   });
 });

@@ -81,6 +81,16 @@
  * The page keeps what it does for hostile content in the preview: no
  * element holds an address the app chose; links that leave the app are
  * held and pictures from the internet are not loaded, each said once.
+ *
+ * For an app that carries its texts in languages of its own (its definition
+ * says so, or a tree it sends does), every call that begins a session says
+ * where the person is: their languages and their time zone. When the chat's
+ * host says another locale or time zone, the page begins a new session,
+ * whose first call says it, and the app follows. A language the person
+ * chooses from the frame's entry goes to the tools in a call of its own;
+ * each answer says the choice the tools keep for the app, which the entry
+ * marks, and each tree the language it is shown in, which the frame's name
+ * and the entry's face follow.
  */
 import { encodeBase64, fixedText } from '@openappdefinition/core';
 import type { Definition } from '@openappdefinition/core';
@@ -89,12 +99,14 @@ import type { RemoteSession, ViewSession, ViewTransport } from '@openappdefiniti
 import { createShell, sectionsOf } from '@openappdefinition/web';
 import type { FileAccess, MountOptions, Shell } from '@openappdefinition/web';
 import { holdPresses } from './app.ts';
+import { MAX_VIEW_LANGUAGES, VIEW_TAG, VIEW_ZONE } from './bridge.ts';
 import type { Answer, Bridge } from './bridge.ts';
 import { MAX_KEPT, MAX_KEPT_CHARS } from './carried.ts';
 import { NOTICE_PRESS_MS } from './frame.ts';
 import type { Chrome, NoticeButton } from './frame.ts';
 import type { ScreenClock } from './frame-height.ts';
 import type { Lines } from './frame-lines.ts';
+import type { LanguagesShown } from './types.ts';
 import { measureData } from './frame-run.ts';
 import {
   ASK_NOT_SHOWN,
@@ -261,6 +273,12 @@ export interface LiveOptions {
   mode?: 'light' | 'dark';
   locale?: string;
   timeZone?: string;
+  /** The person's languages, their locale first: said to the tools, at most eight, with every call that begins a session of an app that carries languages of its own. */
+  languages?: readonly string[];
+  /** The person's time zone said with them: the one the chat's host says, else the page's own. Default `timeZone`. */
+  zone?: string;
+  /** Told the app's languages, the one it is shown in and the person's choice, each time one of them changes; undefined for an app that carries one language or none. */
+  languagesShown?: (shown: LanguagesShown | undefined) => void;
   /** Called after the page changed what it shows, so that its height is sent. */
   changed: () => void;
   /** Called when the person presses a button of a notice that opens the app in the browser; may give back a promise that settles when the opening has ended. */
@@ -362,6 +380,14 @@ export interface LiveApp {
   /** The current session, through which the painter speaks to the app. */
   readonly session: ViewSession | undefined;
   setMode(mode: 'light' | 'dark'): void;
+  /**
+   * The person's place changed (the chat's host said another locale or time
+   * zone): when it differs from the one said, the page begins a new session,
+   * whose first call says it, and the app follows.
+   */
+  setPlace(languages: readonly string[], timeZone: string | undefined): void;
+  /** The person chose a language for the app, or `Match my device` (null): said to the tools, which move the app to it at once. */
+  choose(language: string | null): Promise<void>;
   /** Ends everything: no more calls, nothing more drawn. */
   stop(): Promise<void>;
 }
@@ -387,7 +413,8 @@ export async function startLive(options: LiveOptions): Promise<LiveApp | undefin
   options.changed();
 
   const sentAt = clock.now();
-  const first = await bridge.view({ since: -1, message: HELLO, start: true }, FIRST_CALL_WAIT_MS);
+  const localized = carriesLanguages(options.definition);
+  const first = await bridge.view({ since: -1, message: HELLO, start: true, ...(localized ? placeArgs(options.languages, options.zone ?? options.timeZone) : {}) }, FIRST_CALL_WAIT_MS);
   const took = Math.max(0, Math.round(clock.now() - sentAt));
   const read = first.ok ? readViewAnswer(first.result) : ({ kind: 'unreadable' } as const);
   if (read.kind === 'unreadable') {
@@ -395,9 +422,36 @@ export async function startLive(options: LiveOptions): Promise<LiveApp | undefin
     options.changed();
     return undefined;
   }
-  const live = new Live(options, opening, took);
+  const live = new Live(options, opening, took, localized);
   live.firstAnswer(read);
   return live;
+}
+
+/** Whether a definition carries its texts in languages of its own (`localization`). */
+function carriesLanguages(definition: unknown): boolean {
+  return isPlain(definition) && isPlain(definition['localization']);
+}
+
+/**
+ * The person's place as `app_view` takes it: each language tag in its
+ * canonical form, once, at most `MAX_VIEW_LANGUAGES`, and a time zone of
+ * the shape the tools take; what does not pass is left out, so that a tag
+ * the tools would refuse never costs the call.
+ */
+export function placeArgs(languages: readonly string[] | undefined, timeZone: string | undefined): { languages?: string[]; timeZone?: string } {
+  const tags: string[] = [];
+  for (const raw of languages ?? []) {
+    if (tags.length >= MAX_VIEW_LANGUAGES) break;
+    let tag: string | undefined;
+    try {
+      tag = typeof raw === 'string' && raw.length <= 64 ? Intl.getCanonicalLocales(raw)[0] : undefined;
+    } catch {
+      tag = undefined;
+    }
+    if (tag !== undefined && VIEW_TAG.test(tag) && !tags.includes(tag)) tags.push(tag);
+  }
+  const zone = typeof timeZone === 'string' && timeZone.length <= 64 && VIEW_ZONE.test(timeZone) ? timeZone : undefined;
+  return { ...(tags.length > 0 ? { languages: tags } : {}), ...(zone === undefined ? {} : { timeZone: zone }) };
 }
 
 interface Sheet {
@@ -499,8 +553,25 @@ class Live implements LiveApp {
   private regionHeld = false;
   /** Set when the frame is shown here again after a fold: the next answer for a running app says again which steps wait, since one may have ended unseen meanwhile. */
   private relistSteps = false;
+  // The person's place and the app's languages.
+  /** Whether the calls that begin a session say the person's place: for an app that carries languages of its own, known from its definition or from a tree. */
+  private saysPlace: boolean;
+  private locale: string | undefined;
+  private timeZone: string | undefined;
+  /** The person's languages and time zone, as the calls that begin a session say them. */
+  private personLanguages: readonly string[] | undefined;
+  private placeZone: string | undefined;
+  /** The place the last call that began a session said, as one text. */
+  private saidPlace = '';
+  /** The revision of the newest tree whose languages were read, in the current session. */
+  private notedRevision = -1;
+  /** The language the app is shown in, as the newest tree says it; its languages when it carries more than one; the choice the tools keep for it. */
+  private shownLanguage: string | null = null;
+  private appLanguages: readonly string[] | undefined;
+  private chosen: string | null = null;
+  private toldLanguages = '';
 
-  constructor(options: LiveOptions, opening: HTMLElement, took: number) {
+  constructor(options: LiveOptions, opening: HTMLElement, took: number, localized = false) {
     this.o = options;
     this.doc = options.window.document;
     this.opening = opening;
@@ -508,7 +579,75 @@ class Live implements LiveApp {
     this.calls = 1;
     this.mode = options.mode;
     this.lastActivity = options.clock.now();
+    this.saysPlace = localized;
+    this.locale = options.locale;
+    this.timeZone = options.timeZone;
+    this.personLanguages = options.languages;
+    this.placeZone = options.zone ?? options.timeZone;
+    if (localized) this.saidPlace = JSON.stringify(placeArgs(options.languages, options.zone ?? options.timeZone));
     this.watch();
+  }
+
+  /** The place a call that begins a session says, and notes it as said; nothing for an app that carries no languages. */
+  private place(): { languages?: string[]; timeZone?: string } {
+    if (!this.saysPlace) return {};
+    const args = placeArgs(this.personLanguages, this.placeZone);
+    this.saidPlace = JSON.stringify(args);
+    return args;
+  }
+
+  setPlace(languages: readonly string[], timeZone: string | undefined): void {
+    if (this.stopped) return;
+    this.personLanguages = [...languages];
+    this.placeZone = timeZone;
+    // An app that carries no languages runs where the tools run it, and is painted, as it always has been.
+    if (!this.saysPlace || this.shell === undefined) return;
+    this.locale = languages[0];
+    this.timeZone = timeZone;
+    if (JSON.stringify(placeArgs(this.personLanguages, this.placeZone)) === this.saidPlace) return;
+    // A new session, whose hello says the place: the tools open the app's link again where the person is now.
+    this.activity();
+    this.begin(undefined);
+  }
+
+  async choose(language: string | null): Promise<void> {
+    if (this.stopped || this.shell === undefined) return;
+    this.activity();
+    // Marked at once; the tools' answer says the choice they keep, and the app as it is shown in it follows.
+    this.chosen = language;
+    this.tellLanguages();
+    await this.call({ language: language ?? '' }, this.generation);
+    this.poll();
+  }
+
+  /** Reads the languages of a tree given to the current session: the frame's name follows the language shown, and the entry with it. */
+  private noteTree(tree: Plain): boolean {
+    const revision = tree['revision'] as number;
+    if (revision <= this.notedRevision) return false;
+    this.notedRevision = revision;
+    const language = typeof tree['language'] === 'string' ? tree['language'] : null;
+    const languages = Array.isArray(tree['languages']) ? tree['languages'].filter((l): l is string => typeof l === 'string').slice(0, 64) : [];
+    this.appLanguages = languages.length > 1 ? languages : undefined;
+    if (language !== this.shownLanguage) {
+      this.shownLanguage = language;
+      if (language !== null) this.shell?.setIdentity({ name: nameOf(this.o.definition, this.o.app, language).name });
+    }
+    this.tellLanguages();
+    // An app that turns out to carry languages of its own: a new session, which says the person's place.
+    if (language !== null && !this.saysPlace) {
+      this.saysPlace = true;
+      return true;
+    }
+    return false;
+  }
+
+  /** Tells the frame what its language entry shows, when that changed. */
+  private tellLanguages(): void {
+    const shown: LanguagesShown | undefined = this.appLanguages !== undefined && this.shownLanguage !== null ? { languages: this.appLanguages, shown: this.shownLanguage, chosen: this.chosen } : undefined;
+    const key = JSON.stringify(shown ?? null);
+    if (key === this.toldLanguages) return;
+    this.toldLanguages = key;
+    this.o.languagesShown?.(shown);
   }
 
   get revision(): number {
@@ -577,14 +716,16 @@ class Live implements LiveApp {
    * answer. With `busy`, a refusal as busy is not taken: its words are
    * returned, and the caller decides.
    */
-  private async call(args: { message?: string; start?: true; wait?: number }, generation: number, busy = false): Promise<string | undefined> {
+  private async call(args: { message?: string; start?: true; wait?: number; language?: string }, generation: number, busy = false): Promise<string | undefined> {
     if (this.stopped) return;
     const sentAt = this.o.clock.now();
     const since = this.held;
     const held = args.wait !== undefined;
     // Whether a question that may wait was in flight as this call went out.
     const beside = this.holding;
-    const answer = await this.o.bridge.view({ since, ...args, ...(this.took !== undefined ? { took: this.took } : {}) }, CALL_WAIT_MS);
+    // The call that begins a session says where the person is.
+    const place = args.message === HELLO ? this.place() : {};
+    const answer = await this.o.bridge.view({ since, ...args, ...place, ...(this.took !== undefined ? { took: this.took } : {}) }, CALL_WAIT_MS);
     this.calls++;
     if (this.stopped) return;
     this.took = Math.max(0, Math.round(this.o.clock.now() - sentAt));
@@ -698,6 +839,12 @@ class Live implements LiveApp {
     }
     if (sc['newest'] === false) this.fold();
     this.notCurrent = sc['current'] === false;
+    // The language the tools keep as the person's choice for the app, said in every answer while there is one.
+    const chosen = typeof sc['chosen'] === 'string' && VIEW_TAG.test(sc['chosen']) ? sc['chosen'] : null;
+    if (chosen !== this.chosen) {
+      this.chosen = chosen;
+      this.tellLanguages();
+    }
     const tree = treeOf(sc);
     if (this.shell === undefined) {
       this.epoch = epoch;
@@ -719,6 +866,8 @@ class Live implements LiveApp {
       return;
     }
     else if (tree !== undefined) this.give(tree);
+    // A tree the session now holds says the language the app is shown in.
+    const renew = tree !== undefined && tree['revision'] === this.held && this.noteTree(tree);
     if (tree !== undefined) this.tooLarge = false;
     const id = sc['id'];
     if (typeof id === 'number' && Number.isSafeInteger(id) && generation === this.generation && isPlain(sc['result'])) {
@@ -729,6 +878,7 @@ class Live implements LiveApp {
     }
     this.host(sc['host']);
     this.followAnswers(wasHere);
+    if (renew) this.begin(undefined);
   }
 
   /** What the page asks of the person follows where answers are given now. */
@@ -847,6 +997,7 @@ class Live implements LiveApp {
     // An app that declares its language turns its frame with it from the first moment.
     if (language !== null) shell.setIdentity({}, { language, direction });
     this.shell = shell;
+    this.shownLanguage = language;
     const say = (): void => {
       if (!this.linkSaid) {
         this.linkSaid = true;
@@ -857,6 +1008,7 @@ class Live implements LiveApp {
     this.cleanups.push(holdPresses(this.o.chrome.region, say));
     this.o.chrome.showLiveCaption();
     this.begin(tree);
+    if (isPlain(tree) && this.noteTree(tree)) this.begin(undefined);
   }
 
   /** Begins a session: a new one over the transport, with `tree` given in answer to its hello when the page holds one. */
@@ -867,6 +1019,7 @@ class Live implements LiveApp {
     this.generation++;
     this.onTheWay = 0;
     this.held = -1;
+    this.notedRevision = -1;
     this.deliver = undefined;
     this.primed = tree;
     const generation = this.generation;
@@ -948,8 +1101,8 @@ class Live implements LiveApp {
     const files: FileAccess = { url: (uri, from) => this.picture(uri, from?.part) };
     return {
       files,
-      ...(this.o.locale !== undefined ? { locale: this.o.locale } : {}),
-      ...(this.o.timeZone !== undefined ? { timeZone: this.o.timeZone } : {}),
+      ...(this.locale !== undefined ? { locale: this.locale } : {}),
+      ...(this.timeZone !== undefined ? { timeZone: this.timeZone } : {}),
       holdLinks: () => {
         if (!this.linkSaid) {
           this.linkSaid = true;
@@ -1134,7 +1287,7 @@ class Live implements LiveApp {
   /** The first call once more, after the tools refused it. */
   private async firstAgain(start: boolean): Promise<void> {
     const sentAt = this.o.clock.now();
-    const answer = await this.o.bridge.view({ since: -1, message: HELLO, ...(start ? { start: true as const } : {}), ...(this.took !== undefined ? { took: this.took } : {}) }, CALL_WAIT_MS);
+    const answer = await this.o.bridge.view({ since: -1, message: HELLO, ...(start ? { start: true as const } : {}), ...this.place(), ...(this.took !== undefined ? { took: this.took } : {}) }, CALL_WAIT_MS);
     this.calls++;
     if (this.stopped) return;
     this.took = Math.max(0, Math.round(this.o.clock.now() - sentAt));

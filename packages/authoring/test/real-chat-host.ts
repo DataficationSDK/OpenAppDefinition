@@ -147,9 +147,12 @@ export interface Chat {
    * product that runs one call of a page at a time does. With `loses`, a
    * call it says yes to (given its name, its arguments and its place among
    * the calls of the conversation, from 0) ends with an error at once, as a
-   * chat product that lost it on its way does.
+   * chat product that lost it on its way does. With `context`, each frame
+   * is given the host's context with these members in place of its own (a
+   * member given as undefined is left out), as a chat product set to
+   * another locale or time zone gives it.
    */
-  conversation(u: Served, options?: { page?: string; latencyMs?: number; cutAfterMs?: number; oneAtATime?: boolean; loses?: (call: { name: string; args: Record<string, unknown>; index: number }) => boolean }): Promise<Conversation>;
+  conversation(u: Served, options?: { page?: string; latencyMs?: number; cutAfterMs?: number; oneAtATime?: boolean; loses?: (call: { name: string; args: Record<string, unknown>; index: number }) => boolean; context?: Record<string, unknown> }): Promise<Conversation>;
   /** Opens an address in a tab of the same browser, as the person's browser opens a link. */
   tab(url: string): Promise<Tab>;
   /** The person goes back to the chat: its tab comes to the front. */
@@ -269,7 +272,8 @@ export async function readPage(u: Served, tools: readonly ListedTool[]): Promise
 }
 
 /** Starts headless Chrome with a profile in the temporary folder, runs `fn`, and always ends Chrome and removes the profile. */
-export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<void>): Promise<void> {
+/** Starts the chat in headless Chrome, runs `fn`, and always ends Chrome. `languages` gives the browser's languages (`navigator.languages`), such as "ar-EG". */
+export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<void>, chatOptions: { languages?: string } = {}): Promise<void> {
   const profile = mkdtempSync(join(tmpdir(), 'oad-real-chat-chrome-'));
   let chrome: ChildProcess | undefined;
   let server: Server | undefined;
@@ -317,7 +321,7 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('the chat page has no port');
     const url = `http://127.0.0.1:${address.port}/`;
-    const started = await startChrome(chromePath, { profile, transport: 'port', removeOnExit: profile, args: ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars', '--window-size=1000,1000', '--disable-extensions', '--disable-background-networking', '--disable-renderer-backgrounding', 'about:blank'] });
+    const started = await startChrome(chromePath, { profile, transport: 'port', removeOnExit: profile, args: ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars', '--window-size=1000,1000', '--disable-extensions', '--disable-background-networking', '--disable-renderer-backgrounding', ...(chatOptions.languages === undefined ? [] : [`--lang=${chatOptions.languages}`, `--accept-lang=${chatOptions.languages}`]), 'about:blank'] });
     chrome = started.process;
     cdpPort = started.port;
     const newTab = (address: string) =>
@@ -422,6 +426,7 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
         return Buffer.from(String(r['data']), 'base64');
       },
       async conversation(u, options = {}) {
+        const said = options.context ?? {};
         const listed = await u.list();
         const forPage = pageTools(listed);
         // The page as U served it: the policy goes first in its head and nothing else is put in, the key least of all.
@@ -515,7 +520,7 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
             }, 15_000);
           },
           async draw(call, options = {}) {
-            const cfg = { capabilities: HOST_CAPABILITIES, context: hostContext({ theme: 'light', toolInfo: { id: frames.length + 1, tool: { name: call.tool, inputSchema: { type: 'object' } } } }), input: call.args, result: call.result, top: options.top ?? 0 };
+            const cfg = { capabilities: HOST_CAPABILITIES, context: hostContext({ theme: 'light', toolInfo: { id: frames.length + 1, tool: { name: call.tool, inputSchema: { type: 'object' } } }, ...said }), input: call.args, result: call.result, top: options.top ?? 0 };
             const index = await onTop<number>(`window.__add(${JSON.stringify(cfg)})`);
             const frameId = await until(`the frame ${index}`, async () => {
               const tree = (await send('Page.getFrameTree')) as { frameTree: { childFrames?: { frame: { id: string } }[] } };

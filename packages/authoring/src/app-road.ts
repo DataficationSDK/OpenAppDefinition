@@ -22,6 +22,18 @@
  *
  * The chat's address carries its token: it is never given to a model,
  * never logged and never put in a refusal.
+ *
+ * The place of the person who reads the app in the chat (their languages,
+ * their time zone) and the language they chose for it reach the app's
+ * host as a browser page's do: in the address of the stream a link opens
+ * (`events/<can>/<languages>~<choice>/<zone>`), and a choice made while
+ * the stream is open by `POST language`. The road keeps, for each draft and
+ * for as long as this process runs, the last place a page said and the
+ * choice in force; nothing of either is written anywhere. A page that
+ * begins a session and says another place than the link's ends that link,
+ * and the next one opens at the address that says it: one app has one link
+ * for every page of the chat that shows it, so the last page that said its
+ * place decides.
  */
 import { createHash } from 'node:crypto';
 import { request } from 'node:http';
@@ -48,6 +60,22 @@ export interface ViewInput {
   message?: string;
   /** Start the app when nothing runs it. Left out or false, nothing is ever started. */
   start?: boolean;
+  /**
+   * Where the person who reads the page is: their languages in order of
+   * preference (the first is their locale) and their time zone. Kept for
+   * the draft, and said in the address of every link opened for it after;
+   * with a `hello` that says another place than the open link's, the link
+   * is opened again at the address that says it.
+   */
+  place?: PagePlace;
+  /** The language the person chose for the app, or null to follow their own languages again. Kept for the draft, and given to its session at once. */
+  language?: string | null;
+}
+
+/** The place a page says: each part optional, each checked (`placeProblem`). */
+export interface PagePlace {
+  languages?: string[];
+  timeZone?: string;
 }
 
 export type ViewAnswer =
@@ -72,6 +100,8 @@ export type ViewAnswer =
       host?: unknown[];
       /** True when this call started the app. */
       started?: true;
+      /** The language the person chose for the app, kept for it now; absent when they chose none. */
+      chosen?: string;
       /** Where the link stood when this answer was made, for `changed`; never sent to the page. */
       mark?: LinkMark;
     }
@@ -184,6 +214,79 @@ export const MAX_EVENT_CHARS = 2 * 1024 * 1024;
 export const FIRST_TREE_MS = 5000;
 /** How long a link keeps trying an address that answers 503, between an app and the one started in its place. */
 export const REACH_MS = 5000;
+/** The most languages a page says, as the host reads them in the address of a stream. */
+export const MAX_PLACE_LANGUAGES = 8;
+/** The longest language tag a page says, and the longest time zone. */
+export const MAX_TAG_CHARS = 35;
+export const MAX_ZONE_CHARS = 64;
+/** Drafts whose place and chosen language the road keeps at once, at most; the one used least recently is forgotten first. */
+export const MAX_KEPT_PLACES = 256;
+
+/** A language tag as a page may say it: letters, digits and hyphens, at most `MAX_TAG_CHARS`. */
+export const TAG_TEXT = /^[A-Za-z0-9-]{1,35}$/;
+/** A time zone as a page may say it: at most three parts of letters, digits and `_+-`, at most `MAX_ZONE_CHARS` in all. */
+export const ZONE_TEXT = /^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+){0,2}$/;
+
+/** Whether `tag` is a language tag a page may say: of its shape, and already in its canonical form, as the host takes one. */
+export function tagSaid(tag: unknown): tag is string {
+  if (typeof tag !== 'string' || !TAG_TEXT.test(tag)) return false;
+  try {
+    return Intl.getCanonicalLocales(tag)[0] === tag;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Why a place a page said cannot be taken, or undefined when it can: at most
+ * `MAX_PLACE_LANGUAGES` distinct tags of their shape, and a zone of its
+ * shape. A tag of its shape that is not in its canonical form is left out
+ * where the place is used (`saidPlace`), as the host leaves it out.
+ */
+export function placeProblem(place: unknown): string | undefined {
+  if (place === null || typeof place !== 'object' || Array.isArray(place)) return 'not an object';
+  const p = place as Record<string, unknown>;
+  for (const k of Object.keys(p)) if (k !== 'languages' && k !== 'timeZone') return 'an unknown member';
+  const languages = p['languages'];
+  if (languages !== undefined) {
+    if (!Array.isArray(languages) || languages.length === 0 || languages.length > MAX_PLACE_LANGUAGES) return 'languages';
+    if (!languages.every((l) => typeof l === 'string' && TAG_TEXT.test(l)) || new Set(languages).size !== languages.length) return 'languages';
+  }
+  const zone = p['timeZone'];
+  if (zone !== undefined && (typeof zone !== 'string' || zone.length > MAX_ZONE_CHARS || !ZONE_TEXT.test(zone))) return 'timeZone';
+  return undefined;
+}
+
+/** What the road keeps for one draft of what its pages said: the last place, and the language chosen for it. */
+interface Said {
+  place: PagePlace | undefined;
+  chosen: string | undefined;
+}
+
+/** The place a page said, as it is kept: the tags in their canonical form only, and none of the arrays it sent. */
+function saidPlace(place: PagePlace): PagePlace {
+  const languages = (place.languages ?? []).filter((l) => tagSaid(l));
+  return { ...(languages.length === 0 ? {} : { languages }), ...(place.timeZone === undefined ? {} : { timeZone: place.timeZone }) };
+}
+
+/** A place as one text, to tell whether two are the same. */
+function placeKey(place: PagePlace | undefined): string {
+  return place === undefined ? '' : `${(place.languages ?? []).join(',')}/${place.timeZone ?? ''}`;
+}
+
+/**
+ * The path of a link's stream for a place and a choice: `events` when
+ * neither is known, as for a page that says nothing. Otherwise the host
+ * reads a place after what the page can do with the person's device; the
+ * link can do nothing with one, which it says as `-`.
+ */
+function streamPath(place: PagePlace | undefined, chosen: string | undefined): string {
+  const languages = place?.languages ?? [];
+  const zone = place?.timeZone;
+  if (languages.length === 0 && zone === undefined && chosen === undefined) return 'events';
+  const said = `${languages.map((l) => encodeURIComponent(l)).join(',')}${chosen === undefined ? '' : `~${encodeURIComponent(chosen)}`}`;
+  return `events/-/${said}${zone === undefined ? '' : `/${zone.split('/').map((p) => encodeURIComponent(p)).join('/')}`}`;
+}
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']);
 const TREE_PREFIX = '{"v":2,"type":"tree","tree":';
@@ -345,6 +448,8 @@ class Link {
   run = 0;
   connection = '';
   ended = false;
+  /** The place said in the address the link was opened at (`placeKey`). */
+  place = '';
   tree: { revision: number; text: string | undefined } | undefined;
   readonly waiting = new Map<string, unknown>();
   said: unknown[] = [];
@@ -370,8 +475,8 @@ class Link {
     for (const w of [...this.changeWaiters]) w();
   }
 
-  /** Opens the stream and waits for its first event, which must carry `mark`. 503 means "not yet"; anything else ends it. */
-  open(mark: string): Promise<'ok' | 'retry' | 'failed'> {
+  /** Opens the stream at `path` and waits for its first event, which must carry `mark`. 503 means "not yet"; anything else ends it. */
+  open(mark: string, path = 'events'): Promise<'ok' | 'retry' | 'failed'> {
     return new Promise((resolve) => {
       let settled = false;
       const settle = (v: 'ok' | 'retry' | 'failed'): void => {
@@ -382,7 +487,7 @@ class Link {
         resolve(v);
       };
       const timer = setTimeout(() => settle('failed'), REACH_MS);
-      const req = request(`${this.chat}events`, { method: 'GET', agent: false, headers: { accept: 'text/event-stream' } }, (res) => {
+      const req = request(`${this.chat}${path}`, { method: 'GET', agent: false, headers: { accept: 'text/event-stream' } }, (res) => {
         if (res.statusCode === 503) {
           res.resume();
           return settle('retry');
@@ -642,8 +747,18 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
   const { runs, drafts } = options;
   const waitMs = options.callWaitMs ?? CALL_WAIT_MS;
   const states = new Map<string, DraftState>();
+  // What the pages said of each draft: kept in memory only, for as long as this process runs, the one used least recently forgotten first.
+  const said = new Map<string, Said>();
   let closed = false;
   let links = 0;
+
+  const saidOf = (name: string): Said => {
+    const s = said.get(name) ?? { place: undefined, chosen: undefined };
+    said.delete(name);
+    said.set(name, s);
+    while (said.size > MAX_KEPT_PLACES) said.delete(said.keys().next().value!);
+    return s;
+  };
 
   /** The state of a draft that is known to be one: made when there is none, and refused (undefined) while every one of `MAX_ROAD_STATES` has a call under way. */
   const stateOf = (name: string): DraftState | undefined => {
@@ -719,8 +834,14 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
     return { ok: true, started: opened.started, url: opened.url };
   };
 
-  /** The draft's running app and a link to it that serves now, started first when `wanted`; 'asleep' when nothing runs it. */
-  const reach = async (name: string, s: DraftState, wanted: boolean, poll = false): Promise<{ at: AppAt; link: Link; started: boolean } | 'asleep' | RoadRefusal> => {
+  /**
+   * The draft's running app and a link to it that serves now, started first
+   * when `wanted`; 'asleep' when nothing runs it. A link is opened at the
+   * address that says the place and the choice kept for the draft; with
+   * `renew`, an open link that says another place is ended for one that says
+   * the kept one.
+   */
+  const reach = async (name: string, s: DraftState, wanted: boolean, poll = false, renew = false): Promise<{ at: AppAt; link: Link; started: boolean } | 'asleep' | RoadRefusal> => {
     let started = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       let at = await runs.locate(name, { poll });
@@ -735,14 +856,17 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
       // Only an address of this process's own start, or of a record that proved itself, is ever connected to.
       if (loopbackPort(at.chat) === undefined) return refuse('unreachable');
       const have = s.link;
-      if (have !== undefined && !have.ended && have.chat === at.chat && have.run === at.run) return { at, link: have, started };
+      const kept = said.get(name);
+      const place = placeKey(kept?.place);
+      if (have !== undefined && !have.ended && have.chat === at.chat && have.run === at.run && (!renew || have.place === place)) return { at, link: have, started };
       have?.end();
       s.link = undefined;
       // Between an app and the one started in its place, its address answers 503 for a moment.
       const end = Date.now() + REACH_MS;
       for (;;) {
         const link = new Link(at.chat, waitMs, ++links);
-        const opened = await link.open(at.mark);
+        link.place = place;
+        const opened = await link.open(at.mark, streamPath(kept?.place, kept?.chosen));
         if (opened === 'ok') {
           if (closed) {
             link.end();
@@ -778,11 +902,27 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
         message = pageMessage(input.message);
         if (message === undefined) return refuse('bad-message');
       }
+      if (input.place !== undefined && placeProblem(input.place) !== undefined) return refuse('bad-message');
+      const choosing = input.language !== undefined;
+      // A chosen tag is taken in its canonical form only, as the host takes it.
+      if (choosing && input.language !== null && !tagSaid(input.language)) return refuse('bad-message');
+      const kept = saidOf(name);
+      // The last page that said its place decides; a call that begins a session at another place opens the link again.
+      const renew = input.place !== undefined && message?.type === 'hello';
+      if (input.place !== undefined) kept.place = saidPlace(input.place);
+      if (choosing) kept.chosen = input.language ?? undefined;
       // A poll sends nothing: it is answered with what is known now, never after a wait for the app to catch up with its files.
-      const reached = await reach(name, s, input.start === true, message === undefined);
+      const reached = await reach(name, s, input.start === true, message === undefined, renew);
       if (reached === 'asleep') return { ok: true, state: 'asleep' };
       if ('code' in reached) return reached;
       const { at, link, started } = reached;
+      if (choosing) {
+        // The session moves to the choice at once; the link's stream brings the app as it is shown then.
+        const r = await call(`${link.chat}language`, 'POST', JSON.stringify({ language: kept.chosen ?? null }), 16_384);
+        if (r === undefined || r === 'too-large') return refuse('no-answer');
+        if (r.status === 400) return refuse('bad-message');
+        if (r.status !== 200) return refuse('unreachable');
+      }
       let id: number | undefined;
       let result: unknown;
       let step = false;
@@ -822,6 +962,7 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
         ...(id === undefined ? {} : step ? { id, waitsOnStep: true as const } : { id, result }),
         ...(give ? { tree: JSON.parse(tree.text!) as unknown, revision: tree.revision } : {}),
         ...(started ? { started: true as const } : {}),
+        ...(kept.chosen === undefined ? {} : { chosen: kept.chosen }),
         mark: { link: link.serial, changes: link.changes },
       };
       const host = hostOf(link);

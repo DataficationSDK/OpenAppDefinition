@@ -230,8 +230,8 @@ export interface HostPage {
   moveTo(expression: string, steps?: number): Promise<boolean>;
   /** A press of the mouse where it is, without moving it: down, then up. A pen presses as a pen. */
   pressHere(pointerType?: 'mouse' | 'pen'): Promise<void>;
-  /** A real key press, to whatever has the focus. */
-  key(key: string, code: string, keyCode: number): Promise<void>;
+  /** A real key press, to whatever has the focus; with `text`, the key types it. */
+  key(key: string, code: string, keyCode: number, text?: string): Promise<void>;
   /** Text typed into whatever has the focus. */
   type(text: string): Promise<void>;
   /** Every request any page or frame of this visit made, other than for the host page and the screen's page, and every request the test's server was sent besides those. */
@@ -484,8 +484,8 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
             await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, pointerType });
             await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, pointerType });
           },
-          async key(key, code, keyCode) {
-            for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: keyCode, ...(key === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}) });
+          async key(key, code, keyCode, text) {
+            for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: keyCode, ...(key === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}), ...(text !== undefined && type === 'keyDown' ? { text } : {}) });
           },
           async type(text) {
             await send('Input.insertText', { text });

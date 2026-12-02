@@ -24,6 +24,10 @@ export function downloadedWithout(missing: number): string {
 }
 export const EXPAND_BUTTON = 'Expand';
 export const SHRINK_BUTTON = 'Shrink';
+/** The accessible name of the strip's list of the app's languages. */
+export const LANGUAGE_LABEL = 'Language';
+/** The first entry of that list: the app follows the person's own languages. */
+export const MATCH_DEVICE = 'Match my device';
 /** Put before the app's address when the page shows it as text. */
 export const ADDRESS_LEAD = 'The app is at ';
 /** The accessible name of the strip. */

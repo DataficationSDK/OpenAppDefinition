@@ -23,7 +23,11 @@
  * the column is packed against the bottom edge, so what is cut is above it.
  */
 import type { Clock } from './bridge.ts';
-import { cleanText, ADDRESS_LEAD, CAPTION_LABEL, CAPTION_LIVE, CAPTION_LIVE_LABEL, CAPTION_PLAIN, CAPTION_SAMPLED, DOWNLOAD_BUTTON, DOWNLOAD_GATHERING, EXPAND_BUTTON, MAX_LINE, OPEN_BUTTON, SHRINK_BUTTON } from './words.ts';
+import { cleanText, ADDRESS_LEAD, CAPTION_LABEL, CAPTION_LIVE, CAPTION_LIVE_LABEL, CAPTION_PLAIN, CAPTION_SAMPLED, DOWNLOAD_BUTTON, DOWNLOAD_GATHERING, EXPAND_BUTTON, LANGUAGE_LABEL, MATCH_DEVICE, MAX_LINE, OPEN_BUTTON, SHRINK_BUTTON } from './words.ts';
+
+/** A globe, drawn as the painter's icons are: strokes on a 24 by 24 grid. */
+const GLOBE = 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18';
+const CARET = 'M6 9l6 6 6-6';
 
 const CSS = `
 html,body{margin:0;padding:0}
@@ -60,6 +64,13 @@ html{background:Canvas}
 .oad-screen-said{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .oad-screen-address-text{user-select:all;-webkit-user-select:all;font-family:ui-monospace,Menlo,monospace}
 .oad-screen-quiet{margin:0;padding:8px 12px}
+.oad-screen-language{position:relative;display:inline-flex;align-items:center;gap:4px;border:1px solid var(--oad-screen-hairline);border-radius:4px;padding:1px 6px}
+.oad-screen-language svg{flex:none;width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.oad-screen-language svg.oad-screen-language-caret{width:10px;height:10px}
+.oad-screen-language-name{white-space:nowrap}
+.oad-screen-language select{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;font:inherit;cursor:pointer}
+.oad-screen-language:has(select:focus-visible){outline:1px solid var(--oad-screen-muted);outline-offset:1px}
+.oad-screen-language[data-narrow] .oad-screen-language-name{display:none}
 `;
 
 export type ColourMode = 'light' | 'dark';
@@ -146,8 +157,47 @@ export interface Chrome {
   say(text: string | undefined): void;
   /** Called on a press of `Expand` or `Shrink`. */
   onSwitch(fn: () => void): void;
+  /**
+   * Shows the entry of the app's languages in the strip, before `Download`,
+   * or takes it away (`undefined`). Its face is a globe and the name of the
+   * language shown; it opens the system's own list of `Match my device` and
+   * each of `entry.choices`, with the choice in force marked.
+   */
+  setLanguages(entry: LanguageEntry | undefined): void;
+  /** Called when the person chooses from that list: a tag, or null for `Match my device`. */
+  onLanguage(fn: (language: string | null) => void): void;
+  /**
+   * Lays the language entry out for the room the strip has: where the row of
+   * the strip's buttons, which folds below the caption when the frame is
+   * narrow, would be wider than the strip with the language's name in it,
+   * the globe alone stands for the entry.
+   */
+  fit(): void;
   /** The root's height as laid out. */
   height(): number;
+}
+
+/** What the strip's entry of the app's languages shows. */
+export interface LanguageEntry {
+  /** The app's languages in its order, each with the name it reads in itself and its direction. */
+  choices: readonly { tag: string; name: string; direction: 'ltr' | 'rtl' }[];
+  /** The language the app is shown in now. */
+  shown: string;
+  /** The language the person chose, or null when the app follows their own languages. */
+  chosen: string | null;
+}
+
+function svg(doc: Document, d: string, className: string): SVGSVGElement {
+  const NS = 'http://www.w3.org/2000/svg';
+  const s = doc.createElementNS(NS, 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('aria-hidden', 'true');
+  s.setAttribute('focusable', 'false');
+  if (className !== '') s.setAttribute('class', className);
+  const p = doc.createElementNS(NS, 'path');
+  p.setAttribute('d', d);
+  s.appendChild(p);
+  return s;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className: string, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -192,7 +242,28 @@ export function createChrome(doc: Document, clock?: Pick<Clock, 'setTimeout'>): 
   const addressText = el(doc, 'span', 'oad-screen-address-text');
   const address = el(doc, 'span', 'oad-screen-address', ADDRESS_LEAD, addressText);
   address.hidden = true;
-  const caption = el(doc, 'div', 'oad-screen-caption', captionText, el(doc, 'span', 'oad-screen-buttons', download, open, expand), address, said);
+  const buttons = el(doc, 'span', 'oad-screen-buttons', download, open, expand);
+  const caption = el(doc, 'div', 'oad-screen-caption', captionText, buttons, address, said);
+  // The entry of the app's languages, made the first time an app with more than one is shown: an app with one or none has no trace of it.
+  let language: { root: HTMLElement; name: HTMLElement; select: HTMLSelectElement; tags: string } | undefined;
+  let onLanguage: (language: string | null) => void = () => {};
+  const languageEntry = (): NonNullable<typeof language> => {
+    if (language !== undefined) return language;
+    const name = el(doc, 'span', 'oad-screen-language-name');
+    const face = el(doc, 'span', 'oad-screen-language');
+    face.append(svg(doc, GLOBE, ''), name, svg(doc, CARET, 'oad-screen-language-caret'));
+    // The face is what is seen; the list is the system's own, from a select laid over the face, so the frame's small height never clips it.
+    const select = el(doc, 'select', '');
+    select.setAttribute('aria-label', LANGUAGE_LABEL);
+    select.title = LANGUAGE_LABEL;
+    select.addEventListener('change', () => {
+      const v = select.value;
+      onLanguage(v === '' ? null : v);
+    });
+    face.appendChild(select);
+    language = { root: face, name, select, tags: '' };
+    return language;
+  };
   caption.setAttribute('role', 'contentinfo');
   caption.setAttribute('aria-label', CAPTION_LABEL);
   caption.hidden = true;
@@ -254,6 +325,16 @@ export function createChrome(doc: Document, clock?: Pick<Clock, 'setTimeout'>): 
   expand.addEventListener('click', () => {
     if (!expand.disabled) onSwitch();
   });
+
+  /** The entry's name is hidden where the row of buttons with it would be wider than the strip's room (`Chrome.fit`). */
+  const fitLanguage = (): void => {
+    const e = language;
+    if (e === undefined || e.root.parentNode !== buttons || caption.hidden) return;
+    e.root.removeAttribute('data-narrow');
+    const style = doc.defaultView?.getComputedStyle(caption);
+    const room = caption.clientWidth - (parseFloat(style?.paddingLeft ?? '0') || 0) - (parseFloat(style?.paddingRight ?? '0') || 0);
+    if (room > 0 && buttons.getBoundingClientRect().width > room + 0.5) e.root.setAttribute('data-narrow', '');
+  };
 
   return {
     root,
@@ -387,6 +468,41 @@ export function createChrome(doc: Document, clock?: Pick<Clock, 'setTimeout'>): 
     onSwitch(fn) {
       onSwitch = fn;
     },
+    setLanguages(entry) {
+      const shown = entry?.choices.find((c) => c.tag === entry.shown);
+      if (entry === undefined || entry.choices.length < 2 || shown === undefined) {
+        language?.root.remove();
+        return;
+      }
+      const e = languageEntry();
+      const tags = JSON.stringify(entry.choices.map((c) => [c.tag, c.name, c.direction]));
+      if (tags !== e.tags) {
+        e.tags = tags;
+        const match = el(doc, 'option', '', MATCH_DEVICE);
+        match.value = '';
+        e.select.replaceChildren(
+          match,
+          ...entry.choices.map((c) => {
+            const o = el(doc, 'option', '', cleanText(c.name, 64));
+            o.value = c.tag;
+            o.lang = c.tag;
+            o.dir = c.direction;
+            return o;
+          }),
+        );
+      }
+      const chosen = entry.chosen !== null && entry.choices.some((c) => c.tag === entry.chosen) ? entry.chosen : '';
+      if (e.select.value !== chosen) e.select.value = chosen;
+      e.name.textContent = cleanText(shown.name, 64);
+      e.name.lang = shown.tag;
+      e.name.dir = shown.direction;
+      if (e.root.parentNode !== buttons) buttons.insertBefore(e.root, download);
+      fitLanguage();
+    },
+    onLanguage(fn) {
+      onLanguage = fn;
+    },
+    fit: fitLanguage,
     height() {
       return root.getBoundingClientRect().height;
     },

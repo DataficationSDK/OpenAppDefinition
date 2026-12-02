@@ -33,7 +33,9 @@
  *    call made within `ANSWER_WINDOW_MS` of a press of the person's own (a
  *    trusted event) on one of the page's buttons, one call per press. It
  *    sets `from` only on the first call, and `can` only on the first call,
- *    as exactly the names of `HOST_ABILITIES` that the host declared.
+ *    as exactly the names of `HOST_ABILITIES` that the host declared. The
+ *    person's `languages`, `timeZone` and chosen `language` it may say on
+ *    any call, each of its shape and within its bounds.
  * 6. `app_answer` answers only a request that an answer of `app_view`
  *    listed and that is still waiting, one answer per press: a permission
  *    request only within `ANSWER_WINDOW_MS` of a trusted press on its sheet
@@ -76,6 +78,10 @@ export const HOST_ABILITIES: readonly string[] = ['open-links', 'tool-calls', 'd
 
 /** The name a saved definition file is given: a draft's name, then `.oad.json`. */
 export const DOCUMENT_NAME = /^[a-z0-9-]{1,64}\.oad\.json$/;
+/** The most languages of the person `app_view` says, a language tag as it may say one, and a time zone. */
+export const MAX_VIEW_LANGUAGES = 8;
+export const VIEW_TAG = /^[A-Za-z0-9-]{1,35}$/;
+export const VIEW_ZONE = /^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+){0,2}$/;
 /** The largest document the page saves, in characters. */
 export const MAX_DOCUMENT_CHARS = 2 * 1024 * 1024;
 /** Most parts of a document the page asks `app_document` for. */
@@ -214,6 +220,12 @@ export interface ViewArgs {
   took?: number;
   /** Without a message: how long, in whole milliseconds, the tools may hold the answer until there is something new to show. */
   wait?: number;
+  /** The person's languages, their locale first, at most `MAX_VIEW_LANGUAGES`: said when the page begins a session. */
+  languages?: readonly string[];
+  /** The person's time zone: said when the page begins a session. */
+  timeZone?: string;
+  /** The language the person chose for the app, or '' to follow their own languages again. */
+  language?: string;
 }
 
 /** The answer to a request: its result, or that it failed or was not answered; `unsent` when it never left the page, because the rules above do not allow it or the host could not be reached. */
@@ -569,7 +581,11 @@ export function createBridge(options: BridgeOptions): Bridge {
     const only = (allowedKeys: readonly string[]): boolean => keys.every((k) => allowedKeys.includes(k));
     switch (tool) {
       case 'app_view': {
-        if (!only(['handle', 'key', 'since', 'message', 'start', 'from', 'took', 'can', 'wait'])) return false;
+        if (!only(['handle', 'key', 'since', 'message', 'start', 'from', 'took', 'can', 'wait', 'languages', 'timeZone', 'language'])) return false;
+        const languages = args['languages'];
+        if (hasOwn(args, 'languages') && (!Array.isArray(languages) || languages.length === 0 || languages.length > MAX_VIEW_LANGUAGES || !languages.every((l) => typeof l === 'string' && VIEW_TAG.test(l)))) return false;
+        if (hasOwn(args, 'timeZone') && (typeof args['timeZone'] !== 'string' || args['timeZone'].length > 64 || !VIEW_ZONE.test(args['timeZone']))) return false;
+        if (hasOwn(args, 'language') && (typeof args['language'] !== 'string' || (args['language'] !== '' && !VIEW_TAG.test(args['language'])))) return false;
         if (hasOwn(args, 'can') && (viewsSent > 0 || !sameList(args['can'], declaredAbilities(capabilities, context)))) return false;
         const since = args['since'];
         if (typeof since !== 'number' || !Number.isSafeInteger(since) || since < -1) return false;
@@ -1009,6 +1025,9 @@ export function createBridge(options: BridgeOptions): Bridge {
       if (viewsSent === 0) a['can'] = declaredAbilities(capabilities, context);
       if (args.took !== undefined) a['took'] = args.took;
       if (args.wait !== undefined) a['wait'] = args.wait;
+      if (args.languages !== undefined && args.languages.length > 0) a['languages'] = [...args.languages];
+      if (args.timeZone !== undefined) a['timeZone'] = args.timeZone;
+      if (args.language !== undefined) a['language'] = args.language;
       const answer = await request('tools/call', { name: 'app_view', arguments: a }, waitMs);
       if (answer.ok) noteRequests(answer.result);
       return answer;

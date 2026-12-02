@@ -16,7 +16,7 @@
  * addresses. What the page says in its own words goes to `say`, never into
  * the app's region. Nothing here talks to anything outside the page.
  */
-import { MemoryRegistry, check, fixedText, languageSetting, withoutAssetData } from '@openappdefinition/core';
+import { MemoryRegistry, appLanguages, check, fixedText, languageSetting, withoutAssetData } from '@openappdefinition/core';
 import type { Definition, Diagnostic } from '@openappdefinition/core';
 import type { InteractionHost, SampleDocument } from '@openappdefinition/providers';
 import type { App, CodeRunner, Principal } from '@openappdefinition/runtime';
@@ -404,10 +404,31 @@ function shownText(definition: unknown, value: string, language: string | null):
   }
 }
 
-/** The language the app is shown in for `person`, before it opens: null for an app that declares none. */
-function shownLanguageOf(definition: unknown, person: readonly string[]): { language: string | null; direction: 'ltr' | 'rtl' } {
+/** Whether a definition carries its texts in languages of its own (`localization`). */
+function carriesLanguages(definition: unknown): boolean {
+  const l = (definition as { localization?: unknown } | null)?.localization;
+  return l !== null && typeof l === 'object' && !Array.isArray(l);
+}
+
+/** The app's own language tags in the order of its table; none when they cannot be read. */
+function appLanguagesOf(definition: unknown): string[] {
   try {
-    const shown = languageSetting(definition as Definition, person, null);
+    return appLanguages(definition as Definition).slice(0, 64);
+  } catch {
+    return [];
+  }
+}
+
+/** What the shell keeps the person's choice of language under: the definition's id, else the app's name in the drafts folder. */
+function appKeyOf(definition: unknown, data: ScreenData): string {
+  const id = (definition as { id?: unknown } | null)?.id;
+  return typeof id === 'string' && id !== '' ? id : String((data as { app?: unknown } | null)?.app ?? 'app');
+}
+
+/** The language the app is shown in for `person` who chose `choice`, before it opens: null for an app that declares none. */
+function shownLanguageOf(definition: unknown, person: readonly string[], choice: string | null = null): { language: string | null; direction: 'ltr' | 'rtl' } {
+  try {
+    const shown = languageSetting(definition as Definition, person, choice);
     return { language: shown.language, direction: shown.direction };
   } catch {
     return { language: null, direction: 'ltr' };
@@ -425,12 +446,24 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
   const locale = typeof options.locale === 'string' && options.locale !== '' ? options.locale : pageLocale();
   // The person's languages: the host's locale, then the page's own. The app's frame is drawn in the language they choose from the first moment.
   let languages = Array.isArray(options.languages) ? [...options.languages] : personLanguages(options.locale);
-  const told = shownLanguageOf(definition, languages);
+  let told = shownLanguageOf(definition, languages);
   const { name, icon } = nameOf(definition, told.language);
+  // An app that carries languages of its own: the person may choose one, which the shell keeps under the app's id (its
+  // name may read differently in each language) and gives the session through `choice`, set once the session is open.
+  const localized = carriesLanguages(definition);
+  let choice: (language: string | null) => void = () => {};
 
   let shell: Shell;
   try {
     shell = createShell(root, {
+      ...(localized
+        ? {
+            appKey: appKeyOf(definition, data),
+            // The chat frame offers the choice in its own strip, in either mode: the shell draws no control of its own.
+            languageControl: false,
+            onLanguage: (language: string | null) => choice(language),
+          }
+        : {}),
       app: { name, icon },
       sections: sectionsOf(definition),
       // Drawn in its form from the start, so that nothing moves when the app arrives.
@@ -445,6 +478,12 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
     });
   } catch {
     return closed(name, sampled, undefined);
+  }
+  // The choice the person made for this app on this device; where the page may keep nothing, the choice holds while the frame is open.
+  let chosen: string | null = localized ? shell.keptLanguage() : null;
+  if (chosen !== null) {
+    told = shownLanguageOf(definition, languages, chosen);
+    shell.setIdentity({ name: nameOf(definition, told.language).name });
   }
   // An app that declares its language turns its frame with it from the first moment; one that declares none follows the page, as before.
   if (told.language !== null) shell.setIdentity({}, { language: told.language, direction: told.direction });
@@ -493,7 +532,7 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
     };
     const host = memoryHost(
       { linked, registry, sample: sampled ? (sample as SampleDocument) : undefined, people: [{ id: OWNER.id, name: OWNER.name!, roles: undefined, owner: true }] },
-      { now: isoNow(Date.now()), decline: new Set(), askOptional: 'later', codeRunner, interactions: steps, env: { timeZone, locale, hostName: 'oad-screen', languages } },
+      { now: isoNow(Date.now()), decline: new Set(), askOptional: 'later', codeRunner, interactions: steps, env: { timeZone, locale, hostName: 'oad-screen', languages, ...(chosen === null ? {} : { language: chosen }) } },
     );
     memory = host;
     // A notification the app sends reaches nobody; the page says it, cleaned and cut as a look's notes cut it.
@@ -537,9 +576,37 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
 
     let stopped = false;
     opened.onEnd(() => time.stop());
+    let shownName = nameOf(definition, shown.language).name;
+    const appTags = localized ? appLanguagesOf(definition) : [];
+    /** Tells the frame what its language entry shows, from the session as it is now. */
+    const tell = (): void => {
+      if (stopped || options.languagesShown === undefined) return;
+      const now = opened.language().language;
+      options.languagesShown(appTags.length > 1 && now !== null ? { languages: appTags, shown: now, chosen } : undefined);
+    };
+    /** Once a change of the person's languages or choice has gone through: the frame's name, and the entry, in the language the session shows. */
+    const follow = (): void => {
+      const rename = (): void => {
+        if (stopped) return;
+        shownName = nameOf(definition, opened.language().language).name;
+        shell.setIdentity({ name: shownName });
+        tell();
+      };
+      rename();
+      opened.settled().then(rename, () => {});
+    };
+    choice = (language) => {
+      if (stopped) return;
+      chosen = language;
+      opened.setEnvironment({ language });
+      follow();
+    };
+    tell();
     return {
       open: true,
-      name,
+      get name() {
+        return shownName;
+      },
       sampled,
       setMode(mode) {
         if (!stopped && (mode === 'light' || mode === 'dark')) shell.root.setMode(mode);
@@ -554,11 +621,12 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
         languages = list;
         opened.setEnvironment({ languages: list });
         // The name the frame shows follows the language the session shows once the change has gone through.
-        const rename = (): void => {
-          if (!stopped) shell.setIdentity({ name: nameOf(definition, opened.language().language).name });
-        };
-        rename();
-        opened.settled().then(rename, () => {});
+        follow();
+      },
+      choose(language) {
+        if (stopped || !localized) return;
+        // The shell keeps the choice where the page may keep it and gives it back through `choice`; the frame holds it meanwhile.
+        shell.setLanguage(language);
       },
       async stop() {
         if (stopped) return;

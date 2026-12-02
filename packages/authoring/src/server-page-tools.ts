@@ -36,6 +36,13 @@
  * Every result carries `structuredContent` with `oadApp: 1` and a short
  * text that holds nothing a page sent, no key, no handle and no address.
  *
+ * A page says with `app_view` where its person is (`languages`, `timeZone`)
+ * when it begins a session, and the language they chose for the app
+ * (`language`, empty for none) when they choose: the road gives them to the
+ * app's host as a browser page does, and each view of a running app says
+ * the choice in force (`chosen`) when there is one. The record of calls
+ * holds none of them.
+ *
  * A page's question (`app_view` with no message) may say how long it is
  * willing to wait (`wait`, at most `MAX_HOLD_MS`). It is answered at once
  * when there is something the page was not given (a tree newer than the one
@@ -51,9 +58,9 @@
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { FLOOR_ASSET_BYTES, MAX_PART_DEPTH, digestBytesSync, looksLikeAssetRef, readPictureHeader } from '@openappdefinition/core';
 import type { AssetSource } from '@openappdefinition/core';
-import { MAX_BODY_CHARS, MAX_MESSAGE_CHARS } from './app-road.ts';
+import { MAX_BODY_CHARS, MAX_MESSAGE_CHARS, MAX_PLACE_LANGUAGES, MAX_TAG_CHARS, MAX_ZONE_CHARS, TAG_TEXT, ZONE_TEXT, placeProblem } from './app-road.ts';
 import { createTurns } from './app-road.ts';
-import type { AppRoad, LinkMark, RoadRefusal, Turn } from './app-road.ts';
+import type { AppRoad, LinkMark, PagePlace, RoadRefusal, Turn, ViewInput } from './app-road.ts';
 import { sizeBounds } from './sizes.ts';
 import { shownInLine } from './languages.ts';
 import { MAX_HANDLE_CHARS, PAGE_KEY_CHARS } from './page-handle.ts';
@@ -182,6 +189,16 @@ export const PAGE_INPUT_SCHEMAS: Record<PageToolName, Record<string, unknown>> =
       took: { type: 'integer', minimum: 0, maximum: MAX_TOOK_MS, description: 'Whole milliseconds the page measured for its previous call.' },
       can: { type: 'array', maxItems: HOST_ABILITIES.length, uniqueItems: true, items: { enum: [...HOST_ABILITIES] }, description: 'What the chat product said it can do; on the first call only.' },
       wait: { type: 'integer', minimum: 0, maximum: MAX_HOLD_MS, description: 'Without a message: how long, in milliseconds, the answer may wait for something new to show.' },
+      languages: {
+        type: 'array',
+        minItems: 1,
+        maxItems: MAX_PLACE_LANGUAGES,
+        uniqueItems: true,
+        items: { type: 'string', minLength: 1, maxLength: MAX_TAG_CHARS, pattern: TAG_TEXT.source },
+        description: "The person's languages in order of preference, their locale first; said when the page begins a session.",
+      },
+      timeZone: { type: 'string', minLength: 1, maxLength: MAX_ZONE_CHARS, pattern: ZONE_TEXT.source, description: "The person's time zone; said when the page begins a session." },
+      language: { type: 'string', maxLength: MAX_TAG_CHARS, pattern: `^(?:${TAG_TEXT.source.slice(1, -1)})?$`, description: 'The language the person chose for the app; empty to follow their own languages again.' },
     },
     required: ['key', 'handle', 'since'],
     additionalProperties: false,
@@ -303,6 +320,26 @@ export function boundedJson(value: unknown, max: number): boolean {
 
 type Checked = { ok: true; args: Record<string, unknown> } | { ok: false; code: PageRefusalCode; message: string };
 
+/** The place the arguments of `app_view` say, as the road takes it. */
+function placeOf(args: Record<string, unknown>): PagePlace {
+  return { ...(args['languages'] === undefined ? {} : { languages: args['languages'] as string[] }), ...(args['timeZone'] === undefined ? {} : { timeZone: args['timeZone'] as string }) };
+}
+
+/** What the arguments of `app_view` give the road. */
+function viewInput(args: Record<string, unknown>): ViewInput {
+  const message = args['message'] as string | undefined;
+  const said = args['languages'] !== undefined || args['timeZone'] !== undefined;
+  const language = args['language'] as string | undefined;
+  return {
+    since: args['since'] as number,
+    ...(message === undefined ? {} : { message }),
+    ...(args['start'] === undefined ? {} : { start: args['start'] as boolean }),
+    ...(said ? { place: placeOf(args) } : {}),
+    // An empty choice is "follow my own languages again".
+    ...(language === undefined ? {} : { language: language === '' ? null : language }),
+  };
+}
+
 /** The arguments of a page's tool, held to its shape exactly: no other field, every string and number in its bounds. */
 function checkArgs(tool: PageToolName, raw: unknown): Checked {
   const bad: Checked = { ok: false, code: 'bad-message', message: BAD_INPUT };
@@ -329,6 +366,10 @@ function checkArgs(tool: PageToolName, raw: unknown): Checked {
       if (raw['can'] !== undefined && hostAbilities(raw['can']) === undefined) return bad;
       const wait = raw['wait'];
       if (wait !== undefined && (typeof wait !== 'number' || !Number.isSafeInteger(wait) || wait < 0 || wait > MAX_HOLD_MS || raw['message'] !== undefined)) return bad;
+      // The person's place: tags in their canonical form, a zone of its shape (the app's host checks the zone further).
+      if ((raw['languages'] !== undefined || raw['timeZone'] !== undefined) && placeProblem(placeOf(raw)) !== undefined) return bad;
+      const language = raw['language'];
+      if (language !== undefined && (typeof language !== 'string' || (language !== '' && !TAG_TEXT.test(language)))) return bad;
       break;
     }
     case 'app_answer':
@@ -509,7 +550,7 @@ export function createPageTools(options: PageToolsOptions): PageTools {
   /** An answer of `app_view` for the app `app`, named by `handle`, as the page is to be given it. */
   const viewOf = async (app: string, handle: string, newest: boolean, args: Record<string, unknown>, turn: Turn | undefined): Promise<ViewRead> => {
     const message = args['message'] as string | undefined;
-    const v = await road.view(app, { since: args['since'] as number, ...(message === undefined ? {} : { message }), ...(args['start'] === undefined ? {} : { start: args['start'] as boolean }) }, turn);
+    const v = await road.view(app, viewInput(args), turn);
     if (!v.ok) return { call: { result: fromRoad(v), app, idle: false }, picture: false, urgent: true };
     if (v.state === 'asleep') return { call: { result: answered('The app is not open.', { state: 'asleep', newest }), app, idle: message === undefined }, picture: false, urgent: true };
     const { ok: _ok, tree, mark, ...shown } = v;
@@ -519,7 +560,7 @@ export function createPageTools(options: PageToolsOptions): PageTools {
     const shownBefore = watched.get(handle);
     const heard = (v.host ?? []).some((m) => !isObj(m) || m['type'] !== 'request' || typeof m['id'] !== 'string' || shownBefore?.has(m['id']) !== true);
     watch(handle, v.host);
-    const idle = message === undefined && args['can'] === undefined && v.tree === undefined && v.host === undefined && v.started === undefined && v.id === undefined;
+    const idle = message === undefined && args['can'] === undefined && args['language'] === undefined && args['languages'] === undefined && args['timeZone'] === undefined && v.tree === undefined && v.host === undefined && v.started === undefined && v.id === undefined;
     const said = languageOfTree(tree);
     const call: PageCall = { result: answered(`The app as it is now is in the data of this result.${said === undefined ? '' : ` ${said}.`}`, { ...rest, ...(tree === undefined ? {} : { tree }), newest }), app, idle };
     return { call, mark, picture: tree !== undefined, urgent: heard || v.started !== undefined || v.id !== undefined };
