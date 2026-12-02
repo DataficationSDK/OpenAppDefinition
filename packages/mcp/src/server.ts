@@ -367,14 +367,17 @@ export const MAX_PENDING_QUESTIONS = 4;
 /**
  * Text that comes from a definition or from the agent, as a confirmation
  * question shows it: invisible, direction and other format characters
- * removed, control characters and line breaks turned into spaces, so it
+ * removed (direction marks and isolates among them, which a text an app puts
+ * together holds around the values it inserts), except the zero width
+ * non-joiner and joiner (U+200C, U+200D), which are part of how Persian and
+ * other languages are written; control characters and line breaks turned into spaces, so it
  * stays on the line of the label before it; cut to `max` characters; and set
  * in quotation marks it cannot close, followed by a note of the full length
  * when it was cut.
  */
 function quoted(text: string, max: number): string {
   const cleaned = text
-    .replace(/[\p{Cf}\p{Cs}\p{Co}\p{Cn}]/gu, '')
+    .replace(/(?![\u200c\u200d])[\p{Cf}\p{Cs}\p{Co}\p{Cn}]/gu, '')
     .replace(/[\s\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ')
     .replace(/[\u201c\u201d]/g, '"')
     .trim();

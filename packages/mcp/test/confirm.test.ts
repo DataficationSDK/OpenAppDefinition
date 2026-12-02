@@ -209,6 +209,16 @@ test('elicit: text from the agent or the app cannot pass as the words of the hos
   await s.close();
 });
 
+test('elicit: a value keeps the zero width non-joiner and joiner it is written with, and loses its direction marks and isolates', async () => {
+  const { s } = await payerSetup(() => ({ action: 'decline' }));
+  const payee = 'می\u200cخواهم \u2068Ana\u2069\u200f 👩\u200d💻\u061c';
+  assert.equal(errorOf(await s.call('pay', { payee })).code, 'action.declined');
+  const message = (s.elicitations[0] as { message: string }).message;
+  assert.ok(message.split('\n').includes('Input field \u201cpayee\u201d: \u201cمی\u200cخواهم Ana 👩\u200d💻\u201d'), message);
+  assert.doesNotMatch(message, /[\u200e\u200f\u061c\u2066-\u2069]/);
+  await s.close();
+});
+
 test('elicit: a long value is cut with a mark and its full length, and an input too large to show is declined unasked', async () => {
   const { s } = await payerSetup(() => ({ action: 'decline' }));
   assert.equal(errorOf(await s.call('pay', { payee: 'x'.repeat(5000) })).code, 'action.declined');
