@@ -442,12 +442,12 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
       appInfo: false,
       bar: 'sections',
       ...(options.mode === 'light' || options.mode === 'dark' ? { mode: options.mode } : {}),
-      // An app that declares its language turns its frame with it; one that declares none follows the page, as before.
-      ...(told.language === null ? {} : { paint: { language: told.language, direction: told.direction } }),
     });
   } catch {
     return closed(name, sampled, undefined);
   }
+  // An app that declares its language turns its frame with it from the first moment; one that declares none follows the page, as before.
+  if (told.language !== null) shell.setIdentity({}, { language: told.language, direction: told.direction });
 
   let memory: MemoryHost | undefined;
   let app: App | undefined;
@@ -528,11 +528,11 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
     };
     // It stays for the life of the region, after the app stops too, since what was drawn stays.
     holdPresses(root, link);
-    // The painter writes its own figures for the session's formatting locale, as the app's expressions do.
+    // The frame's name and direction in the language the session shows. From its first surface on, the painter follows
+    // the session: for the direction, and for the locale of its own figures, which then agree with the app's expressions.
     const shown = opened.language();
-    shell.connect(session, undefined, { files: access, locale: shown.locale, timeZone, holdLinks: link, ...(shown.language === null ? {} : { language: shown.language, direction: shown.direction }) });
-    // The name the frame shows, in the language the session shows.
-    if (shown.language !== told.language) shell.setIdentity({ name: nameOf(definition, shown.language).name });
+    if (shown.language !== null) shell.setIdentity({ name: nameOf(definition, shown.language).name }, { language: shown.language, direction: shown.direction });
+    shell.connect(session, undefined, { files: access, locale, timeZone, holdLinks: link });
     time.start();
 
     let stopped = false;

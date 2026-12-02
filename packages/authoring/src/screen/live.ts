@@ -838,13 +838,14 @@ class Live implements LiveApp {
         // One clock for the sheet's delay and the bridge's, read at one moment for a press (`guardSheets`).
         now: () => this.pressTime ?? this.o.clock.now(),
         ...(this.mode !== undefined ? { mode: this.mode } : {}),
-        ...(language === null ? {} : { paint: { language, direction } }),
       });
     } catch {
       this.refusedFinal = false;
       this.refused = refusalLine('');
       return;
     }
+    // An app that declares its language turns its frame with it from the first moment.
+    if (language !== null) shell.setIdentity({}, { language, direction });
     this.shell = shell;
     const say = (): void => {
       if (!this.linkSaid) {
