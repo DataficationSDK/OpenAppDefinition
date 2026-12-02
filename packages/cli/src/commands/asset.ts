@@ -59,7 +59,7 @@ import { staleCopies, staleLine } from '../carried.ts';
 import { checkDocument, counts, formatDiagnostic, kindOf, missingHint, plural, unsupportedVersion } from '../document.ts';
 import { InputError, exists, historyPath, readBounded, readJsonFile, sameFile, writeAtomic } from '../files.ts';
 import { bytesWords, count, definitionFileText, fileEnding, historyWithoutData, namesWithData, pictureWords, putTogether, takeApart, withCopies } from '../pictures.ts';
-import type { TakenApart } from '../pictures.ts';
+import type { CleanedPart, TakenApart } from '../pictures.ts';
 import { inline, json } from '../text.ts';
 import { cleanedLine, parseAuthor, serializeHistory, verifyHistory } from './patch.ts';
 
@@ -169,6 +169,7 @@ interface HistoryPlan {
   by?: HistoryAuthor;
   intent?: string;
   cleaned: number;
+  cleanedOf: CleanedPart[];
 }
 
 /** The history beside a file that add or remove changes: it is extended, so it still reproduces the file, which needs who made the change. */
@@ -178,16 +179,16 @@ async function planHistory(ctx: Context, parsed: Parsed, loaded: Loaded): Promis
   const intent = one(parsed, 'intent');
   if (!(await exists(sidecar))) {
     if (byArg !== undefined || intent !== undefined) throw new UsageError('--by and --intent record the change in the history beside the file, and there is none');
-    return { sidecar, cleaned: 0 };
+    return { sidecar, cleaned: 0, cleanedOf: [] };
   }
   if (byArg === undefined) throw new UsageError(`a history is beside the file (${ctx.display(sidecar)}); give --by person:<id> or --by agent:<id> to record the change in it`);
   if (intent !== undefined && intent.trim() === '') throw new UsageError('--intent needs words');
   const by = parseAuthor(byArg);
   const read = (await readJsonFile(sidecar, ctx.display(sidecar), MAX_DOCUMENT_DEPTH + 8)) as History;
-  const { history, cleaned } = historyWithoutData(read);
+  const { history, cleaned, cleanedOf } = historyWithoutData(read);
   const verified = await verifyHistory(history, loaded.parts.definition, ctx.display(sidecar));
   if ('problem' in verified) throw new InputError('history.invalid', `${verified.problem}; it was not extended and nothing was written`);
-  return { sidecar, history: verified.history, by, ...(intent !== undefined ? { intent } : {}), cleaned };
+  return { sidecar, history: verified.history, by, ...(intent !== undefined ? { intent } : {}), cleaned, cleanedOf };
 }
 
 /** Writes the definition, then the history extended by the change, and says so. */
@@ -198,7 +199,7 @@ async function writeWithHistory(ctx: Context, loaded: Loaded, plan: HistoryPlan,
     const history = await appendHistory(plan.history, loaded.parts.definition, after, { by: plan.by!, intent: plan.intent ?? intent });
     historyText = serializeHistory(history);
     lines.push(`Updated the history ${ctx.display(plan.sidecar)} (${history.entries.length} entries).`);
-    if (plan.cleaned > 0) lines.push(cleanedLine(plan.cleaned));
+    if (plan.cleaned > 0) lines.push(cleanedLine(plan.cleaned, plan.cleanedOf));
   }
   // The history is written last: if writing the definition fails, the history still matches the file as it is.
   await writeAtomic(loaded.path, definitionFileText(joined), loaded.label);

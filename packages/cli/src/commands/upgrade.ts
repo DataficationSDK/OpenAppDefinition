@@ -31,7 +31,7 @@ import type { Paint } from '../text.ts';
 import { decisionsFromDiagnostics, upgradeDocument, upgradeKind } from '../upgrade.ts';
 import type { Decision, Note, Rewrite, UpgradeKind, Wider } from '../upgrade.ts';
 import { definitionFileText, historyWithoutData, namesWithData, putTogether, takeApart } from '../pictures.ts';
-import type { TakenApart } from '../pictures.ts';
+import type { CleanedPart, TakenApart } from '../pictures.ts';
 import { cleanedLine, leftOutNote, parseApprover, serializeHistory, verifyHistory } from './patch.ts';
 
 export const UPGRADE_OPTIONS: OptionSpecs = {
@@ -67,7 +67,7 @@ interface Outcome {
   /** Whether a person's yes is needed before the result is written or printed, and who gave it. */
   consent: { needed: boolean; approvedBy?: HistoryApprover };
   diagnostics: Diagnostic[];
-  history?: { path: string; entries: number; cleaned?: number };
+  history?: { path: string; entries: number; cleaned?: number; cleanedOf?: CleanedPart[] };
   /** The upgraded document, when it is printed rather than written, without the data of its pictures. */
   document?: unknown;
   /** The assets whose picture data the printed document leaves out. */
@@ -197,13 +197,13 @@ export async function upgradeCommand(argv: readonly string[], ctx: Context): Pro
     if (by === undefined) throw new UsageError(`a history is beside the file (${ctx.display(sidecar)}); give --by person:<id> or --by agent:<id> to record the upgrade in it`);
     let history = (await readJsonFile(sidecar, ctx.display(sidecar), MAX_DOCUMENT_DEPTH + 8)) as History;
     if (history !== null && typeof history === 'object' && (history as { oadHistory?: unknown }).oadHistory === '0.1') history = upgradeDocument(history).document as History;
-    const { history: clean, cleaned } = historyWithoutData(history);
+    const { history: clean, cleaned, cleanedOf } = historyWithoutData(history);
     const before = parts?.definition ?? doc;
     const verified = await verifyHistory(clean, before, ctx.display(sidecar));
     if ('problem' in verified) return finish(ctx, parsed, { ...outcome, message: `${verified.problem}; it cannot record the upgrade` });
     history = await appendHistory(verified.history, before, result.document, { by, intent: UPGRADE_INTENT, ...(consent.approvedBy !== undefined ? { approvedBy: consent.approvedBy } : {}) });
     historyText = serializeHistory(history);
-    outcome.history = { path: ctx.display(sidecar), entries: history.entries.length, ...(cleaned > 0 ? { cleaned } : {}) };
+    outcome.history = { path: ctx.display(sidecar), entries: history.entries.length, ...(cleaned > 0 ? { cleaned, cleanedOf } : {}) };
   } else if (by !== undefined) {
     throw new UsageError('--by is used only when a history is beside the definition upgraded in place');
   }
@@ -268,7 +268,7 @@ function finish(ctx: Context, parsed: Parsed, outcome: Outcome): number {
   if (outcome.written) {
     lines.push(`${paint('green', 'Wrote')} ${shown(outcome.out ?? outcome.file)}.`);
     if (outcome.history !== undefined) lines.push(`Recorded the upgrade in the history ${inline(outcome.history.path)} (${outcome.history.entries} entries).`);
-    if (outcome.history?.cleaned !== undefined) lines.push(cleanedLine(outcome.history.cleaned));
+    if (outcome.history?.cleaned !== undefined) lines.push(cleanedLine(outcome.history.cleaned, outcome.history.cleanedOf));
   } else if (outcome.message !== undefined) {
     lines.push(`Nothing was written: ${inline(outcome.message)}.`);
   } else if (!printed) {

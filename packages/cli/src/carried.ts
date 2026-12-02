@@ -7,7 +7,7 @@
  * A carried copy is cargo. No command prints one whole, apart from `oad pack`,
  * whose job is to write the file that holds them.
  */
-import { MAX_INCLUDED_CEILING, carriedCopies, copyKind } from '@openappdefinition/core';
+import { MAX_INCLUDED_CEILING, carriedCopies, copyKind, isFormatId } from '@openappdefinition/core';
 import type { CarriedCopy } from '@openappdefinition/core';
 import { UsageError, one } from './args.ts';
 import type { Parsed } from './args.ts';
@@ -21,18 +21,6 @@ function isObj(value: unknown): value is Obj {
 
 function own(value: unknown, key: string): unknown {
   return isObj(value) && Object.hasOwn(value, key) ? value[key] : undefined;
-}
-
-/**
- * The start of every `id` of a document of the format itself (the core
- * catalog, the default design system). Every host provides those, so a
- * reference to one is never answered by a carried copy and no file carries one.
- */
-export const FORMAT_ID_PREFIX = 'org.openappdefinition.';
-
-/** True when `id` names a document of the format itself. */
-export function isFormatId(id: unknown): boolean {
-  return typeof id === 'string' && id.startsWith(FORMAT_ID_PREFIX);
 }
 
 /**

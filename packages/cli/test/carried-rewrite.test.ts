@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { COIN, LEDGER_MARKER, def, tripFolder, write } from './carried-app.ts';
+import { digest, makeAssetEntry } from '@openappdefinition/core';
+import { COIN, LEDGER_MARKER, def, ledger, tripFolder, write } from './carried-app.ts';
 import { readJson, run, tempDir } from './helpers.ts';
 import { assertNoPictureData, png } from './pictures-app.ts';
 
@@ -207,6 +208,35 @@ test('upgrade leaves a current file alone and says what to do about a copy writt
     const r = await run(['upgrade', 'trip.oad.json', '--dry-run'], { cwd });
     assert.equal(r.code, 0);
     assert.equal(r.stderr, 'trip.oad.json: it is already OAD 0.2, so it is left alone; it carries a copy written for an earlier version (com.example.old 1.0.0), which no tool of this version reads and upgrade does not rewrite inside a file: upgrade the part\'s own file, then write the copies again with oad pack --fresh\n');
+  } finally {
+    done();
+  }
+});
+
+test('a history cleaned of what it never holds says whether that was picture data, carried copies or both', async () => {
+  const { dir, done } = tempDir();
+  try {
+    const made = makeAssetEntry(COIN, { withData: true });
+    assert.ok(made.ok);
+    const base = def('com.example.solo', '1.0.0', { uses: { definitions: { ledger: { id: 'com.example.ledger', version: '^1.0.0' } } } });
+    const cases: [string, Record<string, unknown>, string][] = [
+      ['pictures', { ...base, assets: { coin: made.entry } }, 'Took the picture data out of one earlier entry of the history; the digests it records are unchanged.'],
+      ['copies', { ...base, included: [ledger()] }, 'Took the carried copies out of one earlier entry of the history; the digests it records are unchanged.'],
+      ['both', { ...base, assets: { coin: made.entry }, included: [ledger()] }, 'Took the picture data and the carried copies out of one earlier entry of the history; the digests it records are unchanged.'],
+    ];
+    for (const [name, doc, line] of cases) {
+      const cwd = join(dir, name);
+      write(join(cwd, 'app.oad.json'), doc);
+      write(join(cwd, 'ledger.oad.json'), ledger());
+      // An earlier tool recorded the whole file, cargo and all, as the first entry.
+      write(join(cwd, 'app.oad.history.json'), { oadHistory: '0.2', id: 'com.example.solo', entries: [{ version: '1.0.0', at: '2026-01-01T00:00:00Z', by: { kind: 'person', id: 'ana' }, intent: 'Start', patch: [{ op: 'add', path: '', value: doc }], digest: await digest(doc) }] });
+      write(join(cwd, 'rename.json'), [{ op: 'replace', path: '/meta/name', value: 'Renamed' }, { op: 'replace', path: '/version', value: '1.1.0' }]);
+      const r = await run(['patch', 'app.oad.json', '--patch', 'rename.json', '--in-place', '--history', '--by', 'agent:editor', '--intent', 'Rename'], { cwd });
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(r.stdout.split('\n').filter((l) => l.startsWith('Took ')).join('\n'), line, name);
+      const history = readFileSync(join(cwd, 'app.oad.history.json'), 'utf8');
+      assert.doesNotMatch(history, /"included"|"data"/, name);
+    }
   } finally {
     done();
   }

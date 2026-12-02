@@ -222,7 +222,12 @@ function bare(doc: unknown): unknown {
 
 /** The value of an operation at `path` without picture data and carried copies, where it is a definition, an `assets` member or one entry. */
 function stripValue(path: string, value: unknown): unknown {
-  if (path === '') return bare(value);
+  return path === '' ? bare(value) : stripData(path, value);
+}
+
+/** The value of an operation at `path` without picture data, where it is a definition, an `assets` member or one entry. */
+function stripData(path: string, value: unknown): unknown {
+  if (path === '') return withoutAssetData(value);
   if (path === '/assets') return isObj(value) ? (withoutAssetData({ assets: value }) as { assets: unknown }).assets : value;
   if (/^\/assets\/[^/]+$/.test(path) && isObj(value) && Object.hasOwn(value, 'data')) {
     const { data: _data, ...rest } = value;
@@ -243,6 +248,23 @@ function stripOps(ops: readonly PatchOperation[]): PatchOperation[] | undefined 
   return out;
 }
 
+/** What a patch holds of what a history never holds: picture data, carried copies, or both. */
+function patchHolds(ops: readonly PatchOperation[]): Cleaned {
+  const holds: Cleaned = { pictureData: false, included: false };
+  for (const op of ops) {
+    for (const path of [op.path, own(op, 'from')]) {
+      if (typeof path !== 'string') continue;
+      if (DATA_PATH.test(path)) holds.pictureData = true;
+      if (INCLUDED_PATH.test(path)) holds.included = true;
+    }
+    if (!Object.hasOwn(op, 'value')) continue;
+    const value = (op as { value?: unknown }).value;
+    if (op.path === '' && isObj(value) && Object.hasOwn(value, 'included')) holds.included = true;
+    if (!deepEqualJson(stripData(op.path, value), value)) holds.pictureData = true;
+  }
+  return holds;
+}
+
 function applies(doc: unknown, ops: readonly PatchOperation[], expected: unknown): boolean {
   try {
     return deepEqualJson(applyPatch(doc, ops as PatchOperation[]), expected);
@@ -261,25 +283,31 @@ function applies(doc: unknown, ops: readonly PatchOperation[], expected: unknown
  * history still verifies. A history
  * that does not replay, or that starts from a base it does not hold, is
  * returned as it is, for its verification to report. `cleaned` counts the
- * entries rewritten.
+ * entries rewritten, and `cleanedOf` says what they held between them
+ * (empty when none was rewritten).
  */
-export function historyWithoutData(history: History): { history: History; cleaned: number } {
-  if (!isObj(history) || !Array.isArray(history.entries) || history.base !== undefined) return { history, cleaned: 0 };
+export function historyWithoutData(history: History): { history: History; cleaned: number; cleanedOf: CleanedPart[] } {
+  const held: Cleaned = { pictureData: false, included: false };
+  if (!isObj(history) || !Array.isArray(history.entries) || history.base !== undefined) return { history, cleaned: 0, cleanedOf: [] };
   let doc: unknown = {};
   let before: unknown = {};
   let cleaned = 0;
   const entries: HistoryEntry[] = [];
   for (const entry of history.entries) {
-    if (!isObj(entry) || !Array.isArray(entry.patch)) return { history, cleaned: 0 };
+    if (!isObj(entry) || !Array.isArray(entry.patch)) return { history, cleaned: 0, cleanedOf: [] };
     let next: unknown;
     try {
       next = applyPatch(doc, entry.patch);
     } catch {
-      return { history, cleaned: 0 };
+      return { history, cleaned: 0, cleanedOf: [] };
     }
     const after = bare(next);
     let patch = entry.patch;
     if (!applies(before, patch, after)) {
+      const holds = patchHolds(patch);
+      // An entry that held neither in a way the patch shows is said to have held picture data, the common case.
+      if (holds.pictureData || !holds.included) held.pictureData = true;
+      if (holds.included) held.included = true;
       const stripped = stripOps(patch);
       patch = stripped !== undefined && applies(before, stripped, after) ? stripped : diff(before, after);
       cleaned++;
@@ -288,7 +316,19 @@ export function historyWithoutData(history: History): { history: History; cleane
     doc = next;
     before = after;
   }
-  return cleaned === 0 ? { history, cleaned } : { history: { ...history, entries }, cleaned };
+  if (cleaned === 0) return { history, cleaned, cleanedOf: [] };
+  const cleanedOf: CleanedPart[] = [];
+  if (held.pictureData) cleanedOf.push('pictureData');
+  if (held.included) cleanedOf.push('included');
+  return { history: { ...history, entries }, cleaned, cleanedOf };
+}
+
+/** What a history never holds: the `data` of pictures, and the copies a file carries. */
+export type CleanedPart = 'pictureData' | 'included';
+
+interface Cleaned {
+  pictureData: boolean;
+  included: boolean;
 }
 
 /**

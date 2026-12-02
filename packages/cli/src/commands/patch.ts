@@ -48,7 +48,7 @@ import { InputError, exists, historyPath, parseJson, readCapped, readJsonFile, r
 import { copiesLeftOutNote, staleCopies, staleLine } from '../carried.ts';
 import type { StaleCopies } from '../carried.ts';
 import { definitionFileText, historyWithoutData, missingPictures, namesWithData, patchDataPointer, patchIncludedPointer, putTogether, takeApart } from '../pictures.ts';
-import type { TakenApart } from '../pictures.ts';
+import type { CleanedPart, TakenApart } from '../pictures.ts';
 import type { Registries } from '../registry.ts';
 import { block, inline, json } from '../text.ts';
 
@@ -108,8 +108,10 @@ interface Outcome {
     undo?: 'dropped' | 'recorded';
     /** The person who agreed, when the entry records one. */
     approvedBy?: HistoryApprover;
-    /** The number of earlier entries whose picture data was taken out, when there were any. */
+    /** The number of earlier entries whose picture data or carried copies were taken out, when there were any. */
     cleaned?: number;
+    /** What those entries held: `pictureData`, `included`, or both. */
+    cleanedOf?: CleanedPart[];
   };
   /** The assets of the result that are without their picture in the file written, and had it before or came in without it. */
   missingPictures?: string[];
@@ -221,16 +223,17 @@ async function startHistory(definition: { id: string; version: string }, by: His
 }
 
 /**
- * Loads the history beside a definition, takes any picture data out of its
- * entries, and checks that replaying it reproduces `current`. `cleaned`
- * counts the entries that held picture data.
+ * Loads the history beside a definition, takes any picture data and carried
+ * copies out of its entries, and checks that replaying it reproduces
+ * `current`. `cleaned` counts the entries that held either, and `cleanedOf`
+ * says which.
  */
-async function loadHistory(definitionPath: string, current: unknown, display: (path: string) => string): Promise<{ history: History; cleaned: number } | { problem: string }> {
+async function loadHistory(definitionPath: string, current: unknown, display: (path: string) => string): Promise<{ history: History; cleaned: number; cleanedOf: CleanedPart[] } | { problem: string }> {
   const path = historyPath(definitionPath);
   const read = (await readJsonFile(path, display(path), MAX_DOCUMENT_DEPTH + 8)) as History;
-  const { history, cleaned } = historyWithoutData(read);
+  const { history, cleaned, cleanedOf } = historyWithoutData(read);
   const verified = await verifyHistory(history, current, display(path));
-  return 'problem' in verified ? verified : { history: verified.history, cleaned };
+  return 'problem' in verified ? verified : { history: verified.history, cleaned, cleanedOf };
 }
 
 /** Takes a file apart, or prints why it cannot be and gives undefined. */
@@ -383,12 +386,14 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
     let history: History;
     let created = false;
     let cleaned = 0;
+    let cleanedOf: CleanedPart[] = [];
     try {
       if (await exists(historyFile)) {
         const loaded = await loadHistory(beside, before, ctx.display);
         if ('problem' in loaded) return finish(ctx, parsed, { ...outcome, status: 'refused', message: `${loaded.problem}; it was not extended` });
         history = loaded.history;
         cleaned = loaded.cleaned;
+        cleanedOf = loaded.cleanedOf;
       } else {
         const id = (before as { id?: unknown }).id;
         if (typeof id !== 'string' || typeof bv !== 'string') {
@@ -406,7 +411,7 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
       throw error;
     }
     historyText = serializeHistory(history);
-    outcome.history = { path: historyFile, created, entries: history.entries.length, ...(cleaned > 0 ? { cleaned } : {}) };
+    outcome.history = { path: historyFile, created, entries: history.entries.length, ...(cleaned > 0 ? { cleaned, cleanedOf } : {}) };
   }
 
   if (where.dryRun) return finish(ctx, parsed, { ...outcome, status: 'dry-run' });
@@ -517,7 +522,7 @@ export async function undoCommand(argv: readonly string[], ctx: Context): Promis
     }
     undo = 'recorded';
   }
-  outcome.history = { path: historyPath(where.path ?? inputPath), created: false, entries: history.entries.length, undo, ...(undo === 'recorded' ? { approvedBy: approver! } : {}), ...(loaded.cleaned > 0 ? { cleaned: loaded.cleaned } : {}) };
+  outcome.history = { path: historyPath(where.path ?? inputPath), created: false, entries: history.entries.length, undo, ...(undo === 'recorded' ? { approvedBy: approver! } : {}), ...(loaded.cleaned > 0 ? { cleaned: loaded.cleaned, cleanedOf: loaded.cleanedOf } : {}) };
   if (where.dryRun) return finish(ctx, parsed, { ...outcome, status: 'dry-run' });
   if (where.path === undefined) {
     delete outcome.history;
@@ -592,7 +597,7 @@ function finish(ctx: Context, parsed: Parsed, outcome: Outcome): number {
         ? `: the reversal is recorded as a new entry, approved by person:${inline(outcome.history.approvedBy?.id ?? '')}`
         : outcome.history.undo === 'dropped' ? ': its last entry was removed' : '';
       summaryTo(`${outcome.history.created ? 'Started' : 'Updated'} the history ${ctx.display(outcome.history.path)} (${outcome.history.entries} ${outcome.history.entries === 1 ? 'entry' : 'entries'})${how}.\n`);
-      if (outcome.history.cleaned !== undefined) summaryTo(`${cleanedLine(outcome.history.cleaned)}\n`);
+      if (outcome.history.cleaned !== undefined) summaryTo(`${cleanedLine(outcome.history.cleaned, outcome.history.cleanedOf)}\n`);
     }
   }
   return EXIT_FOR[outcome.status];
@@ -614,9 +619,10 @@ export function leftOutNote(names: readonly string[]): string {
   return `note: the printed definition leaves out the picture data of ${names.length === 1 ? 'the asset' : `${names.length} assets:`} ${list}, which output never shows; write the result with --out or --in-place to keep the pictures`;
 }
 
-/** The line that says picture data was taken out of earlier entries of a history. */
-export function cleanedLine(cleaned: number): string {
-  return `Took the picture data out of ${cleaned === 1 ? 'one earlier entry' : `${cleaned} earlier entries`} of the history; the digests it records are unchanged.`;
+/** The line that says picture data, carried copies or both were taken out of earlier entries of a history. */
+export function cleanedLine(cleaned: number, of: readonly CleanedPart[] = ['pictureData']): string {
+  const what = of.includes('included') ? (of.includes('pictureData') ? 'the picture data and the carried copies' : 'the carried copies') : 'the picture data';
+  return `Took ${what} out of ${cleaned === 1 ? 'one earlier entry' : `${cleaned} earlier entries`} of the history; the digests it records are unchanged.`;
 }
 
 /** A history as written to its sidecar, with its keys in the order the specification lists them. */

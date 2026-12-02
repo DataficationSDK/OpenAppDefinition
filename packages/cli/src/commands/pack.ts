@@ -21,27 +21,31 @@ import { lstat, mkdir, readFile, stat, unlink } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative } from 'node:path';
 import {
   DEFAULT_MAX_INCLUDED,
+  MAX_PART_DEPTH,
   carriedCopies,
   compareVersions,
   copyKind,
   digestSync,
   documentKind,
+  findDefinition,
+  findDesign,
+  isFormatId,
   satisfies,
   splitAssets,
   withIncluded,
   withoutIncluded,
 } from '@openappdefinition/core';
-import type { CarriedEntry, CarryProblem, MissingPicture } from '@openappdefinition/core';
+import type { CarriedCopies, CarriedEntry, CarryProblem, MissingPicture } from '@openappdefinition/core';
 import { UsageError, expectPositionals, one, parseArgs } from '../args.ts';
 import type { OptionSpecs, Parsed } from '../args.ts';
-import { carriesCopies, copyFileEnding, copyFileStem, copyWords, isFormatId, maxIncludedOf, staleCopies } from '../carried.ts';
+import { carriesCopies, copyFileEnding, copyFileStem, copyWords, maxIncludedOf, staleCopies } from '../carried.ts';
 import { EXIT_CONSENT, EXIT_OK, EXIT_PROBLEM, registries, shown } from '../context.ts';
 import type { Context } from '../context.ts';
 import { checkDocument, counts, formatDiagnostic, kindOf, missingHint, plural, unsupportedVersion } from '../document.ts';
 import { InputError, readJsonFile, sameFile, writeAtomic } from '../files.ts';
-import { assetsLast, definitionFileText, putTogether, takeApart, withCopies } from '../pictures.ts';
+import { assetsLast, definitionFileText, namesWithData, putTogether, takeApart, withCopies } from '../pictures.ts';
 import { documentsIn } from '../registry.ts';
-import type { Located, LocatedDocument } from '../registry.ts';
+import type { Located, LocatedDocument, Registries } from '../registry.ts';
 import { inline, json } from '../text.ts';
 
 type Obj = Record<string, unknown>;
@@ -442,6 +446,41 @@ interface Step {
   /** `write` a new file, `rewrite` the file being unpacked, `keep` a file of the folder with the same content, `keepOther` a file of the folder with other content (with --keep-existing). */
   action: 'write' | 'rewrite' | 'keep' | 'keepOther';
   text?: string;
+  /** For `keepOther`: how the folder's document differs from the copy. */
+  differs?: Difference;
+}
+
+/** How a document of the folder differs from the carried copy of the same kind, `id` and version. */
+interface Difference {
+  /** The digest of the folder's document, when it is another than the copy's. */
+  digest?: string;
+  /** The assets whose picture the copy holds and the folder's document is without. */
+  missingPictures?: string[];
+  /** True when the folder's document carries copies of its own, which it answers its references from. */
+  carriesCopies?: true;
+}
+
+/** Why the step is refused, with the facts `--json` gives beside the words. */
+interface Refusal {
+  message: string;
+  facts?: Obj;
+}
+
+/**
+ * A reference of the app, or of a part as it resolves after the step, that
+ * resolves to something other than the copy the file carried for it.
+ */
+interface Elsewhere {
+  kind: 'definition' | 'design';
+  id: string;
+  range: string;
+  pointer: string;
+  /** The part that holds the reference, as it resolves after the step; absent for the app's own. */
+  in?: { id: string; version: string };
+  /** The version of the copy the file carried for it. */
+  carried: string;
+  /** What it resolves to after the step, and the file that holds it (`carried` when it is a copy that file carries). */
+  resolvesTo: { version: string; digest: string; path: string; carried?: true };
 }
 
 /** Another app of the folder whose reference would resolve to a copy about to be added. */
@@ -478,7 +517,7 @@ export async function unpackCommand(argv: readonly string[], ctx: Context): Prom
   const checked = checkDocument(doc, path, await regs.for(path));
   const { errors } = counts(checked.diagnostics);
   if (errors > 0) {
-    return unpackRefused(ctx, parsed, file, [`the file fails its checks (${plural(errors, 'error')}), so it is not taken apart; oad validate ${shown(file)} lists them`]);
+    return unpackRefused(ctx, parsed, file, [{ message: `the file fails its checks (${plural(errors, 'error')}), so it is not taken apart; oad validate ${shown(file)} lists them` }]);
   }
   let folderIsThere = false;
   try {
@@ -504,7 +543,7 @@ export async function unpackCommand(argv: readonly string[], ctx: Context): Prom
   const appId = String(own(doc, 'id'));
   const appVersion = String(own(doc, 'version'));
   const inFolder: LocatedDocument[] = folderIsThere ? await documentsIn(folder) : [];
-  const problems: string[] = [];
+  const problems: Refusal[] = [];
   const steps: Step[] = [];
 
   // The app, under the name of the file being unpacked.
@@ -515,7 +554,7 @@ export async function unpackCommand(argv: readonly string[], ctx: Context): Prom
   if (there === undefined) steps.push({ what: 'app', id: appId, version: appVersion, path: appPath, action: 'write', text: appText });
   else if (await sameFile(appPath, path)) steps.push({ what: 'app', id: appId, version: appVersion, path: appPath, action: 'rewrite', text: appText });
   else if (there.isFile() && (await readFile(appPath, 'utf8').catch(() => undefined)) === appText) steps.push({ what: 'app', id: appId, version: appVersion, path: appPath, action: 'keep' });
-  else problems.push(`${nearPath(ctx, appPath)} is already in the folder and holds something else; nothing is written over it`);
+  else problems.push({ message: `${nearPath(ctx, appPath)} is already in the folder and holds something else; nothing is written over it` });
 
   for (const copy of carriedCopies(doc).copies) {
     if (isFormatId(copy.id)) continue;
@@ -526,13 +565,18 @@ export async function unpackCommand(argv: readonly string[], ctx: Context): Prom
       return l !== undefined && l.kind === copy.kind && l.id === copy.id && l.version === copy.version;
     });
     if (same.length > 0) {
-      const other = same.find((d) => digestOf(d.doc) !== digest);
+      const compared = same.map((d) => ({ d, differs: differenceFrom(d.doc, copy.document, digest) }));
+      const other = compared.find((c) => c.differs !== undefined);
       if (other === undefined) {
         steps.push({ what: copy.kind, id: copy.id, version: copy.version, path: same[same.length - 1]!.path, action: 'keep' });
       } else if (keepExisting) {
-        steps.push({ what: copy.kind, id: copy.id, version: copy.version, path: same[same.length - 1]!.path, action: 'keepOther' });
+        steps.push({ what: copy.kind, id: copy.id, version: copy.version, path: other.d.path, action: 'keepOther', differs: other.differs! });
       } else {
-        problems.push(`${nearPath(ctx, other.path)} already holds ${copy.kind === 'design' ? 'the design system ' : ''}${words} with other content (digest ${digestOf(other.doc)}) than the copy the file carries (digest ${digest}); give --keep-existing to keep the folder's and run the app with it`);
+        const what = `${copy.kind === 'design' ? 'the design system ' : ''}${words}`;
+        problems.push({
+          message: otherContentWords(nearPath(ctx, other.d.path), what, other.differs!, digest),
+          facts: { path: nearPath(ctx, other.d.path), kind: copy.kind, id: copy.id, version: copy.version, digest, differs: other.differs },
+        });
       }
       continue;
     }
@@ -543,7 +587,7 @@ export async function unpackCommand(argv: readonly string[], ctx: Context): Prom
     taken.add(name.toLowerCase());
     const target = join(folder, name);
     if ((await lstat(target).catch(() => undefined)) !== undefined) {
-      problems.push(`${nearPath(ctx, target)} is already in the folder and holds something else; nothing is written over it`);
+      problems.push({ message: `${nearPath(ctx, target)} is already in the folder and holds something else; nothing is written over it` });
       continue;
     }
     steps.push({ what: copy.kind, id: copy.id, version: copy.version, path: target, action: 'write', text: definitionFileText(copy.document) });
@@ -618,9 +662,14 @@ export async function unpackCommand(argv: readonly string[], ctx: Context): Prom
     throw error;
   }
 
+  // What the app runs with now that it resolves its references where every command looks, with the folder as it is after the writes.
+  const keptOther = new Set(steps.filter((s) => s.action === 'keepOther').map((s) => s.path));
+  const elsewhere = await resolvesElsewhere(regs, appStepPath(steps) ?? appPath, app, doc, keptOther);
+
   if (parsed.flags.has('json')) {
-    const show = (s: Step): Obj => ({ path: nearPath(ctx, s.path), kind: s.what, id: s.id, version: s.version, action: s.action });
-    ctx.out(json({ file, out: outArg, written: steps.filter((s) => s.action === 'write' || s.action === 'rewrite').map(show), kept: steps.filter((s) => s.action === 'keep' || s.action === 'keepOther').map(show), ...(affected.length > 0 ? { affected } : {}) }));
+    const show = (s: Step): Obj => ({ path: nearPath(ctx, s.path), kind: s.what, id: s.id, version: s.version, action: s.action, ...(s.differs !== undefined ? { differs: s.differs } : {}) });
+    const resolves = elsewhere.map((e) => ({ ...e, resolvesTo: { ...e.resolvesTo, path: nearPath(ctx, e.resolvesTo.path) } }));
+    ctx.out(json({ file, out: outArg, written: steps.filter((s) => s.action === 'write' || s.action === 'rewrite').map(show), kept: steps.filter((s) => s.action === 'keep' || s.action === 'keepOther').map(show), ...(affected.length > 0 ? { affected } : {}), ...(resolves.length > 0 ? { resolvesElsewhere: resolves } : {}) }));
     return EXIT_OK;
   }
   const lines: string[] = [];
@@ -632,22 +681,135 @@ export async function unpackCommand(argv: readonly string[], ctx: Context): Prom
       case 'write': lines.push(s.what === 'app' ? `Wrote ${at}: the app, without the copies it carried.` : `Wrote ${at}: ${what}.`); break;
       case 'rewrite': lines.push(`Wrote ${at} again without the copies it carried: the same definition, with the same digest.`); break;
       case 'keep': lines.push(s.what === 'app' ? `Kept ${at}: it already holds the app without its copies.` : `Kept ${at}: it already holds ${what}, the same content.`); break;
-      case 'keepOther': lines.push(`Kept ${at}: it holds ${what} with other content than the copy the file carried, which was not written; the app now runs with the one in the folder.`); break;
+      case 'keepOther': lines.push(keptOtherLine(at, what, s.differs ?? {})); break;
     }
   }
+  for (const e of elsewhere) lines.push(elsewhereLine(ctx, e));
   const appStep = steps.find((s) => s.what === 'app');
   if (appStep !== undefined) lines.push(`oad pack ${nearPath(ctx, appStep.path)} --out <file> writes the one file again.`);
   ctx.out(`${lines.join('\n')}\n`);
   return EXIT_OK;
 }
 
-function unpackRefused(ctx: Context, parsed: Parsed, file: string, problems: readonly string[]): number {
+function unpackRefused(ctx: Context, parsed: Parsed, file: string, problems: readonly Refusal[]): number {
   if (parsed.flags.has('json')) {
-    ctx.out(json({ file, written: [], kept: [], problems: problems.map((message) => ({ message })) }));
+    ctx.out(json({ file, written: [], kept: [], problems: problems.map((p) => ({ message: p.message, ...p.facts })) }));
     return EXIT_PROBLEM;
   }
-  if (problems.length === 1) ctx.err(`oad: ${shown(file)}: ${problems[0]!}; nothing was written\n`);
-  else ctx.err(`oad: ${shown(file)} is not taken apart:\n${problems.map((p) => `  - ${p}`).join('\n')}\nNothing was written.\n`);
+  if (problems.length === 1) ctx.err(`oad: ${shown(file)}: ${problems[0]!.message}; nothing was written\n`);
+  else ctx.err(`oad: ${shown(file)} is not taken apart:\n${problems.map((p) => `  - ${p.message}`).join('\n')}\nNothing was written.\n`);
   return EXIT_PROBLEM;
+}
+
+/** The path the app is written to or kept at. */
+function appStepPath(steps: readonly Step[]): string | undefined {
+  return steps.find((s) => s.what === 'app')?.path;
+}
+
+/**
+ * How a document of the folder differs from a carried copy of the same kind,
+ * `id` and version, or undefined when it is the same content: the same
+ * digest, the bytes of every picture the copy holds, and no copies of its
+ * own. A digest covers neither the `data` of pictures nor `included`, so an
+ * equal digest alone does not say it. A picture is compared by whether its
+ * bytes are there: the entry of each asset, digest included, is covered by
+ * the digest of the document, so where both hold bytes they are the same.
+ */
+function differenceFrom(folderDoc: unknown, copy: unknown, copyDigest: string): Difference | undefined {
+  const digest = digestOf(folderDoc);
+  if (digest !== copyDigest) return { digest };
+  const held = new Set(namesWithData(folderDoc));
+  const missing = namesWithData(copy).filter((name) => !held.has(name));
+  const copies = carriesCopies(folderDoc);
+  if (missing.length === 0 && !copies) return undefined;
+  return { ...(missing.length > 0 ? { missingPictures: missing } : {}), ...(copies ? { carriesCopies: true as const } : {}) };
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+function andList(items: readonly string[]): string {
+  return items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]!}`;
+}
+
+/** `the picture of the asset coin`, `the pictures of the assets coin and star`. */
+function picturesWords(names: readonly string[]): string {
+  const s = names.length === 1 ? '' : 's';
+  return `the picture${s} of the asset${s} ${andList(names.map((n) => inline(n, 80)))}`;
+}
+
+/** Why a document of the folder with the copy's kind, `id` and version is not taken for the copy. */
+function otherContentWords(at: string, what: string, d: Difference, copyDigest: string): string {
+  const hint = "give --keep-existing to keep the folder's and run the app with it";
+  if (d.digest !== undefined) return `${at} already holds ${what} with other content (digest ${d.digest}) than the copy the file carries (digest ${copyDigest}); ${hint}`;
+  const but: string[] = [];
+  if (d.missingPictures !== undefined) but.push(`without ${picturesWords(d.missingPictures)}, which the copy holds`);
+  if (d.carriesCopies === true) but.push('it carries copies of its own and answers its references from them, not from the copies the file carries');
+  return `${at} already holds ${what} with the same digest as the copy the file carries, but ${but.join(', and ')}; ${hint}`;
+}
+
+/** The line for a document of the folder kept, with `--keep-existing`, in place of a copy with other content. */
+function keptOtherLine(at: string, what: string, d: Difference): string {
+  if (d.digest !== undefined || (d.missingPictures === undefined && d.carriesCopies !== true)) {
+    return `Kept ${at}: it holds ${what} with other content than the copy the file carried, which was not written; the app now runs with the one in the folder.`;
+  }
+  const which: string[] = [];
+  if (d.missingPictures !== undefined) which.push(`is without ${picturesWords(d.missingPictures)}`);
+  if (d.carriesCopies === true) which.push('answers its references from the copies it carries');
+  return `Kept ${at}: it holds ${what} with the same digest as the copy the file carried, which was not written; the app now runs with the one in the folder, which ${which.join(' and ')}.`;
+}
+
+/** The note for a reference that resolves to something other than the copy the file carried. */
+function elsewhereLine(ctx: Context, e: Elsewhere): string {
+  const holder = e.in === undefined ? 'the app' : copyWords(e.in);
+  const how = compareVersions(e.resolvesTo.version, e.carried) > 0 ? 'a higher version that fits' : 'with other content';
+  const where = `${e.resolvesTo.carried === true ? 'carried in' : 'in'} ${nearPath(ctx, e.resolvesTo.path)}`;
+  return `note: the reference to ${e.kind === 'design' ? 'the design system ' : ''}${inline(e.id, 200)} ${inline(e.range, 80)} at ${inline(e.pointer, 200)} of ${holder} now resolves to ${inline(e.resolvesTo.version, 80)} ${where}, ${how}, not to the copy ${inline(e.carried, 80)} the file carried, so the app runs with that one`;
+}
+
+/**
+ * The references of the app, and of each part as it resolves, that resolve
+ * to something other than the copy the file carried for them, looked up as
+ * every command looks them up (the app's folder, a `catalogs` folder beside
+ * it, each `--registry` folder, relative `source` hints). A reference that
+ * resolves to a document kept with `--keep-existing`, or that such a
+ * document answers from its own copies, is left to the line that says the
+ * app runs with that document.
+ */
+async function resolvesElsewhere(regs: Registries, appPath: string, app: unknown, doc: unknown, keptOther: ReadonlySet<string>): Promise<Elsewhere[]> {
+  const located = await regs.located(appPath, app);
+  const fileCopies = carriedCopies(doc);
+  const out: Elsewhere[] = [];
+  const seen = new Set<unknown>([app]);
+  const queue: { doc: unknown; scope: CarriedCopies; path: string; in?: { id: string; version: string }; depth: number }[] = [{ doc: app, scope: carriedCopies(app), path: appPath, depth: 0 }];
+  for (let i = 0; i < queue.length; i++) {
+    const at = queue[i]!;
+    const uses = own(at.doc, 'uses');
+    const refs: { kind: 'definition' | 'design'; pointer: string; ref: unknown }[] = [{ kind: 'design', pointer: '/uses/design', ref: own(uses, 'design') }];
+    const defs = own(uses, 'definitions');
+    if (isObj(defs)) for (const [alias, ref] of Object.entries(defs)) refs.push({ kind: 'definition', pointer: `/uses/definitions/${alias.replace(/~/g, '~0').replace(/\//g, '~1')}`, ref });
+    for (const { kind, pointer, ref } of refs) {
+      const id = own(ref, 'id');
+      const range = own(ref, 'version');
+      if (typeof id !== 'string' || typeof range !== 'string' || isFormatId(id)) continue;
+      const found = kind === 'design' ? findDesign(at.scope, located.registry, id, range) : findDefinition(at.scope, located.registry, id, range);
+      if (found === undefined) continue;
+      const version = String(own(found.document, 'version'));
+      const path = found.carried !== undefined ? at.path : isObj(found.document) ? located.pathOf.get(found.document) : undefined;
+      if (kind === 'definition' && path !== undefined && !seen.has(found.document) && at.depth < MAX_PART_DEPTH) {
+        seen.add(found.document);
+        queue.push({ doc: found.document, scope: found.scope, path, in: { id, version }, depth: at.depth + 1 });
+      }
+      const carried = kind === 'design' ? fileCopies.design(id, range) : fileCopies.definition(id, range);
+      if (carried === undefined || path === undefined || keptOther.has(path)) continue;
+      const digest = digestOf(found.document);
+      if (version === carried.version && digest === digestOf(carried.document)) continue;
+      out.push({
+        kind, id, range, pointer,
+        ...(at.in !== undefined ? { in: at.in } : {}),
+        carried: carried.version,
+        resolvesTo: { version, digest, path, ...(found.carried !== undefined ? { carried: true as const } : {}) },
+      });
+    }
+  }
+  return out;
 }
 

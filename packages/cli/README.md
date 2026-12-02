@@ -651,16 +651,38 @@ names that differ only in letter case get `-2`, `-3`.
 - All or nothing: the file must pass `oad validate`, and everything is
   checked before anything is written.
 - It never writes over other content. A document of the same kind, id and
-  version already in the folder, under any name, is kept when its digest is
-  the same; with other content the step is refused and names both, unless
-  `--keep-existing` keeps the folder's (the app then runs with it). A file
-  name taken by something else is refused. When `<file>` lies in `<folder>`,
-  it is written again without its copies: the same definition, with the same
+  version already in the folder, under any name, is kept when it is the same
+  content: the same digest, the bytes of every picture the copy holds, and
+  no copies of its own. A digest covers neither the bytes of pictures nor
+  `included`, so a document with the same digest that is without a picture
+  the copy holds, or that carries copies of its own (and answers its
+  references from them), is other content too. With other content the step
+  is refused and says what differs (the digests, which pictures the folder's
+  document is without, or that it carries copies of its own), unless
+  `--keep-existing` keeps the folder's; the line for it then says the app
+  runs with it, and what that means (which pictures are not in it, or that
+  it answers its references from the copies it carries). A file name taken
+  by something else is refused. When `<file>` lies in `<folder>`, it is
+  written again without its copies: the same definition, with the same
   digest.
 - Before it writes, it lists the other apps of the folder that would resolve
   to a copy it is about to add (they resolve to nothing now, or to a lower
   version), and writes nothing unless `--yes` is given; the exit status is
   then 3.
+- Without its copies the app resolves its references where every command
+  looks: the folder, a `catalogs` folder beside it, each `--registry`
+  folder and relative `source` hints. When a reference of the app, or of a
+  part as it then resolves, resolves to something other than the copy the
+  file carried (a higher version that fits, already in the folder), a note
+  says so, one line for each such reference, and the copy is still written
+  as a file of its own:
+
+  ```console
+  note: the reference to com.example.trip-savings ^1.0.0 at /uses/definitions/savings of the app now resolves to 1.3.0 in trip-planner/savings-1.3.0.oad.json, a higher version that fits, not to the copy 1.2.0 the file carried, so the app runs with that one
+  ```
+
+  A reference that resolves to a document kept with `--keep-existing` gets
+  no note: the line for that document already says it.
 - `oad pack` of the unpacked app, from that folder, gives back the same
   bytes as `oad pack` of the original file.
 
@@ -671,6 +693,15 @@ names that differ only in letter case get `-2`, `-3`.
 | `--yes` | write although other apps of the folder would resolve to a copy written here |
 | `--registry <dir>` | also search `<dir>` when the file is checked (repeatable) |
 | `--json` | what was written and kept as one JSON document |
+
+With `--json` the outcome has `written`, `kept` and, when there are any,
+`affected` (the other apps of the folder) and `resolvesElsewhere` (each
+reference the note above names: `kind`, `id`, `range`, `pointer`, `in` for
+a part's reference, `carried`, the version of the copy, and `resolvesTo`
+with `version`, `digest` and `path`). A document kept with
+`--keep-existing`, and the reason a refusal gives for one, have `differs`:
+`digest` (the folder's, when it is another), `missingPictures` (the assets
+whose picture it is without) or `carriesCopies`.
 
 ### `oad run <file>`
 

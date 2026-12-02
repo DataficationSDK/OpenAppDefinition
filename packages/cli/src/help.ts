@@ -468,15 +468,21 @@ where a file goes.
 Everything is checked first; when anything is refused, nothing is written.
 The file must pass oad validate. Nothing is written over other content: a
 document of the same kind, id and version already in the folder, under any
-name, is kept when it is the same (the same digest), and with other content
-the step is refused (--keep-existing keeps the folder's, and the app then
-runs with it); a file name taken by something else is refused. When <file>
-is itself in <folder>, it is written again without its copies, which leaves
-its digest as it is.
+name, is kept when it is the same content (the same digest, the bytes of
+every picture the copy holds, and no copies of its own), and otherwise the
+step is refused and says what differs (--keep-existing keeps the folder's,
+and the app then runs with it); a file name taken by something else is
+refused. When <file> is itself in <folder>, it is written again without its
+copies, which leaves its digest as it is.
 
 When another app of the folder would resolve to a copy about to be written
 (it now resolves to nothing, or to a lower version), the apps are listed and
 nothing is written unless --yes is given; the exit status is then 3.
+
+Without its copies the app resolves its references where every command
+looks. A note names each reference of the app, or of a part, that then
+resolves to something other than the copy the file carried, such as a
+higher version already in the folder.
 
 Options:
   --out <folder>          the folder to write into (required)

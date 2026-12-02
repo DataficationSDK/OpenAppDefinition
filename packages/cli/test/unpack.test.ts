@@ -185,3 +185,122 @@ test('a hostile file is refused or written safely: never outside the folder, nev
     done();
   }
 });
+
+/** Every file below `folder` with its text, to show that a refused step wrote nothing. */
+function snapshot(folder: string): Record<string, string> {
+  return Object.fromEntries(listing(folder).map((name) => [name, readFileSync(join(folder, name), 'utf8')]));
+}
+
+/** The carried copy of `id` in a packed file. */
+function copyIn(doc: any, id: string): any {
+  return structuredClone(doc.included.find((c: any) => c.id === id));
+}
+
+test('a file of the folder with the copy\'s digest is the same content only when it holds every picture of the copy and carries no copies of its own', async () => {
+  const { dir, done } = tempDir();
+  try {
+    const doc = readJson(await packed(dir));
+    const savings = copyIn(doc, 'com.example.trip-savings');
+    const ledgerCopy = copyIn(doc, 'com.example.ledger');
+
+    // The same digest, every picture, no copies: kept, as before.
+    write(join(dir, 'same', 'savings.oad.json'), savings);
+    write(join(dir, 'same', 'ledger.oad.json'), ledgerCopy);
+    const same = await run(['unpack', 'share/share.oad.json', '--out', 'same'], { cwd: dir });
+    assert.equal(same.code, 0, same.stderr);
+    assert.match(same.stdout, /^Kept same\/savings\.oad\.json: it already holds com\.example\.trip-savings 1\.2\.0, the same content\.$/m);
+    assert.match(same.stdout, /^Kept same\/ledger\.oad\.json: it already holds com\.example\.ledger 1\.0\.0, the same content\.$/m);
+    assert.doesNotMatch(same.stdout, /^note:/m);
+
+    // The same digest without the bytes of the picture coin.
+    const bare = structuredClone(savings);
+    delete bare.assets.coin.data;
+    write(join(dir, 'bare', 'savings.oad.json'), bare);
+    write(join(dir, 'bare', 'ledger.oad.json'), ledgerCopy);
+    assert.equal((await run(['digest', 'bare/savings.oad.json'], { cwd: dir })).stdout, (await run(['digest', 'same/savings.oad.json'], { cwd: dir })).stdout);
+    const bareBefore = snapshot(join(dir, 'bare'));
+    const refused = await run(['unpack', 'share/share.oad.json', '--out', 'bare'], { cwd: dir });
+    assert.equal(refused.code, 1);
+    assert.equal(refused.stderr, 'oad: share/share.oad.json: bare/savings.oad.json already holds com.example.trip-savings 1.2.0 with the same digest as the copy the file carries, but without the picture of the asset coin, which the copy holds; give --keep-existing to keep the folder\'s and run the app with it; nothing was written\n');
+    assert.deepEqual(snapshot(join(dir, 'bare')), bareBefore, 'nothing written');
+    const refusedJson = JSON.parse((await run(['unpack', 'share/share.oad.json', '--out', 'bare', '--json'], { cwd: dir })).stdout);
+    assert.deepEqual(refusedJson.problems[0].differs, { missingPictures: ['coin'] });
+    assert.equal(refusedJson.problems[0].path, 'bare/savings.oad.json');
+    assert.deepEqual(snapshot(join(dir, 'bare')), bareBefore, 'nothing written');
+    const keptBare = await run(['unpack', 'share/share.oad.json', '--out', 'bare', '--keep-existing'], { cwd: dir });
+    assert.equal(keptBare.code, 0, keptBare.stderr);
+    assert.match(keptBare.stdout, /^Kept bare\/savings\.oad\.json: it holds com\.example\.trip-savings 1\.2\.0 with the same digest as the copy the file carried, which was not written; the app now runs with the one in the folder, which is without the picture of the asset coin\.$/m);
+    assert.doesNotMatch(keptBare.stdout, /^note:/m, 'the kept line says what the app runs with, once');
+    assert.equal(readJson(join(dir, 'bare', 'savings.oad.json')).assets.coin.data, undefined);
+
+    // The same digest and every picture, carrying copies of its own.
+    write(join(dir, 'nested', 'savings.oad.json'), { ...savings, included: [ledgerCopy] });
+    const nestedBefore = snapshot(join(dir, 'nested'));
+    const nested = await run(['unpack', 'share/share.oad.json', '--out', 'nested'], { cwd: dir });
+    assert.equal(nested.code, 1);
+    assert.equal(nested.stderr, 'oad: share/share.oad.json: nested/savings.oad.json already holds com.example.trip-savings 1.2.0 with the same digest as the copy the file carries, but it carries copies of its own and answers its references from them, not from the copies the file carries; give --keep-existing to keep the folder\'s and run the app with it; nothing was written\n');
+    assert.deepEqual(snapshot(join(dir, 'nested')), nestedBefore, 'nothing written');
+    const keptNested = await run(['unpack', 'share/share.oad.json', '--out', 'nested', '--keep-existing', '--json'], { cwd: dir });
+    assert.equal(keptNested.code, 0, keptNested.stderr);
+    const keptEntry = JSON.parse(keptNested.stdout).kept.find((k: any) => k.id === 'com.example.trip-savings');
+    assert.deepEqual(keptEntry, { path: 'nested/savings.oad.json', kind: 'definition', id: 'com.example.trip-savings', version: '1.2.0', action: 'keepOther', differs: { carriesCopies: true } });
+    const again = await run(['unpack', 'share/share.oad.json', '--out', 'nested', '--keep-existing'], { cwd: dir });
+    assert.equal(again.code, 0, again.stderr);
+    assert.match(again.stdout, /^Kept nested\/savings\.oad\.json: it holds com\.example\.trip-savings 1\.2\.0 with the same digest as the copy the file carried, which was not written; the app now runs with the one in the folder, which answers its references from the copies it carries\.$/m);
+    assert.doesNotMatch(again.stdout, /^note:/m);
+  } finally {
+    done();
+  }
+});
+
+test('unpack says when a reference of the app, or of a part, resolves to a higher version the folder holds rather than the copy the file carried', async () => {
+  const { dir, done } = tempDir();
+  try {
+    await packed(dir);
+    // The folder already holds a higher version of the part the app uses.
+    write(join(dir, 'up', 'savings-1.3.0.oad.json'), def('com.example.trip-savings', '1.3.0'));
+    const up = await run(['unpack', 'share/share.oad.json', '--out', 'up'], { cwd: dir });
+    assert.equal(up.code, 0, up.stderr);
+    assert.match(up.stdout, /^Wrote up\/com\.example\.trip-savings-1\.2\.0\.oad\.json: com\.example\.trip-savings 1\.2\.0\.$/m, 'the copy is still written');
+    assert.deepEqual(up.stdout.split('\n').filter((l) => l.startsWith('note:')), [
+      'note: the reference to com.example.trip-savings ^1.0.0 at /uses/definitions/savings of the app now resolves to 1.3.0 in up/savings-1.3.0.oad.json, a higher version that fits, not to the copy 1.2.0 the file carried, so the app runs with that one',
+    ]);
+    // The note is true: the one file written again carries 1.3.0.
+    const repacked = JSON.parse((await run(['pack', 'up/share.oad.json', '--dry-run', '--json'], { cwd: dir })).stdout);
+    assert.deepEqual(repacked.carried.filter((c: any) => c.id === 'com.example.trip-savings').map((c: any) => c.version), ['1.3.0']);
+
+    // The folder already holds a higher version of a part of a part.
+    write(join(dir, 'deep', 'ledger.oad.json'), { ...ledger(), version: '1.1.0' });
+    const deep = await run(['unpack', 'share/share.oad.json', '--out', 'deep'], { cwd: dir });
+    assert.equal(deep.code, 0, deep.stderr);
+    assert.deepEqual(deep.stdout.split('\n').filter((l) => l.startsWith('note:')), [
+      'note: the reference to com.example.ledger ^1.0.0 at /uses/definitions/ledger of com.example.trip-savings 1.2.0 now resolves to 1.1.0 in deep/ledger.oad.json, a higher version that fits, not to the copy 1.0.0 the file carried, so the app runs with that one',
+    ]);
+    const deepJson = JSON.parse((await run(['unpack', 'share/share.oad.json', '--out', 'deep', '--json'], { cwd: dir })).stdout);
+    assert.equal(deepJson.resolvesElsewhere.length, 1);
+    const { resolvesTo, ...reference } = deepJson.resolvesElsewhere[0];
+    assert.deepEqual(reference, { kind: 'definition', id: 'com.example.ledger', range: '^1.0.0', pointer: '/uses/definitions/ledger', in: { id: 'com.example.trip-savings', version: '1.2.0' }, carried: '1.0.0' });
+    assert.equal(resolvesTo.version, '1.1.0');
+    assert.equal(resolvesTo.path, 'deep/ledger.oad.json');
+    assert.match(resolvesTo.digest, /^sha256-/);
+    const repackedDeep = JSON.parse((await run(['pack', 'deep/share.oad.json', '--dry-run', '--json'], { cwd: dir })).stdout);
+    assert.deepEqual(repackedDeep.carried.filter((c: any) => c.id === 'com.example.ledger').map((c: any) => c.version), ['1.1.0']);
+  } finally {
+    done();
+  }
+});
+
+test('a carried copy whose id names a document of the format itself is refused by the checks, in the words it had', async () => {
+  const { dir, done } = tempDir();
+  try {
+    const doc = readJson(await packed(dir));
+    write(join(dir, 'own-look.oad.json'), { ...doc, included: [...doc.included, def('org.openappdefinition.design.default', '1.0.0')] });
+    const r = await run(['unpack', 'own-look.oad.json', '--out', 'out'], { cwd: dir });
+    assert.equal(r.code, 1);
+    assert.equal(r.stderr, 'oad: own-look.oad.json: the file fails its checks (2 errors), so it is not taken apart; oad validate own-look.oad.json lists them; nothing was written\n');
+    assert.ok(!existsSync(join(dir, 'out')));
+    assert.match((await run(['validate', 'own-look.oad.json'], { cwd: dir })).stdout, /included\.reserved/);
+  } finally {
+    done();
+  }
+});
