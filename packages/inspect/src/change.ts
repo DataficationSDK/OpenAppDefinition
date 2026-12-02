@@ -11,6 +11,7 @@ import { assetByteLength, capabilityContract, contract, declaredSections, deepEq
 import type { AssetType } from '@openappdefinition/core';
 import { parse, references, valueExpressions } from '@openappdefinition/expr';
 import type { Linked } from '@openappdefinition/core';
+import { linkedWithDefaultTexts } from './default-texts.ts';
 import { explain, mergedAdjustment, partGrants } from './explain.ts';
 import { phraseExpression } from './expression.ts';
 import { requestOf } from './manifest.ts';
@@ -51,6 +52,7 @@ const RANK = {
   type: 80,
   uses: 85,
   meta: 90,
+  localization: 92,
   extension: 95,
 };
 
@@ -249,6 +251,7 @@ class ChangeWriter {
     this.simple('types', 'type', RANK.type, (n) => cat('the type ', nm(n)), 'state');
     this.uses();
     this.meta();
+    this.localization();
     this.extensions();
     this.assets();
     if (this.depth === 0) this.outside(this.before, this.after, [], undefined, 0);
@@ -1405,6 +1408,58 @@ class ChangeWriter {
     for (const [name, entry] of entriesOf(b)) if (own(a, name) === undefined) this.add('removed', 'surfaces', ptr('assets', name), RANK.asset, cat('The picture ', nm(name), ' (', pictureWords(entry), ') was removed.'));
   }
 
+  /**
+   * The app's texts in several languages: its default language, each
+   * language added or removed with its number of texts, and within a
+   * language the texts added, changed and removed, counted, with the first
+   * keys.
+   */
+  private localization(): void {
+    const b = own(this.b, 'localization');
+    const a = own(this.a, 'localization');
+    if (same(b, a)) return;
+    const at = '/localization';
+    if (a === undefined) {
+      this.add('removed', 'summary', at, RANK.localization, [t('The app no longer declares its language, and carries its texts in one language only: each place that named a text by its key must hold its words again.')]);
+      return;
+    }
+    const bDefault = asString(own(b, 'default'));
+    const aDefault = asString(own(a, 'default'));
+    if (b === undefined) this.add('added', 'summary', at, RANK.localization, cat('The app now declares its language: ', lit(aDefault ?? ''), '.'));
+    else if (bDefault !== aDefault) this.add('changed', 'summary', ptr('localization', 'default'), RANK.localization, cat('The default language changed from ', lit(bDefault ?? ''), ' to ', lit(aDefault ?? ''), ': the app\u2019s plain texts are now read as ', lit(aDefault ?? ''), '.'));
+    const bStrings = own(b, 'strings');
+    const aStrings = own(a, 'strings');
+    for (const [tag, table] of entriesOf(aStrings)) {
+      const pointer = ptr('localization', 'strings', tag);
+      const was = own(bStrings, tag);
+      const n = keysOf(table).length;
+      if (was === undefined) {
+        this.add('added', 'summary', pointer, RANK.localization, cat(`The app now carries ${count(n, 'text')} in `, lit(tag), tag === aDefault ? ', its default language.' : '.'));
+        continue;
+      }
+      if (same(was, table)) continue;
+      const added = keysOf(table).filter((k) => own(was, k) === undefined);
+      const removed = keysOf(was).filter((k) => own(table, k) === undefined);
+      const changed = keysOf(table).filter((k) => own(was, k) !== undefined && !same(own(was, k), own(table, k)));
+      const parts: Text[] = [];
+      if (added.length > 0) parts.push(cat(`${count(added.length, 'text')} added (`, keyList(added), ')'));
+      if (changed.length > 0) parts.push(cat(`${count(changed.length, 'text')} changed (`, keyList(changed), ')'));
+      if (removed.length > 0) parts.push(cat(`${count(removed.length, 'text')} removed (`, keyList(removed), ')'));
+      this.add('changed', 'summary', pointer, RANK.localization, cat('In ', lit(tag), tag === aDefault ? ', the default language, ' : ', ', joinList(parts), '.'));
+    }
+    for (const [tag, table] of entriesOf(bStrings)) {
+      if (own(aStrings, tag) !== undefined) continue;
+      const n = keysOf(table).length;
+      this.add('removed', 'summary', ptr('localization', 'strings', tag), RANK.localization, cat(`The ${count(n, 'text')} in `, lit(tag), ` ${n === 1 ? 'was' : 'were'} removed: a person who reads it is shown another of the app\u2019s languages.`));
+    }
+    const bNotes = own(b, 'notes');
+    const aNotes = own(a, 'notes');
+    if (!same(bNotes, aNotes)) {
+      const keys = [...new Set([...keysOf(aNotes), ...keysOf(bNotes)])].filter((k) => !same(own(bNotes, k), own(aNotes, k)));
+      this.add('changed', 'summary', ptr('localization', 'notes'), RANK.localization, cat(`The notes for translators changed for ${count(keys.length, 'key')} (`, keyList(keys), '). They are never shown to a person using the app.'));
+    }
+  }
+
   private extensions(): void {
     const b = own(this.b, 'extensions');
     const a = own(this.a, 'extensions');
@@ -1413,6 +1468,16 @@ class ChangeWriter {
     }
     for (const [ns] of entriesOf(b)) if (own(a, ns) === undefined) this.add('removed', 'summary', ptr('extensions', ns), RANK.extension, cat('Extension data for ', lit(ns), ' was removed.'));
   }
+}
+
+/** How many keys a sentence names before it counts the rest. */
+const FIRST_KEYS = 5;
+
+/** Keys of the app's texts, quoted, the first five and how many more. */
+function keyList(keys: readonly string[]): Text {
+  const named = keys.slice(0, FIRST_KEYS).map((k) => [lit(k)] as Text);
+  if (keys.length <= FIRST_KEYS) return joinList(named);
+  return cat(...named.flatMap((k, i) => (i === 0 ? [k] : [', ', k])), ` and ${num(keys.length - FIRST_KEYS)} more`);
 }
 
 const PICTURE_TYPES: ReadonlySet<unknown> = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
@@ -1583,7 +1648,8 @@ function sensitiveWords(reads: SensitiveRead[]): Text {
  * definitions.
  */
 export function explainChange(before: Linked, after: Linked): ChangeExplanation {
-  return new ChangeWriter(before, after).run();
+  // Every fixed-text place is read in the default language, as the explanation reads it: a reference shows its text.
+  return new ChangeWriter(linkedWithDefaultTexts(before), linkedWithDefaultTexts(after)).run();
 }
 
 

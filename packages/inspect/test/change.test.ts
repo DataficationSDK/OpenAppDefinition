@@ -653,3 +653,86 @@ test('new code, and code whose text changed, is still a change to tell the perso
   });
   widened(changed, /The code of the module find words changed/);
 });
+
+// Texts in several languages
+
+function tripTexts(): Def {
+  return {
+    oad: '0.2',
+    id: 'com.example.trips',
+    version: '1.0.0',
+    meta: { name: "=t('appName')", description: "=t('appDescription')" },
+    localization: {
+      default: 'en',
+      strings: {
+        en: { appName: 'Trip planner', appDescription: 'Plans trips.', welcome: 'Welcome back, {name}', save: 'Save', city: 'City', note: 'Note' },
+        ja: { appName: '旅行プランナー', appDescription: '旅行を計画します。', welcome: 'おかえりなさい、{name}', save: '保存', city: '都市' },
+        de: { appName: 'Reiseplaner', appDescription: 'Plant Reisen.' },
+      },
+      notes: { welcome: '{name} is the first name of the person.' },
+    },
+    state: { guest: { type: 'string', initial: 'Ana', description: "=t('city')" } },
+    actions: { save: { description: "=t('save')", steps: [{ set: 'state.guest', to: "=t('welcome', {name: 'Ana'})" }] } },
+    surfaces: { visual: { start: 'home', views: { home: { body: { control: 'core:stack', children: [{ control: 'core:text', props: { value: "=t('note')" } }, { control: 'core:button', props: { label: "=t('save')" }, on: { press: { run: 'save' } } }] } } } } },
+  };
+}
+
+async function textsChanged(edit: (after: Def) => void): Promise<{ result: ChangeExplanation; lines: string[] }> {
+  const before = tripTexts();
+  const after = JSON.parse(JSON.stringify(before)) as Def;
+  edit(after);
+  const result = explainChange(await linkDefinition(before as unknown as Definition), await linkDefinition(after as unknown as Definition));
+  return { result, lines: result.changes.map(text) };
+}
+
+test('a fixed-text place that names a text is said with its text in the default language, never as the reference', async () => {
+  const { result, lines } = await textsChanged((a) => {
+    a.localization.strings.en.appName = 'Trip book';
+    a.localization.strings.en.save = 'Keep';
+  });
+  const all = renderChange(result);
+  assert.doesNotMatch(all, /=t\(/);
+  assert.equal(renderText(result.before.name), '“Trip planner”');
+  assert.equal(renderText(result.after.name), '“Trip book”');
+  assert.ok(lines.some((l) => /The app is now called “Trip book”/.test(l)), lines.join('\n'));
+  assert.ok(lines.includes('In “en”, the default language, 2 texts changed (“appName” and “save”).'), lines.join('\n'));
+});
+
+test('a language added or removed is said with its number of texts, and the texts of a language counted with the first keys', async () => {
+  const { lines } = await textsChanged((a) => {
+    a.localization.strings.ar = { appName: 'مخطط الرحلات', appDescription: 'يخطط الرحلات.', save: 'حفظ' };
+    delete a.localization.strings.de;
+    const ja = a.localization.strings.ja;
+    ja.save = '保存する';
+    ja.city = '街';
+    ja.note = 'メモ';
+    delete ja.welcome;
+    a.localization.notes.save = 'The button that keeps the trip.';
+  });
+  assert.ok(lines.includes('The app now carries 3 texts in “ar”.'), lines.join('\n'));
+  assert.ok(lines.includes('The 2 texts in “de” were removed: a person who reads it is shown another of the app’s languages.'), lines.join('\n'));
+  assert.ok(lines.includes('In “ja”, 1 text added (“note”), 2 texts changed (“save” and “city”) and 1 text removed (“welcome”).'), lines.join('\n'));
+  assert.ok(lines.includes('The notes for translators changed for 1 key (“save”). They are never shown to a person using the app.'), lines.join('\n'));
+  assert.ok(!lines.some((l) => /localization|strings/.test(l)), lines.join('\n'));
+});
+
+test('many texts of one language are counted, with the first five keys named', async () => {
+  const { lines } = await textsChanged((a) => {
+    for (let i = 0; i < 8; i++) a.localization.strings.ja[`extra${i}`] = `追加${i}`;
+  });
+  assert.ok(lines.includes('In “ja”, 8 texts added (“extra0”, “extra1”, “extra2”, “extra3”, “extra4” and 3 more).'), lines.join('\n'));
+});
+
+test('declaring the language of an app, changing its default and no longer declaring it are said', async () => {
+  const plain = readDefinition(tripSavings) as unknown as Def;
+  const declared = JSON.parse(JSON.stringify(plain)) as Def;
+  declared.localization = { default: 'en' };
+  const added = explainChange(await linkDefinition(plain as unknown as Definition), await linkDefinition(declared as unknown as Definition));
+  assert.ok(added.changes.map(text).includes('The app now declares its language: “en”.'), added.changes.map(text).join('\n'));
+  const other = JSON.parse(JSON.stringify(declared)) as Def;
+  other.localization.default = 'en-GB';
+  const moved = explainChange(await linkDefinition(declared as unknown as Definition), await linkDefinition(other as unknown as Definition));
+  assert.match(moved.changes.map(text).join('\n'), /The default language changed from “en” to “en-GB”/);
+  const removed = explainChange(await linkDefinition(declared as unknown as Definition), await linkDefinition(plain as unknown as Definition));
+  assert.match(removed.changes.map(text).join('\n'), /The app no longer declares its language/);
+});
