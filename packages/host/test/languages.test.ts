@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { approveInTerminal, runApp } from '../src/index.ts';
+import { NO_ABILITIES, abilitiesSaid, approveInTerminal, runApp } from '../src/index.ts';
 import type { RunningApp, RunOptions } from '../src/index.ts';
 import { hostPlace, languagesSaid, placeOf, placeSaid } from '../src/place.ts';
 import { terminalText } from '../src/text.ts';
@@ -109,6 +109,18 @@ test('the sheet the owner is asked as the app opens is in the host’s own langu
   const request = (sheets[0]!['requests'] as Record<string, unknown>[])[0]!;
   assert.deepEqual([request['reason'], request['language']], [AR.reason, 'ar']);
   assert.match(said(page), /^language ar direction rtl locale ar-EG end$/);
+});
+
+test('a page that can do nothing with the device says so and still says its place: the app in its language, and no ability noted', async (t) => {
+  assert.equal(abilitiesSaid('-'), NO_ABILITIES);
+  assert.equal(abilitiesSaid('-+notify'), undefined, 'not beside an ability');
+  assert.equal(abilitiesSaid(''), undefined);
+  const { running, lines } = await start(t);
+  const { page } = await open(t, running.url, '-/ja-JP,ja,en-US~ar/Asia/Tokyo');
+  assert.match(said(page), /^language ar direction rtl locale ar-JP end$/, 'the languages, and the choice after the tilde');
+  const place = connection(page)['place'] as { languages?: unknown; timezone?: unknown };
+  assert.deepEqual([place.languages, place.timezone], [['ja-JP', 'ja', 'en-US'], 'Asia/Tokyo']);
+  assert.equal(lines.some((l) => /^a page of .* can /.test(l)), false, 'nothing is noted of a page that can do nothing');
 });
 
 test('a page that says German gets English, its default, with the numbers of en-DE', async (t) => {

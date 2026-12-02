@@ -60,12 +60,14 @@ const SAID: ReadonlyMap<string, PageAbility> = new Map([
 
 /**
  * What a page said it can do in the address of its stream: one or more of
- * `position`, `copy`, `paste` and `notify`, each once, joined by `+`.
- * Undefined for anything else. Said there, it is known from the first
+ * `position`, `copy`, `paste` and `notify`, each once, joined by `+`; or
+ * `-` alone, for a page that can do none of them and still says its place
+ * after it. Undefined for anything else. Said there, it is known from the first
  * moment of the connection, so that work the app does as it opens finds the
  * page, and a notification waiting for the person is shown on it at once.
  */
 export function abilitiesSaid(segment: string): PageAbilities | undefined {
+  if (segment === '-') return NO_ABILITIES;
   const can = { position: false, clipboardWrite: false, clipboardRead: false, notify: false };
   for (const word of segment.split('+')) {
     const what = SAID.get(word);

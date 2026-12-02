@@ -17,7 +17,8 @@
  *   GET  /<token>/oad/fonts/<file>          the bundled typefaces
  *   GET  /<token>/events                    server-sent events: `connection`, `view`, `host`
  *   GET  /<token>/events/<can>              the same, for a page that says what it can do: `position`, `copy`, `paste`, `notify`, joined by `+`
- *   GET  /<token>/events/<can>/<languages>/<zone>  the same, for a page that also says its languages and time zone, the zone's slashes kept (place.ts)
+ *   GET  /<token>/events/<can>/<languages>/<zone>  the same, for a page that also says its languages and time zone, the zone's slashes kept (place.ts);
+ *                                          a page that can do nothing says `-` for <can>
  *   POST /<token>/view/<connection>         one view session protocol message
  *   POST /<token>/answer                    `{ id, answer, connection? }` for a request to this person
  *   POST /<token>/device/<connection>       `{ position, clipboardWrite, clipboardRead, notify }`: what the page can do, said after it connected
