@@ -12,6 +12,7 @@ import { phraseExpression } from './expression.ts';
 import type { ExpressionContext } from './expression.ts';
 import type { Entry, Explanation, Line, Section, SectionId, Text } from './model.ts';
 import { WITHHELD_WRITTEN, describeHandler, describeSteps, describeValue, hasLiteral, itemNoun, pathWords, sensitiveEntries, targetEntry } from './steps.ts';
+import { linkedWithDefaultTexts, textLanguages } from './default-texts.ts';
 import { withholding } from './withhold.ts';
 import type { Withholding } from './withhold.ts';
 import type { StepContext } from './steps.ts';
@@ -329,6 +330,14 @@ class Explainer {
     out.push(line(cat(name !== undefined ? [author(name, '/meta/name', MAX_NAME_TEXT)] : [t('This app')], ' is an app with the id ', lit(asString(own(def, 'id')) ?? ''), ', version ', lit(asString(own(def, 'version')) ?? ''), '.'), '', 'identity'));
     const description = asString(own(meta, 'description'));
     if (description !== undefined) out.push(line(cat('Its author describes it as: ', author(description, '/meta/description'), '.'), '/meta/description', 'description'));
+    const texts = textLanguages(this.linked.definition);
+    if (texts !== null) {
+      const others = texts.languages.filter((tag) => tag !== texts.dflt);
+      const said = others.length === 0
+        ? cat('Its texts are written in the language ', lit(texts.dflt), '; it carries no other language.')
+        : cat(`Its texts are in ${others.length + 1} languages: `, joinList([[lit(texts.dflt), t(' (the default)')], ...others.map((tag) => [lit(tag)])]), '. This explanation quotes the default language.');
+      out.push(line(said, '/localization', 'languages'));
+    }
     out.push(line([t('The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.')], '', 'names'));
     const derived = own(meta, 'derivedFrom');
     if (isObject(derived)) out.push(line(cat('It was made from another app: ', lit(asString(derived['id']) ?? ''), ', version ', lit(asString(derived['version']) ?? ''), '.'), '/meta/derivedFrom'));
@@ -1766,6 +1775,6 @@ function traitsOf(linked: Linked, alias: string): string[] {
 
 /** Explains a linked definition in plain language, without running it. Deterministic and never throws. */
 export function explain(linked: Linked, options: ExplainOptions = {}): Explanation {
-  return new Explainer(linked, options).run();
+  return new Explainer(linkedWithDefaultTexts(linked), options).run();
 }
 

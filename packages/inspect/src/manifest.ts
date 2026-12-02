@@ -10,6 +10,7 @@ import type { FieldMap, Linked, TypeRef } from '@openappdefinition/core';
 import { parse } from '@openappdefinition/expr';
 import { describeExpression, expressionKind } from './expression.ts';
 import type { ExpressionContext } from './expression.ts';
+import { linkedWithDefaultTexts } from './default-texts.ts';
 import { mergedAdjustment, partGrants } from './explain.ts';
 import { agentEvents, agentResources, agentSurface, agentTools, partExport, sensitivity } from './surface.ts';
 import { asString, entriesOf, isObject, own, setOwn, strings } from './util.ts';
@@ -332,7 +333,9 @@ export function requestOf(holder: Linked, name: string, grant: Obj, path: string
  * its identity and its grant requests. Deterministic: the same definition
  * always gives the same manifest, in document order.
  */
-export function agentManifest(linked: Linked, options: ManifestOptions = {}): AgentManifest {
+export function agentManifest(source: Linked, options: ManifestOptions = {}): AgentManifest {
+  // The manifest is the same on every machine: fixed-text places read in the default language.
+  const linked = linkedWithDefaultTexts(source);
   const agent = agentSurface(linked);
   const def = linked.definition as unknown as Obj;
   const describe = own(own(agent, 'tools'), 'describe');

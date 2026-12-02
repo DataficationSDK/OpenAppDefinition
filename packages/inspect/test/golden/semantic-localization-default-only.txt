@@ -6,6 +6,7 @@ SUMMARY
 
 - “دفتر الملاحظات” is an app with the id “com.example.semantic-localization-default-only”, version “1.0.0”.
 - Its author describes it as: “يحفظ ملاحظاتك القصيرة.”
+- Its texts are written in the language “ar”; it carries no other language.
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 1 value and offers no actions.
 - On its own: nothing. Everything it does starts with an action someone takes.

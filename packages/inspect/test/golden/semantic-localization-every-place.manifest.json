@@ -1,0 +1,230 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.semantic-localization-every-place",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Text of app name",
+    "description": "Text of app description"
+  },
+  "instructions": "Text of agent instructions",
+  "tools": [
+    {
+      "name": "add",
+      "description": "Text of add tool",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Text of name description"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string"
+      },
+      "confirm": false,
+      "conditions": "(the app's text “allow” in the user's language) is not empty text"
+    },
+    {
+      "name": "clear",
+      "description": "Text of clear description",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "confirm": true
+    }
+  ],
+  "resources": [
+    {
+      "name": "note",
+      "description": "Text of note description",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string"
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "rows",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Row"
+        },
+        "$defs": {
+          "Row": {
+            "type": "object",
+            "title": "Text of row title",
+            "description": "Text of row description",
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "count",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "items",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/com.example.semantic-test:Item"
+        },
+        "$defs": {
+          "com.example.semantic-test:Item": {
+            "type": "object",
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "sourced",
+      "source": "store.list"
+    },
+    {
+      "name": "greeting",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string"
+      },
+      "kind": "derived"
+    }
+  ],
+  "events": [],
+  "requests": [
+    {
+      "name": "items",
+      "kind": "capability",
+      "reason": "Text of items reason",
+      "required": true,
+      "personal": false,
+      "capability": "store",
+      "contract": "com.example.semantic-test:store",
+      "scopes": [
+        {
+          "name": "store.read",
+          "description": "Read your items.",
+          "sensitivity": "low"
+        },
+        {
+          "name": "store.write",
+          "description": "Change your items.",
+          "sensitivity": "medium"
+        }
+      ],
+      "where": "default(input.max, 10) <= 50 && t('grantWhere') != ''"
+    },
+    {
+      "name": "tell",
+      "kind": "capability",
+      "reason": "Text of tell reason",
+      "required": true,
+      "personal": false,
+      "capability": "alerts",
+      "contract": "com.example.semantic-test:alerts",
+      "scopes": [
+        {
+          "name": "alerts.send",
+          "description": "Send you alerts.",
+          "sensitivity": "low"
+        }
+      ]
+    },
+    {
+      "name": "scoring",
+      "kind": "code",
+      "reason": "Text of scoring reason",
+      "required": true,
+      "personal": false,
+      "code": "score"
+    },
+    {
+      "name": "sendAlerts",
+      "kind": "capability",
+      "reason": "Tell you when you reach the goal.",
+      "required": true,
+      "personal": false,
+      "part": [
+        "budget"
+      ],
+      "capability": "alerts",
+      "contract": "com.example.semantic-test:alerts",
+      "scopes": [
+        {
+          "name": "alerts.send",
+          "description": "Send you alerts.",
+          "sensitivity": "low"
+        }
+      ],
+      "rate": {
+        "count": 10,
+        "per": "P1D"
+      },
+      "duration": "P30D",
+      "where": "size(input.text) < 200 && t('partGrantWhere') != ''"
+    }
+  ],
+  "navigation": [
+    {
+      "view": "home",
+      "label": "the app's text “navLabel” in the user's language",
+      "labelComputed": true,
+      "offeredWhen": "(the app's text “navWhen” in the user's language) is not empty text"
+    },
+    {
+      "group": "the app's text “navGroup” in the user's language",
+      "groupComputed": true,
+      "offeredWhen": "(the app's text “navGroupWhen” in the user's language) is not empty text",
+      "sections": [
+        {
+          "view": "detail",
+          "label": "w",
+          "labelComputed": true,
+          "forEach": "a list of (the app's text “navEachIn” in the user's language)"
+        }
+      ]
+    }
+  ],
+  "grants": null
+}

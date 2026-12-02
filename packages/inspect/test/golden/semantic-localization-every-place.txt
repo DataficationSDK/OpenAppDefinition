@@ -1,0 +1,345 @@
+App: “Text of app name”
+=======================
+
+SUMMARY
+-------
+
+- “Text of app name” is an app with the id “com.example.semantic-localization-every-place”, version “1.0.0”.
+- Its author describes it as: “Text of app description”.
+- Its texts are in 2 languages: “en” (the default) and “fr”. This explanation quotes the default language.
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 5 values, offers 3 actions and runs 1 multi-step process.
+- On its own: it follows 1 rule that acts without being asked and it fetches items from outside services by itself, at the moments listed with each.
+- Outside services: store (required) and alerts (required).
+- Permissions: it asks for 4 permissions, 1 of them for apps it includes; 1 runs the app’s own code (scoring): nobody is asked for it, because the code runs in the host’s sandbox, with no network and no access to anyone’s files. It declines 1 more request on an included app’s behalf.
+- It can act outside the app (send, pay or publish) through: alerts (send) and the included app budget's alerts (send).
+- It can change data held by: store (save).
+- People use it on 2 screens.
+- AI agents can call 2 actions and read 5 values.
+- It can be used by voice.
+- It names 1 role: manager. The host decides who holds each role.
+- It runs 1 code module of its own, in a sandbox.
+- It names no web origin to contact or load content from.
+- It includes 1 other app: budget.
+
+WHAT IT HOLDS (5)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Note
+    Described as: “Text of note description”
+    - Stored. It starts as the app's text “stateInitial” in the user's language.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text.
+    - Agents can read it.
+
+* Rows
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of rows.
+    - Agents can read it.
+
+* Count
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+    - Agents can read it.
+
+* Items
+    - Fetched by asking store to list, with:
+        - Max: the length of the app's text “sourceWith” in the user's language
+    - It is fetched only while (the app's text “sourceWhen” in the user's language) is not empty text; otherwise it keeps its last value.
+    - It is fetched again when someone opens the app and when a value it is fetched with, or its condition, changes.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
+    - It holds a list of items.
+    - Agents can read it.
+
+* Greeting
+    - Calculated: the app's text “derive” in the user's language.
+    - It holds text.
+    - Agents can read it.
+
+WHAT IT CAN DO (3)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Add
+    Described as: “Text of add description”
+    - It needs:
+        - Name: text. Described as: “Text of name description”.
+    - It gives back text.
+    - It may be done only when (the app's text “allow” in the user's language) is not empty text. Otherwise it is refused.
+    - Before it does anything, it requires, in this order:
+        - (the app's text “requireThat” in the user's language) is not empty text. Otherwise it is refused with the message the app's text “requireMessage” in the user's language.
+    - It sends begin to the tour process, so it can succeed only where that process allows the move:
+        - From the stage idle, if (the app's text “transitionIf” in the user's language) is not empty text, it moves to done, and only when (the app's text “transitionAllow” in the user's language) is not empty text; otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - It can be started by voice.
+    - Once it has been done, it tells whoever started it, a person or an agent, in the app’s own words: the app's text “doneMessage” in the user's language.
+    - What it does:
+        - Set note to the app's text “setTo” in the user's language
+        - Add an entry to rows with:
+            - Id: a new unique id
+            - Name: the app's text “appendValue” in the user's language
+        - Remove from rows every entry where its name is (the app's text “removeWhere” in the user's language)
+        - In rows, change every entry where its id is (the app's text “patchWhere” in the user's language), setting:
+            - Name: the app's text “patchWith” in the user's language
+        - Change the row whose id is the app's text “pathSelector” in the user's language, setting:
+            - Name: the name given
+        - Keep the app's text “letTo” in the user's language as word for the steps that follow
+        - Call store to save (this changes data held by store), with:
+            - Item: a record with:
+                - Id: a new unique id
+                - Name: the app's text “callWith” in the user's language
+            - It takes effect at most once for the key the app's text “callOnce” in the user's language: a repeat with the same input gives back the earlier result without acting again, and a repeat with a different input fails.
+            - If that fails:
+                - Stop with the error “save.failed” and the message the app's text “failMessage” in the user's language
+        - Run the action notify, with:
+            - Text: the app's text “runWith” in the user's language
+        - Run the code module score, keeping the result as points, with:
+            - Amount: the length of the app's text “codeWith” in the user's language
+            - If that fails, it carries on with the next step, with points set to the length of the app's text “codeOrElse” in the user's language.
+        - If (the app's text “ifStep” in the user's language) is not empty text and points is more than 0:
+            - Announce the event noted, with:
+                - Text: the app's text “emitWith” in the user's language
+        - For each entry of a list of (the app's text “eachStep” in the user's language) and word, called w:
+            - Set note to w
+        - Send begin to the tour process
+        - Finish, giving back the app's text “returnValue” in the user's language
+
+* Clear
+    Described as: “Text of clear description”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking, with the app’s own words: the app's text “confirmMessage” in the user's language.
+    - Agents can call it as a tool.
+    - What it does:
+        - Set note to empty text
+
+* Notify
+    Described as: “Text of notify description”
+    - It needs:
+        - Text: text.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - What it does:
+        - Call alerts to send (this acts outside the app), with:
+            - Text: the text given
+
+WHAT IT DOES ON ITS OWN (1)
+---------------------------
+
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
+
+* Counted
+    Described as: “Text of counted description”
+    - When it becomes true that (the app's text “becomes” in the user's language) is empty text, if (the app's text “ruleIf” in the user's language) is not empty text, then:
+        - Set count to count plus (the length of the app's text “ruleDo” in the user's language)
+    - The extra condition is checked only at the moment the change happens: if it does not hold then, the rule does not run, and it does not run later when the condition comes to hold.
+
+ITS PROCESSES (1)
+-----------------
+
+A process moves through named stages, and only the moves listed here are possible.
+
+* The tour process
+    Described as: “Text of tour description”
+    - There is one of this process for the whole app.
+    - It starts at the stage idle.
+    - Its stages:
+        - Idle
+            - Described as: “Text of idle description”.
+            - On leaving this stage:
+                - Set note to the app's text “exitStep” in the user's language
+            - On begin: it moves to done, but only if (the app's text “transitionIf” in the user's language) is not empty text (otherwise it stays).
+                - Only allowed when (the app's text “transitionAllow” in the user's language) is not empty text. Otherwise the move is refused.
+                - When it moves:
+                    - Set note to the app's text “transitionDo” in the user's language
+        - Done (a final stage: nothing moves on from here)
+            - Described as: “Text of done description”.
+            - On arriving at this stage:
+                - Set note to the app's text “enterStep” in the user's language
+
+WHAT IT USES FROM OUTSIDE (2)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Store
+    Described as: “Text of store description”
+    - Its contract “t:store” is for: “Keep items in a remote collection.”
+    - Required: the app does not load without it.
+    - It is set up with:
+        - Collection: the app's text “storeConfig” in the user's language
+    - The app uses it to:
+        - List (only reads), for fetching items.
+        - Save (changes data the service holds), for the action add.
+    - Permissions asked for on it: items.
+
+* Alerts
+    Described as: “Text of alerts description”
+    - Its contract “t:alerts” is for: “Tell the person something.”
+    - Required: the app does not load without it.
+    - The app uses it to:
+        - Send (acts outside the app: it can send, pay or publish), for the action notify.
+    - Permissions asked for on it: tell.
+
+WHAT IT ASKS PERMISSION FOR (5)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Items
+    Reason given: “Text of items reason”
+    - It asks to use store for:
+        - “store.read”: “Read your items.” Sensitivity: low.
+        - “store.write”: “Change your items.” Sensitivity: medium.
+    - This lets it:
+        - List (only reads): “List items.”
+        - Page (only reads): “List items one page at a time.”
+        - Pick (only reads): “Ask the person to pick an item.”
+        - Save (changes data the service holds): “Save an item.”
+    - It also lets the app be told when: changed and saved.
+    - Only when (the max in the request, or 10 if there is none) is at most 50 and (the app's text “grantWhere” in the user's language) is not empty text.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Tell
+    Reason given: “Text of tell reason”
+    - It asks to use alerts for:
+        - “alerts.send”: “Send you alerts.” Sensitivity: low.
+    - This lets it:
+        - Send (acts outside the app: it can send, pay or publish): “Send an alert.”
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Scoring
+    Reason given: “Text of scoring reason”
+    - It asks to run the code module score.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - Nobody is asked for it, because the code runs in the host’s sandbox: it has no network, no storage, no clock and no access to anyone’s files, so an answer would protect nothing. A host may ask for it all the same. It can be withdrawn like any other permission.
+    - Required: if it is withdrawn, the app does not load.
+
+* Send alerts (for the included app budget)
+    Reason given: “Tell you when you reach the goal.”
+    - Requested by the included app budget (“Semantic fixture”), not by this app itself.
+    - It asks to use alerts for:
+        - “alerts.send”: “Send you alerts.” Sensitivity: low.
+    - This lets it:
+        - Send (acts outside the app: it can send, pay or publish): “Send an alert.”
+    - The app that includes it adds a condition: only when the size of the text in the request is less than 200 and (the app's text “partGrantWhere” in the user's language) is not empty text.
+    - Limited to at most 10 times a day.
+    - It asks to keep this permission for at most 30 days.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Scoring (for the included app budget)
+    Reason given: “Scores deposits.”
+    - Requested by the included app budget (“Semantic fixture”), not by this app itself.
+    - This app declines it, so it is never asked for, and what it covers does not work in the included app.
+    - It asks to run the code module score.
+
+CODE IT RUNS (1)
+----------------
+
+Code runs in a sandbox, only with a permission naming it. By the rules of the standard it cannot reach the network, storage, the clock or randomness, and it cannot use outside services: it only turns its input into its output.
+
+* Score
+    Described as: “Text of score description”
+    - Written in JavaScript.
+    - Its code is written into the definition (59 characters).
+    - It takes:
+        - Amount: a number. Described as: “Text of amount description”.
+    - It gives back a number.
+    - Each run may take at most 100 milliseconds and 32 megabytes (the standard limits).
+    - It runs only with the permission scoring.
+    - It is run by the action add.
+
+HOW IT CAN BE USED (5)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* Main sections
+    - Its main sections, in this order:
+        - The screen home, showing as its count the length of the app's text “navCount” in the user's language, offered only while (the app's text “navWhen” in the user's language) is not empty text, labelled the app's text “navLabel” in the user's language.
+        - A group headed the app's text “navGroup” in the user's language, offered only while (the app's text “navGroupWhen” in the user's language) is not empty text (with its heading also while none of its sections is), with its sections:
+            - One for each entry of a list of (the app's text “navEachIn” in the user's language), called w: the screen detail, opened with id set to the app's text “navWith” in the user's language, labelled w.
+    - Choosing a section opens its screen afresh. Sections repeated for each entry of a list follow the list as it changes. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.
+
+* The screen home
+    - This is the first screen.
+    - Its title is the app's text “homeTitle” in the user's language.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Draft: text (it starts as the app's text “viewStateInitial” in the user's language). Described as: “Text of draft description”.
+    - From here you can start: add.
+    - It leads to the screens: detail.
+    - It changes these values directly as you use it: rows.
+    - It shows the screen summary of the included app budget.
+    - It shows logo, a picture the app carries (for the image control). Showing it reaches nothing outside the app.
+
+* The screen detail
+    - Its title is the id this screen was opened with.
+    - It is opened with:
+        - Id: text. Described as: “Text of id description”.
+
+* AI agents
+    Instructions for agents: “Text of agent instructions”
+    - Agents can call these actions as tools:
+        - Add (the tool “add”). Described for agents as: “Text of add tool”.
+        - Clear (the tool “clear”), which needs a person to confirm each call.
+    - Agents can read: note, rows, count, items and greeting.
+    - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
+
+* Voice
+    - When a voice session starts, it says the app's text “voiceGreeting” in the user's language.
+    - Voice commands:
+        - Saying something like “add {name}” runs the action add.
+            - When the action succeeds, it replies with the app's text “voiceReply” in the user's language.
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
+    - Spoken announcements:
+        - When the app announces noted during a voice session, it says the app's text “announce” in the user's language.
+    - Voice support is experimental in this version of the standard.
+
+WHAT IT INCLUDES (1)
+--------------------
+
+An included app keeps its own values. This app sees only what the included app shares, and the included app’s permission requests are shown with this app’s.
+
+* The included app budget
+    - It is the app “com.example.semantic-part” at a version matching “^1.0.0”, not pinned to exact content, so a newer matching version may be used.
+    - Found version “1.0.0”, named “Semantic fixture”.
+    - Its author describes it as: “A budget that a parent includes as a part.”
+    - Its goal always follows the length of the app's text “partWith” in the user's language from this app.
+    - Its alerts uses this app’s alerts.
+    - This app can read its values: saved and remaining.
+    - This app can run its actions: log deposit.
+    - This app can listen for its events: goal reached.
+    - This app can show its screens: summary.
+    - It asks for 2 permissions of its own, listed with this app’s permissions.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES (1)
+---------
+
+The app never says who holds a role: the host decides. The app’s owner holds every role unless the host assigns them otherwise; anyone else holds only the roles the host gives them, and none by default. An agent holds only the roles delegated to it.
+
+* The manager role
+    Described as: “Text of manager description”
+
+CREDITS
+-------
+
+Credit for a picture: “Text of logo credit”

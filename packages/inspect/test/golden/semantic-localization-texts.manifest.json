@@ -3,8 +3,8 @@
   "id": "com.example.semantic-localization-texts",
   "version": "1.0.0",
   "meta": {
-    "name": "=t('appName')",
-    "description": "=t('appDescription')"
+    "name": "Trip counter",
+    "description": "Counts the trips you plan."
   },
   "tools": [],
   "resources": [],
