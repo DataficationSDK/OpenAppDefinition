@@ -1,0 +1,33 @@
+{
+  "oad": "0.2",
+  "id": "com.example.included-not-array",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Trip",
+    "description": "Plans a trip and carries the app it includes."
+  },
+  "uses": {
+    "definitions": {
+      "savings": {
+        "id": "com.example.trip-savings",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "parts": {
+    "savings": {
+      "definition": "savings"
+    }
+  },
+  "included": {
+    "savings": {
+      "oad": "0.2",
+      "id": "com.example.trip-savings",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Savings",
+        "description": "Tracks progress toward a savings goal."
+      }
+    }
+  }
+}

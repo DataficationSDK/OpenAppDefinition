@@ -1,0 +1,28 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-carried-part",
+  "version": "1.5.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A later version of the carried part, held by the registry only. It reads a state entry that does not exist, so an app that used it would not pass its checks."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "total": {
+      "type": "number",
+      "derive": "state.missing + 1"
+    }
+  },
+  "exports": {
+    "state": [
+      "total"
+    ]
+  }
+}

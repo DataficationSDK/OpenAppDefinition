@@ -518,6 +518,12 @@ export interface Definition {
   assets?: Record<string, AssetEntry>;
   localization?: Localization;
   extensions?: Record<string, Record<string, unknown>>;
+  /**
+   * Carried copies: whole definitions and design systems the file brings
+   * along so that it opens alone. A reference of `uses.definitions` or
+   * `uses.design` is looked up among them first. Never part of the digest.
+   */
+  included?: (Definition | Design)[];
 }
 
 /** The app's own texts in several languages, and the language of its plain texts. */

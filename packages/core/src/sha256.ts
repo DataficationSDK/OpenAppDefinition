@@ -97,7 +97,7 @@ export function base64url(bytes: Uint8Array): string {
 /**
  * The digest of a JSON value computed synchronously: `sha256-` and the
  * unpadded base64url SHA-256 of its canonical form, which for a definition
- * leaves out the `data` of its assets, as `digest` does. Throws the same
+ * leaves out the `data` of its assets and its `included`, as `digest` does. Throws the same
  * errors as `canonicalize` for values outside the JSON data model.
  */
 export function digestSync(value: unknown): string {

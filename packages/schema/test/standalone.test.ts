@@ -240,6 +240,25 @@ test('a module compiled ahead for some kinds of document says the others cannot 
   assert.deepEqual(ahead.validate('definition', water), { valid: true, issues: [] });
 });
 
+test('a module compiled ahead for definitions alone checks the design systems a definition carries as Node does', async () => {
+  const ahead = await aheadOf('3', ['definition']);
+  const meta = (name: string): object => ({ name, description: `${name}.` });
+  const design = json(join(root, 'catalogs/core/default.oaddesign.json')) as Record<string, unknown>;
+  const app = (carried: unknown[]): object => ({ oad: '0.2', id: 'com.example.carrier', version: '1.0.0', meta: meta('Carrier'), included: carried });
+  const cases = [
+    app([design]),
+    app([{ ...design, tokens: { color: {}, space: {} } }]),
+    app([{ ...design, modes: 'dark' }]),
+    app([{ oad: '0.2', id: 'com.example.part', version: '1.0.0', meta: meta('Part'), included: [] }]),
+    app([{ oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: meta('C'), contracts: {} }]),
+  ];
+  for (const doc of cases) {
+    const copy = JSON.parse(JSON.stringify(doc)) as unknown;
+    assert.deepEqual(ahead.validate('definition', copy), validateDocument('definition', copy));
+  }
+  assert.equal(ahead.validate('definition', JSON.parse(JSON.stringify(cases[0]))).valid, true);
+});
+
 test('the generated module compiles no code from strings and imports only Ajv runtime helpers and the schemas', () => {
   const text = standaloneValidators({ kinds: ['definition', 'catalog', 'design'] });
   assert.equal(standaloneValidators({ kinds: ['design', 'catalog', 'definition'] }), text, 'worked out once per set of kinds');

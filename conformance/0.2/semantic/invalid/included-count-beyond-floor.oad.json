@@ -1,0 +1,431 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "The file carries 17 definitions, one more than every host accepts."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    },
+    "definitions": {
+      "d1": {
+        "id": "com.example.semantic-carried-n1",
+        "version": "^1.0.0"
+      },
+      "d2": {
+        "id": "com.example.semantic-carried-n2",
+        "version": "^1.0.0"
+      },
+      "d3": {
+        "id": "com.example.semantic-carried-n3",
+        "version": "^1.0.0"
+      },
+      "d4": {
+        "id": "com.example.semantic-carried-n4",
+        "version": "^1.0.0"
+      },
+      "d5": {
+        "id": "com.example.semantic-carried-n5",
+        "version": "^1.0.0"
+      },
+      "d6": {
+        "id": "com.example.semantic-carried-n6",
+        "version": "^1.0.0"
+      },
+      "d7": {
+        "id": "com.example.semantic-carried-n7",
+        "version": "^1.0.0"
+      },
+      "d8": {
+        "id": "com.example.semantic-carried-n8",
+        "version": "^1.0.0"
+      },
+      "d9": {
+        "id": "com.example.semantic-carried-n9",
+        "version": "^1.0.0"
+      },
+      "d10": {
+        "id": "com.example.semantic-carried-n10",
+        "version": "^1.0.0"
+      },
+      "d11": {
+        "id": "com.example.semantic-carried-n11",
+        "version": "^1.0.0"
+      },
+      "d12": {
+        "id": "com.example.semantic-carried-n12",
+        "version": "^1.0.0"
+      },
+      "d13": {
+        "id": "com.example.semantic-carried-n13",
+        "version": "^1.0.0"
+      },
+      "d14": {
+        "id": "com.example.semantic-carried-n14",
+        "version": "^1.0.0"
+      },
+      "d15": {
+        "id": "com.example.semantic-carried-n15",
+        "version": "^1.0.0"
+      },
+      "d16": {
+        "id": "com.example.semantic-carried-n16",
+        "version": "^1.0.0"
+      },
+      "d17": {
+        "id": "com.example.semantic-carried-n17",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "parts": {
+    "p1": {
+      "definition": "d1"
+    },
+    "p2": {
+      "definition": "d2"
+    },
+    "p3": {
+      "definition": "d3"
+    },
+    "p4": {
+      "definition": "d4"
+    },
+    "p5": {
+      "definition": "d5"
+    },
+    "p6": {
+      "definition": "d6"
+    },
+    "p7": {
+      "definition": "d7"
+    },
+    "p8": {
+      "definition": "d8"
+    },
+    "p9": {
+      "definition": "d9"
+    },
+    "p10": {
+      "definition": "d10"
+    },
+    "p11": {
+      "definition": "d11"
+    },
+    "p12": {
+      "definition": "d12"
+    },
+    "p13": {
+      "definition": "d13"
+    },
+    "p14": {
+      "definition": "d14"
+    },
+    "p15": {
+      "definition": "d15"
+    },
+    "p16": {
+      "definition": "d16"
+    },
+    "p17": {
+      "definition": "d17"
+    }
+  },
+  "included": [
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n1",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 1."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n2",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 2."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n3",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 3."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n4",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 4."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n5",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 5."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n6",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 6."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n7",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 7."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n8",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 8."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n9",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 9."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n10",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 10."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n11",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 11."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n12",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 12."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n13",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 13."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n14",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 14."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n15",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 15."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n16",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 16."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n17",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 17."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      }
+    }
+  ]
+}

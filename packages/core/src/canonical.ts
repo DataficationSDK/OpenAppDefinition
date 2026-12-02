@@ -2,9 +2,10 @@
  * Canonical JSON (RFC 8785, the JSON Canonicalization Scheme) and content
  * digests: `sha256-` followed by the unpadded base64url SHA-256 of the UTF-8
  * bytes of the canonical form. The digest of a definition is taken of the
- * definition without the `data` member of each of its assets (core.md,
- * section "Versioning, identity and history"), so a definition that carries
- * its pictures and the same definition without them have one digest.
+ * definition without the `data` member of each of its assets and without its
+ * top-level `included` (core.md, section "Versioning, identity and history"),
+ * so a definition that carries its pictures, or copies of what it refers to,
+ * and the same definition without them have one digest.
  */
 import { formatPointer } from './pointer.ts';
 
@@ -55,9 +56,9 @@ function isPlainObject(v: object): boolean {
 }
 
 /**
- * `assetData` is true while serializing a definition whose assets' `data`
- * members are left out: a member named `data` of an object at
- * `/assets/<name>` is skipped.
+ * `assetData` is true while serializing a definition for its digest: a member
+ * named `data` of an object at `/assets/<name>` is skipped, and so is the
+ * top-level member `included`.
  */
 function serialize(value: unknown, path: (string | number)[], ancestors: Set<object>, assetData = false): string {
   switch (typeof value) {
@@ -92,8 +93,10 @@ function serialize(value: unknown, path: (string | number)[], ancestors: Set<obj
         const keys = Object.keys(value).sort();
         const parts: string[] = [];
         const skipData = assetData && path.length === 2 && path[0] === 'assets' && typeof path[1] === 'string';
+        const skipIncluded = assetData && path.length === 0;
         for (const key of keys) {
           if (skipData && key === 'data') continue;
+          if (skipIncluded && key === 'included') continue;
           const desc = Object.getOwnPropertyDescriptor(value, key);
           if (desc === undefined || !('value' in desc)) {
             throw new CanonicalizationError('object member is an accessor', formatPointer([...path, key]));
@@ -144,10 +147,11 @@ export function isDefinitionDocument(value: unknown): boolean {
 
 /**
  * The canonical form of a definition without the `data` member of each
- * entry of its `assets`: the text the digest of a definition is taken of.
- * Every other member is serialized as `canonicalize` serializes it, and the
- * same values are refused. The value is read as a definition whatever its
- * members say.
+ * entry of its `assets` and without its top-level `included`: the text the
+ * digest of a definition is taken of. Every other member is serialized as
+ * `canonicalize` serializes it, and the same values are refused. What is left
+ * out is not read, so a value there that is not JSON is not refused. The
+ * value is read as a definition whatever its members say.
  */
 export function canonicalizeDefinition(value: unknown): string {
   return serialize(value, [], new Set(), true);
@@ -193,7 +197,7 @@ export async function sha256Base64url(bytes: Uint8Array): Promise<string> {
  * The digest of a JSON value: `sha256-` and the unpadded base64url SHA-256
  * of the UTF-8 bytes of its canonical form. For a definition
  * (`isDefinitionDocument`) the canonical form leaves out the `data` of its
- * assets (`canonicalizeForDigest`). Rejects with `CanonicalizationError` when
+ * assets and its `included` (`canonicalizeForDigest`). Rejects with `CanonicalizationError` when
  * the value is not JSON.
  */
 export async function digest(value: unknown): Promise<string> {

@@ -210,9 +210,10 @@ test('spec/0.2/validation.md lists exactly the diagnostic codes, with their seve
 
 test('the checks give exactly the codes of spec/0.2/validation.md, and its fixtures carry the fields it names', () => {
   // Every code written in the checking sources is listed, and every listed code is given somewhere. The canonical
-  // form, histories and patches have codes of their own, which are not diagnostics of the checks.
+  // form, histories, patches and the writer of carried copies have codes of their own, which are not diagnostics of
+  // the checks; the sizes of carried copies are also named in assets.ts, where every size code is.
   const src = new URL('../src/', import.meta.url);
-  const own = new Set(['diagnostics.ts', 'canonical.ts', 'history.ts', 'patch.ts']);
+  const own = new Set(['diagnostics.ts', 'canonical.ts', 'history.ts', 'patch.ts', 'carried.ts']);
   const given = new Set<string>();
   for (const file of readdirSync(src).filter((f) => f.endsWith('.ts') && !own.has(f))) {
     for (const m of readFileSync(new URL(file, src), 'utf8').matchAll(/'([a-z]+\.[a-z][A-Za-z]+)'/g)) given.add(m[1]!);

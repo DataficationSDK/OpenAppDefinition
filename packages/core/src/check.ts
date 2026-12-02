@@ -33,7 +33,9 @@ import { Diagnostics, sortDiagnostics } from './diagnostics.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { DONE_MAX_CHARS, oneLineMessage } from './done.ts';
 import { approximateSeconds, originOf, parseDuration } from './formats.ts';
-import { capabilityContract, capabilityEvent, catalogContext, catalogContract, contract, link, splitContractRef, splitMemberRef } from './link.ts';
+import { capabilityContract, capabilityEvent, catalogContext, catalogContract, contract, linkWithin, splitContractRef, splitMemberRef } from './link.ts';
+import { CarriedCopies, copyKind, includedBeyondFloor } from './carried.ts';
+import { parseVersion } from './semver.ts';
 import type { Linked } from './link.ts';
 import type { Catalog, Definition, TypeRef } from './model.ts';
 import { declaredSections, isNavigationGroup, stateKind, stepKind } from './model.ts';
@@ -441,6 +443,17 @@ function literalString(expr: Expr | undefined): string | undefined {
 
 class Session {
   readonly done = new Map<string, Diagnostic[] | null>();
+  private readonly scopeIds = new Map<CarriedCopies, number>();
+
+  /** A number for a set of carried copies, so that copies of one id and version carried by two files are checked apart. */
+  scopeId(scope: CarriedCopies): number {
+    let id = this.scopeIds.get(scope);
+    if (id === undefined) {
+      id = this.scopeIds.size;
+      this.scopeIds.set(scope, id);
+    }
+    return id;
+  }
 }
 
 /**
@@ -453,15 +466,23 @@ export function check(doc: unknown, registry: Registry): CheckResult & { linked?
   return checkInSession(doc, registry, new Session());
 }
 
-function checkInSession(doc: unknown, registry: Registry, session: Session): CheckResult & { linked?: Linked } {
+/**
+ * `scope` is given for a carried copy: the carried copies of the file that
+ * carries it, among which its own references are looked up. Without it the
+ * document is a file of its own, and its own `included` is checked too.
+ */
+function checkInSession(doc: unknown, registry: Registry, session: Session, scope?: CarriedCopies): CheckResult & { linked?: Linked } {
   const diags = new Diagnostics();
   let linked: Linked | undefined;
   try {
     if (preflight('definition', doc, diags)) {
-      const result = link(doc as Definition, registry);
+      const result = linkWithin(doc as Definition, registry, scope);
       diags.addAll(result.diagnostics);
       linked = result.linked;
-      if (linked !== undefined) new DefinitionChecker(linked, registry, diags, session).run();
+      if (linked !== undefined) {
+        if (scope === undefined) checkIncluded(doc as Obj, result.used, diags);
+        new DefinitionChecker(linked, registry, diags, session, result.scope).run();
+      }
     }
   } catch (e) {
     diags.add('document.invalid', '', `the document could not be checked: ${e instanceof Error ? e.message : String(e)}`);
@@ -469,6 +490,56 @@ function checkInSession(doc: unknown, registry: Registry, session: Session): Che
   const out: CheckResult & { linked?: Linked } = { ok: !diags.hasErrors, diagnostics: sortDiagnostics(diags.list) };
   if (linked !== undefined) out.linked = linked;
   return out;
+}
+
+/**
+ * The rules on a file's own carried copies (validation.md, section "Uses and
+ * parts"): what each entry is, that no two are one document, that no copy
+ * carries copies of its own, that a reference resolves to each, and the sizes
+ * every host accepts. `used` holds the positions some reference resolved to.
+ * Work and output stay linear in the length of `included`.
+ */
+function checkIncluded(doc: Obj, used: ReadonlySet<number>, diags: Diagnostics): void {
+  if (!Object.hasOwn(doc, 'included')) return;
+  const included = doc['included'];
+  if (!Array.isArray(included)) {
+    diags.add('included.kind', '/included', 'included must be a list of definitions and design systems');
+    return;
+  }
+  const seen = new Map<string, number>();
+  included.forEach((entry, i) => {
+    const at = `/included/${i}`;
+    const kind = copyKind(entry);
+    const what = kind === 'design' ? 'design system' : 'definition';
+    if (!isObject(entry) || kind === undefined) {
+      const catalog = isObject(entry) && Object.hasOwn(entry, 'oadCatalog');
+      diags.add('included.kind', at, catalog ? 'a catalog is never carried: it names what a host itself provides' : 'a carried copy must be a definition or a design system');
+      return;
+    }
+    const marker = kind === 'definition' ? 'oad' : 'oadDesign';
+    const id = entry['id'];
+    const version = entry['version'];
+    if (entry[marker] !== specVersion) {
+      diags.add('included.kind', at, `the carried ${what} is not of OAD ${specVersion}, the only version this validator reads`);
+      return;
+    }
+    if (typeof id !== 'string' || typeof version !== 'string' || parseVersion(version) === undefined) {
+      diags.add('included.kind', at, `the carried ${what} must have a string id and a semantic version`);
+      return;
+    }
+    if (kind === 'definition' && Object.hasOwn(entry, 'included')) {
+      diags.add('included.nested', `${at}/included`, `the carried definition ${id} ${version} carries copies of its own; a tool that writes the carried form lifts them to the one list`);
+    }
+    const key = `${kind}\u0000${id}\u0000${version}`;
+    const first = seen.get(key);
+    if (first !== undefined) {
+      diags.add('included.duplicate', at, `the ${what} ${id} ${version} is carried twice, first at /included/${first}`);
+      return;
+    }
+    seen.set(key, i);
+    if (!used.has(i)) diags.add('included.unused', at, `no reference of the app or of a copy it uses resolves to the carried ${what} ${id} ${version}`);
+  });
+  for (const excess of includedBeyondFloor(doc)) diags.add(excess.code, excess.pointer, `${excess.message}; a host may refuse it`);
 }
 
 /** An operation or capability event that must be covered by a grant request. */
@@ -681,8 +752,12 @@ class DefinitionChecker {
   /** The checks of the app's texts in several languages, fed the uses of keys as the walk finds them. */
   private readonly texts: LocalizationChecker;
 
-  constructor(linked: Linked, registry: Registry, diags: Diagnostics, session: Session) {
+  /** The carried copies the definition's references are looked up in. */
+  private readonly scope: CarriedCopies;
+
+  constructor(linked: Linked, registry: Registry, diags: Diagnostics, session: Session, scope: CarriedCopies) {
     this.linked = linked;
+    this.scope = scope;
     this.def = linked.definition as unknown as Obj;
     this.registry = registry;
     this.diags = diags;
@@ -2690,24 +2765,27 @@ class DefinitionChecker {
       const m = /^\/uses\/definitions\/[^/]*/.exec(d.pointer);
       if (d.severity === 'error' && m !== null) reported.add(m[0]);
     }
-    for (const [name, part] of entriesOf(this.parts)) {
+    for (const [partName, part] of entriesOf(this.parts)) {
       const alias = asString(own(part, 'definition'));
-      const linkedPart = own(this.linked.parts, name) as Linked | undefined;
+      const linkedPart = own(this.linked.parts, partName) as Linked | undefined;
       if (alias === undefined || linkedPart === undefined) continue;
       const pointer = joinPointer('/uses/definitions', alias);
       if (reported.has(pointer)) continue;
-      const key = `${String(own(linkedPart.definition, 'id'))}@${String(own(linkedPart.definition, 'version'))}`;
+      const name = `${String(own(linkedPart.definition, 'id'))}@${String(own(linkedPart.definition, 'version'))}`;
+      // A carried copy is checked with the copies of the file that carries it; any other definition as a file of its own.
+      const carried = linkedPart.carried === true;
+      const key = carried ? `carried:${this.session.scopeId(this.scope)}:${name}` : name;
       let result = this.session.done.get(key);
       if (result === null) continue;
       if (result === undefined) {
         this.session.done.set(key, null);
-        result = checkInSession(linkedPart.definition, this.registry, this.session).diagnostics;
+        result = checkInSession(linkedPart.definition, this.registry, this.session, carried ? this.scope : undefined).diagnostics;
         this.session.done.set(key, result);
       }
       const errors = result.filter((d) => d.severity === 'error');
       if (errors.length > 0) {
         const sample = errors.slice(0, 3).map((d) => `${d.code} at ${d.pointer || '/'}`).join('; ');
-        this.add('part.invalid', pointer, `included definition ${key} has ${errors.length} error(s): ${sample}`);
+        this.add('part.invalid', pointer, `included ${carried ? 'carried copy of the definition' : 'definition'} ${name} has ${errors.length} error(s): ${sample}`);
       }
     }
   }

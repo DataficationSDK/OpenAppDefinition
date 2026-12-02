@@ -49,6 +49,10 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
   'part.capabilityMismatch': { severity: 'error', applies: 'definition', rule: 'Mapped part and parent capabilities reference the same contract in catalogs with the same id and major version.' },
   'part.grantUnknown': { severity: 'error', applies: 'definition', rule: 'A part grant adjustment names a grant request of the part.' },
   'part.grantWidens': { severity: 'error', applies: 'definition', rule: 'A part grant adjustment only narrows: a subset of scopes and operations, a rate no higher, a duration no longer.' },
+  'included.kind': { severity: 'error', applies: 'definition', rule: 'Every entry of included is a definition or a design system of OAD 0.2 with a string id and a semantic version; a catalog is never carried.', schemaEnforced: true },
+  'included.duplicate': { severity: 'error', applies: 'definition', rule: 'No two entries of included are of one kind with the same id and version.' },
+  'included.nested': { severity: 'error', applies: 'definition', rule: 'A carried definition has no included of its own.', schemaEnforced: true },
+  'included.unused': { severity: 'warning', applies: 'definition', rule: 'A reference of the definition, or of a carried copy it uses, resolves to every entry of included.' },
 
   // Types and values
   'type.unresolved': { severity: 'error', applies: 'any', rule: 'Every type reference resolves to a primitive, a type in types, or alias:TypeName of a catalog in uses.catalogs.' },
@@ -141,6 +145,11 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
   'asset.countBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'A definition has at most 64 assets, which every host accepts.' },
   'asset.dataBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'The data of one asset is at most 1,048,576 characters, which every host accepts.' },
   'asset.totalBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'The data of all assets together is at most 2,621,440 characters, which every host accepts.' },
+  'included.countBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'included holds at most 16 definitions and at most 17 design systems, which every host accepts.' },
+  'included.sizeBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'Without the data of their assets, the carried copies as JSON without insignificant white space are at most 2,621,440 bytes in UTF-8 together, which every host accepts.' },
+  'included.assetCountBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'The carried copies have at most 64 assets together, which every host accepts.' },
+  'included.assetDataBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'The data of one asset of a carried copy is at most 1,048,576 characters, which every host accepts.' },
+  'included.assetTotalBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'The data of all assets of the carried copies together is at most 2,621,440 characters, which every host accepts.' },
 
   // Texts in several languages
   'localization.tagInvalid': { severity: 'error', applies: 'definition', rule: 'localization.default and every key of localization.strings is a language tag written language[-Script][-REGION] in its one spelling, whose language is not und and not an old code.' },

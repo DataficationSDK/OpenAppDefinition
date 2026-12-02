@@ -1,0 +1,58 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-included-first",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Carries version 1.0.0 of its part; the registry holds a higher version that also fits, and the carried copy is the one used."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    },
+    "definitions": {
+      "d1": {
+        "id": "com.example.semantic-carried-part",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "parts": {
+    "p1": {
+      "definition": "d1"
+    }
+  },
+  "included": [
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-part",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "The carried part at version 1.0.0."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      },
+      "state": {
+        "total": {
+          "type": "number",
+          "initial": 0
+        }
+      },
+      "exports": {
+        "state": [
+          "total"
+        ]
+      }
+    }
+  ]
+}

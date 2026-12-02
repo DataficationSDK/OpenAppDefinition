@@ -1,0 +1,86 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Two carried copies include each other."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    },
+    "definitions": {
+      "d1": {
+        "id": "com.example.semantic-carried-ring-a",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "parts": {
+    "p1": {
+      "definition": "d1"
+    }
+  },
+  "included": [
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-ring-a",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Includes ring-b, which includes this definition again."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        },
+        "definitions": {
+          "next": {
+            "id": "com.example.semantic-carried-ring-b",
+            "version": "^1.0.0"
+          }
+        }
+      },
+      "parts": {
+        "inner": {
+          "definition": "next"
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-ring-b",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Includes ring-a, which includes this definition again."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        },
+        "definitions": {
+          "next": {
+            "id": "com.example.semantic-carried-ring-a",
+            "version": "^1.0.0"
+          }
+        }
+      },
+      "parts": {
+        "inner": {
+          "definition": "next"
+        }
+      }
+    }
+  ]
+}

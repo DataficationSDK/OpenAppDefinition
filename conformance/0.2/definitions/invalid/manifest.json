@@ -958,5 +958,25 @@
     "file": "localization-unknown-member.oad.json",
     "violates": "localization has default, strings and notes and no other member; direction follows from the language.",
     "pointer": "/localization/direction"
+  },
+  {
+    "file": "included-not-array.oad.json",
+    "violates": "included is an array of carried copies, not an object.",
+    "pointer": "/included"
+  },
+  {
+    "file": "included-entry-not-object.oad.json",
+    "violates": "A carried copy is a whole document, not a reference to one.",
+    "pointer": "/included/0"
+  },
+  {
+    "file": "included-catalog.oad.json",
+    "violates": "A catalog is never carried: a catalog names what a host itself provides.",
+    "pointer": "/included/0"
+  },
+  {
+    "file": "included-nested.oad.json",
+    "violates": "A carried definition has no included of its own.",
+    "pointer": "/included/0/included"
   }
 ]

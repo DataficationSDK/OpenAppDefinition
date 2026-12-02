@@ -344,6 +344,72 @@ function financeCatalog(): Doc {
   };
 }
 
+// Carried copies: definitions and design systems a file brings along in its included
+
+const CARRIED_TRIP = 'com.example.semantic-carried-trip';
+const CARRIED_SAVINGS = 'com.example.semantic-carried-savings';
+const CARRIED_DESIGN = 'com.example.semantic-carried-design';
+const CARRIED_PART = 'com.example.semantic-carried-part';
+
+/** A savings goal that no registry holds: only the files that carry it have it. */
+function carriedSavings(): Doc {
+  return definition(CARRIED_SAVINGS, 'A savings goal, carried in the file of the app that includes it.', {
+    state: { saved: { type: 'number', initial: 0 } },
+    exports: { state: ['saved'] },
+  });
+}
+
+/** A trip that includes the savings goal; its reference is looked up among the copies of the file that carries both. */
+function carriedTrip(): Doc {
+  return definition(CARRIED_TRIP, 'A trip that includes the savings goal. Both are carried in one file, which no registry needs to hold.', {
+    uses: { definitions: { savings: { id: CARRIED_SAVINGS, version: '^1.0.0' } } },
+    parts: { savings: { definition: 'savings' } },
+    state: { cost: { type: 'number', initial: 1200 } },
+    exports: { state: ['cost'] },
+  });
+}
+
+/** A design system that no registry holds. */
+function carriedDesign(): Doc {
+  return {
+    oadDesign: '0.2',
+    id: CARRIED_DESIGN,
+    version: '1.0.0',
+    meta: { name: 'Carried design', description: 'A design system carried in the file of the app that names it.' },
+    tokens: {
+      color: Object.fromEntries(REQUIRED_COLORS.map((n, i) => [n, `#${(0x0f0f0f * (i % 15)).toString(16).padStart(6, '0')}`])),
+      space: { small: 4, medium: 8, large: 16 },
+    },
+  };
+}
+
+/** A part at version 1.0.0, carried; the registry holds 1.5.0, which also fits and which does not pass its checks. */
+function carriedPart(version: string, broken: boolean): Doc {
+  const doc = definition(CARRIED_PART, broken
+    ? 'A later version of the carried part, held by the registry only. It reads a state entry that does not exist, so an app that used it would not pass its checks.'
+    : 'The carried part at version 1.0.0.', {
+    state: broken ? { total: { type: 'number', derive: 'state.missing + 1' } } : { total: { type: 'number', initial: 0 } },
+    exports: { state: ['total'] },
+  });
+  return { ...doc, version };
+}
+
+/** A part numbered `n`, for an app that carries more parts than every host accepts. */
+function numberedPart(n: number): Doc {
+  return definition(`com.example.semantic-carried-n${n}`, `Carried part number ${n}.`);
+}
+
+/** Uses and parts for carried definitions, one alias and one part for each. */
+function usesCarried(ids: readonly string[]): Doc {
+  const definitions: Doc = {};
+  const parts: Doc = {};
+  ids.forEach((id, i) => {
+    definitions[`d${i + 1}`] = { id, version: '^1.0.0' };
+    parts[`p${i + 1}`] = { definition: `d${i + 1}` };
+  });
+  return { uses: { definitions }, parts };
+}
+
 function registry(): Record<string, Doc> {
   const files: Record<string, Doc> = {
     'test.oadcatalog.json': testCatalog(),
@@ -401,6 +467,7 @@ function registry(): Record<string, Doc> {
     }),
     'cycle-a.oad.json': definition('com.example.semantic-cycle-a', 'Includes cycle-b, which includes this definition again.', includes('com.example.semantic-cycle-b')),
     'cycle-b.oad.json': definition('com.example.semantic-cycle-b', 'Includes cycle-a, which includes this definition again.', includes('com.example.semantic-cycle-a')),
+    'carried-part-newer.oad.json': carriedPart('1.5.0', true),
   };
   for (let i = 1; i <= 9; i++) {
     files[`deep-${i}.oad.json`] = definition(`com.example.semantic-deep-${i}`, `Level ${i} of a chain of nine included definitions.`, i < 9 ? includes(`com.example.semantic-deep-${i + 1}`) : {});
@@ -550,6 +617,18 @@ function valid(): Record<string, Doc> {
     'localization-texts.oad.json': localizationTexts(),
     'localization-default-only.oad.json': localizationDefaultOnly(),
     'localization-every-place.oad.json': localizationEveryPlace(),
+    // The app includes a trip, which includes a savings goal, and names a design system; the file carries all three,
+    // in the order a tool writes them, and no registry holds any of them.
+    'included-carried.oad.json': definition('com.example.semantic-included', 'Carries the trip it includes, the savings goal the trip includes, and its design system, so the file opens alone.', {
+      uses: { definitions: { trip: { id: CARRIED_TRIP, version: '^1.0.0' } }, design: { id: CARRIED_DESIGN, version: '^1.0.0' } },
+      parts: { trip: { definition: 'trip' } },
+      included: [carriedSavings(), carriedTrip(), carriedDesign()],
+    }),
+    // The registry holds version 1.5.0 of the part, which fits the range too and fails its checks: the carried 1.0.0 is used.
+    'included-before-registry.oad.json': definition('com.example.semantic-included-first', 'Carries version 1.0.0 of its part; the registry holds a higher version that also fits, and the carried copy is the one used.', {
+      ...usesCarried([CARRIED_PART]),
+      included: [carriedPart('1.0.0', false)],
+    }),
   };
 }
 
@@ -1522,6 +1601,36 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   bad('part-invalid.oad.json', 'part.invalid', '/uses/definitions/broken', fixture('The included definition fails its own semantic checks.', {
     uses: { definitions: { broken: { id: 'com.example.semantic-broken', version: '^1.0.0' } } },
     parts: { broken: { definition: 'broken' } },
+  }));
+  bad('included-digest-mismatch.oad.json', 'uses.digestMismatch', '/uses/definitions/d1/digest', fixture('The pinned digest is not the digest of the carried copy the range resolves to; the lookup does not go on to the registry.', {
+    uses: { definitions: { d1: { id: CARRIED_SAVINGS, version: '^1.0.0', digest: 'sha256-RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o' } } },
+    parts: { p1: { definition: 'd1' } },
+    included: [carriedSavings()],
+  }));
+  bad('included-cycle.oad.json', 'part.cycle', '/uses/definitions/d1', fixture('Two carried copies include each other.', {
+    ...usesCarried(['com.example.semantic-carried-ring-a']),
+    included: [
+      definition('com.example.semantic-carried-ring-a', 'Includes ring-b, which includes this definition again.', includes('com.example.semantic-carried-ring-b')),
+      definition('com.example.semantic-carried-ring-b', 'Includes ring-a, which includes this definition again.', includes('com.example.semantic-carried-ring-a')),
+    ],
+  }));
+  bad('included-duplicate.oad.json', 'included.duplicate', '/included/1', fixture('The same definition is carried twice.', {
+    ...usesCarried([CARRIED_SAVINGS]),
+    included: [carriedSavings(), carriedSavings()],
+  }));
+  bad('included-unused.oad.json', 'included.unused', '/included/0', fixture('A carried copy that no reference resolves to.', {
+    included: [carriedSavings()],
+  }));
+  const seventeen = Array.from({ length: 17 }, (_, i) => numberedPart(i + 1));
+  bad('included-count-beyond-floor.oad.json', 'included.countBeyondFloor', '/included', fixture('The file carries 17 definitions, one more than every host accepts.', {
+    ...usesCarried(seventeen.map((d) => String(d['id']))),
+    included: seventeen,
+  }));
+  const pictures = (n: number): Doc => Object.fromEntries(Array.from({ length: n }, (_, i) => [`picture${i + 1}`, asset(png(i + 1, 1), false)]));
+  const withPictures = (n: number): Doc => ({ ...numberedPart(n), assets: pictures(33) });
+  bad('included-asset-count-beyond-floor.oad.json', 'included.assetCountBeyondFloor', '/included', fixture('The carried copies have 66 assets together, more than the 64 every host accepts.', {
+    ...usesCarried(['com.example.semantic-carried-n1', 'com.example.semantic-carried-n2']),
+    included: [withPictures(1), withPictures(2)],
   }));
 
   // Types and values

@@ -60,6 +60,42 @@
     "violates": "The included definition fails its own semantic checks."
   },
   {
+    "file": "included-digest-mismatch.oad.json",
+    "code": "uses.digestMismatch",
+    "pointer": "/uses/definitions/d1/digest",
+    "violates": "The pinned digest is not the digest of the carried copy the range resolves to; the lookup does not go on to the registry."
+  },
+  {
+    "file": "included-cycle.oad.json",
+    "code": "part.cycle",
+    "pointer": "/uses/definitions/d1",
+    "violates": "Two carried copies include each other."
+  },
+  {
+    "file": "included-duplicate.oad.json",
+    "code": "included.duplicate",
+    "pointer": "/included/1",
+    "violates": "The same definition is carried twice."
+  },
+  {
+    "file": "included-unused.oad.json",
+    "code": "included.unused",
+    "pointer": "/included/0",
+    "violates": "A carried copy that no reference resolves to."
+  },
+  {
+    "file": "included-count-beyond-floor.oad.json",
+    "code": "included.countBeyondFloor",
+    "pointer": "/included",
+    "violates": "The file carries 17 definitions, one more than every host accepts."
+  },
+  {
+    "file": "included-asset-count-beyond-floor.oad.json",
+    "code": "included.assetCountBeyondFloor",
+    "pointer": "/included",
+    "violates": "The carried copies have 66 assets together, more than the 64 every host accepts."
+  },
+  {
     "file": "type-unresolved.oad.json",
     "code": "type.unresolved",
     "pointer": "/state/selected/type",

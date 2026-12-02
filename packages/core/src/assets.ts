@@ -32,7 +32,7 @@ export const ASSET_MAX_SIDE = 4096;
 
 // The sizes every host accepts (core.md, section "Sizes").
 
-/** The size of a definition, as JSON without insignificant white space and without the `data` of its assets, in UTF-8 bytes. */
+/** The size of a definition, as JSON without insignificant white space, without the `data` of its assets and without its `included`, in UTF-8 bytes. */
 export const FLOOR_DEFINITION_BYTES = 2_621_440;
 /** The number of assets. */
 export const FLOOR_ASSET_COUNT = 64;
@@ -157,7 +157,7 @@ function decodedLength(text: string): number {
 /**
  * The digest of a definition (core.md, section "Versioning, identity and
  * history"): taken of its canonical form without the `data` member of each
- * of its assets. `digest` gives the same for any value it takes for a
+ * of its assets and without its `included`. `digest` gives the same for any value it takes for a
  * definition; this function reads `value` as a definition whatever its
  * members say. Rejects with `CanonicalizationError` when it is not JSON.
  */
@@ -530,8 +530,10 @@ export function withoutAssetData<T>(definition: T): T {
 
 /** A size beyond what every host accepts, with the code a validator warns with. */
 export interface FloorExcess {
-  code: 'document.beyondFloor' | 'asset.countBeyondFloor' | 'asset.dataBeyondFloor' | 'asset.totalBeyondFloor';
-  /** JSON Pointer of what is too large: the document, `/assets`, or one asset's `data`. */
+  code:
+    | 'document.beyondFloor' | 'asset.countBeyondFloor' | 'asset.dataBeyondFloor' | 'asset.totalBeyondFloor'
+    | 'included.countBeyondFloor' | 'included.sizeBeyondFloor' | 'included.assetCountBeyondFloor' | 'included.assetDataBeyondFloor' | 'included.assetTotalBeyondFloor';
+  /** JSON Pointer of what is too large: the document, `/assets`, `/included`, or one asset's `data`. */
   pointer: string;
   /** The size found: bytes for the document, a count for assets, characters for `data`. */
   size: number;
@@ -559,7 +561,8 @@ function utf8Length(text: string): number {
 
 /**
  * The size of a definition as every host measures it: the UTF-8 bytes of its
- * JSON without insignificant white space and without the `data` of its assets.
+ * JSON without insignificant white space, without the `data` of its assets and
+ * without its `included`, whose carried copies `includedSize` measures.
  * Throws `CanonicalizationError` when it is not JSON.
  */
 export function definitionSize(definition: unknown): number {
@@ -568,8 +571,8 @@ export function definitionSize(definition: unknown): number {
 
 /**
  * Every size of the definition beyond what every host accepts (core.md,
- * section "Sizes"): the definition without its assets' `data` over
- * `FLOOR_DEFINITION_BYTES`, more than `FLOOR_ASSET_COUNT` assets, one asset's
+ * section "Sizes"): the definition without its assets' `data` and without its
+ * `included` over `FLOOR_DEFINITION_BYTES`, more than `FLOOR_ASSET_COUNT` assets, one asset's
  * `data` over `FLOOR_ASSET_DATA_CHARS` characters, and all of them together
  * over `FLOOR_ASSETS_DATA_CHARS`. A definition beyond a floor is valid; a host
  * that refuses it for its size says which of these it passed and by how much.

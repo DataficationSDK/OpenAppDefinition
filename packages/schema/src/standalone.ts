@@ -44,6 +44,38 @@ function askedPlaces(node: unknown, pointer: string, out: string[]): void {
   }
 }
 
+/** The other schema documents a document refers to with `$ref`, directly or through them. */
+function referencedDocuments(base: string): Set<string> {
+  const ids = new Set(Object.keys(schemas).map((name) => schemaId(name as DocumentKind | 'common')));
+  const out = new Set<string>();
+  const queue = [base];
+  for (let i = 0; i < queue.length; i++) {
+    const current = queue[i]!;
+    const refs: string[] = [];
+    collectRefs(schemas[(Object.keys(schemas) as (DocumentKind | 'common')[]).find((name) => schemaId(name) === current)!], refs);
+    for (const ref of refs) {
+      const target = new URL(ref, current);
+      target.hash = '';
+      if (target.href === current || !ids.has(target.href) || out.has(target.href)) continue;
+      out.add(target.href);
+      queue.push(target.href);
+    }
+  }
+  return out;
+}
+
+function collectRefs(node: unknown, out: string[]): void {
+  if (node === null || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const child of node) collectRefs(child, out);
+    return;
+  }
+  for (const [key, child] of Object.entries(node)) {
+    if (key === '$ref' && typeof child === 'string') out.push(child);
+    else collectRefs(child, out);
+  }
+}
+
 interface ScopeName {
   value?: { ref?: unknown; code?: unknown };
 }
@@ -69,6 +101,8 @@ export function standaloneValidators(options: StandaloneOptions = {}): string {
     bases.add(schemaId(kind));
   }
   if (kinds.length > 0) bases.add(schemaId('common'));
+  // A document a schema refers to is used too: a definition carries design systems in its included.
+  for (const base of [...bases]) for (const used of referencedDocuments(base)) bases.add(used);
   for (const name of Object.keys(schemas) as (DocumentKind | 'common')[]) {
     const base = schemaId(name);
     if (!bases.has(base)) continue;

@@ -1,0 +1,59 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "The pinned digest is not the digest of the carried copy the range resolves to; the lookup does not go on to the registry."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    },
+    "definitions": {
+      "d1": {
+        "id": "com.example.semantic-carried-savings",
+        "version": "^1.0.0",
+        "digest": "sha256-RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o"
+      }
+    }
+  },
+  "parts": {
+    "p1": {
+      "definition": "d1"
+    }
+  },
+  "included": [
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-savings",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "A savings goal, carried in the file of the app that includes it."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      },
+      "state": {
+        "saved": {
+          "type": "number",
+          "initial": 0
+        }
+      },
+      "exports": {
+        "state": [
+          "saved"
+        ]
+      }
+    }
+  ]
+}

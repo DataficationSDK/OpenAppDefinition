@@ -1,0 +1,471 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "The carried copies have 66 assets together, more than the 64 every host accepts."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    },
+    "definitions": {
+      "d1": {
+        "id": "com.example.semantic-carried-n1",
+        "version": "^1.0.0"
+      },
+      "d2": {
+        "id": "com.example.semantic-carried-n2",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "parts": {
+    "p1": {
+      "definition": "d1"
+    },
+    "p2": {
+      "definition": "d2"
+    }
+  },
+  "included": [
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n1",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 1."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      },
+      "assets": {
+        "picture1": {
+          "type": "image/png",
+          "digest": "sha256-STzRmlsBxQci1_tz-pJq8XOOElp3Xo23Okloh6OQOXE",
+          "width": 1,
+          "height": 1
+        },
+        "picture2": {
+          "type": "image/png",
+          "digest": "sha256-TY2WX5F06E_9IYfr6ppB-zW9M65X9OS5nGi7m7Hx0vQ",
+          "width": 2,
+          "height": 1
+        },
+        "picture3": {
+          "type": "image/png",
+          "digest": "sha256-z6uTGuOMjELM6AAwDZHB0VRo2oxFRAPpe0vIYtyy2_g",
+          "width": 3,
+          "height": 1
+        },
+        "picture4": {
+          "type": "image/png",
+          "digest": "sha256-d0lCeBv1ttnBhPFN6D0Ow8-JF5Mq7GAo0ve7T_dr5Po",
+          "width": 4,
+          "height": 1
+        },
+        "picture5": {
+          "type": "image/png",
+          "digest": "sha256-Vdh2P-u7-x5hbR7injyTiRs_F9upDh_9D7nprertY6M",
+          "width": 5,
+          "height": 1
+        },
+        "picture6": {
+          "type": "image/png",
+          "digest": "sha256-X4MT40plpy6Yu6ZrYKDmDjvBkxYNcscgiWw9gFh7xmw",
+          "width": 6,
+          "height": 1
+        },
+        "picture7": {
+          "type": "image/png",
+          "digest": "sha256-Dhv4pjlTYMDBjhNU53fcSDB-HlAofkLcpMMTXhTpGUI",
+          "width": 7,
+          "height": 1
+        },
+        "picture8": {
+          "type": "image/png",
+          "digest": "sha256-7fukHwAAWD_v8TDAp2-D_shmZ3ksqKKguSW_nxa-a2I",
+          "width": 8,
+          "height": 1
+        },
+        "picture9": {
+          "type": "image/png",
+          "digest": "sha256-j6zziW5-zJwTVwIr1QvWaxY4EoX8S1hXcJdKEiSWpJc",
+          "width": 9,
+          "height": 1
+        },
+        "picture10": {
+          "type": "image/png",
+          "digest": "sha256-bimArDYhRUbNsFEHfSZLDBth1hKlFXSFzmYVKKeiw-s",
+          "width": 10,
+          "height": 1
+        },
+        "picture11": {
+          "type": "image/png",
+          "digest": "sha256-ENBxy90yxs1WTF38gK0mPbDinyvUoUjth-ZokW1Wgp4",
+          "width": 11,
+          "height": 1
+        },
+        "picture12": {
+          "type": "image/png",
+          "digest": "sha256-iBzn-6oDu37PhJyVPGtxLhET57v7j925ra2IsbgQo5I",
+          "width": 12,
+          "height": 1
+        },
+        "picture13": {
+          "type": "image/png",
+          "digest": "sha256-5bUbwYOf--f0Xgf3TG1jEP1QAuYnqJC_HpHvBaPN4Rc",
+          "width": 13,
+          "height": 1
+        },
+        "picture14": {
+          "type": "image/png",
+          "digest": "sha256-HrhM9zEXEePlxyXEDkxiW97vxG02XJ_a5323qzeAoCI",
+          "width": 14,
+          "height": 1
+        },
+        "picture15": {
+          "type": "image/png",
+          "digest": "sha256-6G2iie9kbf-GKbrO2KGFu8B4TRBCWsUGwHzTNaq-GU4",
+          "width": 15,
+          "height": 1
+        },
+        "picture16": {
+          "type": "image/png",
+          "digest": "sha256-Vr5kuV24F8w4AQ-bu0SZkbECTC7bNCLQA1FnV-X8K8g",
+          "width": 16,
+          "height": 1
+        },
+        "picture17": {
+          "type": "image/png",
+          "digest": "sha256-isohJn3RWTbCubLUJ4vsVF_fkK0JL5rLQt34eq1xLTg",
+          "width": 17,
+          "height": 1
+        },
+        "picture18": {
+          "type": "image/png",
+          "digest": "sha256-dRNY-sLh6YmUqAX4d5jhBrC-U5VPoascdI-6hgaLMDg",
+          "width": 18,
+          "height": 1
+        },
+        "picture19": {
+          "type": "image/png",
+          "digest": "sha256-gR5rrsLXyO1Vnp8GRBeEeJPsNi5u5BRhAMGPTUR47KU",
+          "width": 19,
+          "height": 1
+        },
+        "picture20": {
+          "type": "image/png",
+          "digest": "sha256-ZWGVT-fN6AviECSAIVMsznONcBH-Xx35fPG46Cs6Zdg",
+          "width": 20,
+          "height": 1
+        },
+        "picture21": {
+          "type": "image/png",
+          "digest": "sha256-0cZnZPp-U-i6H7ro3qsySJPq4XbLpJBOZM8QfLSgplQ",
+          "width": 21,
+          "height": 1
+        },
+        "picture22": {
+          "type": "image/png",
+          "digest": "sha256-5lmHL378wmg6UEd6nycxOKVJUGcojM_Q_R_vZStgilo",
+          "width": 22,
+          "height": 1
+        },
+        "picture23": {
+          "type": "image/png",
+          "digest": "sha256-qsElTwbpbAPwWQaTWulPgOs9nrhOUdBP-FdCHuhZEdo",
+          "width": 23,
+          "height": 1
+        },
+        "picture24": {
+          "type": "image/png",
+          "digest": "sha256-3Nkihr5_Azqg9EQ9D_toqUUFOCQcHbdTy05lD98MzsA",
+          "width": 24,
+          "height": 1
+        },
+        "picture25": {
+          "type": "image/png",
+          "digest": "sha256-1MladDzDEh6C4ZdFXVwZHeXlyCiIffJ3oAuxyjdB7rU",
+          "width": 25,
+          "height": 1
+        },
+        "picture26": {
+          "type": "image/png",
+          "digest": "sha256-aBYw5jEvurivRXqkeUw3Z02VwsH0tCBmZFszo-TcSi0",
+          "width": 26,
+          "height": 1
+        },
+        "picture27": {
+          "type": "image/png",
+          "digest": "sha256-xsziD2oh0AV5oEfNBSe9k-GPZY7-xNR4RzZU8DTVZYU",
+          "width": 27,
+          "height": 1
+        },
+        "picture28": {
+          "type": "image/png",
+          "digest": "sha256-4dYyTVb1Q69wibWKsYWEbJnMwzMybIV2EjCKxmjt_Dk",
+          "width": 28,
+          "height": 1
+        },
+        "picture29": {
+          "type": "image/png",
+          "digest": "sha256-SPT9qCMkFjDatS_hOwTOpmD92vkSWtuJQmvTV_wx-hk",
+          "width": 29,
+          "height": 1
+        },
+        "picture30": {
+          "type": "image/png",
+          "digest": "sha256-ed37OJI7uyr0OF48YyVb9yItcyh8GpS4SfssKWwo-Q4",
+          "width": 30,
+          "height": 1
+        },
+        "picture31": {
+          "type": "image/png",
+          "digest": "sha256-vBh1UPB6IYT4vkIvqHEKxvnJgM2-uHK7APhxc4pdSoA",
+          "width": 31,
+          "height": 1
+        },
+        "picture32": {
+          "type": "image/png",
+          "digest": "sha256-UfY7xtvUXY0NUgRe6E1em_k-j8aATq239d7NEyYMIDw",
+          "width": 32,
+          "height": 1
+        },
+        "picture33": {
+          "type": "image/png",
+          "digest": "sha256-ptqQIsjAH-sSDMNszLfbkrgOn_RY9u3GAYnV7MmtWhI",
+          "width": 33,
+          "height": 1
+        }
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-n2",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "Carried part number 2."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      },
+      "assets": {
+        "picture1": {
+          "type": "image/png",
+          "digest": "sha256-STzRmlsBxQci1_tz-pJq8XOOElp3Xo23Okloh6OQOXE",
+          "width": 1,
+          "height": 1
+        },
+        "picture2": {
+          "type": "image/png",
+          "digest": "sha256-TY2WX5F06E_9IYfr6ppB-zW9M65X9OS5nGi7m7Hx0vQ",
+          "width": 2,
+          "height": 1
+        },
+        "picture3": {
+          "type": "image/png",
+          "digest": "sha256-z6uTGuOMjELM6AAwDZHB0VRo2oxFRAPpe0vIYtyy2_g",
+          "width": 3,
+          "height": 1
+        },
+        "picture4": {
+          "type": "image/png",
+          "digest": "sha256-d0lCeBv1ttnBhPFN6D0Ow8-JF5Mq7GAo0ve7T_dr5Po",
+          "width": 4,
+          "height": 1
+        },
+        "picture5": {
+          "type": "image/png",
+          "digest": "sha256-Vdh2P-u7-x5hbR7injyTiRs_F9upDh_9D7nprertY6M",
+          "width": 5,
+          "height": 1
+        },
+        "picture6": {
+          "type": "image/png",
+          "digest": "sha256-X4MT40plpy6Yu6ZrYKDmDjvBkxYNcscgiWw9gFh7xmw",
+          "width": 6,
+          "height": 1
+        },
+        "picture7": {
+          "type": "image/png",
+          "digest": "sha256-Dhv4pjlTYMDBjhNU53fcSDB-HlAofkLcpMMTXhTpGUI",
+          "width": 7,
+          "height": 1
+        },
+        "picture8": {
+          "type": "image/png",
+          "digest": "sha256-7fukHwAAWD_v8TDAp2-D_shmZ3ksqKKguSW_nxa-a2I",
+          "width": 8,
+          "height": 1
+        },
+        "picture9": {
+          "type": "image/png",
+          "digest": "sha256-j6zziW5-zJwTVwIr1QvWaxY4EoX8S1hXcJdKEiSWpJc",
+          "width": 9,
+          "height": 1
+        },
+        "picture10": {
+          "type": "image/png",
+          "digest": "sha256-bimArDYhRUbNsFEHfSZLDBth1hKlFXSFzmYVKKeiw-s",
+          "width": 10,
+          "height": 1
+        },
+        "picture11": {
+          "type": "image/png",
+          "digest": "sha256-ENBxy90yxs1WTF38gK0mPbDinyvUoUjth-ZokW1Wgp4",
+          "width": 11,
+          "height": 1
+        },
+        "picture12": {
+          "type": "image/png",
+          "digest": "sha256-iBzn-6oDu37PhJyVPGtxLhET57v7j925ra2IsbgQo5I",
+          "width": 12,
+          "height": 1
+        },
+        "picture13": {
+          "type": "image/png",
+          "digest": "sha256-5bUbwYOf--f0Xgf3TG1jEP1QAuYnqJC_HpHvBaPN4Rc",
+          "width": 13,
+          "height": 1
+        },
+        "picture14": {
+          "type": "image/png",
+          "digest": "sha256-HrhM9zEXEePlxyXEDkxiW97vxG02XJ_a5323qzeAoCI",
+          "width": 14,
+          "height": 1
+        },
+        "picture15": {
+          "type": "image/png",
+          "digest": "sha256-6G2iie9kbf-GKbrO2KGFu8B4TRBCWsUGwHzTNaq-GU4",
+          "width": 15,
+          "height": 1
+        },
+        "picture16": {
+          "type": "image/png",
+          "digest": "sha256-Vr5kuV24F8w4AQ-bu0SZkbECTC7bNCLQA1FnV-X8K8g",
+          "width": 16,
+          "height": 1
+        },
+        "picture17": {
+          "type": "image/png",
+          "digest": "sha256-isohJn3RWTbCubLUJ4vsVF_fkK0JL5rLQt34eq1xLTg",
+          "width": 17,
+          "height": 1
+        },
+        "picture18": {
+          "type": "image/png",
+          "digest": "sha256-dRNY-sLh6YmUqAX4d5jhBrC-U5VPoascdI-6hgaLMDg",
+          "width": 18,
+          "height": 1
+        },
+        "picture19": {
+          "type": "image/png",
+          "digest": "sha256-gR5rrsLXyO1Vnp8GRBeEeJPsNi5u5BRhAMGPTUR47KU",
+          "width": 19,
+          "height": 1
+        },
+        "picture20": {
+          "type": "image/png",
+          "digest": "sha256-ZWGVT-fN6AviECSAIVMsznONcBH-Xx35fPG46Cs6Zdg",
+          "width": 20,
+          "height": 1
+        },
+        "picture21": {
+          "type": "image/png",
+          "digest": "sha256-0cZnZPp-U-i6H7ro3qsySJPq4XbLpJBOZM8QfLSgplQ",
+          "width": 21,
+          "height": 1
+        },
+        "picture22": {
+          "type": "image/png",
+          "digest": "sha256-5lmHL378wmg6UEd6nycxOKVJUGcojM_Q_R_vZStgilo",
+          "width": 22,
+          "height": 1
+        },
+        "picture23": {
+          "type": "image/png",
+          "digest": "sha256-qsElTwbpbAPwWQaTWulPgOs9nrhOUdBP-FdCHuhZEdo",
+          "width": 23,
+          "height": 1
+        },
+        "picture24": {
+          "type": "image/png",
+          "digest": "sha256-3Nkihr5_Azqg9EQ9D_toqUUFOCQcHbdTy05lD98MzsA",
+          "width": 24,
+          "height": 1
+        },
+        "picture25": {
+          "type": "image/png",
+          "digest": "sha256-1MladDzDEh6C4ZdFXVwZHeXlyCiIffJ3oAuxyjdB7rU",
+          "width": 25,
+          "height": 1
+        },
+        "picture26": {
+          "type": "image/png",
+          "digest": "sha256-aBYw5jEvurivRXqkeUw3Z02VwsH0tCBmZFszo-TcSi0",
+          "width": 26,
+          "height": 1
+        },
+        "picture27": {
+          "type": "image/png",
+          "digest": "sha256-xsziD2oh0AV5oEfNBSe9k-GPZY7-xNR4RzZU8DTVZYU",
+          "width": 27,
+          "height": 1
+        },
+        "picture28": {
+          "type": "image/png",
+          "digest": "sha256-4dYyTVb1Q69wibWKsYWEbJnMwzMybIV2EjCKxmjt_Dk",
+          "width": 28,
+          "height": 1
+        },
+        "picture29": {
+          "type": "image/png",
+          "digest": "sha256-SPT9qCMkFjDatS_hOwTOpmD92vkSWtuJQmvTV_wx-hk",
+          "width": 29,
+          "height": 1
+        },
+        "picture30": {
+          "type": "image/png",
+          "digest": "sha256-ed37OJI7uyr0OF48YyVb9yItcyh8GpS4SfssKWwo-Q4",
+          "width": 30,
+          "height": 1
+        },
+        "picture31": {
+          "type": "image/png",
+          "digest": "sha256-vBh1UPB6IYT4vkIvqHEKxvnJgM2-uHK7APhxc4pdSoA",
+          "width": 31,
+          "height": 1
+        },
+        "picture32": {
+          "type": "image/png",
+          "digest": "sha256-UfY7xtvUXY0NUgRe6E1em_k-j8aATq239d7NEyYMIDw",
+          "width": 32,
+          "height": 1
+        },
+        "picture33": {
+          "type": "image/png",
+          "digest": "sha256-ptqQIsjAH-sSDMNszLfbkrgOn_RY9u3GAYnV7MmtWhI",
+          "width": 33,
+          "height": 1
+        }
+      }
+    }
+  ]
+}

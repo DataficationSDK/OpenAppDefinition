@@ -111,10 +111,30 @@
     "extensions": {
       "description": "Vendor extensions keyed by reverse-DNS namespace. Hosts ignore namespaces they do not understand.",
       "$ref": "common.schema.json#/$defs/extensions"
+    },
+    "included": {
+      "description": "Carried copies: whole definitions and design systems this file brings along so that it opens alone. A reference of uses.definitions or uses.design is looked up among them first. The digest of the definition never covers this member.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/carriedCopy" }
     }
   },
   "additionalProperties": false,
   "$defs": {
+    "carriedCopy": {
+      "title": "carried copy",
+      "description": "A whole design system (it has oadDesign) or a whole definition. A carried definition has no included of its own. A catalog is never carried.",
+      "type": "object",
+      "if": { "type": "object", "required": ["oadDesign"], "properties": { "oadDesign": true } },
+      "then": { "$ref": "design.schema.json" },
+      "else": { "$ref": "#/$defs/carriedDefinition" }
+    },
+    "carriedDefinition": {
+      "title": "carried definition",
+      "description": "A definition carried in the included of another: a whole definition without included.",
+      "type": "object",
+      "$ref": "#",
+      "properties": { "included": false }
+    },
     "localization": {
       "title": "localization",
       "description": "The app's own texts in several languages. default is the language of every plain text of the document and the last table a text is looked for in; strings maps a language tag to its table of key to entry; notes says, for whoever translates, what a key's text is for. A language tag is written language[-Script][-REGION]; the semantic checks, not this schema, hold a tag to that spelling.",

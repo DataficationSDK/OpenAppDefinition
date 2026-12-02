@@ -1,0 +1,78 @@
+App: “Semantic fixture”
+=======================
+
+SUMMARY
+-------
+
+- “Semantic fixture” is an app with the id “com.example.semantic-included-first”, version “1.0.0”.
+- Its author describes it as: “Carries version 1.0.0 of its part; the registry holds a higher version that also fits, and the carried copy is the one used.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds no values and offers no actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- It has no screens, agent tools or voice commands: other apps can only use what it shares with them.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+- It includes 1 other app: p 1.
+
+WHAT IT HOLDS
+-------------
+
+It holds no values.
+
+WHAT IT CAN DO
+--------------
+
+It offers no actions.
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED
+------------------
+
+It has no screens, agent tools or voice commands. It is still a complete app that other apps can include.
+
+WHAT IT INCLUDES (1)
+--------------------
+
+An included app keeps its own values. This app sees only what the included app shares, and the included app’s permission requests are shown with this app’s.
+
+* The included app p 1
+    - It is the app “com.example.semantic-carried-part” at a version matching “^1.0.0”, not pinned to exact content, so a newer matching version may be used.
+    - Found version “1.0.0”, named “Semantic fixture”.
+    - Its author describes it as: “The carried part at version 1.0.0.”
+    - This app can read its values: total.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

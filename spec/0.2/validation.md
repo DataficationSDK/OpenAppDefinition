@@ -26,7 +26,7 @@ A validator reports every problem it finds as a **diagnostic**:
 
 ## 2. Terms
 
-- **Resolve.** Catalogs and included definitions are located by `id` and semver range; the highest version that satisfies the range is used. How a host finds them is outside this chapter. A reference into something that did not resolve is not checked further and produces no additional diagnostic; the static type of anything read from it is `any`.
+- **Resolve.** Catalogs and included definitions are located by `id` and semver range; the highest version that satisfies the range is used. A definition or design system is looked up first among the carried copies of the file the referring document came in (`core.md`, section 4), and a carried copy that fits is used whatever else is found. How a host finds them otherwise is outside this chapter. A reference into something that did not resolve is not checked further and produces no additional diagnostic; the static type of anything read from it is `any`.
 - **Literal.** A dynamic value with no expression in it. Its value is the JSON value with each leading `==` replaced by `=`. Checks on values apply only to literals.
 - **Literal input object.** The `with` of a `call`, `run`, `code`, `navigate` or state `source`, the `config` of a capability, the `with` of a part, when it is a JSON object (its members may still be expressions), and the input argument of a `can` call when it is a map literal. An absent `with`, and a `can` call without an input argument, is an empty literal input object.
 - **Used.** An operation is used by every `call` step and every state `source` that names it. A capability event is used by every rule trigger and refresh occasion that names it. A contract is used by every capability and node that names it, and a control contract named in the `degradeTo` of a used control is used too, and so on transitively.
@@ -107,6 +107,12 @@ The guards that `can` and `canSend` evaluate are excluded so that a question can
 | `part.capabilityMismatch` | error | Mapped capabilities MUST reference the same contract name in catalogs with the same `id` and major version. |
 | `part.grantUnknown` | error | Each key of a part's `grants` MUST name a grant request of the part. |
 | `part.grantWidens` | error | A part grant adjustment MUST only narrow: `scopes` a subset of those requested, `operations` a subset of those the part's request names (or, when it names none, of the operations and events under its scopes), `rate` no higher, `duration` no longer, and `scopes`, `operations` or `where` only on capability requests. |
+| `included.kind` | error | Every entry of `included` MUST be a definition or a design system of this version of the format (`oad` or `oadDesign` is `0.2`) with a string `id` and a semantic `version`. A catalog is never carried. Reported at the entry, or at `included` when it is not an array. *schema* |
+| `included.duplicate` | error | No two entries of `included` MAY be of one kind with the same `id` and `version`. Reported at the later entry. |
+| `included.nested` | error | A carried definition MUST NOT have an `included` of its own. Reported at its `included`. *schema* |
+| `included.unused` | warning | Every entry of `included` SHOULD be what some reference resolves to: a reference of the definition, or of a carried copy that a reference of the definition reaches. A copy nothing reaches is not checked further. Reported at the entry. |
+
+The entries of `included` are the **carried copies** (`core.md`, section 4). A carried definition that a part resolves to is checked like any included definition (`part.invalid`), with its own references looked up among the copies of the file that carries it; the definition's other rules do not read the copies. A definition found elsewhere is checked as a file of its own, with its own `included`.
 
 ## 6. Types and values
 
@@ -309,6 +315,13 @@ These checks apply to the `assets` of a definition (`core.md`, section 12.5). Th
 | `asset.countBeyondFloor` | warning | A definition SHOULD have at most 64 assets, which every host accepts. Reported at `assets`. |
 | `asset.dataBeyondFloor` | warning | The `data` of an asset SHOULD be at most 1,048,576 characters, which every host accepts. Reported at the `data`. |
 | `asset.totalBeyondFloor` | warning | The `data` of all assets together SHOULD be at most 2,621,440 characters, which every host accepts. Reported at `assets`. |
+| `included.countBeyondFloor` | warning | `included` SHOULD hold at most 16 definitions and at most 17 design systems, which every host accepts (`core.md`, section 18.1). Reported at `included`, once for each kind beyond. |
+| `included.sizeBeyondFloor` | warning | The carried copies, each as JSON without insignificant white space and without the `data` of its assets, SHOULD be at most 2,621,440 bytes in UTF-8 together, which every host accepts. Reported at `included`. |
+| `included.assetCountBeyondFloor` | warning | The carried copies SHOULD have at most 64 assets together, which every host accepts. Reported at `included`. |
+| `included.assetDataBeyondFloor` | warning | The `data` of an asset of a carried copy SHOULD be at most 1,048,576 characters, which every host accepts. Reported at the `data`. |
+| `included.assetTotalBeyondFloor` | warning | The `data` of all assets of the carried copies together SHOULD be at most 2,621,440 characters, which every host accepts. Reported at `included`. |
+
+The size of the definition itself (`document.beyondFloor`) does not count `included`, and the rules above on assets apply to the definition's own `assets` only: the pictures of a carried copy count toward the sizes of `included`.
 
 A message about an asset never repeats a value of the document, such as any part of a `data` text or of a reference: it names the asset by its key, or the place by its pointer.
 
@@ -388,6 +401,6 @@ The type, value and name rules of sections 4 and 6 also apply to catalogs: a typ
 
 - `valid/` holds definitions that produce no diagnostic at all.
 - `invalid/` holds definitions (`*.oad.json`), catalogs (`*.oadcatalog.json`) and design systems (`*.oaddesign.json`) that each validate against their schema and break exactly one rule. `invalid/manifest.json` lists `{ "file", "code", "pointer", "violates" }` for each, where `violates` is a sentence that says what the file breaks (informative, like a message); a conforming validator reports exactly one diagnostic for the file, with that code and pointer.
-- `registry/` holds the catalogs, included definitions and design systems the fixtures resolve against, beside the core catalog, which every validator has.
+- `registry/` holds the catalogs, included definitions and design systems the fixtures resolve against, beside the core catalog, which every validator has. A fixture that carries copies in its `included` resolves against them first: where the registry also holds a version that fits, the carried copy is still the one checked.
 
-Every code in this chapter has at least one invalid fixture, except `document.invalid`, `schema.invalid` and the rules marked *schema*, which no schema-valid file can break, and `document.beyondFloor`, `asset.dataBeyondFloor` and `asset.totalBeyondFloor`, whose fixtures would each be megabytes long. `document.version` is tested with a file whose version marker is `0.1`. The static type rules of section 7.1 have invalid fixtures for each kind of place in its last table, and valid fixtures for the cases that section 7.2 shows are not reported.
+Every code in this chapter has at least one invalid fixture, except `document.invalid`, `schema.invalid` and the rules marked *schema*, which no schema-valid file can break, and `document.beyondFloor`, `asset.dataBeyondFloor`, `asset.totalBeyondFloor`, `included.sizeBeyondFloor`, `included.assetDataBeyondFloor` and `included.assetTotalBeyondFloor`, whose fixtures would each be megabytes long. `document.version` is tested with a file whose version marker is `0.1`. The static type rules of section 7.1 have invalid fixtures for each kind of place in its last table, and valid fixtures for the cases that section 7.2 shows are not reported.

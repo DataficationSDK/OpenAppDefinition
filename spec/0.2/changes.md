@@ -310,13 +310,27 @@ Why: 0.1 gave one example and a sentence, so replies could not see results, ques
 
 Why: a 0.1 app was written in one language and could not say which, so a host could neither show it to a reader of another language nor know which way it reads. *0.1 definitions* need no change: a definition without `localization` behaves as before, shown left-to-right with `env.locale` as the host gives it.
 
-## 13. Reference tools
+## 13. One file that holds what it includes
+
+**Carried copies.** A definition may carry whole copies of the definitions and design systems it refers to in a new top-level member, `included` (`core.md` section 4), so that one file opens alone wherever it is handed. In 0.1 a definition held only references, and a file whose parts lay elsewhere did not open alone.
+
+**Where a reference is looked up.** A reference of `uses.definitions` or `uses.design` is looked up first among the carried copies of the file the referring document came in, then where the host looks otherwise. When a copy fits, it is used even where another place holds a higher version that fits, so the same file opens as the same app everywhere. A pinned `digest` is checked against the chosen copy as against any definition. The copies a file carries serve that file only: a definition found elsewhere does not see them, and a host never adds them to a registry or takes one for the definition of an instance because its `id` matches (`core.md` section 13). Nothing else changes: a part whose definition is carried is a part like any other.
+
+**Flat, and outside the digest.** A carried definition has no `included` of its own; a tool that writes the carried form lifts the copies of copies to the one list, sets it to exactly what the references reach, in a fixed order, and changes no other member. The digest of a definition leaves out `included` as it leaves out the `data` of assets (section 16), so a pin, a signature, a grant and the digests of a history hold for a definition with its copies and without them.
+
+**Sizes.** The size of a definition does not count `included`. Every host accepts 16 carried definitions and 17 carried design systems, and carried copies that together are within the sizes of one definition (section 18.1).
+
+**Validation.** Three errors and one warning are new (`validation.md` section 5): an entry that is not a definition or a design system of 0.2 with an `id` and a version (`included.kind`), two entries that are one document (`included.duplicate`), a carried definition with copies of its own (`included.nested`), and a copy nothing resolves to (`included.unused`). Five warnings give the sizes above (`validation.md` section 9.1). A carried definition a part resolves to is checked as any included definition is.
+
+Why: one file is the unit an app is handed over in, and a file that names what it includes without holding it does not open for the person it was handed to. *0.1 definitions* need no change.
+
+## 14. Reference tools
 
 These are not part of the standard, but they help with the move to 0.2. The reference implementation reads 0.2 only. `oad upgrade <file>` rewrites a 0.1 document to 0.2 where the change is mechanical and lists what needs a decision. `oad catalog <file> [contract]` prints a readable summary of a catalog or one contract. `run`, `approve` and `serve-mcp` accept `--roles` and `--config alias.field=value`. A sample document can give the records a `core:records` collection starts with, under `$records`; the reference records provider then answers every read of it, with its filters, sorting, paging, counts and aggregates, and keeps what the app writes. A sample cannot script a failure or an offline host: `run` takes `--without <alias>` to leave a capability unbound and `--offline` to start with no network connection. `explain` mentions the flow guards an action is subject to, `require` messages, the schedules of sourced entries and effective sensitivity.
 
 For an app that carries its texts in several languages (section 12 above): `run` and `approve` take `--language <tag,tag>`, the languages of the person in front of the host in order of preference, and `look` takes the same, the languages of the person it looks as. A page in a browser says the languages of its browser, and the app is shown in the one chosen from them; an agent's session is given none and reads the app's default language. `validate` prints, for a definition with several languages, how many of the default language's keys each language has a text for. The authoring tools say the same count after every change, name the translations a new default text left behind, show only the default language's table in a whole read unless asked for others, and can look at the app as a reader of given languages. The reference shell draws the person's choice as a globe beside App info in its bar and a `Language` row in App info, each the browser's own list of `Match my device` and the app's languages; an app drawn as a card is changed in App info. The frame that shows an app in a chat conversation says the person's languages and time zone to the tools that run the app, so the app is in the person's language there too, and it has one entry for the choice in its own line under the app.
 
-## 14. Not in 0.2
+## 15. Not in 0.2
 
 These were considered and left out of 0.2. They remain open.
 
@@ -339,3 +353,4 @@ These were considered and left out of 0.2. They remain open.
 - Which of an app's capabilities a control's `requires` is wired to, and whose rate its calls use.
 - How a signature's `keyId` leads to a key.
 - The words of a host itself in other languages: its hints, its sheets and its messages.
+- Carrying catalogs in `included`, fetching a definition from the address of a `source` hint, and one picture shared by an app and its carried copies.

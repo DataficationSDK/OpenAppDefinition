@@ -60,7 +60,7 @@ test('semantic manifest lists every invalid fixture once, with known codes', () 
 test('every code that a schema-valid document can break has an invalid fixture', () => {
   const covered = new Set(manifest.map((m) => m.code));
   // The size warnings other than the count of assets need documents of megabytes; the tests of core build them in memory.
-  const exempt = new Set(['document.invalid', 'schema.invalid', 'document.beyondFloor', 'asset.dataBeyondFloor', 'asset.totalBeyondFloor']);
+  const exempt = new Set(['document.invalid', 'schema.invalid', 'document.beyondFloor', 'asset.dataBeyondFloor', 'asset.totalBeyondFloor', 'included.sizeBeyondFloor', 'included.assetDataBeyondFloor', 'included.assetTotalBeyondFloor']);
   const missing = Object.entries(DIAGNOSTIC_CODES)
     .filter(([code, info]) => !covered.has(code) && !exempt.has(code) && info.schemaEnforced !== true)
     .map(([code]) => code);
@@ -99,6 +99,8 @@ for (const file of readdirSync(validDir).filter((f) => f.endsWith('.json')).sort
 const registryDir = new URL('registry/', semantic);
 const deliberatelyBroken: Record<string, string[]> = {
   'broken-part.oad.json': ['reference.unknownState'],
+  // A later version of a part that a valid fixture carries; it is there to show that the carried copy is used.
+  'carried-part-newer.oad.json': ['reference.unknownState'],
   // It uses the catalog of the invalid catalog-cycle fixture, which the registry does not hold.
   'catalog-cycle.oadcatalog.json': ['uses.catalogNotFound'],
   'cycle-a.oad.json': ['part.cycle'],
@@ -185,6 +187,8 @@ test('schema-enforced codes are still rejected by the schema', () => {
       contracts: { web: { kind: 'capability', intent: 'x', interface: { config: {}, traits: ['egress'] } } },
     }],
     'asset.dataInvalid': ['definition', { ...base, assets: { logo: { type: 'image/png', digest: `sha256-${'A'.repeat(43)}`, data: 'QR==' } } }],
+    'included.kind': ['definition', { ...base, included: [{ oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: { name: 'x', description: 'x' } }] }],
+    'included.nested': ['definition', { ...base, included: [{ ...base, id: 'com.example.y', meta: { name: 'y', description: 'y' }, included: [] }] }],
     'design.missingToken': ['design', { oadDesign: '0.2', id: 'com.example.d', version: '1.0.0', meta: { name: 'x', description: 'x' }, tokens: { color: {}, space: {} } }],
   };
   for (const [code, info] of Object.entries(DIAGNOSTIC_CODES)) {

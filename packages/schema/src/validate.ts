@@ -201,6 +201,8 @@ function friendly(error: ErrorObject, prefix: string): SchemaIssue | undefined {
     case 'unevaluatedProperties':
       return at(`${base}/${escapePointerToken(String(params['unevaluatedProperty']))}`, `unknown property '${String(params['unevaluatedProperty'])}'`);
     case 'false schema': {
+      // The one false schema a definition's carried copies meet: a carried definition may not carry copies of its own.
+      if (/^\/included\/\d+\/included$/.test(base)) return at(base, 'a carried definition has no included of its own: a tool that writes the carried form lifts the copies of copies to the one list');
       const name = base.slice(base.lastIndexOf('/') + 1);
       return at(base, `property '${name}' is not allowed together with the other properties of this object`);
     }

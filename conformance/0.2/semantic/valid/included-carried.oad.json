@@ -1,0 +1,138 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-included",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Carries the trip it includes, the savings goal the trip includes, and its design system, so the file opens alone."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    },
+    "definitions": {
+      "trip": {
+        "id": "com.example.semantic-carried-trip",
+        "version": "^1.0.0"
+      }
+    },
+    "design": {
+      "id": "com.example.semantic-carried-design",
+      "version": "^1.0.0"
+    }
+  },
+  "parts": {
+    "trip": {
+      "definition": "trip"
+    }
+  },
+  "included": [
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-savings",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "A savings goal, carried in the file of the app that includes it."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        }
+      },
+      "state": {
+        "saved": {
+          "type": "number",
+          "initial": 0
+        }
+      },
+      "exports": {
+        "state": [
+          "saved"
+        ]
+      }
+    },
+    {
+      "oad": "0.2",
+      "id": "com.example.semantic-carried-trip",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Semantic fixture",
+        "description": "A trip that includes the savings goal. Both are carried in one file, which no registry needs to hold."
+      },
+      "uses": {
+        "catalogs": {
+          "t": {
+            "id": "com.example.semantic-test",
+            "version": "^1.0.0"
+          }
+        },
+        "definitions": {
+          "savings": {
+            "id": "com.example.semantic-carried-savings",
+            "version": "^1.0.0"
+          }
+        }
+      },
+      "parts": {
+        "savings": {
+          "definition": "savings"
+        }
+      },
+      "state": {
+        "cost": {
+          "type": "number",
+          "initial": 1200
+        }
+      },
+      "exports": {
+        "state": [
+          "cost"
+        ]
+      }
+    },
+    {
+      "oadDesign": "0.2",
+      "id": "com.example.semantic-carried-design",
+      "version": "1.0.0",
+      "meta": {
+        "name": "Carried design",
+        "description": "A design system carried in the file of the app that names it."
+      },
+      "tokens": {
+        "color": {
+          "surface": "#000000",
+          "text": "#0f0f0f",
+          "textMuted": "#1e1e1e",
+          "outline": "#2d2d2d",
+          "accent": "#3c3c3c",
+          "onAccent": "#4b4b4b",
+          "neutral": "#5a5a5a",
+          "info": "#696969",
+          "success": "#787878",
+          "warning": "#878787",
+          "danger": "#969696",
+          "category1": "#a5a5a5",
+          "category2": "#b4b4b4",
+          "category3": "#c3c3c3",
+          "category4": "#d2d2d2",
+          "category5": "#000000",
+          "category6": "#0f0f0f",
+          "category7": "#1e1e1e",
+          "category8": "#2d2d2d"
+        },
+        "space": {
+          "small": 4,
+          "medium": 8,
+          "large": 16
+        }
+      }
+    }
+  ]
+}

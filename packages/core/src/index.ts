@@ -53,6 +53,27 @@ export type { Diagnostic, Severity, CodeInfo } from './diagnostics.ts';
 export { MemoryRegistry, documentKind } from './registry.ts';
 export type { Registry, RegistryDocumentKind } from './registry.ts';
 export {
+  FLOOR_INCLUDED_DEFINITIONS,
+  FLOOR_INCLUDED_DESIGNS,
+  FLOOR_INCLUDED_BYTES,
+  FLOOR_INCLUDED_ASSET_COUNT,
+  FLOOR_INCLUDED_ASSET_DATA_CHARS,
+  FLOOR_INCLUDED_ASSETS_DATA_CHARS,
+  DEFAULT_MAX_INCLUDED,
+  MAX_INCLUDED_CEILING,
+  CarriedCopies,
+  ScopeCache,
+  carriedCopies,
+  copyKind,
+  findDefinition,
+  findDesign,
+  includedSize,
+  includedBeyondFloor,
+  withIncluded,
+  withoutIncluded,
+} from './carried.ts';
+export type { CarriedCopy, Found, IncludedSize, CarryOptions, CarryProblem, CarryResult, CarriedEntry, MissingPicture } from './carried.ts';
+export {
   link,
   MAX_PART_DEPTH,
   resolveCatalogUses,
