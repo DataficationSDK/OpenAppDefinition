@@ -14,6 +14,8 @@ import {
 } from './functions.ts';
 import type { CallContext, Effects, Questions, QuestionContext } from './functions.ts';
 import { parse } from './parser.ts';
+import { fillTextAt } from './texts.ts';
+import type { Texts } from './texts.ts';
 import {
   MAX_STRING_UNITS,
   canonicalKey,
@@ -43,6 +45,12 @@ export interface EvalOptions {
    * subcode `effect`. See `Questions` for how guards are charged.
    */
   questions?: Questions;
+  /**
+   * Answers `t()` with the entry of a key of the app's texts and the locale
+   * and direction of that entry. Without it `t()` fails with subcode
+   * `effect`.
+   */
+  texts?: Texts;
 }
 
 /** The cost units left to one evaluation, shared with the guards it has a host evaluate. */
@@ -97,12 +105,20 @@ class Evaluator {
   private readonly scope: Record<string, unknown>;
   private readonly effects: Effects | undefined;
   private readonly questions: Questions | undefined;
+  private readonly texts: Texts | undefined;
 
-  constructor(scope: Record<string, unknown>, meter: Meter, effects: Effects | undefined, questions: Questions | undefined) {
+  constructor(
+    scope: Record<string, unknown>,
+    meter: Meter,
+    effects: Effects | undefined,
+    questions: Questions | undefined,
+    texts: Texts | undefined = undefined,
+  ) {
     this.meter = meter;
     this.scope = scope;
     this.effects = effects;
     this.questions = questions;
+    this.texts = texts;
   }
 
   /** Units left, used to cap the work of metering itself. */
@@ -127,6 +143,7 @@ class Evaluator {
         return this.index(this.eval(node.target, env), this.eval(node.index, env), node.pos);
       case 'call':
         if (node.name === 'can' || node.name === 'canSend') return this.question(node, env);
+        if (node.name === 't') return this.appText(node, env);
         return this.call(node.name, node.args, null, node.pos, env);
       case 'method':
         return this.call(node.name, node.args, node.target, node.pos, env);
@@ -417,6 +434,29 @@ class Evaluator {
     return answer;
   }
 
+  /** `t(key, values?)`: the entry the host's provider gives for the key, filled with the values. */
+  private appText(node: CallExpr, env: Binding | null): string {
+    const { pos } = node;
+    const count = node.args.length;
+    if (count < 1 || count > 2) fail('arity', `t() takes 1 or 2 arguments, got ${count}`, pos);
+    const args = node.args.map((a) => this.eval(a, env));
+    this.charge(this.argumentCost(args), pos);
+    const key = args[0];
+    if (typeof key !== 'string') fail('type', `t(): the key must be a string, got ${describeKind(key)}`, pos);
+    let values: MapValue = {};
+    if (count === 2) {
+      if (!isMap(args[1])) fail('type', `t(): the values must be a map, got ${describeKind(args[1])}`, pos);
+      values = args[1];
+    }
+    const provider = this.texts;
+    if (!provider) fail('effect', 't() is not available here', pos);
+    const answer: unknown = provider.entry(key);
+    if (answer === null) fail('missing', `the app has no text ${JSON.stringify(key)}`, pos);
+    if (!isTextAnswer(answer)) fail('effect', `the host's answer to t() for ${JSON.stringify(key)} is not an entry with a locale and a direction`, pos);
+    const out = fillTextAt(answer.entry, values, { locale: answer.locale, direction: answer.direction }, pos);
+    return finishString(out, pos, (n) => this.charge(n, pos));
+  }
+
   private questionContext(pos: number): QuestionContext {
     const meter = this.meter;
     const run = (expr: Expr | string, scope: Record<string, unknown>): unknown => {
@@ -424,7 +464,7 @@ class Evaluator {
       const tree = typeof expr === 'string' ? parseCached(expr) : expr;
       if (scope === null || typeof scope !== 'object') throw new TypeError('scope must be an object');
       try {
-        return new Evaluator(scope, meter, undefined, undefined).eval(tree, null);
+        return new Evaluator(scope, meter, undefined, undefined, this.texts).eval(tree, null);
       } catch (e) {
         const err = asEvalError(e);
         if (err instanceof ExprEvalError && err.subcode === 'budget') meter.exhausted = true;
@@ -581,12 +621,19 @@ export function evaluate(expr: Expr | string, scope: Record<string, unknown>, op
   if (scope === null || typeof scope !== 'object') throw new TypeError('scope must be an object');
   const budget = options?.budget ?? DEFAULT_BUDGET;
   if (typeof budget !== 'number' || !(budget >= 0)) throw new TypeError('budget must be a non-negative number');
-  const evaluator = new Evaluator(scope, new Meter(budget), options?.effects, options?.questions);
+  const evaluator = new Evaluator(scope, new Meter(budget), options?.effects, options?.questions, options?.texts);
   try {
     return evaluator.eval(tree, null);
   } catch (e) {
     throw asEvalError(e);
   }
+}
+
+/** True for an answer of a provider of texts that has an entry, a locale and a direction. */
+function isTextAnswer(v: unknown): v is { entry: unknown; locale: string; direction: 'ltr' | 'rtl' } {
+  if (typeof v !== 'object' || v === null) return false;
+  const o = v as Record<string, unknown>;
+  return 'entry' in o && typeof o['locale'] === 'string' && (o['direction'] === 'ltr' || o['direction'] === 'rtl');
 }
 
 /**

@@ -715,6 +715,18 @@ function searchCheck(args: StaticType[]): string | undefined {
   return undefined;
 }
 
+/** Each value given to `t` is a string, a number, a boolean (for a blank that chooses a form) or null. */
+function textValuesCheck(args: StaticType[]): string | undefined {
+  const values = args[1];
+  if (values === undefined || values.kind !== 'map') return undefined;
+  const types: [string, StaticType][] = values.names().map((n) => [n, values.member(n) as StaticType]);
+  if (!values.closed) types.push(['any other member', values.rest]);
+  for (const [name, t] of types) {
+    if (t.kind === 'list' || t.kind === 'map') return `takes a string, a number, a boolean or null for ${name}, got ${article(t)}`;
+  }
+  return undefined;
+}
+
 const ENTRY = (v: StaticType): MapType => mapOf({ key: STRING, value: v });
 
 const SIGNATURES: ReadonlyMap<string, Signature> = new Map<string, Signature>([
@@ -789,6 +801,7 @@ const SIGNATURES: ReadonlyMap<string, Signature> = new Map<string, Signature>([
   ['uuid', { params: [], min: 0, fixed: STRING }],
   ['can', { params: ['string', 'map?'], min: 1, fixed: BOOLEAN }],
   ['canSend', { params: ['string', 'string', 'any?'], min: 2, fixed: BOOLEAN }],
+  ['t', { params: ['string', 'map?'], min: 1, fixed: STRING, check: textValuesCheck }],
 ]);
 
 /** Names of the functions that have a signature. */

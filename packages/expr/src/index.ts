@@ -31,6 +31,17 @@ export { parse, GLOBAL_MACRO_NAMES, MAX_DEPTH, MAX_SOURCE_LENGTH, RESERVED_WORDS
 export { evaluate, DEFAULT_BUDGET, PATTERN_COMPILE_COST } from './evaluate.ts';
 export type { EvalOptions } from './evaluate.ts';
 export type { CanRequest, CanSendRequest, Effects, QuestionContext, Questions } from './functions.ts';
+export {
+  BLANK_NAME,
+  TEXT_KEY,
+  entryBlanks,
+  fillText,
+  firstStrong,
+  isRightToLeftCharacter,
+  isTextProblem,
+  parseText,
+} from './texts.ts';
+export type { ParsedText, TextAnswer, TextEntry, TextHow, TextPiece, TextProblem, Texts } from './texts.ts';
 export { envFieldsRead, references, functionsUsed, freeIdentifiers, pathReferences } from './analysis.ts';
 export { compileValue, evaluateValue, valueReferences, valueExpressions } from './dynamic.ts';
 export type { CompiledValue } from './dynamic.ts';
@@ -110,7 +121,7 @@ export const RESERVED_ROOTS: readonly string[] = [
   'output',
 ];
 
-/** Names of the builtin functions (callable as `f(x)` or `x.f()`; `can` and `canSend` only as `f(x)`). */
+/** Names of the builtin functions (callable as `f(x)` or `x.f()`; `can`, `canSend` and `t` only as `f(x)`). */
 export const FUNCTION_NAMES: readonly string[] = [...BUILTINS.keys()];
 
 /** Names of the list macros (callable as `list.name(var, expr)`). */

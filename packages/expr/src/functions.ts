@@ -989,6 +989,9 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
   // Questions about the app: evaluated by the evaluator through the host's provider.
   ['can', def(1, 2, (_a, c) => fail(c, 'effect', 'can() is only called globally'))],
   ['canSend', def(2, 3, (_a, c) => fail(c, 'effect', 'canSend() is only called globally'))],
+
+  // The app's texts: evaluated by the evaluator through the host's provider.
+  ['t', def(1, 2, (_a, c) => fail(c, 'effect', 't() is only called globally'))],
   [
     'seconds',
     def(1, 1, (a, c) => {

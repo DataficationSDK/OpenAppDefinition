@@ -458,7 +458,7 @@ describe('exports', () => {
       'startsWith', 'endsWith', 'lower', 'upper', 'trim', 'split', 'join', 'replace', 'substring', 'indexOf',
       'padStart', 'padEnd', 'addDays', 'addMonths', 'addDuration', 'daysBetween', 'durationBetween', 'datePart',
       'startOf', 'toDate', 'seconds', 'random', 'uuid', 'merge', 'compact', 'enumerate', 'matches', 'atTime', 'dateIn',
-      'formatNumber', 'formatDate', 'relativeTime', 'plural', 'can', 'canSend',
+      'formatNumber', 'formatDate', 'relativeTime', 'plural', 'can', 'canSend', 't',
     ];
     assert.deepEqual([...FUNCTION_NAMES].sort(), [...documented].sort());
     assert.deepEqual(

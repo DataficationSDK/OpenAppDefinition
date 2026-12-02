@@ -15,6 +15,8 @@ export function envFieldsRead(name: string, argCount: number): readonly string[]
       return ['now', 'today', 'locale'];
     case 'plural':
       return ['locale'];
+    case 't':
+      return ['language', 'locale'];
     case 'atTime':
       return argCount < 3 ? ['timezone'] : [];
     case 'dateIn':

@@ -4,6 +4,7 @@ import { ExprSyntaxError } from './errors.ts';
 import { Lexer, decodeEscape } from './lexer.ts';
 import type { Token } from './lexer.ts';
 import { compilePattern } from './pattern.ts';
+import { TEXT_KEY } from './texts.ts';
 
 /** Longest accepted source, in Unicode code points. */
 export const MAX_SOURCE_LENGTH = 10000;
@@ -18,7 +19,7 @@ const RELATIONAL = new Set(['==', '!=', '<', '<=', '>', '>=']);
 export const GLOBAL_MACRO_NAMES: readonly string[] = ['has', 'default', 'let'];
 
 /** Names that are only global calls; written as a method call, each is a syntax error. */
-const GLOBAL_ONLY: ReadonlySet<string> = new Set([...GLOBAL_MACRO_NAMES, 'can', 'canSend']);
+const GLOBAL_ONLY: ReadonlySet<string> = new Set([...GLOBAL_MACRO_NAMES, 'can', 'canSend', 't']);
 
 function isStringLiteral(e: Expr | undefined): boolean {
   return e !== undefined && e.kind === 'literal' && typeof e.value === 'string';
@@ -45,6 +46,25 @@ function checkQuestion(name: string, args: Expr[], pos: number): void {
   }
   if (args.length < 2 || args.length > 3 || !isStringLiteral(args[0]) || !isStringLiteral(args[1])) {
     throw new ExprSyntaxError("canSend() takes a flow name and an event name as string literals and an optional key, such as canSend('order', 'ship')", pos);
+  }
+}
+
+/** `t(k)` and `t(k, values)` with `k` a string literal that is a key and `values` a map literal. */
+function checkText(args: Expr[], pos: number): void {
+  const [key, values] = args;
+  if (
+    args.length < 1 ||
+    args.length > 2 ||
+    key === undefined ||
+    key.kind !== 'literal' ||
+    typeof key.value !== 'string' ||
+    !TEXT_KEY.test(key.value) ||
+    (values !== undefined && values.kind !== 'map')
+  ) {
+    throw new ExprSyntaxError(
+      "t() takes a key of the app's texts as a string literal and an optional map literal of values, such as t('welcome', {name: user.name}); a key is an ASCII letter followed by up to 79 ASCII letters, digits, '_' or '.'",
+      pos,
+    );
   }
 }
 
@@ -371,6 +391,7 @@ class Parser {
       return this.make({ kind: 'let', pos: t.pos, name: variable.name, value, body }, [value, body]);
     }
     if (name === 'can' || name === 'canSend') checkQuestion(name, args, t.pos);
+    if (name === 't') checkText(args, t.pos);
     if (name === 'matches') checkLiteralPattern(args[1]);
     return this.make({ kind: 'call', pos: t.pos, name, args }, args);
   }

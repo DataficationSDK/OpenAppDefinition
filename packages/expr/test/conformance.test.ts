@@ -2,11 +2,14 @@
  * Runs the language-neutral vectors in conformance/0.2/expressions/.
  *
  * Vector shapes (each file is a JSON array):
- *   { name, expr, scope?, budget?, effects?, expect | expectPattern | error | syntaxError }
+ *   { name, expr, scope?, budget?, effects?, texts?, expect | expectPattern | error | syntaxError }
  *   { name, value, scope?, expect | error | syntaxError, pointer? }   dynamic values
  *   { name, path, expect | syntaxError }                              paths; a selector is { field, expr }
  *   { name, expr, references, functions, identifiers }                static analysis
  *   { name, expr, types, typeErrors, resultType? }                    static types
+ *
+ * `texts` is the answer of the provider of `t()` for each key it knows:
+ * { key: { entry, language, locale, direction } }. Without it `t()` has no provider.
  */
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -28,7 +31,7 @@ import {
   references,
   sameType,
 } from '../src/index.ts';
-import type { EvalOptions, StaticType } from '../src/index.ts';
+import type { EvalOptions, StaticType, TextAnswer } from '../src/index.ts';
 
 interface Vector {
   name: string;
@@ -38,6 +41,7 @@ interface Vector {
   scope?: Record<string, unknown>;
   budget?: number;
   effects?: { random: number; uuid: string };
+  texts?: Record<string, TextAnswer>;
   expect?: unknown;
   error?: string;
   syntaxError?: boolean;
@@ -62,6 +66,10 @@ function options(v: Vector): EvalOptions {
   if (v.effects) {
     const fx = v.effects;
     o.effects = { random: () => fx.random, uuid: () => fx.uuid };
+  }
+  if (v.texts) {
+    const table = v.texts;
+    o.texts = { entry: (key) => (Object.hasOwn(table, key) ? (table[key] as TextAnswer) : null) };
   }
   return o;
 }
