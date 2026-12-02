@@ -105,6 +105,15 @@ export interface DeclaredRequest {
   kind: 'capability' | 'code';
   /** The request as it would be put to the approver now; opaque to the store. */
   basis: string;
+  /**
+   * Other forms of the same request that an answer may have been given
+   * for and still answers: the request as it reads in each language an
+   * approver may have read it in, when the host shows its reason in more
+   * than one. Opaque to the store, like `basis`. A grant or a remembered
+   * decline answers the request while its basis is `basis` or one of these.
+   * Absent when the request has one form.
+   */
+  bases?: string[];
   /** Whether the request is on a capability whose contract has the `personal` trait. Never for code. */
   personal: boolean;
 }
@@ -680,7 +689,7 @@ function readPersonRef(v: unknown, what: string, reason: GrantErrorReason): Prin
 /** Reads one declared request, untrusted. */
 function readDeclared(v: unknown, what: string, reason: GrantErrorReason): DeclaredRequest {
   if (!isPlainObject(v)) fail(reason, `${what} must be an object`);
-  onlyKeys(v, ['request', 'part', 'kind', 'basis', 'personal'], what, reason);
+  onlyKeys(v, ['request', 'part', 'kind', 'basis', 'bases', 'personal'], what, reason);
   const request = own(v, 'request');
   const kind = own(v, 'kind');
   const basis = own(v, 'basis');
@@ -693,17 +702,42 @@ function readDeclared(v: unknown, what: string, reason: GrantErrorReason): Decla
   const out: DeclaredRequest = { request, kind, basis, personal };
   const part = readPartPath(own(v, 'part'), `${what}: part`, reason);
   if (part !== undefined) out.part = part;
+  const bases = own(v, 'bases');
+  if (bases !== undefined) {
+    if (!Array.isArray(bases) || bases.length > MAX_BASES || !bases.every(isBasis)) fail(reason, `${what}: bases must be a list of at most ${MAX_BASES} bases`);
+    const others = [...new Set(bases as string[])].filter((b) => b !== basis).sort();
+    if (others.length > 0) out.bases = others;
+  }
   return out;
 }
 
+/** Most other forms a declared request may have: one per language an approver may read it in, and more. */
+const MAX_BASES = 256;
+
+/** Whether an answer given for `basis` answers the request as declared now. */
+function accepts(d: DeclaredRequest, basis: string): boolean {
+  return d.basis === basis || (d.bases !== undefined && d.bases.includes(basis));
+}
+
+/** Whether two declarations of a request have a form in common, so an answer to the one may answer the other. */
+function overlaps(a: DeclaredRequest, b: DeclaredRequest): boolean {
+  return accepts(a, b.basis) || (b.bases ?? []).some((x) => accepts(a, x));
+}
+
+function sameBases(a: DeclaredRequest, b: DeclaredRequest): boolean {
+  const x = a.bases ?? [];
+  const y = b.bases ?? [];
+  return x.length === y.length && x.every((v, i) => v === y[i]);
+}
+
 function sameDeclared(a: DeclaredRequest, b: DeclaredRequest): boolean {
-  return a.request === b.request && samePath(a.part, b.part) && a.kind === b.kind && a.basis === b.basis && a.personal === b.personal;
+  return a.request === b.request && samePath(a.part, b.part) && a.kind === b.kind && a.basis === b.basis && sameBases(a, b) && a.personal === b.personal;
 }
 
 /** Why a capability or code grant does not answer its declared request, or `null` when it does. */
 function staleness(g: IssuedGrant, d: DeclaredRequest | undefined): 'changed' | 'removed' | null {
   if (d === undefined) return 'removed';
-  if (d.kind !== g.kind || d.basis !== g.basis || d.personal !== (g.person !== undefined)) return 'changed';
+  if (d.kind !== g.kind || g.basis === undefined || !accepts(d, g.basis) || d.personal !== (g.person !== undefined)) return 'changed';
   return null;
 }
 
@@ -961,6 +995,8 @@ interface ReadContext {
   requestName: string;
   part: string[] | undefined;
   declared: DeclaredRequest;
+  /** The form of the request the answer was given for: the context's `basis`, else the declared one. */
+  basis: string;
   contract: string | undefined;
   origin: string | undefined;
   digest: string | undefined;
@@ -1597,11 +1633,11 @@ export class GrantStore {
       if (slot === undefined) continue;
       const d = next.get(localKey(slot.part, slot.request));
       const p = prev?.get(localKey(slot.part, slot.request));
-      if (d === undefined || p === undefined || d.basis !== p.basis || d.kind !== p.kind || d.personal !== p.personal) this.dropSlot(key);
+      if (d === undefined || p === undefined || !overlaps(d, p) || d.kind !== p.kind || d.personal !== p.personal) this.dropSlot(key);
     }
     for (const d of this.declinesOf(appRef)) {
       const decl = next.get(localKey(d.part, d.request));
-      const reason = decl === undefined ? 'removed' : decl.basis !== d.basis || decl.personal !== (d.person !== undefined) ? 'changed' : null;
+      const reason = decl === undefined ? 'removed' : !accepts(decl, d.basis) || decl.personal !== (d.person !== undefined) ? 'changed' : null;
       if (reason === null) continue;
       this.forgetDecline(declineKey(d.app, d.part, d.request, d.person));
       const f: Forgotten = { request: d.request, part: [...(d.part ?? [])], reason };
@@ -1637,7 +1673,7 @@ export class GrantStore {
     if (inst === undefined) fail('forbidden', 'this app instance is not installed');
     const declared = inst.requests?.get(localKey(part, requestName));
     if (declared === undefined) fail('forbidden', 'this app instance does not declare that request; it can be answered only after the app declares it');
-    if (basis !== undefined && basis !== declared.basis) fail('forbidden', 'the answer is for an earlier form of the request; it must be asked again');
+    if (basis !== undefined && !accepts(declared, basis)) fail('forbidden', 'the answer is for an earlier form of the request; it must be asked again');
     if (declared.kind !== (req.capability !== undefined ? 'capability' : 'code')) fail('invalid', 'the request is not of the kind the app declares');
     const personal = own(context, 'personal');
     if (personal !== undefined && personal !== declared.personal) fail('invalid', declared.personal ? 'the app declares this request personal' : 'the app declares this request for the whole instance');
@@ -1666,6 +1702,7 @@ export class GrantStore {
       requestName,
       part,
       declared,
+      basis: typeof basis === 'string' ? basis : declared.basis,
       contract,
       origin,
       digest,
@@ -1786,7 +1823,7 @@ export class GrantStore {
     const { person, authority, answerer } = this.entitlement(c, now);
     if (unasked) {
       const standing = this.declines.get(declineKey(c.app, c.part, c.requestName, person));
-      if (standing !== undefined && standing.basis === c.declared.basis) {
+      if (standing !== undefined && accepts(c.declared, standing.basis)) {
         fail('forbidden', 'this request was declined, or its permission was revoked; it is given again only when someone entitled to answer allows it');
       }
     }
@@ -1833,7 +1870,7 @@ export class GrantStore {
       kind: req.capability !== undefined ? 'capability' : 'code',
       app: c.app,
       request: c.requestName,
-      basis: c.declared.basis,
+      basis: c.basis,
       where,
       holder: appPrincipal(c.app),
       issuer: { id: c.issuer.id, kind: c.issuer.kind },
@@ -1922,7 +1959,7 @@ export class GrantStore {
     };
     const remembered = (person: PrincipalRef | undefined): StoredDecline | undefined => {
       const d = this.declines.get(declineKey(c.app, c.part, c.requestName, person));
-      return d !== undefined && d.basis === c.declared.basis ? d : undefined;
+      return d !== undefined && accepts(c.declared, d.basis) ? d : undefined;
     };
     const known = (d: StoredDecline): DeclineResult => (d.record === undefined ? { remembered: true } : { remembered: true, record: d.record });
     if (!answered) {
@@ -1958,7 +1995,7 @@ export class GrantStore {
       });
     }
     this.purge([...live.map((g) => g.id), ...live.flatMap((g) => this.descendantIds(g.id))], now.ms);
-    const stored: StoredDecline = { app: c.app, request: c.requestName, basis: c.declared.basis, by: { id: c.issuer.id, kind: c.issuer.kind }, at: now.iso };
+    const stored: StoredDecline = { app: c.app, request: c.requestName, basis: c.basis, by: { id: c.issuer.id, kind: c.issuer.kind }, at: now.iso };
     if (c.part !== undefined) stored.part = c.part;
     if (person !== undefined) stored.person = person;
     if (record !== undefined) stored.record = record;
@@ -2007,7 +2044,7 @@ export class GrantStore {
       const declared = this.declaredFor(app, part, request);
       if (declared === undefined) return null;
       const basis = own(q, 'basis');
-      if (basis !== undefined && basis !== declared.basis) return null;
+      if (basis !== undefined && (typeof basis !== 'string' || !accepts(declared, basis))) return null;
       let person: PrincipalRef | undefined;
       if (declared.personal) {
         const now = this.clock();
@@ -2016,7 +2053,7 @@ export class GrantStore {
         person = p;
       }
       const d = this.declines.get(declineKey(app, part, request, person));
-      if (d === undefined || d.basis !== declared.basis) return null;
+      if (d === undefined || !accepts(declared, d.basis)) return null;
       const out = cloneJson(d) as StoredDecline;
       delete out.record;
       return out;
@@ -2345,7 +2382,7 @@ export class GrantStore {
     const declared = this.declaredFor(g.app, g.part, g.request);
     if (declared === undefined || staleness(g, declared) !== null) return undefined;
     const key = declineKey(g.app, g.part, g.request, g.person);
-    const stored: StoredDecline = { app: { ...g.app }, request: g.request, basis: declared.basis, by: { id: by.id, kind: by.kind }, at: now.iso };
+    const stored: StoredDecline = { app: { ...g.app }, request: g.request, basis: g.basis ?? declared.basis, by: { id: by.id, kind: by.kind }, at: now.iso };
     if (g.part !== undefined) stored.part = [...g.part];
     if (g.person !== undefined) stored.person = { ...g.person };
     this.forgetDecline(key);
@@ -3365,7 +3402,7 @@ export class GrantStore {
       if (person !== undefined) d.person = readPersonRef(person, `${at}: person`, r);
       const inst = instanceAt(d.app, at);
       const decl = inst.requests?.get(localKey(d.part, d.request));
-      if (decl === undefined || decl.basis !== d.basis || decl.personal !== (d.person !== undefined)) fail(r, `${at} does not decline a request its instance declares, as declared`);
+      if (decl === undefined || !accepts(decl, d.basis) || decl.personal !== (d.person !== undefined)) fail(r, `${at} does not decline a request its instance declares, as declared`);
       if (d.by.kind === 'app') fail(r, `${at} was declined by an app principal`);
       const key = declineKey(d.app, d.part, d.request, d.person);
       if (declines.has(key)) fail(r, `${at} repeats a decline`);

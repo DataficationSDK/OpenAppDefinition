@@ -237,3 +237,42 @@ describe('contract in operation and event checks', () => {
     refused(h.store.authorizeEvent({ app: APP, capability: 'bank', scope: 'transactions.read', basis: BASIS } as never));
   });
 });
+
+describe('other forms of a declared request', () => {
+  it('an answer given for another form is kept with that form, holds while the declaration still names it, and goes when no form matches', () => {
+    const h = installed();
+    h.store.declareRequests(APP, changed('readSavings', { bases: ['ar1', 'ja1'] }), { by: alice });
+    const g = h.store.issue(READ_SAVINGS, {}, ctx({ basis: 'ar1' }));
+    assert.equal(g.basis, 'ar1', 'the grant keeps the form its approver read');
+    assert.equal(h.store.instance(APP)?.requests?.find((d) => d.request === 'readSavings' && d.part === undefined)?.bases?.join(), 'ar1,ja1');
+    // The snapshot keeps the other forms.
+    const h2 = harness();
+    h2.store.restore(JSON.parse(JSON.stringify(h.store.snapshot())));
+    assert.deepEqual(h2.store.instance(APP), h.store.instance(APP));
+    // Another form changes, the one read stays: the grant holds.
+    h.store.declareRequests(APP, changed('readSavings', { basis: 'b2', bases: ['ar1', 'ja2', 'fr1'] }), { by: alice });
+    assert.equal(h.store.validity(g.id).valid, true);
+    // The form read changes: the grant goes.
+    const r = h.store.declareRequests(APP, changed('readSavings', { basis: 'b2', bases: ['ar2', 'ja2', 'fr1'] }), { by: alice });
+    assert.ok(r.withdrawn.some((x) => x.grant === g.id));
+    assert.equal(h.store.validity(g.id).valid, false);
+    // An answer for a form the declaration does not name is refused.
+    throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ basis: 'ar1' })), 'forbidden');
+  });
+
+  it('a decline given for another form is remembered while that form is declared', () => {
+    const h = installed();
+    h.store.declareRequests(APP, changed('other', { bases: ['ar1'] }), { by: alice });
+    h.store.decline(READ_SAVINGS, { ...ctx({ request: 'other', basis: 'ar1' }), answered: true });
+    assert.equal(h.store.declined({ app: APP, request: 'other', principal: alice })?.basis, 'ar1');
+    h.store.declareRequests(APP, changed('other', { basis: 'b9', bases: ['ar1'] }), { by: alice });
+    assert.ok(h.store.declined({ app: APP, request: 'other', principal: alice }));
+    h.store.declareRequests(APP, changed('other', { basis: 'b9' }), { by: alice });
+    assert.equal(h.store.declined({ app: APP, request: 'other', principal: alice }), null);
+  });
+
+  it('a list of other forms that is not a list of bases is refused', () => {
+    const h = installed();
+    throwsReason(() => h.store.declareRequests(APP, changed('readSavings', { bases: ['ok', 'not ok'] }), { by: alice }), 'invalid');
+  });
+});
