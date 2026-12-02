@@ -80,6 +80,7 @@ export type {
   RequestView,
   ResolutionReport,
   SessionEnvironmentPatch,
+  ShownLanguage,
   SessionInfo,
   Snapshot,
   Surface,

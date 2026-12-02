@@ -40,7 +40,7 @@
  */
 import { setPath } from '@openappdefinition/expr';
 import type { AppRef, AuditLog, AuditReader, GrantStore, IssuedGrant, Principal, PrincipalRef } from '@openappdefinition/grants';
-import type { TypeRef } from '@openappdefinition/core';
+import type { Definition, TypeRef } from '@openappdefinition/core';
 import type { Auditor } from './audit.ts';
 import type { Clock } from './clock.ts';
 import { withTimeout } from './clock.ts';
@@ -57,9 +57,9 @@ import type { AppNode, Binding } from './node.ts';
 import { SHARED, appPrincipal, behalfOf, deviceSlot, emptySlot, placeOfRef, refKey, sessionSlot, slotKey, slotPlace, userSlot } from './place.ts';
 import type { Place, Scope, Slot } from './place.ts';
 import type { RandomSource } from './random.ts';
-import { approvalFor, approves, issueAnswer, issueUnasked, readTerms, recordDecline, replacedKey, statusOf, termChanges, unasked } from './requests.ts';
+import { approvalFor, approverMeta, approves, issueAnswer, issueUnasked, readTerms, recordDecline, replacedKey, statusOf, termChanges, unasked } from './requests.ts';
 import type { RequestInfo, RequestTerms } from './requests.ts';
-import { buildScope, capabilitiesRoot, evalExpr, evalGuard, evalValue, personJson, principalJson } from './scope.ts';
+import { buildScope, capabilitiesRoot, envOf, evalExpr, evalGuard, evalValue, personJson, principalJson } from './scope.ts';
 import type { Session } from './session.ts';
 import { Layer, View, changedEntries } from './state.ts';
 import type { Committed, FlowMeta, RaisedEvent, SourceStatus, StateNode } from './state.ts';
@@ -77,6 +77,8 @@ import { CORE_CATALOG } from './filerefs.ts';
 import type { ConfirmPrompt, SessionEndReason } from './types.ts';
 import type { ApprovalRequest, Approver, CodeRunner, ConfirmRequest, EnvConfig, EventContext, FileRefPolicy, HostReferenceContext, Surface } from './types.ts';
 import { EffectRecords } from './once.ts';
+import { carryPerson, envChangeKeys, isLocalized, languageFields, personLanguagesOf, personOfConfig, personOfEnv, placeText } from './language.ts';
+import type { PersonLanguages } from './language.ts';
 import { QuestionCache, questionsFor } from './questions.ts';
 import type { Questions } from '@openappdefinition/expr';
 import { deepEqual, deepFreeze, define, getAt, hasOwn, isObject, messageOf, own } from './util.ts';
@@ -100,19 +102,24 @@ const DEFAULT_HOST = { name: 'oad-reference-runtime', version: '0.2.0' };
  * work with nobody present. `today` is the calendar date in `timezone`
  * (an unknown zone falls back to UTC).
  */
-export function makeEnvironment(now: string, cfg: EnvConfig, surface: Surface | null = null): Record<string, unknown> {
+export function makeEnvironment(now: string, cfg: EnvConfig, surface: Surface | null = null, shown?: { root: Definition; localized: boolean }): Record<string, unknown> {
   const tz = cfg.timezone ?? 'UTC';
-  return deepFreeze({
+  const lang = languageFields(cfg, shown?.root, shown?.localized === true);
+  const env: Record<string, unknown> = {
     now,
     today: dateIn(now, tz),
     timezone: tz,
-    locale: cfg.locale ?? 'en-US',
+    locale: lang.locale,
     currency: cfg.currency === undefined ? null : cfg.currency,
     online: cfg.online ?? true,
     surface,
     invocation: null,
     host: cfg.host ?? DEFAULT_HOST,
-  });
+    language: lang.language,
+    direction: lang.direction,
+  };
+  carryPerson(env, lang.person);
+  return deepFreeze(env);
 }
 
 export interface InstanceOptions {
@@ -929,7 +936,8 @@ export class Instance implements Runtime {
   /** `user` as a node's expressions see a principal: the app principal takes the node's own definition id and name. */
   userJson(node: AppNode, principal: Principal): Record<string, unknown> {
     const def = node.model.definition;
-    const as = principal.kind === 'app' ? { id: def.id, name: String(def.meta?.name ?? def.id) } : undefined;
+    // The app principal's `user.name` is the same on every machine: the default language.
+    const as = principal.kind === 'app' ? { id: def.id, name: String(placeText(def, def.meta?.name ?? def.id, null)) } : undefined;
     return principalJson(principal, this.rolesOf(node, principal), as);
   }
 
@@ -999,7 +1007,9 @@ export class Instance implements Runtime {
   }
 
   appPrincipalFor(place: Place, standingIn?: Principal): Principal {
-    return appPrincipal(this.app.id, String(this.root.model.definition.meta?.name ?? this.app.id), behalfOf(place, standingIn));
+    const def = this.root.model.definition;
+    // The name of the app's own principal is the same on every machine: the default language.
+    return appPrincipal(this.app.id, String(placeText(def, def.meta?.name ?? this.app.id, null)), behalfOf(place, standingIn));
   }
 
   /** The principal standing in a session's place when it acts for no person. */
@@ -1009,7 +1019,14 @@ export class Instance implements Runtime {
   }
 
   makeEnv(cfg: EnvConfig, surface: Surface | null = null): Record<string, unknown> {
-    return makeEnvironment(this.clock.now(), cfg, surface);
+    return makeEnvironment(this.clock.now(), cfg, surface, this.shown);
+  }
+
+  /** The root definition and whether any definition of the tree carries `localization`: what an environment needs to say the language. */
+  private shownCache: { root: Definition; localized: boolean } | undefined;
+
+  get shown(): { root: Definition; localized: boolean } {
+    return (this.shownCache ??= { root: this.root.model.definition, localized: this.nodes.some((n) => isLocalized(n.model.definition)) });
   }
 
   /**
@@ -2623,12 +2640,7 @@ export class Instance implements Runtime {
       const childSeen = session.seen.get(child);
       if (childSeen !== undefined && exported.some((e) => !deepEqual(own(childSeen.state.values, e), own(childNow.values, e)))) keys.push(`parts.${name}`);
     }
-    if (env && last.env !== session.env) {
-      if (last.env['now'] !== session.env['now']) keys.push('env.now');
-      if (last.env['today'] !== session.env['today']) keys.push('env.today');
-      if (last.env['online'] !== session.env['online']) keys.push('env.online');
-      for (const f of ['timezone', 'locale', 'currency'] as const) if (last.env[f] !== session.env[f]) keys.push(`env.${f}`);
-    }
+    if (env && last.env !== session.env) keys.push(...envChangeKeys(last.env, session.env));
     return keys;
   }
 
@@ -3292,6 +3304,9 @@ export class Instance implements Runtime {
       if (f === 'currency' && v !== null && typeof v !== 'string') continue;
       merged[f] = v;
     }
+    const languages = personLanguagesOf(own(patch, 'languages'));
+    if (languages !== undefined) merged['languages'] = languages;
+    if (hasOwn(patch, 'language') && (patch['language'] === null || typeof patch['language'] === 'string')) merged['language'] = patch['language'];
     if (session.envPatch !== undefined) return;
     const release = this.admitWork(session);
     if (release === undefined) return;
@@ -4019,10 +4034,11 @@ export class Instance implements Runtime {
     const approver = this.approver;
     if (approver === undefined) return false;
     const askedOf = { id: person.id, kind: 'person' as const, ...(typeof person.name === 'string' ? { name: person.name } : {}) };
-    const request: ApprovalRequest = approvalFor(this.grants, this.app, info, askedOf, this.replaced, this.replacedTerms, this.ranOut);
+    const reading = this.readingOf(person.id);
+    const request: ApprovalRequest = approvalFor(this.grants, this.app, info, askedOf, this.replaced, this.replacedTerms, this.ranOut, reading);
     let decisions: unknown;
     try {
-      const meta = { name: String(this.root.model.definition.meta?.name ?? ''), description: String(this.root.model.definition.meta?.description ?? '') };
+      const meta = approverMeta(this.root.model.definition, reading);
       const answer = Promise.resolve().then(() => approver.decide([request], { app: { ...this.app }, principal: person, meta, moment: 'call' }));
       decisions = await withTimeout(this.clock, limitMs, answer, () => new Error('no answer in time'));
     } catch {
@@ -4031,15 +4047,26 @@ export class Instance implements Runtime {
     }
     const decision = own(decisions, info.key);
     if (decision === false) {
-      recordDecline(this.grants, this.app, info, person, true, cause);
+      recordDecline(this.grants, this.app, info, person, true, cause, undefined, reading);
       // Every grant and decline that comes to exist while the instance runs ends in the same bookkeeping.
       this.grantsChanged();
       return false;
     }
     if (!approves(decision)) return false;
-    const r = issueAnswer(this.grants, this.app, info, decision, person, undefined, cause);
+    const r = issueAnswer(this.grants, this.app, info, decision, person, undefined, cause, reading);
     this.grantsChanged();
     return 'grant' in r;
+  }
+
+  /**
+   * Who reads a question put to a person: the languages of a session of
+   * theirs (the last one opened that is still there), else the host's.
+   */
+  readingOf(personId: string): PersonLanguages {
+    let found: Session | undefined;
+    for (const s of this.sessions.values()) if (!s.disposed && s.person?.id === personId) found = s;
+    const cfg = found?.envConfig ?? this.hostEnvConfig;
+    return personOfEnv(found?.env) ?? personOfConfig(cfg);
   }
 
   // Snapshots
@@ -4355,7 +4382,7 @@ export class Instance implements Runtime {
     if (stored !== undefined && typeProblem(node.model.linked, type, stored.value) === undefined) return stored.value;
     let value: unknown;
     try {
-      value = evalValue(node, initial, { env });
+      value = evalValue(node, initial, { env: envOf(node, env) });
       const problem = typeProblem(node.model.linked, type, value);
       if (problem !== undefined) {
         this.diag(node, `the initial value of state.${name} does not match its type (${problem}); it starts as null`, 'state.invalidValue', `/state/${name}/initial`);
@@ -4388,11 +4415,9 @@ export function principalKey(p: Principal): string {
   return JSON.stringify(chain);
 }
 
-/** `env.now`, `env.today` when the date moved and the other fields that changed, between two environments. */
+/** `env.now`, `env.today` when the date moved and the other fields that changed, between two environments (`language` and `locale` also when the person's languages or kept choice changed). */
 function envChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
-  const out: string[] = [];
-  for (const f of ['now', 'today', 'online', 'timezone', 'locale', 'currency']) if (before[f] !== after[f]) out.push(`env.${f}`);
-  return out;
+  return envChangeKeys(before, after);
 }
 
 function hasAfter(flow: FlowModel): boolean {

@@ -34,7 +34,10 @@ import type { AppNode } from './node.ts';
 import type { Place } from './place.ts';
 import { QuestionCache, questionsFor } from './questions.ts';
 import type { RandomSource } from './random.ts';
-import { buildScope, evalExpr, evalGuard, evalValue } from './scope.ts';
+import { buildScope, evalExpr, evalGuard, evalValue, personJson, textsOf } from './scope.ts';
+import { placeText, settingOf } from './language.ts';
+import { placeLanguage } from './requests.ts';
+import type { PersonLanguages } from './language.ts';
 import { Layer } from './state.ts';
 import type { View } from './state.ts';
 import { normalizePrincipal } from './principal.ts';
@@ -80,6 +83,8 @@ export interface Runtime {
    * "Confirmation"). Never anyone but that person.
    */
   confirmer(caller: Caller): Confirmer | undefined;
+  /** Who reads a question put to a person: the languages of a session of theirs, else the host's. */
+  readingOf(personId: string): PersonLanguages;
 }
 
 /** Puts a confirmation to a person. Resolves true only for a clear yes. */
@@ -458,7 +463,9 @@ function resolvePath(frame: Frame, path: string): ResolvedSegment[] {
   }
   if (!hasSelectors(segs)) return segs as string[];
   try {
-    return evaluateSelectors(segs, scopeOf(frame), { questions: questionsOf(frame) });
+    const scope = scopeOf(frame);
+    const texts = textsOf(frame.node, scope);
+    return evaluateSelectors(segs, scope, { questions: questionsOf(frame), ...(texts === undefined ? {} : { texts }) });
   } catch (e) {
     const err = toAppError(e, 'expression.error');
     throw new RuntimeError(err.code, `a selector in ${path} could not be evaluated: ${err.message}`);
@@ -1157,7 +1164,11 @@ export async function askConfirmation(
   } catch {
     shown = null;
   }
-  const prompt: ConfirmPrompt = deepFreeze({ action: name, part: [...node.path], description: String(action.description ?? ''), input: shown, principal: who, ...(message === undefined ? {} : { message: { ...message } }) });
+  // The action's description in the language the app is shown to the person asked.
+  const language = settingOf(node.model.definition, rt.readingOf(personJson(caller.principal)?.id ?? who.id)).language;
+  const description = String(placeText(node.model.definition, action.description ?? '', language));
+  const written = placeLanguage(node.model.definition, action.description ?? '', language);
+  const prompt: ConfirmPrompt = deepFreeze({ action: name, part: [...node.path], description, ...(written === undefined ? {} : { language: written }), input: shown, principal: who, ...(message === undefined ? {} : { message: { ...message } }) });
   const controller = new AbortController();
   const signals = [...rt.stopSignals(where.place, where.origin), ...(where.stop === undefined ? [] : [where.stop])];
   let yes = false;

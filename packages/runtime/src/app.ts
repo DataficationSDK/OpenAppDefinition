@@ -8,7 +8,8 @@
  * list.
  */
 import { evaluateSelectors, hasSelectors } from '@openappdefinition/expr';
-import type { Questions, ResolvedSegment } from '@openappdefinition/expr';
+import type { Expr, Questions, ResolvedSegment } from '@openappdefinition/expr';
+import { directionOfLanguage, fixedText } from '@openappdefinition/core';
 import type { Definition, Linked, ViewStateEntry } from '@openappdefinition/core';
 import { keptForLife } from '@openappdefinition/grants';
 import type { AppRef, AuditKind, AuditTombstone, AuditView, Decision, IssuedGrant, Principal, PrincipalRef } from '@openappdefinition/grants';
@@ -18,9 +19,11 @@ import type { AppError, RuntimeDiagnostic } from './errors.ts';
 import type { Instance, UnitOutcome } from './instance.ts';
 import type { AppNode } from './node.ts';
 import { normalizePrincipal } from './principal.ts';
-import { approvalFor, approves, issueAnswer, recordDecline, statusOf } from './requests.ts';
+import { approvalFor, approverMeta, approves, issueAnswer, recordDecline, statusOf } from './requests.ts';
+import { personOfConfig, personOfEnv, textAnswer } from './language.ts';
+import type { PersonLanguages } from './language.ts';
 import type { RequestInfo } from './requests.ts';
-import { buildScope, evalGuard, evalValue, personJson } from './scope.ts';
+import { buildScope, envOf, evalGuard, evalValue, personJson, textsOf } from './scope.ts';
 import { QuestionCache } from './questions.ts';
 import { typeProblem } from './fields.ts';
 import type { Session } from './session.ts';
@@ -52,6 +55,7 @@ import type {
   RequestView,
   ResolutionReport,
   SessionEnvironmentPatch,
+  ShownLanguage,
   SessionInfo,
   Snapshot,
   Surface,
@@ -508,6 +512,43 @@ export class AppImpl implements App {
     }
   }
 
+  language(): ShownLanguage {
+    const env = envOf(this.node, this.s.env);
+    const language = env['language'];
+    return { language: typeof language === 'string' ? language : null, direction: env['direction'] === 'rtl' ? 'rtl' : 'ltr', locale: String(env['locale']) };
+  }
+
+  textDirection(value: unknown): 'ltr' | 'rtl' | null {
+    if (typeof value !== 'string' || this.gone() !== undefined) return null;
+    const env = envOf(this.node, this.s.env);
+    const person = personOfEnv(env);
+    const language = env['language'];
+    if (person === undefined || typeof language !== 'string') return null;
+    const def = this.node.model.definition;
+    // A plain literal is written in the default language.
+    if (!value.startsWith('=') || value.startsWith('==')) {
+      const dflt = own(own(def, 'localization'), 'default');
+      return typeof dflt === 'string' ? directionOfLanguage(dflt) : null;
+    }
+    let expr: Expr;
+    try {
+      expr = this.node.model.compiler.expr(value.slice(1));
+    } catch {
+      return null;
+    }
+    // Exactly one `t()` call and nothing else: the language of the table its entry comes from.
+    if (expr.kind !== 'call' || expr.name !== 't' || expr.args.length < 1 || expr.args.length > 2) return null;
+    const key = expr.args[0]!;
+    if (key.kind !== 'literal' || typeof key.value !== 'string') return null;
+    return textAnswer(def, key.value, language, person, String(env['locale']))?.direction ?? null;
+  }
+
+  fixedText(value: string): string {
+    if (typeof value !== 'string') return '';
+    const language = envOf(this.node, this.s.env)['language'];
+    return fixedText(this.node.model.definition, value, typeof language === 'string' ? language : null);
+  }
+
   test(expression: string, scope?: EvalScope): boolean {
     if (typeof expression !== 'string' || this.gone() !== undefined || this.principal.kind === 'agent') return false;
     try {
@@ -850,7 +891,8 @@ export class AppImpl implements App {
     const segs = this.node.model.compiler.path(path);
     if (!hasSelectors(segs)) return segs as string[];
     const at = this.scopeFor({ ...(isObject(ctx?.locals) ? { locals: ctx!.locals } : {}), view: viewRoot(cell), surface: 'visual' }, false);
-    return evaluateSelectors(segs, at.scope, { questions: at.questions });
+    const texts = textsOf(this.node, at.scope);
+    return evaluateSelectors(segs, at.scope, { questions: at.questions, ...(texts === undefined ? {} : { texts }) });
   }
 
   /**
@@ -1089,7 +1131,7 @@ export class AppImpl implements App {
     const committed = this.k.view(this.s.place, reader, this.s.env);
     // A view state `initial` sees `env`, `state`, `user` and the view's inputs.
     const scope: Record<string, unknown> = {};
-    define(scope, 'env', env);
+    define(scope, 'env', envOf(this.node, env));
     define(scope, 'state', committed.state(this.node));
     define(scope, 'user', reader.user(this.node));
     define(scope, 'view', cell.inputs);
@@ -1165,6 +1207,11 @@ export class AppImpl implements App {
     return this.principal.id === this.k.owner.id && this.k.owner.kind === 'person';
   }
 
+  /** Who reads what this session is asked: its person's languages and kept choice. */
+  private reading(): PersonLanguages {
+    return personOfEnv(this.s.env) ?? personOfConfig(this.s.envConfig);
+  }
+
   private askedOf(info: RequestInfo): PrincipalRef & { name?: string } {
     if (info.personal) return { id: this.principal.id, kind: this.principal.kind, ...(typeof this.principal.name === 'string' ? { name: this.principal.name } : {}) };
     return { id: this.k.owner.id, kind: this.k.owner.kind, name: this.k.ownerName };
@@ -1181,7 +1228,7 @@ export class AppImpl implements App {
       }
       const view: RequestView = { key: info.key, name: info.name, part: [...info.part], personal: info.personal, required: info.required, byUse: info.byUse, contained: info.contained, ...(info.notAsked === undefined ? {} : { notAsked: info.notAsked }), status, answerable: info.status === 'declared' && this.answers(info) };
       if (status === 'held') Object.assign(view, this.allowedOf(info));
-      if (info.status === 'declared') view.request = approvalFor(this.k.grants, this.k.app, info, this.askedOf(info), this.k.replaced, this.k.replacedTerms, this.k.ranOut);
+      if (info.status === 'declared') view.request = approvalFor(this.k.grants, this.k.app, info, this.askedOf(info), this.k.replaced, this.k.replacedTerms, this.k.ranOut, this.reading());
       return deepFreeze(view);
     });
   }
@@ -1237,13 +1284,12 @@ export class AppImpl implements App {
       }
     });
     if (infos.length === 0) return result;
-    const requests = infos.map((i) => approvalFor(this.k.grants, this.k.app, i, this.askedOf(i), this.k.replaced, this.k.replacedTerms, this.k.ranOut));
+    const requests = infos.map((i) => approvalFor(this.k.grants, this.k.app, i, this.askedOf(i), this.k.replaced, this.k.replacedTerms, this.k.ranOut, this.reading()));
     result.asked = infos.map((i) => i.key);
     const work = (async (): Promise<void> => {
       let decisions: unknown;
       try {
-        const def = this.k.root.model.definition;
-        const meta = { name: String(def.meta?.name ?? ''), description: String(def.meta?.description ?? '') };
+        const meta = approverMeta(this.k.root.model.definition, this.reading());
         const answer = Promise.resolve().then(() => approver.decide(requests, { app: { ...this.k.app }, principal: this.principal, meta, moment: 'ask' }));
         decisions = await withTimeout(this.k.clock, this.k.askTimeoutMs, answer, () => new Error('no answer in time'));
       } catch {
@@ -1256,9 +1302,9 @@ export class AppImpl implements App {
         // Each answer is an act that writes a record kept for life; past the bound the request stays unanswered.
         if ((d === false || approves(d)) && !this.k.takeGrantChange(this.s)) continue;
         if (d === false) {
-          if (recordDecline(this.k.grants, this.k.app, info, this.principal, true, this.s.loadRecord) !== '' || statusOf(this.k.grants, this.k.app, info, this.principal) === 'declined') result.declined.push(info.key);
+          if (recordDecline(this.k.grants, this.k.app, info, this.principal, true, this.s.loadRecord, undefined, this.reading()) !== '' || statusOf(this.k.grants, this.k.app, info, this.principal) === 'declined') result.declined.push(info.key);
         } else if (approves(d)) {
-          const r = issueAnswer(this.k.grants, this.k.app, info, d, this.principal, undefined, this.s.loadRecord);
+          const r = issueAnswer(this.k.grants, this.k.app, info, d, this.principal, undefined, this.s.loadRecord, this.reading());
           if ('grant' in r) result.held.push(info.key);
         }
       }
@@ -1292,7 +1338,7 @@ export class AppImpl implements App {
     if (info === undefined || info.status !== 'declared') return refuseAnswer('grant.denied', 'there is no such request to answer');
     if (!this.answers(info)) return refuseAnswer('grant.denied', info.personal ? 'only the person it is for answers a personal request' : 'only the owner answers a request of the instance');
     if (!approves(decision)) return refuseAnswer('grant.denied', 'to decline a request, use decline');
-    const r = issueAnswer(this.k.grants, this.k.app, info, decision, this.principal, undefined, this.s.loadRecord);
+    const r = issueAnswer(this.k.grants, this.k.app, info, decision, this.principal, undefined, this.s.loadRecord, this.reading());
     this.k.grantsChanged();
     return 'grant' in r ? { ok: true, grant: r.grant } : refuseAnswer('grant.denied', r.error);
   }
@@ -1305,7 +1351,7 @@ export class AppImpl implements App {
     const info = this.info(key);
     if (info === undefined || info.status !== 'declared') return refuseAnswer('grant.denied', 'there is no such request to answer');
     if (!this.answers(info)) return refuseAnswer('grant.denied', info.personal ? 'only the person it is for answers a personal request' : 'only the owner answers a request of the instance');
-    recordDecline(this.k.grants, this.k.app, info, this.principal, true, this.s.loadRecord);
+    recordDecline(this.k.grants, this.k.app, info, this.principal, true, this.s.loadRecord, undefined, this.reading());
     this.k.grantsChanged();
     return statusOf(this.k.grants, this.k.app, info, this.principal) === 'declined' ? { ok: true } : refuseAnswer('grant.denied', 'the decline could not be recorded');
   }
@@ -1323,7 +1369,7 @@ export class AppImpl implements App {
     if (this.answers(info) && own_) {
       // The one entitled to answer revokes by declining: the answer is replaced and the decline stands.
       if (statusOf(this.k.grants, this.k.app, info, this.principal) !== 'held') return refuseAnswer('grant.denied', 'no grant for this request is in force');
-      recordDecline(this.k.grants, this.k.app, info, this.principal, true, this.s.loadRecord);
+      recordDecline(this.k.grants, this.k.app, info, this.principal, true, this.s.loadRecord, undefined, this.reading());
       this.k.grantsChanged();
       return statusOf(this.k.grants, this.k.app, info, this.principal) === 'declined' ? { ok: true } : refuseAnswer('grant.denied', 'the grant could not be revoked');
     }

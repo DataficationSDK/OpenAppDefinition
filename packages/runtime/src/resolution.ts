@@ -34,13 +34,14 @@ import { DEFAULT_INTERACTIVE_TIMEOUT_MS } from './gate.ts';
 import type { NodeModel } from './compile.ts';
 import { typeProblem, validateFields } from './fields.ts';
 import { Instance, isDynamic, makeEnvironment } from './instance.ts';
+import { isLocalized, personLanguagesOf, personOfConfig } from './language.ts';
 import { AppNode } from './node.ts';
 import type { Binding } from './node.ts';
 import { placeOf, refKey, standIn } from './place.ts';
 import type { RandomSource } from './random.ts';
-import { approvalFor, approves, declaration, describeRequests, issueAnswer, issueUnasked, narrows, recordDecline, replacedKey, statusOf, termChanges, unasked } from './requests.ts';
+import { approvalFor, approverMeta, approves, declaration, describeRequests, issueAnswer, issueUnasked, narrows, recordDecline, replacedKey, statusOf, termChanges, unasked } from './requests.ts';
 import type { RequestInfo } from './requests.ts';
-import { evalValue, personJson } from './scope.ts';
+import { envOf, evalValue, personJson } from './scope.ts';
 import { Session } from './session.ts';
 import type { StateStorage } from './storage.ts';
 import type { ApprovalRequest, CapabilityProvider, DeclinedAtLoad, DefinitionChange, EnvConfig, HostConfig, LoadOptions, LoadResult, ReportItem, ResolutionReport, ResumeResult, Surface } from './types.ts';
@@ -408,14 +409,14 @@ function configFor(h: HostServices, app: AppRef, node: AppNode, alias: string, u
   if (isObject(use.config)) {
     for (const [field, expr] of Object.entries(use.config)) {
       try {
-        value[field] = evalValue(node, expr, { env });
+        value[field] = evalValue(node, expr, { env: envOf(node, env) });
       } catch {
         // A member that fails is left unsupplied (core section 17).
       }
     }
   } else if (use.config !== undefined) {
     try {
-      const v = evalValue(node, use.config, { env });
+      const v = evalValue(node, use.config, { env: envOf(node, env) });
       if (isObject(v)) Object.assign(value, v);
     } catch {
       // A config that fails is left unsupplied.
@@ -589,8 +590,14 @@ async function checkCode(h: HostServices, node: AppNode, items: ReportItem[]): P
   for (const child of node.children.values()) await checkCode(h, child, items);
 }
 
-function makeEnv(clock: Clock, cfg: EnvConfig): Record<string, unknown> {
-  return makeEnvironment(clock.now(), cfg);
+function makeEnv(clock: Clock, cfg: EnvConfig, linked: Linked): Record<string, unknown> {
+  return makeEnvironment(clock.now(), cfg, null, { root: linked.definition, localized: treeLocalized(linked) });
+}
+
+/** Whether a definition or any part below it carries `localization`. */
+function treeLocalized(linked: Linked, depth = 0): boolean {
+  if (isLocalized(linked.definition)) return true;
+  return depth < 16 && Object.values(linked.parts ?? {}).some((p) => treeLocalized(p, depth + 1));
 }
 
 /** A person principal for a reference: answers and grants by use are given in a person's name. */
@@ -751,7 +758,7 @@ async function resumeReserved(
     const ownerName = isObject(storedOwner) && typeof storedOwner['name'] === 'string' ? storedOwner['name'] : ownerRef.id;
     const ownerP = personPrincipal(ownerRef, ownerName);
     const auditor = new Auditor(h.audit, app, () => {});
-    const ownerEnv = makeEnv(h.clock, h.env);
+    const ownerEnv = makeEnv(h.clock, h.env, linked);
     const b = await buildInstance(h, app, linked, identity, diagnostics, ownerRef, ownerName, ownerEnv, auditor, true);
     if ('error' in b) return refuse('resolution.failed', b.error);
     const instance = b.instance;
@@ -873,7 +880,7 @@ async function loadLocked(h: HostServices, linked: Linked, diagnostics: Diagnost
       await live.dispose('updated');
       h.instances.delete(key);
     }
-    const ownerEnv = makeEnv(h.clock, isPerson(ownerRef) ? sessionEnvConfig : h.env);
+    const ownerEnv = makeEnv(h.clock, isPerson(ownerRef) ? sessionEnvConfig : h.env, linked);
     const b = await buildInstance(h, app, linked, identity, diagnostics, ownerRef, ownerName, ownerEnv, auditor, !installing && !updating);
     if ('error' in b) return failed(b.error, b.items);
     instance = b.instance;
@@ -1057,6 +1064,9 @@ function pickEnv(env: object): EnvConfig {
   if (typeof e['locale'] === 'string') out.locale = e['locale'];
   if (typeof e['currency'] === 'string' || e['currency'] === null) out.currency = e['currency'] as string | null;
   if (typeof e['online'] === 'boolean') out.online = e['online'];
+  const languages = personLanguagesOf(e['languages']);
+  if (languages !== undefined) out.languages = languages;
+  if (typeof e['language'] === 'string' || e['language'] === null) out.language = e['language'] as string | null;
   return out;
 }
 
@@ -1331,6 +1341,8 @@ async function answerAtLoad(inst: Instance, session: Session, moment: 'load' | '
   const policyLoad = inst.approver !== undefined && askOptional.get(inst) === 'load';
   const allowNow = new Set(Array.isArray(options.allow) ? options.allow.filter((x) => typeof x === 'string') : []);
   const person = session.person === null ? null : personPrincipal({ id: session.person.id, kind: 'person' }, session.person.name);
+  // Who reads what is asked as the app loads: the person whose session loads it.
+  const reading = personOfConfig(session.envConfig);
   type Ask = { info: RequestInfo; issuer: Principal; authority?: string; request: ApprovalRequest };
   const asks: Ask[] = [];
   let failedOn: { info: RequestInfo; why: string; record: string } | undefined;
@@ -1361,7 +1373,7 @@ async function answerAtLoad(inst: Instance, session: Session, moment: 'load' | '
       // The person entitled allows, in the host's own interface, a request they declined.
       const who = entitled(info);
       if (who !== undefined) {
-        const r = issueAnswer(store, app, info, {}, who.issuer, who.authority, cause);
+        const r = issueAnswer(store, app, info, {}, who.issuer, who.authority, cause, reading);
         if ('grant' in r) status = 'held';
       }
     }
@@ -1379,7 +1391,7 @@ async function answerAtLoad(inst: Instance, session: Session, moment: 'load' | '
     }
     const who = entitled(info);
     if (who !== undefined && (info.required || policyLoad)) {
-      asks.push({ ...who, info, request: approvalFor(store, app, info, info.personal ? { id: person!.id, kind: 'person', ...(person!.name === undefined ? {} : { name: person!.name }) } : { id: inst.owner.id, kind: inst.owner.kind, name: inst.ownerName }, inst.replaced, inst.replacedTerms, inst.ranOut) });
+      asks.push({ ...who, info, request: approvalFor(store, app, info, info.personal ? { id: person!.id, kind: 'person', ...(person!.name === undefined ? {} : { name: person!.name }) } : { id: inst.owner.id, kind: inst.owner.kind, name: inst.ownerName }, inst.replaced, inst.replacedTerms, inst.ranOut, reading) });
     } else if (info.required) {
       // Nobody entitled to answer is present: declined for this use only, and asked again later.
       const record = recordDecline(store, app, info, p, false, cause);
@@ -1392,8 +1404,7 @@ async function answerAtLoad(inst: Instance, session: Session, moment: 'load' | '
     if (inst.approver === undefined) answeredAtAll = false;
     else {
       try {
-        const def = inst.root.model.definition;
-        const meta = { name: String(def.meta?.name ?? ''), description: String(def.meta?.description ?? '') };
+        const meta = approverMeta(inst.root.model.definition, reading);
         const approver = inst.approver;
         const answer = Promise.resolve().then(() => approver.decide(asks.map((a) => a.request), { app: { ...app }, principal: p, meta, moment }));
         decisions = await withTimeout(inst.clock, inst.askTimeoutMs, answer, () => new Error('no answer in time'));
@@ -1405,13 +1416,13 @@ async function answerAtLoad(inst: Instance, session: Session, moment: 'load' | '
     for (const a of asks) {
       const d = answeredAtAll ? (own(decisions, a.info.key) as Decision | undefined) : undefined;
       if (d === false) {
-        const record = recordDecline(store, app, a.info, a.issuer, true, cause, a.authority);
+        const record = recordDecline(store, app, a.info, a.issuer, true, cause, a.authority, reading);
         if (a.info.required) fail(a.info, 'was declined', record);
       } else if (approves(d)) {
-        const r = issueAnswer(store, app, a.info, d, a.issuer, a.authority, cause);
+        const r = issueAnswer(store, app, a.info, d, a.issuer, a.authority, cause, reading);
         if ('error' in r && a.info.required) fail(a.info, `could not be granted: ${r.error}`);
       } else if (a.info.required) {
-        const record = recordDecline(store, app, a.info, a.issuer, false, cause, a.authority);
+        const record = recordDecline(store, app, a.info, a.issuer, false, cause, a.authority, reading);
         fail(a.info, 'received no answer', record);
       }
     }
@@ -1433,7 +1444,7 @@ async function answerAtLoad(inst: Instance, session: Session, moment: 'load' | '
   const declined: DeclinedAtLoad | undefined =
     standing.length === 0
       ? undefined
-      : { requests: named.map((info) => approvalFor(store, app, info, info.personal ? { id: p.id, kind: 'person', ...(typeof p.name === 'string' ? { name: p.name } : {}) } : { id: inst.owner.id, kind: inst.owner.kind, name: inst.ownerName }, inst.replaced, inst.replacedTerms, inst.ranOut)), others: named.length < standing.length };
+      : { requests: named.map((info) => approvalFor(store, app, info, info.personal ? { id: p.id, kind: 'person', ...(typeof p.name === 'string' ? { name: p.name } : {}) } : { id: inst.owner.id, kind: inst.owner.kind, name: inst.ownerName }, inst.replaced, inst.replacedTerms, inst.ranOut, reading)), others: named.length < standing.length };
   const message = mayAnswer(failedOn.info) || failedOn.why !== 'was declined' ? `the required grant ${failedOn.info.key} ${failedOn.why}` : 'something this app needs was declined by the person who answers for it';
   return { ok: false, message, cause: failedOn.record, ...(declined === undefined ? {} : { declined }) };
 }

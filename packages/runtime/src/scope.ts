@@ -6,10 +6,11 @@
  * `expression.error`.
  */
 import { evaluate, evaluateValue } from '@openappdefinition/expr';
-import type { Questions } from '@openappdefinition/expr';
+import type { Questions, Texts } from '@openappdefinition/expr';
 import { personOf } from '@openappdefinition/grants';
 import type { Principal } from '@openappdefinition/grants';
 import { RuntimeError, toAppError } from './errors.ts';
+import { envForDefinition, textsFor } from './language.ts';
 import type { AppNode } from './node.ts';
 import type { RandomSource } from './random.ts';
 import type { View } from './state.ts';
@@ -76,11 +77,17 @@ export interface ScopeParts {
   state?: Readonly<Record<string, unknown>>;
 }
 
+/** The environment a node's expressions see: the session's, with the node's own language fields. */
+export function envOf(node: AppNode, env: Record<string, unknown>): Record<string, unknown> {
+  return envForDefinition(node.model.definition, env) as Record<string, unknown>;
+}
+
 /** The roots present wherever `state` is, plus whatever the position adds. */
 export function buildScope(view: View, node: AppNode, parts: ScopeParts, capabilities: Record<string, unknown>): Record<string, unknown> {
   const s: Record<string, unknown> = {};
   if (parts.locals !== undefined) for (const k of Object.keys(parts.locals)) define(s, k, parts.locals[k]);
-  define(s, 'env', parts.env);
+  // A part shows its own language: its `env.language`, `env.direction` and `env.locale` are its own.
+  define(s, 'env', envOf(node, parts.env));
   define(s, 'state', parts.state ?? view.state(node));
   define(s, 'sources', sourcesRoot(view, node));
   define(s, 'capabilities', capabilities);
@@ -102,17 +109,27 @@ export function buildScope(view: View, node: AppNode, parts: ScopeParts, capabil
  * What an evaluation may use beyond its scope: `random()` and `uuid()` in
  * step expressions, and the answers to `can()` and `canSend()` wherever
  * `user` is a root, except in `derive` and in the guards those questions
- * evaluate (core section 8.4). Without them those functions fail.
+ * evaluate (core section 8.4). Without them those functions fail. The texts
+ * that answer `t()` are never given here: every evaluation of a definition
+ * with `localization` is given them, from the node and the `env` of its
+ * scope (`textsOf`).
  */
 export interface EvalUse {
   effects?: RandomSource | undefined;
   questions?: Questions | undefined;
 }
 
-function options(use: EvalUse): { effects?: RandomSource; questions?: Questions } {
-  const o: { effects?: RandomSource; questions?: Questions } = {};
+/** The provider that answers `t()` in a scope of a node: the node's table in the language of the scope's `env`. */
+export function textsOf(node: AppNode, scope: Record<string, unknown>): Texts | undefined {
+  return textsFor(node.model.definition, scope['env']);
+}
+
+function options(node: AppNode, scope: Record<string, unknown>, use: EvalUse): { effects?: RandomSource; questions?: Questions; texts?: Texts } {
+  const o: { effects?: RandomSource; questions?: Questions; texts?: Texts } = {};
   if (use.effects !== undefined) o.effects = use.effects;
   if (use.questions !== undefined) o.questions = use.questions;
+  const texts = textsOf(node, scope);
+  if (texts !== undefined) o.texts = texts;
   return o;
 }
 
@@ -120,7 +137,7 @@ function options(use: EvalUse): { effects?: RandomSource; questions?: Questions 
 export function evalExpr(node: AppNode, source: string, scope: Record<string, unknown>, use: EvalUse = {}): unknown {
   try {
     const expr = node.model.compiler.expr(source);
-    return evaluate(expr, scope, options(use));
+    return evaluate(expr, scope, options(node, scope, use));
   } catch (e) {
     const err = toAppError(e, 'expression.error');
     throw new RuntimeError(err.code, err.message);
@@ -132,7 +149,7 @@ export function evalValue(node: AppNode, value: unknown, scope: Record<string, u
   if (value === undefined) return null;
   try {
     const compiled = node.model.compiler.value(value);
-    return evaluateValue(compiled, scope, options(use));
+    return evaluateValue(compiled, scope, options(node, scope, use));
   } catch (e) {
     const err = toAppError(e, 'expression.error');
     throw new RuntimeError(err.code, err.message);

@@ -166,7 +166,20 @@ export interface ApprovalRequest {
   /** Part path when the request came from an included definition; `[]` for the root. */
   part: string[];
   target: { capability: string; contract: string; scopes: ApprovalScope[]; operations?: string[] } | { code: string };
+  /**
+   * Why the app asks, as the person asked reads it: a reason written as a
+   * reference to one of the app's texts is given in the language the app is
+   * shown to that person in. A grant given in answer is kept with that
+   * language, and holds while the reason's text in it is unchanged.
+   */
   reason: string;
+  /**
+   * The language `reason` is written in, for a definition with
+   * `localization`: the language of the table its text came from, or the
+   * default language for a reason written as plain text. Absent for a
+   * definition without `localization`.
+   */
+  language?: string;
   where?: string;
   rate?: { count: number; per: string };
   duration?: string;
@@ -250,9 +263,14 @@ export interface ApprovalContext {
   /**
    * What the root definition calls itself, from its `meta`. This runtime
    * always sets it; it is optional so that code calling an approver
-   * directly need not.
+   * directly need not. A name or a description written as a reference to
+   * one of the app's texts is given in the language the app is shown to the
+   * person asked in; for a definition with `localization`,
+   * `nameLanguage` and `descriptionLanguage` say the language each is
+   * written in (the language of the table its text came from, or the
+   * default language for one written as plain text).
    */
-  meta?: { name: string; description: string };
+  meta?: { name: string; description: string; nameLanguage?: string; descriptionLanguage?: string };
   /**
    * When the question is put: as the app loads (`load`), as the owner
    * updates it (`update`), when the host puts unanswered requests to the
@@ -278,12 +296,34 @@ export interface CodeRunner {
   dispose?(): void;
 }
 
+/** The language a definition is shown in to a session's person. */
+export interface ShownLanguage {
+  /** One of the definition's own tags, or null for a definition without `localization`. */
+  language: string | null;
+  direction: 'ltr' | 'rtl';
+  /** The locale numbers, dates, relative times and plural forms are written in. */
+  locale: string;
+}
+
 export interface EnvConfig {
   timezone?: string;
   locale?: string;
   currency?: string | null;
   online?: boolean;
   host?: { name: string; version: string };
+  /**
+   * The person's languages, in order of preference, as the platform gives
+   * them (BCP 47 tags; a tag that cannot be read is skipped). Without it the
+   * person's languages are `[locale]`. A definition with `localization` is
+   * shown in the language chosen from them; one without ignores them.
+   */
+  languages?: string[];
+  /**
+   * The language the person chose for this app and the host kept: one of
+   * the app's own tags, or null for none. A choice that is not one of a
+   * definition's tags is ignored for that definition, not an error.
+   */
+  language?: string | null;
 }
 
 /** What a host is asked when a required capability `config` field is left out of the definition. */
@@ -495,6 +535,10 @@ export interface SessionEnvironmentPatch {
   timezone?: string;
   locale?: string;
   currency?: string | null;
+  /** The person's languages, in order of preference: `env.language`, `env.direction` and `env.locale` are worked out again. */
+  languages?: string[];
+  /** The kept choice of language, or null to clear it: `env.language`, `env.direction` and `env.locale` are worked out again. */
+  language?: string | null;
 }
 
 export interface LoadOptions {
@@ -703,7 +747,10 @@ export interface ConfirmPrompt {
   action: string;
   /** Part path of the definition whose action it is; `[]` for the root. */
   part: string[];
+  /** The action's description, in the language the app is shown to the person asked in when it is a reference to one of the app's texts. */
   description: string;
+  /** The language `description` is written in, for a definition with `localization`: the language of the table its text came from, or the default language for a plain text. */
+  language?: string;
   input: unknown;
   /** Who is asking: the principal invoking (a person, or an agent acting for the person asked). */
   principal: Principal;
@@ -933,6 +980,30 @@ export interface App {
   evaluate(value: unknown, scope?: EvalScope): unknown;
   /** As `evaluate`, telling a failure apart from a value that is `null`. */
   tryEvaluate(value: unknown, scope?: EvalScope): EvalResult;
+  /**
+   * The language this handle's definition is shown in to the session's
+   * person, as its expressions read it: `env.language`, `env.direction` and
+   * `env.locale`. A part has its own, from its own table. `language` is
+   * null for a definition without `localization`.
+   */
+  language(): ShownLanguage;
+  /**
+   * The direction of the language of a text as the definition writes it,
+   * when that language is known: a plain literal is in the default
+   * language; a value that is exactly one `t()` call is in the language of
+   * the table its entry comes from for this session. Null for anything
+   * else (a text joined in an expression, a value read from state), and
+   * always for a definition without `localization`.
+   */
+  textDirection(value: unknown): 'ltr' | 'rtl' | null;
+  /**
+   * A fixed-text place of this handle's definition (`meta.name`, a
+   * description, a grant's reason, a type's title, an asset's credit) as the
+   * session's person reads it: a value that is exactly `=t('key')` is the
+   * key's text in the language the definition is shown in; any other value
+   * comes back as it is.
+   */
+  fixedText(value: string): string;
   test(expression: string, scope?: EvalScope): boolean;
   /**
    * Runs a visual handler of this app's definition, named by the JSON Pointer

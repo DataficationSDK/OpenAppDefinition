@@ -32,11 +32,13 @@
  * Everything asked at one moment goes to the approver in one
  * `Approver.decide` call. A request whose decline stands is never asked.
  */
-import { digestBytesSync, digestSync, givenByUse } from '@openappdefinition/core';
-import type { CapabilityGrant, CodeModule, Grant, ScopeDeclaration } from '@openappdefinition/core';
+import { FIXED_TEXT_REFERENCE, appLanguages, digestBytesSync, digestSync, givenByUse, languageSetting, lookupText } from '@openappdefinition/core';
+import type { CapabilityGrant, CodeModule, Definition, Grant, ScopeDeclaration } from '@openappdefinition/core';
 import { GrantError, attenuateRequest } from '@openappdefinition/grants';
 import { CORE_CATALOG } from './filerefs.ts';
 import type { AppRef, Decision, DeclaredRequest, GrantRequest, GrantStore, IssuedGrant, Principal, PrincipalRef } from '@openappdefinition/grants';
+import { placeText, settingOf } from './language.ts';
+import type { PersonLanguages } from './language.ts';
 import type { AppNode } from './node.ts';
 import type { ApprovalRequest, ApprovalScope, HostConfig, ReportItem, RequestChange, RequestStatus } from './types.ts';
 import { entries, isObject, messageOf, own } from './util.ts';
@@ -88,6 +90,102 @@ export interface RequestInfo {
   shown?: Omit<ApprovalRequest, 'askedOf' | 'replaces'>;
   /** What the basis was computed from, member by member, to say what changed since an earlier answer. */
   terms?: RequestTerms;
+  /**
+   * When the reason is a reference to one of the definition's texts: for
+   * each of the definition's languages, the reason as a person shown that
+   * language reads it, the language of the table it comes from, and the
+   * basis of the request read so. `basis` is the default language's. A
+   * grant given by a person who read one of them answers the request while
+   * that one is unchanged.
+   */
+  forms?: Map<string, { reason: string; table: string; basis: string }>;
+}
+
+/**
+ * What the root definition calls itself, for an approver: `meta.name` and
+ * `meta.description` in the language the app is shown to the person asked
+ * (the default language when no person is given), and, for a definition
+ * with `localization`, the language each of the two is written in.
+ */
+export function approverMeta(definition: Definition, person: PersonLanguages | undefined): { name: string; description: string; nameLanguage?: string; descriptionLanguage?: string } {
+  const language = person === undefined ? null : settingOf(definition, person).language;
+  const name = definition.meta?.name ?? '';
+  const description = definition.meta?.description ?? '';
+  const nameLanguage = placeLanguage(definition, name, language);
+  const descriptionLanguage = placeLanguage(definition, description, language);
+  return {
+    name: String(placeText(definition, name, language)),
+    description: String(placeText(definition, description, language)),
+    ...(nameLanguage === undefined ? {} : { nameLanguage }),
+    ...(descriptionLanguage === undefined ? {} : { descriptionLanguage }),
+  };
+}
+
+/** The default language of a definition with `localization`, or null. */
+function defaultLanguage(definition: Definition): string | null {
+  const dflt = own(own(definition, 'localization'), 'default');
+  return typeof dflt === 'string' && languageSetting(definition, []).language !== null ? dflt : null;
+}
+
+/**
+ * The language the text of a fixed-text place is written in, as a reader
+ * shown `language` reads it (null: the default language): the language of
+ * the table a reference's text comes from, and the default language for a
+ * plain text or a reference no table answers. Undefined for a definition
+ * without `localization`.
+ */
+export function placeLanguage(definition: Definition, value: unknown, language: string | null): string | undefined {
+  const dflt = defaultLanguage(definition);
+  if (dflt === null) return undefined;
+  const match = typeof value === 'string' ? FIXED_TEXT_REFERENCE.exec(value) : null;
+  if (match === null) return dflt;
+  return lookupText(definition, match[1]!, language ?? dflt)?.language ?? dflt;
+}
+
+/**
+ * The language a person reads a request of a node in: the node's shown
+ * language for that person, or null for a definition without
+ * `localization` (or nobody in particular: the default language).
+ */
+function readingLanguage(info: RequestInfo, person: PersonLanguages | undefined): string | null {
+  if (person === undefined) return defaultLanguage(info.node.model.definition);
+  return settingOf(info.node.model.definition, person).language;
+}
+
+/** The basis of a request as the person who answers it read it: the form in their language, else the declared basis. */
+function basisFor(info: RequestInfo, person: PersonLanguages | undefined): string | undefined {
+  if (info.forms === undefined) return info.basis;
+  const language = readingLanguage(info, person);
+  return (language === null ? undefined : info.forms.get(language)?.basis) ?? info.basis;
+}
+
+/** Every basis a grant may have been given for and still answer the request. */
+function acceptedBases(info: RequestInfo): string[] {
+  const out = info.basis === undefined ? [] : [info.basis];
+  for (const f of info.forms?.values() ?? []) if (!out.includes(f.basis)) out.push(f.basis);
+  return out;
+}
+
+/**
+ * The forms of a request whose reason is a reference to one of the
+ * definition's texts (`=t('key')`): one per language of the definition.
+ * Undefined for a reason written as plain text, or a reference no table
+ * answers, which behave as they always did.
+ */
+function reasonForms(definition: Definition, reason: unknown, described: Record<string, unknown>): Map<string, { reason: string; table: string; basis: string }> | undefined {
+  if (typeof reason !== 'string') return undefined;
+  const match = FIXED_TEXT_REFERENCE.exec(reason);
+  const dflt = defaultLanguage(definition);
+  if (match === null || dflt === null || placeText(definition, reason, null) === reason) return undefined;
+  const out = new Map<string, { reason: string; table: string; basis: string }>();
+  const request = own(described, 'request') as Record<string, unknown>;
+  for (const language of appLanguages(definition)) {
+    const text = placeText(definition, reason, language) as string;
+    const table = lookupText(definition, match[1]!, language)?.language ?? dflt;
+    out.set(language, { reason: text, table, basis: digestSync({ ...described, request: { ...request, reason: text }, language }) });
+  }
+  if (!out.has(dflt)) return undefined;
+  return out;
 }
 
 /**
@@ -368,6 +466,13 @@ export function describeRequests(root: AppNode, config: HostConfig, items: Repor
       try {
         info.basis = digestSync(described);
         info.terms = termsOf(request, required, described);
+        const forms = reasonForms(node.model.definition, request.reason, described);
+        if (forms !== undefined) {
+          info.forms = forms;
+          info.basis = forms.get(defaultLanguage(node.model.definition)!)!.basis;
+          // What the reason reads in every language: a change of any of them is a change of the reason.
+          info.terms.reason = fingerprint(Object.fromEntries([...forms].map(([language, f]) => [language, f.reason])));
+        }
       } catch (e) {
         info.note = `not asked: the request could not be described: ${messageOf(e)}`;
         items.push({ kind: 'grant', name: key, pointer, status: 'missing', note: info.note, detail: { required } });
@@ -386,16 +491,23 @@ export function describeRequests(root: AppNode, config: HostConfig, items: Repor
 export function declaration(infos: readonly RequestInfo[]): DeclaredRequest[] {
   return infos
     .filter((i) => i.status === 'declared')
-    .map((i) => ({ request: i.name, ...(i.part.length > 0 ? { part: [...i.part] } : {}), kind: i.kind, basis: i.basis!, personal: i.personal }));
+    .map((i) => {
+      const others = acceptedBases(i).filter((b) => b !== i.basis);
+      return { request: i.name, ...(i.part.length > 0 ? { part: [...i.part] } : {}), kind: i.kind, basis: i.basis!, ...(others.length > 0 ? { bases: others } : {}), personal: i.personal };
+    });
 }
 
-/** What the grant store needs to answer a request: its name, part and what is bound. */
-function answerContext(app: AppRef, info: RequestInfo, issuer: Principal, extra: Record<string, unknown> = {}): Record<string, unknown> {
+/**
+ * What the grant store needs to answer a request: its name, part and what
+ * is bound, and the form of the request the answer is given for (the one
+ * the person who answers read, when its reason is shown in their language).
+ */
+function answerContext(app: AppRef, info: RequestInfo, issuer: Principal, extra: Record<string, unknown> = {}, person?: PersonLanguages): Record<string, unknown> {
   return {
     app,
     request: info.name,
     ...(info.part.length > 0 ? { part: [...info.part] } : {}),
-    basis: info.basis,
+    basis: basisFor(info, person),
     ...(info.contract === undefined ? {} : { contract: info.contract }),
     ...(info.origin === undefined ? {} : { origin: info.origin }),
     ...(info.digest === undefined ? {} : { digest: info.digest }),
@@ -418,7 +530,7 @@ export function expiredBefore(store: GrantStore, app: AppRef, info: RequestInfo,
   try {
     return store
       .list({ app, request: info.name, part: info.part, person: info.personal ? (person?.id ?? null) : null, valid: false })
-      .some((g) => g.kind === info.kind && g.revokedAt === undefined && g.basis === info.basis);
+      .some((g) => g.kind === info.kind && g.revokedAt === undefined && g.basis !== undefined && acceptedBases(info).includes(g.basis));
   } catch {
     return false;
   }
@@ -448,6 +560,7 @@ export function approvalFor(
   replaced: { has(key: string): boolean },
   previous?: { get(key: string): RequestTerms | undefined },
   ranOut?: { get(key: string): RequestTerms | null | undefined },
+  person?: PersonLanguages,
 ): ApprovalRequest {
   const key = replacedKey(info, askedOf);
   const withdrawn = replaced.has(key);
@@ -456,6 +569,17 @@ export function approvalFor(
   // Otherwise a grant the store still holds that ran out, given for the request as declared now.
   const expired = !withdrawn && (noted !== undefined || expiredBefore(store, app, info, info.personal ? askedOf : null));
   const out: ApprovalRequest = { ...(info.shown as Omit<ApprovalRequest, 'askedOf' | 'replaces'>), askedOf: { ...askedOf }, replaces: withdrawn || expired };
+  // The reason in the language of the person who reads it, and that language, for a definition with `localization`.
+  const language = readingLanguage(info, person);
+  if (language !== null) {
+    const form = info.forms?.get(language);
+    if (form !== undefined) {
+      out.reason = form.reason;
+      out.language = form.table;
+    } else {
+      out.language = defaultLanguage(info.node.model.definition) ?? language;
+    }
+  }
   if (expired) {
     if (noted === undefined) out.changes = ['expired'];
     else if (noted !== null && info.terms !== undefined) out.changes = [...termChanges(noted, info.terms), 'expired'];
@@ -481,9 +605,9 @@ export function issueUnasked(store: GrantStore, app: AppRef, info: RequestInfo, 
 }
 
 /** Issues the answer an approver gave. Returns the grant, or the reason it could not be issued. */
-export function issueAnswer(store: GrantStore, app: AppRef, info: RequestInfo, decision: Decision, issuer: Principal, authority: string | undefined, cause: string): { grant: IssuedGrant } | { error: string } {
+export function issueAnswer(store: GrantStore, app: AppRef, info: RequestInfo, decision: Decision, issuer: Principal, authority: string | undefined, cause: string, person?: PersonLanguages): { grant: IssuedGrant } | { error: string } {
   try {
-    const grant = store.issue(info.request!, decision, answerContext(app, info, issuer, { ...(authority === undefined ? {} : { authority }), ...(cause === '' ? {} : { cause }) }) as never);
+    const grant = store.issue(info.request!, decision, answerContext(app, info, issuer, { ...(authority === undefined ? {} : { authority }), ...(cause === '' ? {} : { cause }) }, person) as never);
     return { grant };
   } catch (e) {
     return { error: e instanceof GrantError ? e.message : messageOf(e) };
@@ -495,9 +619,9 @@ export function issueAnswer(store: GrantStore, app: AppRef, info: RequestInfo, d
  * request is not asked again), or for want of anyone entitled to answer
  * (for this use only). Returns the id of its record, or `''`.
  */
-export function recordDecline(store: GrantStore, app: AppRef, info: RequestInfo, issuer: Principal, answered: boolean, cause: string, authority?: string): string {
+export function recordDecline(store: GrantStore, app: AppRef, info: RequestInfo, issuer: Principal, answered: boolean, cause: string, authority?: string, person?: PersonLanguages): string {
   try {
-    const r = store.decline(info.request!, answerContext(app, info, issuer, { answered, ...(authority === undefined ? {} : { authority }), ...(cause === '' ? {} : { cause }) }) as never);
+    const r = store.decline(info.request!, answerContext(app, info, issuer, { answered, ...(authority === undefined ? {} : { authority }), ...(cause === '' ? {} : { cause }) }, person) as never);
     return r.record ?? '';
   } catch {
     return '';
