@@ -1,0 +1,22 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "No expression and no fixed-text reference names the key farewell."
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "Trip counter",
+        "farewell": "Goodbye for now"
+      },
+      "fr": {
+        "appName": "Compteur de voyages",
+        "farewell": "Au revoir"
+      }
+    }
+  }
+}

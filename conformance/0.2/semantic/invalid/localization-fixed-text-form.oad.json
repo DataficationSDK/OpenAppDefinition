@@ -1,0 +1,27 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "A description is written =t( 'appName') with a space, so it is shown as these characters, not as a text of the table."
+  },
+  "state": {
+    "trips": {
+      "type": "number",
+      "initial": 0,
+      "description": "=t( 'appName')"
+    }
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "Trip counter"
+      },
+      "fr": {
+        "appName": "Compteur de voyages"
+      }
+    }
+  }
+}

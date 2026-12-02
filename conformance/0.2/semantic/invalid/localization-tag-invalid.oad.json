@@ -1,0 +1,20 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "A language of the table is written fr_FR, with an underscore, which is not a language tag."
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "Trip counter"
+      },
+      "fr_FR": {
+        "appName": "Compteur de voyages"
+      }
+    }
+  }
+}

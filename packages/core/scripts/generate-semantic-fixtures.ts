@@ -549,6 +549,7 @@ function valid(): Record<string, Doc> {
     'assets-carried.oad.json': assetsCarried(),
     'localization-texts.oad.json': localizationTexts(),
     'localization-default-only.oad.json': localizationDefaultOnly(),
+    'localization-every-place.oad.json': localizationEveryPlace(),
   };
 }
 
@@ -605,6 +606,152 @@ function localizationDefaultOnly(): Doc {
     state: { notes: { type: 'string[]', initial: [], description: 'الملاحظات المحفوظة' } },
     localization: { default: 'ar' },
   };
+}
+
+/**
+ * Texts in English and French, each key named from one kind of place: an
+ * expression or a dynamic value at every kind of position, a path selector,
+ * a binding's selector, and every fixed-text place. A place whose uses the
+ * checks did not find would leave its key unused, and a warning.
+ */
+function localizationEveryPlace(): Doc {
+  const keys: string[] = [];
+  /** A call of t in an expression. */
+  const k = (key: string): string => {
+    keys.push(key);
+    return `t('${key}')`;
+  };
+  /** A dynamic value, or a fixed-text reference: the same spelling. */
+  const v = (key: string): string => `=${k(key)}`;
+  const doc: Doc = {
+    oad: '0.2',
+    id: 'com.example.semantic-localization-every-place',
+    version: '1.0.0',
+    meta: { name: v('appName'), description: v('appDescription') },
+    uses: { catalogs: { ...CATALOG, ...CORE_USES.uses.catalogs }, definitions: PART_USE },
+    types: {
+      Row: { type: 'object', title: v('rowTitle'), description: v('rowDescription'), required: ['id', 'name'], properties: { id: { type: 'string' }, name: { type: 'string' } } },
+    },
+    roles: { manager: { description: v('managerDescription') } },
+    capabilities: {
+      store: { contract: 't:store', description: v('storeDescription'), config: { collection: v('storeConfig') } },
+      alerts: { contract: 't:alerts', description: v('alertsDescription') },
+    },
+    grants: {
+      items: { capability: 'store', scopes: ['store.read', 'store.write'], reason: v('itemsReason'), where: `default(input.max, 10) <= 50 && ${k('grantWhere')} != ''` },
+      tell: { capability: 'alerts', scopes: ['alerts.send'], reason: v('tellReason') },
+      scoring: { code: 'score', reason: v('scoringReason') },
+    },
+    state: {
+      note: { type: 'string', initial: v('stateInitial'), description: v('noteDescription') },
+      rows: { type: 'Row[]', initial: [] },
+      count: { type: 'number', initial: 0 },
+      items: { type: 't:Item[]', source: { call: 'store.list', with: { max: `=size(${k('sourceWith')})` }, when: `${k('sourceWhen')} != ''` } },
+      greeting: { type: 'string', derive: k('derive') },
+    },
+    code: {
+      score: { description: v('scoreDescription'), runtime: 'js', input: { amount: { type: 'number', description: v('amountDescription') } }, output: 'number', source: 'export default function ({ amount }) { return amount * 2; }' },
+    },
+    actions: {
+      add: {
+        description: v('addDescription'),
+        input: { name: { type: 'string', description: v('nameDescription') } },
+        output: 'string',
+        allow: `${k('allow')} != ''`,
+        require: [{ that: `${k('requireThat')} != ''`, message: v('requireMessage') }],
+        done: { message: v('doneMessage') },
+        steps: [
+          { set: 'state.note', to: v('setTo') },
+          { append: 'state.rows', value: { id: '=uuid()', name: v('appendValue') } },
+          { remove: 'state.rows', where: `item.name == ${k('removeWhere')}` },
+          { patch: 'state.rows', where: `item.id == ${k('patchWhere')}`, with: { name: v('patchWith') } },
+          { patch: `state.rows[id=${k('pathSelector')}]`, with: { name: '=input.name' } },
+          { let: 'word', to: v('letTo') },
+          { call: 'store.save', with: { item: { id: '=uuid()', name: v('callWith') } }, once: v('callOnce'), onError: [{ fail: 'save.failed', message: v('failMessage') }] },
+          { run: 'notify', with: { text: v('runWith') } },
+          { code: 'score', with: { amount: `=size(${k('codeWith')})` }, as: 'points', orElse: `=size(${k('codeOrElse')})` },
+          { if: `${k('ifStep')} != '' && points > 0`, then: [{ emit: 'noted', with: { text: v('emitWith') } }] },
+          { each: `[${k('eachStep')}, word]`, as: 'w', do: [{ set: 'state.note', to: '=w' }] },
+          { send: 'begin', to: 'tour' },
+          { return: v('returnValue') },
+        ],
+      },
+      clear: { description: v('clearDescription'), confirm: { message: v('confirmMessage') }, steps: [{ set: 'state.note', to: '' }] },
+      notify: { description: v('notifyDescription'), internal: true, input: { text: { type: 'string' } }, steps: [{ call: 'alerts.send', with: { text: '=input.text' } }] },
+    },
+    rules: {
+      counted: { description: v('countedDescription'), when: { becomes: `${k('becomes')} == ''` }, if: `${k('ruleIf')} != ''`, do: [{ set: 'state.count', to: `=state.count + size(${k('ruleDo')})` }] },
+    },
+    flows: {
+      tour: {
+        description: v('tourDescription'),
+        initial: 'idle',
+        states: {
+          idle: {
+            description: v('idleDescription'),
+            exit: [{ set: 'state.note', to: v('exitStep') }],
+            on: { begin: { to: 'done', if: `${k('transitionIf')} != ''`, allow: `${k('transitionAllow')} != ''`, do: [{ set: 'state.note', to: v('transitionDo') }] } },
+          },
+          done: { description: v('doneDescription'), final: true, enter: [{ set: 'state.note', to: v('enterStep') }] },
+        },
+      },
+    },
+    parts: {
+      budget: {
+        definition: 'budgetApp',
+        with: { goal: `=size(${k('partWith')})` },
+        capabilities: { alerts: 'alerts' },
+        grants: { sendAlerts: { where: `size(input.text) < 200 && ${k('partGrantWhere')} != ''` }, scoring: false },
+      },
+    },
+    assets: { logo: { ...LOGO, credit: v('logoCredit') } },
+    surfaces: {
+      agent: { instructions: v('agentInstructions'), tools: { describe: { add: v('addTool') } } },
+      visual: {
+        start: 'home',
+        navigation: [
+          { view: 'home', label: v('navLabel'), when: `${k('navWhen')} != ''`, count: `=size(${k('navCount')})` },
+          { group: v('navGroup'), when: `${k('navGroupWhen')} != ''`, sections: [
+            { each: { in: `[${k('navEachIn')}]`, as: 'w', key: `w + ${k('navEachKey')}` }, view: 'detail', with: { id: v('navWith') }, label: '=w' },
+          ] },
+        ],
+        views: {
+          home: {
+            title: v('homeTitle'),
+            state: { draft: { type: 'string', initial: v('viewStateInitial'), description: v('draftDescription') } },
+            body: {
+              control: 't:box',
+              props: { label: v('boxLabel') },
+              children: [
+                { control: 't:label', when: `${k('nodeWhen')} != ''`, props: { text: v('labelText') } },
+                { control: 't:label', each: { in: `[${k('nodeEachIn')}]`, as: 'w', key: `w + ${k('nodeEachKey')}` }, props: { text: '=w' } },
+                { control: 't:field', props: { label: v('fieldLabel') }, bind: { value: `state.rows[id=${k('bindSelector')}].name` } },
+                { control: 't:button', props: { label: v('buttonLabel') }, on: { press: [{ navigate: 'detail', with: { id: v('navigateWith') } }, { run: 'add', with: { name: v('handlerRun') } }, { set: 'view.draft', to: v('handlerSet') }] } },
+                { control: 't:frame', children: [{ part: 'budget', view: 'summary' }] },
+                { control: 'core:image', props: { source: 'asset:logo', alt: v('imageAlt') } },
+              ],
+            },
+          },
+          detail: { title: '=view.id', input: { id: { type: 'string', description: v('idDescription') } }, body: { control: 't:label', props: { text: '=view.id' } } },
+        },
+      },
+      voice: {
+        greeting: v('voiceGreeting'),
+        intents: { add: { action: 'add', examples: ['add {name}'], reply: v('voiceReply') } },
+        announce: { noted: v('announce') },
+      },
+    },
+  };
+  const words = (key: string): string => key.replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`);
+  doc['localization'] = {
+    default: 'en',
+    strings: {
+      en: Object.fromEntries(keys.map((key) => [key, `Text of ${words(key)}`])),
+      fr: Object.fromEntries(keys.map((key) => [key, `Texte de ${words(key)}`])),
+    },
+    notes: { appName: 'The name of the app.' },
+  };
+  return doc;
 }
 
 /** Actions that say what they did: the message reads input, the state the steps left and the output, typed or not declared. */
@@ -2741,6 +2888,88 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
     assets: Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`frame${i}`, asset(webpLossless(2, 2 + i), false)])),
     state: { frame: { type: 'integer', initial: 0 } },
     surfaces: view(showsImage('=`asset:frame${state.frame}`', 'The current frame'), { title: 'Home' }),
+  }));
+
+  // Texts in several languages
+  const EN = { appName: 'Trip counter' };
+  const FR = { appName: 'Compteur de voyages' };
+  const WELCOME = { en: { ...EN, welcome: 'Welcome back, {name}' }, fr: { ...FR, welcome: 'Bon retour, {name}' } };
+  const texts = (description: string, localization: Doc, extra: Doc = {}): Doc => ({
+    oad: '0.2',
+    id: 'com.example.semantic-texts',
+    version: '1.0.0',
+    meta: { name: "=t('appName')", description },
+    ...extra,
+    localization,
+  });
+  const greets = (expression: string, extra: Doc = {}): Doc => ({ state: { ...extra, greeting: { type: 'string', derive: expression } } });
+  bad('localization-tag-invalid.oad.json', 'localization.tagInvalid', '/localization/strings/fr_FR', texts('A language of the table is written fr_FR, with an underscore, which is not a language tag.', { default: 'en', strings: { en: EN, fr_FR: FR } }));
+  bad('localization-default-missing.oad.json', 'localization.defaultMissing', '/localization/strings', texts('The default language is en, but strings has tables only for en-US and fr.', { default: 'en', strings: { 'en-US': EN, fr: FR } }));
+  bad('localization-entry-invalid.oad.json', 'localization.entryInvalid', '/localization/strings/en/welcome', texts('The English text of welcome opens a blank with { and never closes it.', {
+    default: 'en',
+    strings: { en: { ...EN, welcome: 'Welcome back, {name' }, fr: WELCOME.fr },
+  }, greets("t('welcome', { name: 'Ana' })")));
+  bad('localization-key-unknown.oad.json', 'localization.keyUnknown', '/state/greeting/derive', texts('An expression names the key welcom, which the default language does not have.', { default: 'en', strings: WELCOME }, greets("t('welcom', { name: 'Ana' })", { welcomeShown: { type: 'string', derive: "t('welcome', { name: 'Ana' })" } })));
+  bad('localization-key-unknown-without-table.oad.json', 'localization.keyUnknown', '/meta/name', {
+    oad: '0.2',
+    id: 'com.example.semantic-texts',
+    version: '1.0.0',
+    meta: { name: "=t('appName')", description: 'The name of the app refers to the key appName, but the definition has no localization at all.' },
+  });
+  bad('localization-values-mismatch.oad.json', 'localization.valuesMismatch', '/state/greeting/derive', texts('An expression shows welcome without a value for its blank name.', { default: 'en', strings: WELCOME }, greets("t('welcome')")));
+  bad('localization-values-boolean.oad.json', 'localization.valuesMismatch', '/state/greeting/derive', texts('An expression gives a boolean for the blank name, which welcome shows in its text.', { default: 'en', strings: WELCOME }, greets("t('welcome', { name: state.member })", { member: { type: 'boolean', initial: false } })));
+  bad('localization-blank-unknown.oad.json', 'localization.blankUnknown', '/localization/strings/fr/welcome', texts('The French text of welcome shows the blank nom, which the English entry does not have.', {
+    default: 'en',
+    strings: { en: WELCOME.en, fr: { ...FR, welcome: 'Bon retour, {nom}' } },
+  }, greets("t('welcome', { name: 'Ana' })")));
+  bad('localization-fixed-needs-plain-text.oad.json', 'localization.fixedNeedsPlainText', '/state/trips/description', texts('The description of a state entry refers to a text that holds a blank, which a fixed text cannot fill.', {
+    default: 'en',
+    strings: { en: { ...EN, tripsDescription: 'Trips planned by {name}' }, fr: { ...FR, tripsDescription: 'Voyages prévus par {name}' } },
+  }, { state: { trips: { type: 'number', initial: 0, description: "=t('tripsDescription')" } } }));
+  bad('localization-untranslated.oad.json', 'localization.untranslated', '/localization/strings/fr', texts('The French table has no text for welcome.', { default: 'en', strings: { en: WELCOME.en, fr: FR } }, greets("t('welcome', { name: 'Ana' })")));
+  bad('localization-key-not-in-default.oad.json', 'localization.keyNotInDefault', '/localization/strings/fr', texts('The French table has a key farewell that the default language does not have.', { default: 'en', strings: { en: EN, fr: { ...FR, farewell: 'Au revoir' } } }));
+  bad('localization-key-unused.oad.json', 'localization.keyUnused', '/localization/strings/en', texts('No expression and no fixed-text reference names the key farewell.', { default: 'en', strings: { en: { ...EN, farewell: 'Goodbye for now' }, fr: { ...FR, farewell: 'Au revoir' } } }));
+  bad('localization-same-as-default.oad.json', 'localization.sameAsDefault', '/localization/strings/fr', texts('The French text of appName is the English text, untranslated.', { default: 'en', strings: { en: EN, fr: EN } }));
+  bad('localization-script-unclear.oad.json', 'localization.scriptUnclear', '/localization/strings/zh', texts('A language of the table is zh, which does not say whether it is written in Simplified or Traditional characters.', { default: 'en', strings: { en: EN, zh: { appName: '旅程计数器' } } }));
+  bad('localization-fixed-text-form.oad.json', 'localization.fixedTextForm', '/state/trips/description', texts('A description is written =t( \'appName\') with a space, so it is shown as these characters, not as a text of the table.', { default: 'en', strings: { en: EN, fr: FR } }, {
+    state: { trips: { type: 'number', initial: 0, description: "=t( 'appName')" } },
+  }));
+  bad('localization-direction-undeclared.oad.json', 'localization.directionUndeclared', '', fixture('The texts people see are in Arabic, but the definition does not say its language.', {
+    meta: { name: 'دفتر الرحلات', description: 'The texts people see are in Arabic, but the definition does not say its language.' },
+    surfaces: { visual: { start: 'trips', views: {
+      trips: { title: 'الرحلات', body: { control: 't:label', props: { text: 'لا توجد رحلات بعد' } } },
+      plans: { title: 'الخطط', body: { control: 't:label', props: { text: 'خطط رحلتك القادمة' } } },
+      settings: { title: 'الإعدادات', body: { control: 't:label', props: { text: 'اختر عملتك' } } },
+    } } },
+  }));
+  const tags = ['en', ...Array.from({ length: 64 }, (_, i) => `${'abc'[Math.floor(i / 26)]}${'abcdefghijklmnopqrstuvwxyz'[i % 26]}`)];
+  bad('localization-languages-beyond-floor.oad.json', 'localization.languagesBeyondFloor', '/localization/strings', texts('The table has 65 languages, one more than every host accepts; it is valid, and the check warns.', {
+    default: 'en',
+    strings: Object.fromEntries(tags.map((tag) => [tag, { appName: 'App' }])),
+  }));
+  // With appName, the English table has 2,001 keys.
+  const many = Array.from({ length: 2000 }, (_, i) => `k${String(i).padStart(4, '0')}`);
+  bad('localization-keys-beyond-floor.oad.json', 'localization.keysBeyondFloor', '/localization/strings/en', texts('The English table has 2,001 keys, one more than every host accepts in one language; it is valid, and the check warns.', {
+    default: 'en',
+    strings: { en: { ...EN, ...Object.fromEntries(many.map((key) => [key, `Line ${key}`])) } },
+  }, { state: { lines: { type: 'string[]', initial: many.map((key) => `=t('${key}')`) } } }));
+  bad('localization-text-beyond-floor.oad.json', 'localization.textBeyondFloor', '/localization/strings/en/story', texts('The English text of story is 2,001 characters, one more than every host accepts in one text; it is valid, and the check warns.', {
+    default: 'en',
+    strings: { en: { ...EN, story: 'a'.repeat(2001) } },
+  }, greets("t('story')")));
+  bad('localization-done-too-long.oad.json', 'action.doneTooLong', '/actions/save/done/message', texts('The French text of the done message of save is longer than a host shows on one line.', {
+    default: 'en',
+    strings: { en: { ...EN, saved: 'Trip saved.' }, fr: { ...FR, saved: `Voyage enregistré. ${'Vous pourrez le modifier plus tard depuis la liste de vos voyages. '.repeat(3)}` } },
+  }, {
+    state: { trips: { type: 'number', initial: 0 } },
+    actions: { save: { description: 'Save a trip.', steps: [{ set: 'state.trips', to: '=state.trips + 1' }], done: { message: "=t('saved')" } } },
+  }));
+  bad('localization-heading-repeats-title.oad.json', 'view.headingRepeatsTitle', '/surfaces/visual/views/home/body', texts('In French, the heading at the top of the view says what the view\'s title says.', {
+    default: 'en',
+    strings: { en: { ...EN, homeTitle: 'Trips', homeHeading: 'Your trips' }, fr: { ...FR, homeTitle: 'Voyages', homeHeading: 'Voyages' } },
+  }, {
+    ...CORE_USES,
+    surfaces: { visual: { start: 'home', views: { home: { title: "=t('homeTitle')", body: { control: 'core:heading', props: { value: "=t('homeHeading')" } } } } } },
   }));
 
   // Design systems, checked against the registry

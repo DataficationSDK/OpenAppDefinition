@@ -1,0 +1,48 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "In French, the heading at the top of the view says what the view's title says."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "=t('homeTitle')",
+          "body": {
+            "control": "core:heading",
+            "props": {
+              "value": "=t('homeHeading')"
+            }
+          }
+        }
+      }
+    }
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "Trip counter",
+        "homeTitle": "Trips",
+        "homeHeading": "Your trips"
+      },
+      "fr": {
+        "appName": "Compteur de voyages",
+        "homeTitle": "Voyages",
+        "homeHeading": "Voyages"
+      }
+    }
+  }
+}

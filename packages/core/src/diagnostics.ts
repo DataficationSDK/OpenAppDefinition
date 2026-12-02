@@ -142,6 +142,25 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
   'asset.dataBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'The data of one asset is at most 1,048,576 characters, which every host accepts.' },
   'asset.totalBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'The data of all assets together is at most 2,621,440 characters, which every host accepts.' },
 
+  // Texts in several languages
+  'localization.tagInvalid': { severity: 'error', applies: 'definition', rule: 'localization.default and every key of localization.strings is a language tag written language[-Script][-REGION] in its one spelling, whose language is not und and not an old code.' },
+  'localization.defaultMissing': { severity: 'error', applies: 'definition', rule: 'When localization.strings is present, it has a table for the default language.' },
+  'localization.entryInvalid': { severity: 'error', applies: 'definition', rule: 'Every entry of a language\'s table is a well-formed text, or forms with an other form, a by that is a blank name, form keys that can be chosen and well-formed texts.' },
+  'localization.keyUnknown': { severity: 'error', applies: 'definition', rule: 'Every t() call and every fixed-text reference names a key of the default language.' },
+  'localization.valuesMismatch': { severity: 'error', applies: 'definition', rule: 'A t() call gives a value for exactly the blanks and the by of its key\'s entry in the default language, and no value certain to be a boolean for a blank that entry shows.' },
+  'localization.blankUnknown': { severity: 'error', applies: 'definition', rule: 'A translation\'s entry shows no blank, and chooses its form by no blank, that the entry of the same key in the default language lacks.' },
+  'localization.fixedNeedsPlainText': { severity: 'error', applies: 'definition', rule: 'The key of a fixed-text reference is, in every language that has it, a text without blanks that is not empty.' },
+  'localization.untranslated': { severity: 'warning', applies: 'definition', rule: 'Every language has a text in its own language for every key of the default language.' },
+  'localization.keyNotInDefault': { severity: 'warning', applies: 'definition', rule: 'Every key of a translation and of localization.notes is a key of the default language.' },
+  'localization.keyUnused': { severity: 'warning', applies: 'definition', rule: 'Every key of the default language is named by a t() call or a fixed-text reference.' },
+  'localization.sameAsDefault': { severity: 'warning', applies: 'definition', rule: 'A translation\'s text of more than 3 characters with a letter differs from the default language\'s text.' },
+  'localization.scriptUnclear': { severity: 'warning', applies: 'definition', rule: 'A tag of zh or sr names its script: zh-Hans, zh-Hant, sr-Cyrl or sr-Latn.' },
+  'localization.fixedTextForm': { severity: 'warning', applies: 'definition', rule: 'A fixed-text value that begins =t( is exactly a reference =t(\'key\').' },
+  'localization.directionUndeclared': { severity: 'warning', applies: 'definition', rule: 'A definition whose literal texts people see mostly begin in a right-to-left script declares its language in localization.default.' },
+  'localization.languagesBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'localization.strings has at most 64 languages, which every host accepts.' },
+  'localization.keysBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'A language\'s table has at most 2,000 keys, which every host accepts.' },
+  'localization.textBeyondFloor': { severity: 'warning', applies: 'definition', rule: 'A text of a language\'s table, each form counted alone, is at most 2,000 characters, and an entry has at most 24 forms, which every host accepts.' },
+
   // Flows, exports and surfaces
   'flow.unknown': { severity: 'error', applies: 'definition', rule: 'send steps and canSend calls name a declared flow.' },
   'flow.unknownState': { severity: 'error', applies: 'definition', rule: 'A flow initial state and every transition target are declared states.' },

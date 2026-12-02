@@ -1,0 +1,42 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "The French text of the done message of save is longer than a host shows on one line."
+  },
+  "state": {
+    "trips": {
+      "type": "number",
+      "initial": 0
+    }
+  },
+  "actions": {
+    "save": {
+      "description": "Save a trip.",
+      "steps": [
+        {
+          "set": "state.trips",
+          "to": "=state.trips + 1"
+        }
+      ],
+      "done": {
+        "message": "=t('saved')"
+      }
+    }
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "Trip counter",
+        "saved": "Trip saved."
+      },
+      "fr": {
+        "appName": "Compteur de voyages",
+        "saved": "Voyage enregistré. Vous pourrez le modifier plus tard depuis la liste de vos voyages. Vous pourrez le modifier plus tard depuis la liste de vos voyages. Vous pourrez le modifier plus tard depuis la liste de vos voyages. "
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "The French text of welcome shows the blank nom, which the English entry does not have."
+  },
+  "state": {
+    "greeting": {
+      "type": "string",
+      "derive": "t('welcome', { name: 'Ana' })"
+    }
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "Trip counter",
+        "welcome": "Welcome back, {name}"
+      },
+      "fr": {
+        "appName": "Compteur de voyages",
+        "welcome": "Bon retour, {nom}"
+      }
+    }
+  }
+}

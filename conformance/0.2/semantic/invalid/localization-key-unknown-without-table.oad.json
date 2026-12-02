@@ -1,0 +1,9 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "The name of the app refers to the key appName, but the definition has no localization at all."
+  }
+}

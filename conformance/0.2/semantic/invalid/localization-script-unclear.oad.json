@@ -1,0 +1,20 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "A language of the table is zh, which does not say whether it is written in Simplified or Traditional characters."
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "Trip counter"
+      },
+      "zh": {
+        "appName": "旅程计数器"
+      }
+    }
+  }
+}

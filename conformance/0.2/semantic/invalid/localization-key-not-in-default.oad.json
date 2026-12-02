@@ -1,0 +1,21 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "The French table has a key farewell that the default language does not have."
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "Trip counter"
+      },
+      "fr": {
+        "appName": "Compteur de voyages",
+        "farewell": "Au revoir"
+      }
+    }
+  }
+}

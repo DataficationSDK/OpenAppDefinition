@@ -221,6 +221,8 @@ export const ENV_TYPE: MapType = mapOf({
   today: STRING,
   timezone: STRING,
   locale: STRING,
+  language: unionAll([STRING, NULL]),
+  direction: STRING,
   currency: STRING,
   surface: STRING,
   invocation: STRING,

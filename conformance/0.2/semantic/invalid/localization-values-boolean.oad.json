@@ -1,0 +1,32 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "An expression gives a boolean for the blank name, which welcome shows in its text."
+  },
+  "state": {
+    "member": {
+      "type": "boolean",
+      "initial": false
+    },
+    "greeting": {
+      "type": "string",
+      "derive": "t('welcome', { name: state.member })"
+    }
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "Trip counter",
+        "welcome": "Welcome back, {name}"
+      },
+      "fr": {
+        "appName": "Compteur de voyages",
+        "welcome": "Bon retour, {name}"
+      }
+    }
+  }
+}

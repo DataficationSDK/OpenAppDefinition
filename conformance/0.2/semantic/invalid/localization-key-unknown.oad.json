@@ -1,0 +1,32 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "An expression names the key welcom, which the default language does not have."
+  },
+  "state": {
+    "welcomeShown": {
+      "type": "string",
+      "derive": "t('welcome', { name: 'Ana' })"
+    },
+    "greeting": {
+      "type": "string",
+      "derive": "t('welcom', { name: 'Ana' })"
+    }
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "Trip counter",
+        "welcome": "Welcome back, {name}"
+      },
+      "fr": {
+        "appName": "Compteur de voyages",
+        "welcome": "Bon retour, {name}"
+      }
+    }
+  }
+}

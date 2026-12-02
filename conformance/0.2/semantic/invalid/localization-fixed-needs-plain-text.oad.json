@@ -1,0 +1,29 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "The description of a state entry refers to a text that holds a blank, which a fixed text cannot fill."
+  },
+  "state": {
+    "trips": {
+      "type": "number",
+      "initial": 0,
+      "description": "=t('tripsDescription')"
+    }
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "Trip counter",
+        "tripsDescription": "Trips planned by {name}"
+      },
+      "fr": {
+        "appName": "Compteur de voyages",
+        "tripsDescription": "Voyages prévus par {name}"
+      }
+    }
+  }
+}

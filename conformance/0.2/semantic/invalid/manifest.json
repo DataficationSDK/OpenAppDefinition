@@ -2076,6 +2076,132 @@
     "violates": "The definition has 65 assets, one more than every host accepts; it is valid, and the check warns."
   },
   {
+    "file": "localization-tag-invalid.oad.json",
+    "code": "localization.tagInvalid",
+    "pointer": "/localization/strings/fr_FR",
+    "violates": "A language of the table is written fr_FR, with an underscore, which is not a language tag."
+  },
+  {
+    "file": "localization-default-missing.oad.json",
+    "code": "localization.defaultMissing",
+    "pointer": "/localization/strings",
+    "violates": "The default language is en, but strings has tables only for en-US and fr."
+  },
+  {
+    "file": "localization-entry-invalid.oad.json",
+    "code": "localization.entryInvalid",
+    "pointer": "/localization/strings/en/welcome",
+    "violates": "The English text of welcome opens a blank with { and never closes it."
+  },
+  {
+    "file": "localization-key-unknown.oad.json",
+    "code": "localization.keyUnknown",
+    "pointer": "/state/greeting/derive",
+    "violates": "An expression names the key welcom, which the default language does not have."
+  },
+  {
+    "file": "localization-key-unknown-without-table.oad.json",
+    "code": "localization.keyUnknown",
+    "pointer": "/meta/name",
+    "violates": "The name of the app refers to the key appName, but the definition has no localization at all."
+  },
+  {
+    "file": "localization-values-mismatch.oad.json",
+    "code": "localization.valuesMismatch",
+    "pointer": "/state/greeting/derive",
+    "violates": "An expression shows welcome without a value for its blank name."
+  },
+  {
+    "file": "localization-values-boolean.oad.json",
+    "code": "localization.valuesMismatch",
+    "pointer": "/state/greeting/derive",
+    "violates": "An expression gives a boolean for the blank name, which welcome shows in its text."
+  },
+  {
+    "file": "localization-blank-unknown.oad.json",
+    "code": "localization.blankUnknown",
+    "pointer": "/localization/strings/fr/welcome",
+    "violates": "The French text of welcome shows the blank nom, which the English entry does not have."
+  },
+  {
+    "file": "localization-fixed-needs-plain-text.oad.json",
+    "code": "localization.fixedNeedsPlainText",
+    "pointer": "/state/trips/description",
+    "violates": "The description of a state entry refers to a text that holds a blank, which a fixed text cannot fill."
+  },
+  {
+    "file": "localization-untranslated.oad.json",
+    "code": "localization.untranslated",
+    "pointer": "/localization/strings/fr",
+    "violates": "The French table has no text for welcome."
+  },
+  {
+    "file": "localization-key-not-in-default.oad.json",
+    "code": "localization.keyNotInDefault",
+    "pointer": "/localization/strings/fr",
+    "violates": "The French table has a key farewell that the default language does not have."
+  },
+  {
+    "file": "localization-key-unused.oad.json",
+    "code": "localization.keyUnused",
+    "pointer": "/localization/strings/en",
+    "violates": "No expression and no fixed-text reference names the key farewell."
+  },
+  {
+    "file": "localization-same-as-default.oad.json",
+    "code": "localization.sameAsDefault",
+    "pointer": "/localization/strings/fr",
+    "violates": "The French text of appName is the English text, untranslated."
+  },
+  {
+    "file": "localization-script-unclear.oad.json",
+    "code": "localization.scriptUnclear",
+    "pointer": "/localization/strings/zh",
+    "violates": "A language of the table is zh, which does not say whether it is written in Simplified or Traditional characters."
+  },
+  {
+    "file": "localization-fixed-text-form.oad.json",
+    "code": "localization.fixedTextForm",
+    "pointer": "/state/trips/description",
+    "violates": "A description is written =t( 'appName') with a space, so it is shown as these characters, not as a text of the table."
+  },
+  {
+    "file": "localization-direction-undeclared.oad.json",
+    "code": "localization.directionUndeclared",
+    "pointer": "",
+    "violates": "The texts people see are in Arabic, but the definition does not say its language."
+  },
+  {
+    "file": "localization-languages-beyond-floor.oad.json",
+    "code": "localization.languagesBeyondFloor",
+    "pointer": "/localization/strings",
+    "violates": "The table has 65 languages, one more than every host accepts; it is valid, and the check warns."
+  },
+  {
+    "file": "localization-keys-beyond-floor.oad.json",
+    "code": "localization.keysBeyondFloor",
+    "pointer": "/localization/strings/en",
+    "violates": "The English table has 2,001 keys, one more than every host accepts in one language; it is valid, and the check warns."
+  },
+  {
+    "file": "localization-text-beyond-floor.oad.json",
+    "code": "localization.textBeyondFloor",
+    "pointer": "/localization/strings/en/story",
+    "violates": "The English text of story is 2,001 characters, one more than every host accepts in one text; it is valid, and the check warns."
+  },
+  {
+    "file": "localization-done-too-long.oad.json",
+    "code": "action.doneTooLong",
+    "pointer": "/actions/save/done/message",
+    "violates": "The French text of the done message of save is longer than a host shows on one line."
+  },
+  {
+    "file": "localization-heading-repeats-title.oad.json",
+    "code": "view.headingRepeatsTitle",
+    "pointer": "/surfaces/visual/views/home/body",
+    "violates": "In French, the heading at the top of the view says what the view's title says."
+  },
+  {
     "file": "design-unknown-contract.oaddesign.json",
     "code": "design.unknownContract",
     "pointer": "/variants/com.example.semantic-test:slider",

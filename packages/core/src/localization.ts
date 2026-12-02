@@ -6,6 +6,7 @@
  * no `Intl`, so every host that applies the same tables gives the same answers.
  */
 import type { TextEntry } from '@openappdefinition/expr';
+import type { Definition } from './model.ts';
 import tables from './language-tables.json' with { type: 'json' };
 
 /** The script of a language and the regions where another script is usual. */
@@ -305,7 +306,7 @@ export function formattingLocale(language: string, person: readonly string[]): s
 }
 
 /** The `localization` member of a definition, when it is an object. */
-function localizationOf(definition: unknown): Record<string, unknown> | null {
+function localizationOf(definition: Definition): Record<string, unknown> | null {
   if (!isRecord(definition) || !Object.hasOwn(definition, 'localization')) return null;
   const localization = definition['localization'];
   return isRecord(localization) ? localization : null;
@@ -322,7 +323,7 @@ function stringsOf(localization: Record<string, unknown>): Record<string, unknow
 }
 
 /** An app's own tags: the keys of `strings`, or only `default` without them, or none without `localization`. */
-export function appLanguages(definition: unknown): string[] {
+export function appLanguages(definition: Definition): string[] {
   const localization = localizationOf(definition);
   if (localization === null) return [];
   const strings = stringsOf(localization);
@@ -344,7 +345,7 @@ export interface LanguageSetting {
  * formatting locale. A definition without `localization` (or whose `default`
  * is not text) answers `{ language: null, direction: 'ltr', locale: null }`.
  */
-export function languageSetting(definition: unknown, person: readonly string[], choice?: string | null): LanguageSetting {
+export function languageSetting(definition: Definition, person: readonly string[], choice?: string | null): LanguageSetting {
   const localization = localizationOf(definition);
   const dflt = localization === null ? null : defaultOf(localization);
   if (dflt === null) return { language: null, direction: 'ltr', locale: null };
@@ -362,7 +363,7 @@ function isEntry(value: unknown): value is TextEntry {
  * the text chain that has the key, with that table's tag. Null when no table
  * has it.
  */
-export function lookupText(definition: unknown, key: string, language: string): { entry: TextEntry; language: string } | null {
+export function lookupText(definition: Definition, key: string, language: string): { entry: TextEntry; language: string } | null {
   const localization = localizationOf(definition);
   if (localization === null) return null;
   const dflt = defaultOf(localization);
@@ -398,7 +399,7 @@ function plainText(text: string): string | null {
  * back as it is, and so does a reference whose key no table has, or whose
  * entry is forms, is empty, or holds a blank or a lone brace. Never throws.
  */
-export function fixedText(definition: unknown, value: string, language: string | null): string {
+export function fixedText(definition: Definition, value: string, language: string | null): string {
   const match = FIXED_TEXT_REFERENCE.exec(value);
   if (match === null) return value;
   const localization = localizationOf(definition);

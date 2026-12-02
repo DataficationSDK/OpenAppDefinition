@@ -1,0 +1,20 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "The default language is en, but strings has tables only for en-US and fr."
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en-US": {
+        "appName": "Trip counter"
+      },
+      "fr": {
+        "appName": "Compteur de voyages"
+      }
+    }
+  }
+}

@@ -3,6 +3,7 @@
  * have passed schema validation; code that accepts unvalidated input takes
  * `unknown` and narrows it.
  */
+import type { TextEntry } from '@openappdefinition/expr';
 
 /** A JSON value. */
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -515,7 +516,18 @@ export interface Definition {
   exports?: Exports;
   surfaces?: Surfaces;
   assets?: Record<string, AssetEntry>;
+  localization?: Localization;
   extensions?: Record<string, Record<string, unknown>>;
+}
+
+/** The app's own texts in several languages, and the language of its plain texts. */
+export interface Localization {
+  /** The language tag of every plain text of the document, and the last table a text is looked for in. */
+  default: string;
+  /** Language tag to that language's table: key to entry (a text, or forms chosen by the value of one blank). */
+  strings?: Record<string, Record<string, TextEntry>>;
+  /** Key to a note for whoever translates the key's text. Never shown to a person using the app. */
+  notes?: Record<string, string>;
 }
 
 /** The media types an asset may have. */

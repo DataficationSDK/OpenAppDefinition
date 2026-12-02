@@ -1,0 +1,702 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-localization-every-place",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "=t('appDescription')"
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      },
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    },
+    "definitions": {
+      "budgetApp": {
+        "id": "com.example.semantic-part",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "types": {
+    "Row": {
+      "type": "object",
+      "title": "=t('rowTitle')",
+      "description": "=t('rowDescription')",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "roles": {
+    "manager": {
+      "description": "=t('managerDescription')"
+    }
+  },
+  "capabilities": {
+    "store": {
+      "contract": "t:store",
+      "description": "=t('storeDescription')",
+      "config": {
+        "collection": "=t('storeConfig')"
+      }
+    },
+    "alerts": {
+      "contract": "t:alerts",
+      "description": "=t('alertsDescription')"
+    }
+  },
+  "grants": {
+    "items": {
+      "capability": "store",
+      "scopes": [
+        "store.read",
+        "store.write"
+      ],
+      "reason": "=t('itemsReason')",
+      "where": "default(input.max, 10) <= 50 && t('grantWhere') != ''"
+    },
+    "tell": {
+      "capability": "alerts",
+      "scopes": [
+        "alerts.send"
+      ],
+      "reason": "=t('tellReason')"
+    },
+    "scoring": {
+      "code": "score",
+      "reason": "=t('scoringReason')"
+    }
+  },
+  "state": {
+    "note": {
+      "type": "string",
+      "initial": "=t('stateInitial')",
+      "description": "=t('noteDescription')"
+    },
+    "rows": {
+      "type": "Row[]",
+      "initial": []
+    },
+    "count": {
+      "type": "number",
+      "initial": 0
+    },
+    "items": {
+      "type": "t:Item[]",
+      "source": {
+        "call": "store.list",
+        "with": {
+          "max": "=size(t('sourceWith'))"
+        },
+        "when": "t('sourceWhen') != ''"
+      }
+    },
+    "greeting": {
+      "type": "string",
+      "derive": "t('derive')"
+    }
+  },
+  "code": {
+    "score": {
+      "description": "=t('scoreDescription')",
+      "runtime": "js",
+      "input": {
+        "amount": {
+          "type": "number",
+          "description": "=t('amountDescription')"
+        }
+      },
+      "output": "number",
+      "source": "export default function ({ amount }) { return amount * 2; }"
+    }
+  },
+  "actions": {
+    "add": {
+      "description": "=t('addDescription')",
+      "input": {
+        "name": {
+          "type": "string",
+          "description": "=t('nameDescription')"
+        }
+      },
+      "output": "string",
+      "allow": "t('allow') != ''",
+      "require": [
+        {
+          "that": "t('requireThat') != ''",
+          "message": "=t('requireMessage')"
+        }
+      ],
+      "done": {
+        "message": "=t('doneMessage')"
+      },
+      "steps": [
+        {
+          "set": "state.note",
+          "to": "=t('setTo')"
+        },
+        {
+          "append": "state.rows",
+          "value": {
+            "id": "=uuid()",
+            "name": "=t('appendValue')"
+          }
+        },
+        {
+          "remove": "state.rows",
+          "where": "item.name == t('removeWhere')"
+        },
+        {
+          "patch": "state.rows",
+          "where": "item.id == t('patchWhere')",
+          "with": {
+            "name": "=t('patchWith')"
+          }
+        },
+        {
+          "patch": "state.rows[id=t('pathSelector')]",
+          "with": {
+            "name": "=input.name"
+          }
+        },
+        {
+          "let": "word",
+          "to": "=t('letTo')"
+        },
+        {
+          "call": "store.save",
+          "with": {
+            "item": {
+              "id": "=uuid()",
+              "name": "=t('callWith')"
+            }
+          },
+          "once": "=t('callOnce')",
+          "onError": [
+            {
+              "fail": "save.failed",
+              "message": "=t('failMessage')"
+            }
+          ]
+        },
+        {
+          "run": "notify",
+          "with": {
+            "text": "=t('runWith')"
+          }
+        },
+        {
+          "code": "score",
+          "with": {
+            "amount": "=size(t('codeWith'))"
+          },
+          "as": "points",
+          "orElse": "=size(t('codeOrElse'))"
+        },
+        {
+          "if": "t('ifStep') != '' && points > 0",
+          "then": [
+            {
+              "emit": "noted",
+              "with": {
+                "text": "=t('emitWith')"
+              }
+            }
+          ]
+        },
+        {
+          "each": "[t('eachStep'), word]",
+          "as": "w",
+          "do": [
+            {
+              "set": "state.note",
+              "to": "=w"
+            }
+          ]
+        },
+        {
+          "send": "begin",
+          "to": "tour"
+        },
+        {
+          "return": "=t('returnValue')"
+        }
+      ]
+    },
+    "clear": {
+      "description": "=t('clearDescription')",
+      "confirm": {
+        "message": "=t('confirmMessage')"
+      },
+      "steps": [
+        {
+          "set": "state.note",
+          "to": ""
+        }
+      ]
+    },
+    "notify": {
+      "description": "=t('notifyDescription')",
+      "internal": true,
+      "input": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "steps": [
+        {
+          "call": "alerts.send",
+          "with": {
+            "text": "=input.text"
+          }
+        }
+      ]
+    }
+  },
+  "rules": {
+    "counted": {
+      "description": "=t('countedDescription')",
+      "when": {
+        "becomes": "t('becomes') == ''"
+      },
+      "if": "t('ruleIf') != ''",
+      "do": [
+        {
+          "set": "state.count",
+          "to": "=state.count + size(t('ruleDo'))"
+        }
+      ]
+    }
+  },
+  "flows": {
+    "tour": {
+      "description": "=t('tourDescription')",
+      "initial": "idle",
+      "states": {
+        "idle": {
+          "description": "=t('idleDescription')",
+          "exit": [
+            {
+              "set": "state.note",
+              "to": "=t('exitStep')"
+            }
+          ],
+          "on": {
+            "begin": {
+              "to": "done",
+              "if": "t('transitionIf') != ''",
+              "allow": "t('transitionAllow') != ''",
+              "do": [
+                {
+                  "set": "state.note",
+                  "to": "=t('transitionDo')"
+                }
+              ]
+            }
+          }
+        },
+        "done": {
+          "description": "=t('doneDescription')",
+          "final": true,
+          "enter": [
+            {
+              "set": "state.note",
+              "to": "=t('enterStep')"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "parts": {
+    "budget": {
+      "definition": "budgetApp",
+      "with": {
+        "goal": "=size(t('partWith'))"
+      },
+      "capabilities": {
+        "alerts": "alerts"
+      },
+      "grants": {
+        "sendAlerts": {
+          "where": "size(input.text) < 200 && t('partGrantWhere') != ''"
+        },
+        "scoring": false
+      }
+    }
+  },
+  "assets": {
+    "logo": {
+      "type": "image/png",
+      "digest": "sha256-8juTU7xZrlOSWueoW7YJtA9lKY3n_FfM4WhiEMG5id4",
+      "width": 4,
+      "height": 4,
+      "data": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAP0lEQVR4AQE0AMv/AMgoKMgoKMgoKMgoKADIKCjIKCjIKCjIKCgAyCgoyCgoyCgoyCgoAMgoKMgoKMgoKMgoKNFDEYHkM25HAAAAAElFTkSuQmCC",
+      "credit": "=t('logoCredit')"
+    }
+  },
+  "surfaces": {
+    "agent": {
+      "instructions": "=t('agentInstructions')",
+      "tools": {
+        "describe": {
+          "add": "=t('addTool')"
+        }
+      }
+    },
+    "visual": {
+      "start": "home",
+      "navigation": [
+        {
+          "view": "home",
+          "label": "=t('navLabel')",
+          "when": "t('navWhen') != ''",
+          "count": "=size(t('navCount'))"
+        },
+        {
+          "group": "=t('navGroup')",
+          "when": "t('navGroupWhen') != ''",
+          "sections": [
+            {
+              "each": {
+                "in": "[t('navEachIn')]",
+                "as": "w",
+                "key": "w + t('navEachKey')"
+              },
+              "view": "detail",
+              "with": {
+                "id": "=t('navWith')"
+              },
+              "label": "=w"
+            }
+          ]
+        }
+      ],
+      "views": {
+        "home": {
+          "title": "=t('homeTitle')",
+          "state": {
+            "draft": {
+              "type": "string",
+              "initial": "=t('viewStateInitial')",
+              "description": "=t('draftDescription')"
+            }
+          },
+          "body": {
+            "control": "t:box",
+            "props": {
+              "label": "=t('boxLabel')"
+            },
+            "children": [
+              {
+                "control": "t:label",
+                "when": "t('nodeWhen') != ''",
+                "props": {
+                  "text": "=t('labelText')"
+                }
+              },
+              {
+                "control": "t:label",
+                "each": {
+                  "in": "[t('nodeEachIn')]",
+                  "as": "w",
+                  "key": "w + t('nodeEachKey')"
+                },
+                "props": {
+                  "text": "=w"
+                }
+              },
+              {
+                "control": "t:field",
+                "props": {
+                  "label": "=t('fieldLabel')"
+                },
+                "bind": {
+                  "value": "state.rows[id=t('bindSelector')].name"
+                }
+              },
+              {
+                "control": "t:button",
+                "props": {
+                  "label": "=t('buttonLabel')"
+                },
+                "on": {
+                  "press": [
+                    {
+                      "navigate": "detail",
+                      "with": {
+                        "id": "=t('navigateWith')"
+                      }
+                    },
+                    {
+                      "run": "add",
+                      "with": {
+                        "name": "=t('handlerRun')"
+                      }
+                    },
+                    {
+                      "set": "view.draft",
+                      "to": "=t('handlerSet')"
+                    }
+                  ]
+                }
+              },
+              {
+                "control": "t:frame",
+                "children": [
+                  {
+                    "part": "budget",
+                    "view": "summary"
+                  }
+                ]
+              },
+              {
+                "control": "core:image",
+                "props": {
+                  "source": "asset:logo",
+                  "alt": "=t('imageAlt')"
+                }
+              }
+            ]
+          }
+        },
+        "detail": {
+          "title": "=view.id",
+          "input": {
+            "id": {
+              "type": "string",
+              "description": "=t('idDescription')"
+            }
+          },
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "=view.id"
+            }
+          }
+        }
+      }
+    },
+    "voice": {
+      "greeting": "=t('voiceGreeting')",
+      "intents": {
+        "add": {
+          "action": "add",
+          "examples": [
+            "add {name}"
+          ],
+          "reply": "=t('voiceReply')"
+        }
+      },
+      "announce": {
+        "noted": "=t('announce')"
+      }
+    }
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "Text of app name",
+        "appDescription": "Text of app description",
+        "rowTitle": "Text of row title",
+        "rowDescription": "Text of row description",
+        "managerDescription": "Text of manager description",
+        "storeDescription": "Text of store description",
+        "storeConfig": "Text of store config",
+        "alertsDescription": "Text of alerts description",
+        "itemsReason": "Text of items reason",
+        "grantWhere": "Text of grant where",
+        "tellReason": "Text of tell reason",
+        "scoringReason": "Text of scoring reason",
+        "stateInitial": "Text of state initial",
+        "noteDescription": "Text of note description",
+        "sourceWith": "Text of source with",
+        "sourceWhen": "Text of source when",
+        "derive": "Text of derive",
+        "scoreDescription": "Text of score description",
+        "amountDescription": "Text of amount description",
+        "addDescription": "Text of add description",
+        "nameDescription": "Text of name description",
+        "allow": "Text of allow",
+        "requireThat": "Text of require that",
+        "requireMessage": "Text of require message",
+        "doneMessage": "Text of done message",
+        "setTo": "Text of set to",
+        "appendValue": "Text of append value",
+        "removeWhere": "Text of remove where",
+        "patchWhere": "Text of patch where",
+        "patchWith": "Text of patch with",
+        "pathSelector": "Text of path selector",
+        "letTo": "Text of let to",
+        "callWith": "Text of call with",
+        "callOnce": "Text of call once",
+        "failMessage": "Text of fail message",
+        "runWith": "Text of run with",
+        "codeWith": "Text of code with",
+        "codeOrElse": "Text of code or else",
+        "ifStep": "Text of if step",
+        "emitWith": "Text of emit with",
+        "eachStep": "Text of each step",
+        "returnValue": "Text of return value",
+        "clearDescription": "Text of clear description",
+        "confirmMessage": "Text of confirm message",
+        "notifyDescription": "Text of notify description",
+        "countedDescription": "Text of counted description",
+        "becomes": "Text of becomes",
+        "ruleIf": "Text of rule if",
+        "ruleDo": "Text of rule do",
+        "tourDescription": "Text of tour description",
+        "idleDescription": "Text of idle description",
+        "exitStep": "Text of exit step",
+        "transitionIf": "Text of transition if",
+        "transitionAllow": "Text of transition allow",
+        "transitionDo": "Text of transition do",
+        "doneDescription": "Text of done description",
+        "enterStep": "Text of enter step",
+        "partWith": "Text of part with",
+        "partGrantWhere": "Text of part grant where",
+        "logoCredit": "Text of logo credit",
+        "agentInstructions": "Text of agent instructions",
+        "addTool": "Text of add tool",
+        "navLabel": "Text of nav label",
+        "navWhen": "Text of nav when",
+        "navCount": "Text of nav count",
+        "navGroup": "Text of nav group",
+        "navGroupWhen": "Text of nav group when",
+        "navEachIn": "Text of nav each in",
+        "navEachKey": "Text of nav each key",
+        "navWith": "Text of nav with",
+        "homeTitle": "Text of home title",
+        "viewStateInitial": "Text of view state initial",
+        "draftDescription": "Text of draft description",
+        "boxLabel": "Text of box label",
+        "nodeWhen": "Text of node when",
+        "labelText": "Text of label text",
+        "nodeEachIn": "Text of node each in",
+        "nodeEachKey": "Text of node each key",
+        "fieldLabel": "Text of field label",
+        "bindSelector": "Text of bind selector",
+        "buttonLabel": "Text of button label",
+        "navigateWith": "Text of navigate with",
+        "handlerRun": "Text of handler run",
+        "handlerSet": "Text of handler set",
+        "imageAlt": "Text of image alt",
+        "idDescription": "Text of id description",
+        "voiceGreeting": "Text of voice greeting",
+        "voiceReply": "Text of voice reply",
+        "announce": "Text of announce"
+      },
+      "fr": {
+        "appName": "Texte de app name",
+        "appDescription": "Texte de app description",
+        "rowTitle": "Texte de row title",
+        "rowDescription": "Texte de row description",
+        "managerDescription": "Texte de manager description",
+        "storeDescription": "Texte de store description",
+        "storeConfig": "Texte de store config",
+        "alertsDescription": "Texte de alerts description",
+        "itemsReason": "Texte de items reason",
+        "grantWhere": "Texte de grant where",
+        "tellReason": "Texte de tell reason",
+        "scoringReason": "Texte de scoring reason",
+        "stateInitial": "Texte de state initial",
+        "noteDescription": "Texte de note description",
+        "sourceWith": "Texte de source with",
+        "sourceWhen": "Texte de source when",
+        "derive": "Texte de derive",
+        "scoreDescription": "Texte de score description",
+        "amountDescription": "Texte de amount description",
+        "addDescription": "Texte de add description",
+        "nameDescription": "Texte de name description",
+        "allow": "Texte de allow",
+        "requireThat": "Texte de require that",
+        "requireMessage": "Texte de require message",
+        "doneMessage": "Texte de done message",
+        "setTo": "Texte de set to",
+        "appendValue": "Texte de append value",
+        "removeWhere": "Texte de remove where",
+        "patchWhere": "Texte de patch where",
+        "patchWith": "Texte de patch with",
+        "pathSelector": "Texte de path selector",
+        "letTo": "Texte de let to",
+        "callWith": "Texte de call with",
+        "callOnce": "Texte de call once",
+        "failMessage": "Texte de fail message",
+        "runWith": "Texte de run with",
+        "codeWith": "Texte de code with",
+        "codeOrElse": "Texte de code or else",
+        "ifStep": "Texte de if step",
+        "emitWith": "Texte de emit with",
+        "eachStep": "Texte de each step",
+        "returnValue": "Texte de return value",
+        "clearDescription": "Texte de clear description",
+        "confirmMessage": "Texte de confirm message",
+        "notifyDescription": "Texte de notify description",
+        "countedDescription": "Texte de counted description",
+        "becomes": "Texte de becomes",
+        "ruleIf": "Texte de rule if",
+        "ruleDo": "Texte de rule do",
+        "tourDescription": "Texte de tour description",
+        "idleDescription": "Texte de idle description",
+        "exitStep": "Texte de exit step",
+        "transitionIf": "Texte de transition if",
+        "transitionAllow": "Texte de transition allow",
+        "transitionDo": "Texte de transition do",
+        "doneDescription": "Texte de done description",
+        "enterStep": "Texte de enter step",
+        "partWith": "Texte de part with",
+        "partGrantWhere": "Texte de part grant where",
+        "logoCredit": "Texte de logo credit",
+        "agentInstructions": "Texte de agent instructions",
+        "addTool": "Texte de add tool",
+        "navLabel": "Texte de nav label",
+        "navWhen": "Texte de nav when",
+        "navCount": "Texte de nav count",
+        "navGroup": "Texte de nav group",
+        "navGroupWhen": "Texte de nav group when",
+        "navEachIn": "Texte de nav each in",
+        "navEachKey": "Texte de nav each key",
+        "navWith": "Texte de nav with",
+        "homeTitle": "Texte de home title",
+        "viewStateInitial": "Texte de view state initial",
+        "draftDescription": "Texte de draft description",
+        "boxLabel": "Texte de box label",
+        "nodeWhen": "Texte de node when",
+        "labelText": "Texte de label text",
+        "nodeEachIn": "Texte de node each in",
+        "nodeEachKey": "Texte de node each key",
+        "fieldLabel": "Texte de field label",
+        "bindSelector": "Texte de bind selector",
+        "buttonLabel": "Texte de button label",
+        "navigateWith": "Texte de navigate with",
+        "handlerRun": "Texte de handler run",
+        "handlerSet": "Texte de handler set",
+        "imageAlt": "Texte de image alt",
+        "idDescription": "Texte de id description",
+        "voiceGreeting": "Texte de voice greeting",
+        "voiceReply": "Texte de voice reply",
+        "announce": "Texte de announce"
+      }
+    },
+    "notes": {
+      "appName": "The name of the app."
+    }
+  }
+}

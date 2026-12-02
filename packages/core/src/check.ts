@@ -28,6 +28,7 @@ import type { CallExpr, Expr, MapType, PathSegment, StaticType, TypeProblem, Typ
 import { specVersion, validateDocument, versionMarkers } from '@openappdefinition/schema';
 import type { DocumentKind } from '@openappdefinition/schema';
 import { beyondFloor, checkAssetData, looksLikeAssetRef, parseAssetRef } from './assets.ts';
+import { LocalizationChecker } from './check-localization.ts';
 import { Diagnostics, sortDiagnostics } from './diagnostics.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { DONE_MAX_CHARS, oneLineMessage } from './done.ts';
@@ -71,6 +72,7 @@ export const MAX_DOCUMENT_DEPTH = 256;
 const KNOWN_FUNCTIONS = new Set<string>([...FUNCTION_NAMES, ...LIST_MACRO_NAMES, ...GLOBAL_MACRO_NAMES]);
 const EFFECTFUL = new Set(['random', 'uuid']);
 const QUESTIONS = new Set(['can', 'canSend']);
+const TEXTS: ReadonlySet<string> = new Set(['t']);
 const COMMON_PROPS: Record<string, TypeRef> = { variant: 'string', hidden: 'boolean', disabled: 'boolean' };
 /** The core catalog, whose heading and tabs the warnings about view titles and tab names concern. */
 const CORE_CATALOG_ID = 'org.openappdefinition.core';
@@ -266,13 +268,13 @@ function durationProblem(value: unknown): string | undefined {
   return undefined;
 }
 
-/** Every call of `can` and `canSend` in an expression. */
-function questionCalls(expr: Expr, out: CallExpr[] = [], depth = 0): CallExpr[] {
+/** Every call in an expression of a global function whose name is in `names`, such as `can` and `canSend`. */
+function callsOf(expr: Expr, names: ReadonlySet<string>, out: CallExpr[] = [], depth = 0): CallExpr[] {
   if (depth > 256) return out;
-  const next = (e: Expr): void => void questionCalls(e, out, depth + 1);
+  const next = (e: Expr): void => void callsOf(e, names, out, depth + 1);
   switch (expr.kind) {
     case 'call':
-      if (QUESTIONS.has(expr.name)) out.push(expr);
+      if (names.has(expr.name)) out.push(expr);
       expr.args.forEach(next);
       break;
     case 'method':
@@ -367,12 +369,19 @@ function propsOfControl(declared: readonly string[], name: string): string {
 }
 
 /** The three names of a list nearest to `name` by spelling, in the list's order where they are as near. */
-function nearestBySpelling(names: readonly string[], name: string): string[] {
+export function nearestBySpelling(names: readonly string[], name: string): string[] {
   return names
     .map((n, i) => ({ n, i, d: editDistance(name.slice(0, 200), n.slice(0, 200)) }))
     .sort((p, q) => p.d - q.d || p.i - q.i)
     .slice(0, 3)
     .map((p) => p.n);
+}
+
+/** Whether a prop's declared type is plain text a person reads: a string with no fixed values, pattern or format. */
+function shownType(type: unknown): boolean {
+  if (type === 'string' || type === 'string?') return true;
+  if (!isObject(type) || type['type'] !== 'string') return false;
+  return !Object.hasOwn(type, 'enum') && !Object.hasOwn(type, 'const') && !Object.hasOwn(type, 'pattern') && !Object.hasOwn(type, 'format') && !Object.hasOwn(type, 'known');
 }
 
 /** Whether a label names something: an expression, or a literal text that is not blank. */
@@ -669,6 +678,8 @@ class DefinitionChecker {
   private readonly exportSets = new Map<Linked, Map<string, Set<unknown>>>();
   private readonly inputFieldCache = new Map<unknown, Obj | undefined>();
   private readonly memberScopes = new WeakMap<object, Map<string, unknown>>();
+  /** The checks of the app's texts in several languages, fed the uses of keys as the walk finds them. */
+  private readonly texts: LocalizationChecker;
 
   constructor(linked: Linked, registry: Registry, diags: Diagnostics, session: Session) {
     this.linked = linked;
@@ -687,6 +698,7 @@ class DefinitionChecker {
     this.grants = asObject(own(this.def, 'grants'));
     this.code = asObject(own(this.def, 'code'));
     this.views = asObject(own(own(own(this.def, 'surfaces'), 'visual'), 'views'));
+    this.texts = new LocalizationChecker(this.def, (code, pointer, message) => this.add(code, pointer, message));
     for (const grant of Object.values(this.grants)) {
       const alias = asString(own(grant, 'capability'));
       if (alias === undefined || !isObject(grant)) continue;
@@ -705,6 +717,36 @@ class DefinitionChecker {
 
   private add(code: string, pointer: string, message: string): void {
     this.diags.add(code, pointer, message);
+  }
+
+  /**
+   * Checks a literal value against its declared type, and also the value as
+   * each language shows it where it holds references written exactly as the
+   * expression `=t('key')` (`literalInEachLanguage`).
+   */
+  private literalValue(ctx: TypeContext, type: unknown, value: unknown, pointer: string, what: string): void {
+    checkLiteral(ctx, type, value, pointer, this.diags, what, this.patterns);
+    this.literalInEachLanguage(value, pointer, (shown, found) => checkLiteral(ctx, type, shown, pointer, found, what, this.patterns));
+  }
+
+  /**
+   * Runs a check that reads literal texts on a value as each language shows
+   * it: each reference `=t('key')` in it replaced by the text of that
+   * language's table, read as shown. What the check finds within a reference
+   * is reported with the language and the key; what it finds elsewhere in the
+   * value is left out, since it does not depend on the language.
+   */
+  private literalInEachLanguage(value: unknown, pointer: string, run: (shown: unknown, found: Diagnostics) => void): void {
+    for (const shown of this.texts.inEachLanguage(value)) {
+      const found = new Diagnostics();
+      run(shown.value, found);
+      for (const d of found.list) {
+        if (!d.pointer.startsWith(pointer)) continue;
+        const within = d.pointer.slice(pointer.length);
+        const text = shown.texts.find((r) => within === r.pointer || within.startsWith(`${r.pointer}/`));
+        if (text !== undefined) this.diags.add(d.code, d.pointer, `${d.message} (in the ${shown.language} text of ${text.key})`, d.severity);
+      }
+    }
   }
 
   run(): void {
@@ -739,6 +781,7 @@ class DefinitionChecker {
     this.requiresCoverage();
     this.egress();
     this.assets();
+    this.texts.finish();
     this.background();
     checkPersonWaits(this.linked, (pointer, message) => this.add('action.waitsOnPerson', pointer, message));
     this.includedDefinitions();
@@ -891,6 +934,10 @@ class DefinitionChecker {
   /** Reports `value.typeMismatch` for a literal against a resolved type. */
   private literal(type: ResolvedType | undefined, value: unknown, pointer: string, what: string): void {
     if (type === undefined) return;
+    this.literalInEachLanguage(value, pointer, (shown, found) => {
+      const s = staticValue(shown);
+      if (s !== undefined) reportValueIssues(checkValue(type, s.value, this.patterns), pointer, found, what);
+    });
     const s = staticValue(value);
     if (s === undefined) return;
     reportValueIssues(checkValue(type, s.value, this.patterns), pointer, this.diags, what);
@@ -939,6 +986,7 @@ class DefinitionChecker {
       if (r === undefined) return;
       if (r instanceof ExprSyntaxError) {
         this.add('expression.syntax', pointer, `malformed path: ${r.message}`);
+        this.texts.unreadable();
         return;
       }
       // A selector's expression sees the scope of the step or node that holds the path.
@@ -1003,6 +1051,7 @@ class DefinitionChecker {
     const expr = this.parsed(source);
     if (expr instanceof ExprSyntaxError) {
       this.add('expression.syntax', pointer, expr.message);
+      this.texts.unreadable();
       return ANY;
     }
     return this.typedExpression(expr, pointer, ctx, false);
@@ -1022,7 +1071,10 @@ class DefinitionChecker {
       return ANY;
     }
     this.typeProblems(result.problems, pointer, reported);
-    for (const call of calls) this.canInput(call, pointer);
+    for (const call of calls) {
+      if (call.name === 't') this.texts.typedTextCall(call, pointer);
+      else this.canInput(call, pointer);
+    }
     return result.type;
   }
 
@@ -1186,10 +1238,11 @@ class DefinitionChecker {
       const key = this.reference(path, pointer, ctx);
       if (key !== undefined) reported.add(key);
     }
-    for (const call of questionCalls(expr)) {
+    for (const call of callsOf(expr, QUESTIONS)) {
       if (call.name === 'can') this.canCall(call, pointer);
       else this.canSendCall(call, pointer);
     }
+    for (const call of callsOf(expr, TEXTS)) this.texts.textCall(call, pointer);
     return reported;
   }
 
@@ -1636,7 +1689,7 @@ class DefinitionChecker {
         this.add('field.unknown', joinPointer(base, name), `${target} has no input field ${name}`);
         continue;
       }
-      checkLiteral(ctx, field['type'], supplied[name], joinPointer(base, name), this.diags, `input field ${name} of ${target}`, this.patterns);
+      this.literalValue(ctx, field['type'], supplied[name], joinPointer(base, name), `input field ${name} of ${target}`);
     }
     if (!requireAll) return;
     const missing = Object.keys(declared).filter((name) => isRequiredField(declared[name]) && !Object.hasOwn(supplied, name));
@@ -1818,12 +1871,13 @@ class DefinitionChecker {
       const decl = own(declaredProps, name);
       if (isObject(decl)) {
         this.places.set(p, { kind: 'whole', type: () => this.types.fromRef(decl['type'], catCtx), what: `the value of prop ${name}` });
-        checkLiteral(catCtx, decl['type'], value, p, this.diags, `prop ${name}`, this.patterns);
+        this.literalValue(catCtx, decl['type'], value, p, `prop ${name}`);
+        if (shownType(decl['type'])) this.texts.shownLiteral(value);
         this.notKnownWithin(resolveTypeRef(catCtx, decl['type'] as TypeRef).type, value, p, `prop ${name}`, 0);
         if (decl['remote'] === true) this.remoteUses.push({ pointer: p, value, prop: name });
       } else if (Object.hasOwn(COMMON_PROPS, name)) {
         this.places.set(p, { kind: 'whole', type: () => this.types.fromRef(COMMON_PROPS[name]), what: `the value of prop ${name}` });
-        checkLiteral(catCtx, COMMON_PROPS[name], value, p, this.diags, `prop ${name}`, this.patterns);
+        this.literalValue(catCtx, COMMON_PROPS[name], value, p, `prop ${name}`);
       } else {
         this.add('prop.unknown', p, `${ref} has no prop ${name}; ${propsOfControl(Object.keys(declaredProps), name)}`);
       }
@@ -1838,7 +1892,12 @@ class DefinitionChecker {
     if (own(match.catalog, 'id') === CORE_CATALOG_ID && split.name === 'text' && (!Object.hasOwn(props, 'format') || props['format'] === 'plain')) {
       const literal = staticValue(props['value']);
       const what = typeof literal?.value === 'string' ? markdownIn(literal.value) : undefined;
-      if (what !== undefined) this.add('prop.markdownInPlainText', `${pointer}/props/value`, `${ref} is plain, but its value is written in Markdown (${what}) and would be shown with its markup; set "format": "markdown", or write the words without the markup`);
+      const fix = 'set "format": "markdown", or write the words without the markup';
+      if (what !== undefined) this.add('prop.markdownInPlainText', `${pointer}/props/value`, `${ref} is plain, but its value is written in Markdown (${what}) and would be shown with its markup; ${fix}`);
+      for (const { language, key, text } of this.texts.ownTexts(props['value'])) {
+        const found = markdownIn(text);
+        if (found !== undefined) this.add('prop.markdownInPlainText', `${pointer}/props/value`, `${ref} is plain, but the ${language} text of ${key}, its value, is written in Markdown (${found}) and would be shown with its markup; ${fix}`);
+      }
     }
 
     const outputs = asObject(iface['outputs']);
@@ -1967,7 +2026,7 @@ class DefinitionChecker {
 
     for (const [name, entry] of entriesOf(this.state)) {
       const p = joinPointer('/state', name);
-      if (isObject(entry) && Object.hasOwn(entry, 'initial')) checkLiteral(this.tctx, entry['type'], entry['initial'], `${p}/initial`, this.diags, `initial value of ${name}`, this.patterns);
+      if (isObject(entry) && Object.hasOwn(entry, 'initial')) this.literalValue(this.tctx, entry['type'], entry['initial'], `${p}/initial`, `initial value of ${name}`);
       const source = own(entry, 'source');
       if (!isObject(source)) continue;
       const call = asString(source['call']);
@@ -2008,7 +2067,7 @@ class DefinitionChecker {
     for (const [view, decl] of entriesOf(this.views)) {
       for (const [entry, st] of entriesOf(own(decl, 'state'))) {
         if (!isObject(st) || !Object.hasOwn(st, 'initial')) continue;
-        checkLiteral(this.tctx, st['type'], st['initial'], joinPointer('/surfaces/visual/views', view, 'state', entry, 'initial'), this.diags, `initial value of view state ${entry}`, this.patterns);
+        this.literalValue(this.tctx, st['type'], st['initial'], joinPointer('/surfaces/visual/views', view, 'state', entry, 'initial'), `initial value of view state ${entry}`);
       }
     }
   }
@@ -2044,11 +2103,17 @@ class DefinitionChecker {
   /** A literal done message longer than a host shows: it would be cut. */
   private doneMessages(): void {
     for (const [name, action] of entriesOf(this.actions)) {
-      const literal = staticValue(own(own(action, 'done'), 'message'));
+      const message = own(own(action, 'done'), 'message');
+      const pointer = joinPointer('/actions', name, 'done', 'message');
+      for (const { language, key, text } of this.texts.ownTexts(message)) {
+        const length = [...(oneLineMessage(text) ?? '')].length;
+        if (length > DONE_MAX_CHARS) this.add('action.doneTooLong', pointer, `the done message of ${name}, the ${language} text of ${key}, is ${length} characters on one line; a host shows at most ${DONE_MAX_CHARS} and cuts the rest, so say it in fewer words`);
+      }
+      const literal = staticValue(message);
       const line = literal === undefined ? undefined : oneLineMessage(literal.value);
       if (line === undefined) continue;
       const length = [...line].length;
-      if (length > DONE_MAX_CHARS) this.add('action.doneTooLong', joinPointer('/actions', name, 'done', 'message'), `the done message of ${name} is ${length} characters on one line; a host shows at most ${DONE_MAX_CHARS} and cuts the rest, so say it in fewer words`);
+      if (length > DONE_MAX_CHARS) this.add('action.doneTooLong', pointer, `the done message of ${name} is ${length} characters on one line; a host shows at most ${DONE_MAX_CHARS} and cuts the rest, so say it in fewer words`);
     }
   }
 
@@ -2764,8 +2829,12 @@ class DefinitionChecker {
         const match = contract(this.linked, asString(node['control']) ?? '');
         if (match === undefined || own(match.catalog, 'id') !== CORE_CATALOG_ID) break;
         if (match.name === 'heading') {
-          if (saysTheSame(own(own(node, 'props'), 'value'), view['title'])) {
+          const heading = own(own(node, 'props'), 'value');
+          if (saysTheSame(heading, view['title'])) {
             this.add('view.headingRepeatsTitle', pointer, `the view begins with a heading that says what its title says, and the host already draws the title as the page's heading; remove the heading`);
+          } else {
+            const languages = this.texts.sameWords(heading, view['title']);
+            if (languages.length > 0) this.add('view.headingRepeatsTitle', pointer, `in ${listNames(languages, 5)}, the view begins with a heading that says what its title says, and the host already draws the title as the page's heading; remove the heading`);
           }
           break;
         }

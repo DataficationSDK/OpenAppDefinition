@@ -17,7 +17,7 @@ import {
   suggestLanguageTag,
   textChain,
 } from '../src/index.ts';
-import type { LanguageTables } from '../src/index.ts';
+import type { Definition, LanguageTables } from '../src/index.ts';
 
 const repo = new URL('../../../', import.meta.url);
 const rows = new URL('conformance/0.2/languages/', repo);
@@ -111,6 +111,9 @@ test('a formatting locale for a tag that is not valid is the tag itself', () => 
   assert.equal(formattingLocale('en_US', ['en-GB']), 'en_US');
 });
 
+/** A document that is not a valid definition, given to the functions that read one without trusting it. */
+const doc = (value: unknown): Definition => value as Definition;
+
 const trip = {
   oad: '0.2',
   id: 'com.example.trips',
@@ -136,10 +139,10 @@ const trip = {
 
 test('the languages of an app', () => {
   assert.deepEqual(appLanguages(trip), ['en', 'ar', 'en-GB']);
-  assert.deepEqual(appLanguages({ localization: { default: 'ar' } }), ['ar']);
-  assert.deepEqual(appLanguages({ meta: {} }), []);
-  assert.deepEqual(appLanguages({ localization: 'en' }), []);
-  assert.deepEqual(appLanguages(null), []);
+  assert.deepEqual(appLanguages(doc({ localization: { default: 'ar' } })), ['ar']);
+  assert.deepEqual(appLanguages(doc({ meta: {} })), []);
+  assert.deepEqual(appLanguages(doc({ localization: 'en' })), []);
+  assert.deepEqual(appLanguages(doc(null)), []);
 });
 
 test('the language setting of an app with a table, with only a default, and without localization', () => {
@@ -149,12 +152,12 @@ test('the language setting of an app with a table, with only a default, and with
   assert.deepEqual(languageSetting(trip, ['de-DE']), { language: 'en', direction: 'ltr', locale: 'en-DE' });
   assert.deepEqual(languageSetting(trip, ['de-DE'], 'ar'), { language: 'ar', direction: 'rtl', locale: 'ar-DE' });
   assert.deepEqual(languageSetting(trip, ['de-DE'], 'fr'), { language: 'en', direction: 'ltr', locale: 'en-DE' });
-  assert.deepEqual(languageSetting({ localization: { default: 'ar' } }, ['en-US']), { language: 'ar', direction: 'rtl', locale: 'ar-US' });
-  assert.deepEqual(languageSetting({ localization: { default: 'ar' } }, []), { language: 'ar', direction: 'rtl', locale: 'ar' });
+  assert.deepEqual(languageSetting(doc({ localization: { default: 'ar' } }), ['en-US']), { language: 'ar', direction: 'rtl', locale: 'ar-US' });
+  assert.deepEqual(languageSetting(doc({ localization: { default: 'ar' } }), []), { language: 'ar', direction: 'rtl', locale: 'ar' });
   const none = { language: null, direction: 'ltr', locale: null };
-  assert.deepEqual(languageSetting({ meta: { name: 'Plain' } }, ['ar-EG']), none);
-  assert.deepEqual(languageSetting({ localization: { strings: {} } }, ['ar-EG']), none);
-  assert.deepEqual(languageSetting(undefined, ['ar-EG']), none);
+  assert.deepEqual(languageSetting(doc({ meta: { name: 'Plain' } }), ['ar-EG']), none);
+  assert.deepEqual(languageSetting(doc({ localization: { strings: {} } }), ['ar-EG']), none);
+  assert.deepEqual(languageSetting(doc(undefined), ['ar-EG']), none);
 });
 
 test('a text is looked up along the text chain, whole', () => {
@@ -164,8 +167,8 @@ test('a text is looked up along the text chain, whole', () => {
   assert.deepEqual(lookupText(trip, 'welcome', 'en-GB'), { entry: 'Welcome back, {name}', language: 'en' });
   assert.equal(lookupText(trip, 'missing', 'ar'), null);
   assert.equal(lookupText(trip, 'toString', 'en'), null);
-  assert.equal(lookupText({ localization: { default: 'ar' } }, 'appName', 'ar'), null);
-  assert.equal(lookupText({}, 'appName', 'en'), null);
+  assert.equal(lookupText(doc({ localization: { default: 'ar' } }), 'appName', 'ar'), null);
+  assert.equal(lookupText(doc({}), 'appName', 'en'), null);
 });
 
 test('the reference pattern of a fixed-text place', () => {
@@ -194,13 +197,13 @@ test('a fixed-text place shows the value itself when it is not a reference to a 
     assert.equal(fixedText(trip, `=t('${key}')`, null), `=t('${key}')`, key);
     assert.equal(fixedText(trip, `=t('${key}')`, 'ar'), `=t('${key}')`, key);
   }
-  assert.equal(fixedText({ meta: {} }, "=t('appName')", null), "=t('appName')");
-  assert.equal(fixedText({ localization: { default: 'en' } }, "=t('appName')", 'en'), "=t('appName')");
+  assert.equal(fixedText(doc({ meta: {} }), "=t('appName')", null), "=t('appName')");
+  assert.equal(fixedText(doc({ localization: { default: 'en' } }), "=t('appName')", 'en'), "=t('appName')");
   const broken = { localization: { default: 'en', strings: { en: { a: 'x {{ y }', b: '{', c: 'tail }}', d: 7 } } } };
-  assert.equal(fixedText(broken, "=t('a')", null), "=t('a')");
-  assert.equal(fixedText(broken, "=t('b')", null), "=t('b')");
-  assert.equal(fixedText(broken, "=t('c')", null), 'tail }');
-  assert.equal(fixedText(broken, "=t('d')", null), "=t('d')");
+  assert.equal(fixedText(doc(broken), "=t('a')", null), "=t('a')");
+  assert.equal(fixedText(doc(broken), "=t('b')", null), "=t('b')");
+  assert.equal(fixedText(doc(broken), "=t('c')", null), 'tail }');
+  assert.equal(fixedText(doc(broken), "=t('d')", null), "=t('d')");
 });
 
 /** The rules the tables keep, so that the rules of choosing read them as they mean to. */

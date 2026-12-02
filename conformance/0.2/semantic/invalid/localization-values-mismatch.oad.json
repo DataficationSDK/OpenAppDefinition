@@ -1,0 +1,28 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "An expression shows welcome without a value for its blank name."
+  },
+  "state": {
+    "greeting": {
+      "type": "string",
+      "derive": "t('welcome')"
+    }
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "Trip counter",
+        "welcome": "Welcome back, {name}"
+      },
+      "fr": {
+        "appName": "Compteur de voyages",
+        "welcome": "Bon retour, {name}"
+      }
+    }
+  }
+}

@@ -1,0 +1,209 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-texts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "=t('appName')",
+    "description": "The table has 65 languages, one more than every host accepts; it is valid, and the check warns."
+  },
+  "localization": {
+    "default": "en",
+    "strings": {
+      "en": {
+        "appName": "App"
+      },
+      "aa": {
+        "appName": "App"
+      },
+      "ab": {
+        "appName": "App"
+      },
+      "ac": {
+        "appName": "App"
+      },
+      "ad": {
+        "appName": "App"
+      },
+      "ae": {
+        "appName": "App"
+      },
+      "af": {
+        "appName": "App"
+      },
+      "ag": {
+        "appName": "App"
+      },
+      "ah": {
+        "appName": "App"
+      },
+      "ai": {
+        "appName": "App"
+      },
+      "aj": {
+        "appName": "App"
+      },
+      "ak": {
+        "appName": "App"
+      },
+      "al": {
+        "appName": "App"
+      },
+      "am": {
+        "appName": "App"
+      },
+      "an": {
+        "appName": "App"
+      },
+      "ao": {
+        "appName": "App"
+      },
+      "ap": {
+        "appName": "App"
+      },
+      "aq": {
+        "appName": "App"
+      },
+      "ar": {
+        "appName": "App"
+      },
+      "as": {
+        "appName": "App"
+      },
+      "at": {
+        "appName": "App"
+      },
+      "au": {
+        "appName": "App"
+      },
+      "av": {
+        "appName": "App"
+      },
+      "aw": {
+        "appName": "App"
+      },
+      "ax": {
+        "appName": "App"
+      },
+      "ay": {
+        "appName": "App"
+      },
+      "az": {
+        "appName": "App"
+      },
+      "ba": {
+        "appName": "App"
+      },
+      "bb": {
+        "appName": "App"
+      },
+      "bc": {
+        "appName": "App"
+      },
+      "bd": {
+        "appName": "App"
+      },
+      "be": {
+        "appName": "App"
+      },
+      "bf": {
+        "appName": "App"
+      },
+      "bg": {
+        "appName": "App"
+      },
+      "bh": {
+        "appName": "App"
+      },
+      "bi": {
+        "appName": "App"
+      },
+      "bj": {
+        "appName": "App"
+      },
+      "bk": {
+        "appName": "App"
+      },
+      "bl": {
+        "appName": "App"
+      },
+      "bm": {
+        "appName": "App"
+      },
+      "bn": {
+        "appName": "App"
+      },
+      "bo": {
+        "appName": "App"
+      },
+      "bp": {
+        "appName": "App"
+      },
+      "bq": {
+        "appName": "App"
+      },
+      "br": {
+        "appName": "App"
+      },
+      "bs": {
+        "appName": "App"
+      },
+      "bt": {
+        "appName": "App"
+      },
+      "bu": {
+        "appName": "App"
+      },
+      "bv": {
+        "appName": "App"
+      },
+      "bw": {
+        "appName": "App"
+      },
+      "bx": {
+        "appName": "App"
+      },
+      "by": {
+        "appName": "App"
+      },
+      "bz": {
+        "appName": "App"
+      },
+      "ca": {
+        "appName": "App"
+      },
+      "cb": {
+        "appName": "App"
+      },
+      "cc": {
+        "appName": "App"
+      },
+      "cd": {
+        "appName": "App"
+      },
+      "ce": {
+        "appName": "App"
+      },
+      "cf": {
+        "appName": "App"
+      },
+      "cg": {
+        "appName": "App"
+      },
+      "ch": {
+        "appName": "App"
+      },
+      "ci": {
+        "appName": "App"
+      },
+      "cj": {
+        "appName": "App"
+      },
+      "ck": {
+        "appName": "App"
+      },
+      "cl": {
+        "appName": "App"
+      }
+    }
+  }
+}
