@@ -275,6 +275,44 @@ function sameDefinitions(a: Identity, b: Identity): boolean {
   return a.digest === b.digest && deepEqual(a.parts, b.parts);
 }
 
+/**
+ * The most parts the record of an update names one by one. An app may
+ * include up to 1024 definitions; the record's `partsChanged` counts every
+ * part that changed, and `parts` lists the first of them by path.
+ */
+const MAX_RECORDED_PARTS = 32;
+
+/** The parts of an identity, read as stored: an identity stored without parts has none. */
+function partsOf(identity: Identity | undefined): Identity['parts'] {
+  return identity !== undefined && isObject(identity.parts) ? identity.parts : {};
+}
+
+/**
+ * Every part whose resolved definition differs between two identities,
+ * in order of path: its path, and the `id`, version and digest before and
+ * after. A part that is new has only the members after; one that is gone,
+ * only those before.
+ */
+function changedParts(from: Identity['parts'], to: Identity['parts']): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (const path of [...new Set([...Object.keys(from), ...Object.keys(to)])].sort()) {
+    const a = Object.hasOwn(from, path) ? from[path] : undefined;
+    const b = Object.hasOwn(to, path) ? to[path] : undefined;
+    if (a?.digest === b?.digest) continue;
+    out.push({
+      part: path.split('.'),
+      ...(a === undefined ? {} : { fromId: a.id, fromVersion: a.version, fromDigest: a.digest }),
+      ...(b === undefined ? {} : { toId: b.id, toVersion: b.version, toDigest: b.digest }),
+    });
+  }
+  return out;
+}
+
+/** One digest for the parts an instance resolved: of the path and digest of each, in order of path. */
+function partsDigest(parts: Identity['parts']): string {
+  return digestSync(Object.keys(parts).sort().map((path) => [path, parts[path]!.digest]));
+}
+
 function itemName(node: AppNode, name: string): string {
   return [...node.path, name].join('.');
 }
@@ -921,11 +959,20 @@ async function loadLocked(h: HostServices, linked: Linked, diagnostics: Diagnost
       }
     }
     if (updating) {
+      const partChanges = changedParts(partsOf(runningIdentity), identity.parts);
       loadAuditor.record({
         kind: 'update',
         principal,
         cause: loadRecord,
-        data: { check: 'definition', fromVersion: runningIdentity?.version ?? null, fromDigest: runningIdentity?.digest ?? null, toVersion: identity.version, toDigest: identity.digest },
+        data: {
+          check: 'definition',
+          fromVersion: runningIdentity?.version ?? null,
+          fromDigest: runningIdentity?.digest ?? null,
+          toVersion: identity.version,
+          toDigest: identity.digest,
+          parts: partChanges.slice(0, MAX_RECORDED_PARTS),
+          partsChanged: partChanges.length,
+        },
       });
     }
     // Declare what the instance asks for now. A change is the owner's (an update), or the host's own (a provider or configuration it binds changed).
@@ -1032,16 +1079,21 @@ async function loadLocked(h: HostServices, linked: Linked, diagnostics: Diagnost
     return answered.declined === undefined || result.ok ? result : { ...result, declined: answered.declined };
   }
 
-  // The definition changed since this person last used the instance.
+  // The definition changed since this person last used the instance: the app's own, or a part's. `$seen` holds the
+  // app's digest, its version and one digest of its parts (`partsDigest`). An entry kept without `parts` holds the
+  // app's own digest alone: it tells of a change of that digest only, and is then kept again with the parts.
   let changed: DefinitionChange | undefined;
   const seenKey = inst.storageKey(inst.root, '$seen', 'user', place);
   const seen = await inst.load(seenKey);
   const seenDigest = own(seen?.value, 'digest');
-  if (typeof seenDigest === 'string' && seenDigest !== identity.digest && !(updating && isPerson(ownerRef))) {
+  const seenParts = own(seen?.value, 'parts');
+  const nowParts = partsDigest(identity.parts);
+  const differs = typeof seenDigest === 'string' && (seenDigest !== identity.digest || (typeof seenParts === 'string' && seenParts !== nowParts));
+  if (differs && !(updating && isPerson(ownerRef))) {
     const fromVersion = own(seen?.value, 'version');
     changed = { fromVersion: typeof fromVersion === 'string' ? fromVersion : null, toVersion: identity.version };
   }
-  if (seenDigest !== identity.digest) await inst.saveInternal(seenKey, () => ({ digest: identity.digest, version: identity.version }));
+  if (seenDigest !== identity.digest || seenParts !== nowParts) await inst.saveInternal(seenKey, () => ({ digest: identity.digest, version: identity.version, parts: nowParts }));
 
   await inst.startSessionTimers(session);
   inst.grantsChanged();
