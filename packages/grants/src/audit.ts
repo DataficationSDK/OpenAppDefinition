@@ -232,8 +232,9 @@ export function keptForLife(record: { app: AppRef | null; kind: AuditKind; data:
 /**
  * Which members of a record's `data` an outline keeps, per kind. Only
  * values that are short strings, numbers, booleans, `null` or short lists
- * of short strings are kept, so no input, output or message can pass
- * through a name listed here.
+ * of short strings are kept (and the short lists of entries
+ * `OUTLINE_ENTRIES` names, each entry cut down to such values), so no
+ * input, output or message can pass through a name listed here.
  */
 export const OUTLINE_FIELDS: Readonly<Record<AuditKind, readonly string[]>> = {
   action: ['action', 'part', 'phase'],
@@ -247,12 +248,30 @@ export const OUTLINE_FIELDS: Readonly<Record<AuditKind, readonly string[]>> = {
   timer: ['rule', 'flow', 'source', 'part', 'every', 'after'],
   state: ['bind', 'entry', 'part', 'discarded', 'offline'],
   lifecycle: ['event', 'phase', 'definition', 'version', 'request', 'part'],
-  update: ['check', 'requests', 'fromVersion', 'fromDigest', 'toVersion', 'toDigest'],
+  update: ['check', 'requests', 'fromVersion', 'fromDigest', 'toVersion', 'toDigest', 'parts', 'partsChanged'],
   access: ['check'],
   'grant.issue': ['check', 'request', 'part', 'personal', 'capability', 'module', 'byUse', 'contained'],
   'grant.delegate': ['check', 'request', 'part'],
   'grant.deny': ['check', 'request', 'part', 'personal', 'capability', 'operation', 'scope', 'module', 'action', 'resource', 'decision', 'answered'],
   'grant.revoke': ['request', 'part', 'withdrawn', 'forgotten', 'replaced', 'declined'],
+};
+
+/**
+ * Members of `OUTLINE_FIELDS` that hold a list of entries rather than one
+ * value, per kind, with the members an outline keeps of each entry. The
+ * list is kept only when it is short and every entry holds each of those
+ * members as a value an outline keeps; each entry is then cut down to them.
+ *
+ * Of the parts an update changed, an outline keeps each part's path, as
+ * `part` names a part in every other kind: an update says which parts of
+ * the app changed as it says which version the app went to. The `id`,
+ * version and digest each part resolved to before and after stay in the
+ * full record: for a part carried in the app's file they are what the file
+ * claims, and an outline says what happened and where, not what a part
+ * claims to be.
+ */
+const OUTLINE_ENTRIES: Readonly<Partial<Record<AuditKind, Readonly<Record<string, readonly string[]>>>>> = {
+  update: { parts: ['part'] },
 };
 
 const OUTLINE_STRING = 256;
@@ -266,13 +285,35 @@ function outlineValue(v: unknown): boolean {
   return Array.isArray(v) && v.length <= OUTLINE_LIST && v.every((x) => typeof x === 'string' && x.length <= OUTLINE_STRING);
 }
 
+/** A list of entries cut down to `keep` in each, or undefined when it is not one an outline keeps. */
+function outlineEntries(v: unknown, keep: readonly string[]): Record<string, unknown>[] | undefined {
+  if (!Array.isArray(v) || v.length > OUTLINE_LIST) return undefined;
+  const out: Record<string, unknown>[] = [];
+  for (const entry of v) {
+    if (!isPlainObject(entry)) return undefined;
+    const cut: Record<string, unknown> = {};
+    for (const key of keep) {
+      const x = own(entry, key);
+      if (x === undefined || !outlineValue(x)) return undefined;
+      cut[key] = Array.isArray(x) ? [...x] : x;
+    }
+    out.push(cut);
+  }
+  return out;
+}
+
 /** The outline of a record (core section 15). */
 export function outline(r: AuditRecord): AuditOutline {
   const data: Record<string, unknown> = {};
   if (isPlainObject(r.data)) {
+    const entries = OUTLINE_ENTRIES[r.kind];
     for (const key of OUTLINE_FIELDS[r.kind]) {
       const v = own(r.data, key);
-      if (v !== undefined && outlineValue(v)) data[key] = Array.isArray(v) ? [...v] : v;
+      if (v === undefined) continue;
+      if (entries !== undefined && Object.hasOwn(entries, key)) {
+        const list = outlineEntries(v, entries[key] as readonly string[]);
+        if (list !== undefined) data[key] = list;
+      } else if (outlineValue(v)) data[key] = Array.isArray(v) ? [...v] : v;
     }
   }
   const out: AuditOutline = { id: r.id, outline: true, at: r.at, app: r.app, kind: r.kind, data, outcome: r.outcome };

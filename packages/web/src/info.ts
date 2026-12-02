@@ -308,6 +308,32 @@ function timesWords(entry: { count?: unknown; until?: unknown }): string {
   return `, ${n} times${until}`;
 }
 
+/** The most names of changed parts one activity line gives; the rest are counted. */
+const PARTS_NAMED = 3;
+
+/**
+ * The parts an update record says changed: how many in all (`partsChanged`,
+ * else the length of `parts`) and the names of the first few, each the path
+ * of a part joined with ` › ` (one name for a part of the app, the whole
+ * path for a part of a part). In full and in outline alike: an outline keeps
+ * each entry's `part` and the count. Null for a record written before
+ * updates named their parts, or one in which no part changed.
+ */
+function changedParts(data: Record<string, unknown>): { count: number; names: string[] } | null {
+  const list = Array.isArray(data['parts']) ? (data['parts'] as unknown[]) : undefined;
+  const total = data['partsChanged'];
+  if (list === undefined && total === undefined) return null;
+  const names: string[] = [];
+  for (const entry of list ?? []) {
+    const path = entry !== null && typeof entry === 'object' ? (entry as { part?: unknown }).part : undefined;
+    if (!Array.isArray(path) || path.length === 0 || !path.every((s) => typeof s === 'string' && s !== '')) continue;
+    if (names.length < PARTS_NAMED) names.push(path.join(' › '));
+  }
+  const listed = list?.length ?? 0;
+  const count = Math.max(typeof total === 'number' && Number.isSafeInteger(total) ? total : 0, listed, names.length);
+  return count === 0 ? null : { count, names };
+}
+
 /** Why something the app would have done next did not run. */
 const CASCADE_WORDS = 'because one change set off too many others';
 
@@ -400,8 +426,21 @@ function activityPhrase(e: Elements, entry: AuditEntry | AuditView, you: string 
       if (request === undefined || data['answered'] !== true) return null;
       return outline ? phrase(idText(e, request, 60), ' was declined') : phrase(`${who} declined `, idText(e, request, 60));
     }
-    case 'update':
-      return str('toVersion') === undefined ? null : phrase(`The app was updated to version ${clean(str('toVersion'), 40)}`);
+    case 'update': {
+      const version = str('toVersion');
+      if (version === undefined) return null;
+      const updated = `The app was updated to version ${clean(version, 40)}`;
+      const parts = changedParts(data);
+      if (parts === null) return phrase(updated);
+      // The app's digest says whether the app itself changed: its version may be the same either way.
+      const from = str('fromDigest');
+      const alone = from !== undefined && from === str('toDigest');
+      const subject = parts.count === 1 ? `${alone ? 'An' : 'an'} app it includes changed` : `${parts.count} apps it includes changed`;
+      const names: (string | Node)[] = [];
+      parts.names.forEach((name, i) => names.push(i === 0 ? ': ' : ', ', idText(e, name, 120)));
+      if (parts.count > parts.names.length && parts.names.length > 0) names.push(` and ${parts.count - parts.names.length} more`);
+      return alone ? phrase(subject, ...names) : phrase(updated, ', and ', subject, ...names);
+    }
     case 'lifecycle': {
       const ev = str('event');
       if (ev === 'install') return phrase('The app was installed');

@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { digestBytesSync, digestSync, encodeBase64, withIncluded } from '@openappdefinition/core';
 import type { AssetEntry } from '@openappdefinition/core';
 import { loadSource, runApp } from '../src/index.ts';
+import { keptUnlessFailed } from '../src/run.ts';
 import { HeadlessPage, addressOf, counterDefinition, logger, raw, tempDir, writeApp } from './helpers.ts';
 import { carriedTrip, registryOf, tripApps, writeSeparate } from './carried-fixture.ts';
 import { gif } from '../../core/test/pictures.ts';
@@ -78,6 +79,35 @@ test('an app that includes nothing is offered as before, and one that includes o
   writeFileSync(join(dir, 'badge.oad.json'), JSON.stringify(apps.badge));
   const card = await saved(t, writeApp(dir, apps.card, 'card'));
   assert.deepEqual(card.offered, { name: 'com.example.trip.card.oad.json', included: 1 });
+});
+
+test('what the file will hold is worked out once and kept, but a failure is not kept: the next reading works it out again', async () => {
+  let tries = 0;
+  const holds = keptUnlessFailed(async () => {
+    tries++;
+    if (tries === 1) throw new Error('the source of a picture could not be read');
+    return { included: 2 };
+  });
+  // Two readings while the first try is under way share it, and both hear that it failed.
+  const [a, b] = await Promise.allSettled([holds(), holds()]);
+  assert.equal(a.status, 'rejected');
+  assert.equal(b.status, 'rejected');
+  assert.match(String((a as PromiseRejectedResult).reason), /could not be read/);
+  assert.equal(tries, 1);
+  // The next reading tries again, and what it works out is kept.
+  assert.deepEqual(await holds(), { included: 2 });
+  assert.deepEqual(await holds(), { included: 2 });
+  assert.equal(tries, 2);
+  // Work that throws before it returns a promise fails the reading the same way, and is not kept either.
+  let calls = 0;
+  const sync = keptUnlessFailed((): Promise<number> => {
+    calls++;
+    if (calls === 1) throw new Error('at once');
+    return Promise.resolve(7);
+  });
+  await assert.rejects(sync(), /at once/);
+  assert.equal(await sync(), 7);
+  assert.equal(calls, 2);
 });
 
 test('when the copies cannot be carried together, the file is the app as before, and App info says why before the press', async (t) => {

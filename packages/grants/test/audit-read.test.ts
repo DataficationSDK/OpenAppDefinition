@@ -170,6 +170,36 @@ describe('who reads the audit log', () => {
     assert.deepEqual((views[0] as { data: unknown }).data, {});
   });
 
+  it('an outline of an update keeps how many parts changed and the path of each, not what each part resolved to', () => {
+    const { log } = clocked();
+    const D = (n: number): string => `sha256:${String(n).repeat(64)}`;
+    const parts = [
+      { part: ['card'], fromId: 'com.example.card', fromVersion: '1.0.0', fromDigest: D(1), toId: 'com.example.card', toVersion: '1.0.0', toDigest: D(2) },
+      { part: ['mid', 'badge'], toId: 'com.example.badge', toVersion: '2.0.0', toDigest: D(3) },
+    ];
+    const data = { check: 'definition', fromVersion: '1.0.0', fromDigest: D(4), toVersion: '1.0.0', toDigest: D(4), parts, partsChanged: 40 };
+    const update = log.append(rec({ kind: 'update', principal: alice, data }));
+    const member = { app: APP, id: 'bob', kind: 'person', standing: 'member', fullAccess: false } as const;
+    assert.deepEqual(log.readFor(APP, member).find((v) => v.id === update.id), {
+      id: update.id, outline: true, at: START, app: APP, kind: 'update', outcome: 'ok',
+      data: { check: 'definition', fromVersion: '1.0.0', fromDigest: D(4), toVersion: '1.0.0', toDigest: D(4), parts: [{ part: ['card'] }, { part: ['mid', 'badge'] }], partsChanged: 40 },
+    });
+    // The owner reads the record whole.
+    assert.deepEqual((log.readFor(APP, { ...member, id: 'alice', standing: 'owner', fullAccess: true }).find((v) => v.id === update.id) as { data: unknown }).data, data);
+    // A list an outline cannot keep whole is left out, and the count stays.
+    const kept = (extra: Record<string, unknown>): Record<string, unknown> => {
+      const r = log.append(rec({ kind: 'update', principal: alice, data: { check: 'definition', partsChanged: 1, ...extra } }));
+      return (log.readFor(APP, member).find((v) => v.id === r.id) as { data: Record<string, unknown> }).data;
+    };
+    assert.deepEqual(kept({ parts: [{ part: ['card'], note: 'secret' }] }), { check: 'definition', parts: [{ part: ['card'] }], partsChanged: 1 });
+    assert.deepEqual(kept({ parts: [{ part: ['card'] }, { part: [{ x: 'secret' }] }] }), { check: 'definition', partsChanged: 1 });
+    assert.deepEqual(kept({ parts: [{ part: ['card'] }, 'secret'] }), { check: 'definition', partsChanged: 1 });
+    assert.deepEqual(kept({ parts: [{ fromId: 'secret' }] }), { check: 'definition', partsChanged: 1 });
+    assert.deepEqual(kept({ parts: Array.from({ length: 33 }, () => ({ part: ['card'] })) }), { check: 'definition', partsChanged: 1 });
+    assert.deepEqual(kept({ parts: { part: ['card'] } }), { check: 'definition', partsChanged: 1 });
+    assert.deepEqual(kept({ parts: [], partsChanged: 'secret'.repeat(50) }), { check: 'definition', parts: [] });
+  });
+
   it('a principal filter matches only records given in full, so an outline never says who acted', () => {
     const s = scene();
     const asBob = s.h.log.readFor(APP, reader(s.h, bob), { principal: 'alice' });

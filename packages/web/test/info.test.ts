@@ -161,6 +161,45 @@ test('activity lines: records that stand for several, cascades cut short, droppe
   assert.equal(hostile.querySelector('code')?.textContent, '<img src=x onerror=alert(1)>evil');
 });
 
+test('an update says whether the app changed, which apps it includes changed, or both, and reads the same in full and in outline', () => {
+  const w = new Window({ url: 'http://localhost/' });
+  windows.push(w);
+  const e = elements(w.document as unknown as Document);
+  const A = 'sha256:' + 'a'.repeat(64);
+  const B = 'sha256:' + 'b'.repeat(64);
+  const part = (...path: string[]) => ({ part: path, fromId: `com.example.${path.at(-1)}`, fromVersion: '1.0.0', fromDigest: A, toId: `com.example.${path.at(-1)}`, toVersion: '1.0.0', toDigest: B });
+  const record = (id: string, data: Record<string, unknown>): AuditRecord => ({ id, at: '2026-11-22T10:00:00Z', app: { id: 'com.example.trip', instance: 'i1' }, kind: 'update', outcome: 'ok', principal: { id: 'alice', kind: 'person' }, data: { check: 'definition', fromVersion: '1.0.0', fromDigest: A, ...data } });
+  const cases: [AuditRecord, string][] = [
+    // The app alone changed.
+    [record('u1', { toVersion: '1.1.0', toDigest: B, parts: [], partsChanged: 0 }), 'The app was updated to version 1.1.0'],
+    // Another app it includes, with the app the same and its version too.
+    [record('u2', { toVersion: '1.0.0', toDigest: A, parts: [part('card')], partsChanged: 1 }), 'An app it includes changed: card'],
+    [record('u3', { toVersion: '1.0.0', toDigest: A, parts: [part('card'), part('map'), part('savings')], partsChanged: 3 }), '3 apps it includes changed: card, map, savings'],
+    // More than are named: the first few by name, a part of a part by its path, and how many more.
+    [record('u4', { toVersion: '1.0.0', toDigest: A, parts: [part('card'), part('card', 'badge'), part('map'), part('savings'), part('weather')], partsChanged: 40 }), '40 apps it includes changed: card, card › badge, map and 37 more'],
+    // Both: the version may be the same when the app changed, so its digest decides.
+    [record('u5', { toVersion: '1.1.0', toDigest: B, parts: [part('card')], partsChanged: 1 }), 'The app was updated to version 1.1.0, and an app it includes changed: card'],
+    [record('u6', { toVersion: '1.0.0', toDigest: B, parts: [part('card'), part('map')], partsChanged: 2 }), 'The app was updated to version 1.0.0, and 2 apps it includes changed: card, map'],
+    // A record written before updates named their parts reads as it always did.
+    [record('u7', { toVersion: '1.1.0', toDigest: B }), 'The app was updated to version 1.1.0'],
+    [record('u8', { toVersion: '1.0.0', toDigest: A }), 'The app was updated to version 1.0.0'],
+  ];
+  for (const [r, expected] of cases) {
+    assert.equal(activityLine(e, r, 'alice')?.textContent, expected, r.id);
+    assert.equal(activityLine(e, outline(r), 'alice')?.textContent, expected, `${r.id} in outline`);
+  }
+  // Names come from the files, so they are shown as identifiers, as every name an app chose is.
+  const hostile = activityLine(e, record('u9', { toVersion: '1.0.0', toDigest: A, parts: [part('<img src=x onerror=alert(1)>\u202eevil')], partsChanged: 1 }), 'alice') as HTMLElement;
+  assert.equal(hostile.querySelector('img'), null);
+  assert.deepEqual(Array.from(hostile.querySelectorAll('code')).map((c) => c.textContent), ['<img src=x onerror=alert(1)>evil']);
+  assert.equal(hostile.querySelector('code')?.getAttribute('dir'), 'ltr');
+  // Only a count, with no names an outline could keep: how many, and nothing stands in for the names.
+  const unnamed = { ...record('u10', { toVersion: '1.0.0', toDigest: A, partsChanged: 2 }) };
+  assert.equal(activityLine(e, unnamed, 'alice')?.textContent, '2 apps it includes changed');
+  // A change of the declared requests, which the grant store records as an update, is not a line, as before.
+  assert.equal(activityLine(e, { ...record('u11', {}), data: { check: 'declare', requests: ['readTickets'] } }, 'alice'), null);
+});
+
 test('a drop, a discarded write and a read cut short read the same in full and in outline, as the grant store outlines them', () => {
   const w = new Window({ url: 'http://localhost/' });
   windows.push(w);

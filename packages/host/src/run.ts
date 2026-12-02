@@ -420,6 +420,25 @@ function readLimits(limits: Partial<RunLimits> | undefined): RunLimits {
   return out;
 }
 
+/**
+ * Work done once and its result kept while it holds: every reading gets the
+ * same promise, until that promise fails. A failure reaches whoever waits
+ * for it then and is not kept, so the next reading does the work again.
+ */
+export function keptUnlessFailed<T>(work: () => Promise<T>): () => Promise<T> {
+  let kept: Promise<T> | undefined;
+  return () => {
+    if (kept === undefined) {
+      const attempt = Promise.resolve().then(work);
+      kept = attempt;
+      attempt.catch(() => {
+        if (kept === attempt) kept = undefined;
+      });
+    }
+    return kept;
+  };
+}
+
 /** A log that never throws and never sees more than one line at a time. */
 export function safeLog(log: ((line: string, kind?: LogKind) => void) | undefined): (line: string, kind?: LogKind) => void {
   return (line, kind) => {
@@ -723,8 +742,14 @@ class AppServer {
   private readonly source: LoadedSource;
   /** The bytes of the pictures this run's definitions carry, then those of the asset source, checked against each entry. */
   private readonly pictures: AssetBytes;
-  /** What the file Download writes holds besides the app, once worked out. */
-  private holds: Promise<DownloadHolds> | undefined;
+  /**
+   * What the file Download writes holds besides the app, for the words under
+   * the button: worked out once for this run, and again at the next reading
+   * when working it out failed.
+   */
+  private readonly downloadHolds = keptUnlessFailed<DownloadHolds>(() =>
+    this.downloadFile().then((f) => ({ included: f.included, ...(f.notCarried === undefined ? {} : { notCarried: f.notCarried }) })),
+  );
   /** The parts whose definition came with the file, by path joined with dots: the page is told so with their requests. */
   private readonly carried: ReadonlySet<string>;
   private readonly data: AppData;
@@ -1849,12 +1874,6 @@ class AppServer {
     }
     if (!written.ok) return notCarried(written.problems);
     return { definition: written.definition, included: written.carried.filter((c) => c.kind === 'definition').length };
-  }
-
-  /** What the file Download writes holds besides the app, worked out once for this run, for the words under the button. */
-  private downloadHolds(): Promise<DownloadHolds> {
-    this.holds ??= this.downloadFile().then((f) => ({ included: f.included, ...(f.notCarried === undefined ? {} : { notCarried: f.notCarried }) }));
-    return this.holds;
   }
 
   /**
