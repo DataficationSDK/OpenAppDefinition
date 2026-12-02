@@ -291,3 +291,47 @@ test('text from the app is cleaned and bounded, and drawn as text: a long axis t
   assert.ok((fig.querySelector('.oad-c-bar')?.getAttribute('aria-label') ?? '').length < 120, 'the unit is bounded');
   await p.close();
 });
+
+test('a name in Chinese or Japanese writing is given the room its characters take: bars on their side begin after it, and a longer one wraps and is cut', async () => {
+  // Twenty characters, each as wide as the text is high: 11 pixels.
+  const name = '北部地域の売掛金と回収および提携先の管理';
+  const p = paint(chartView({ orientation: 'horizontal', items: [{ week: name, hours: 3 }, { week: 'IT', hours: 5 }] }), { locale: 'en-US' });
+  let tick = p.el('/c').querySelector('.oad-c-chart-name-tick') as SVGElement;
+  assert.equal(tick.textContent, name, 'the name is drawn whole, on one line');
+  assert.ok(num(tick, 'x') >= [...name].length * 11, `the name ends at ${num(tick, 'x')} and is ${[...name].length * 11} pixels long`);
+  const long = name.repeat(3);
+  p.session.push(chartView({ orientation: 'horizontal', items: [{ week: long, hours: 3 }, { week: 'IT', hours: 5 }] }));
+  await settle();
+  tick = p.el('/c').querySelector('.oad-c-chart-name-tick') as SVGElement;
+  const lines = Array.from(tick.querySelectorAll('tspan')).map((t) => t.textContent ?? '');
+  assert.equal(lines.length, 2);
+  assert.ok(lines[1]!.endsWith('…'));
+  assert.ok(long.startsWith(lines[0]! + lines[1]!.slice(0, -1)), 'the two lines are the start of the name');
+  for (const line of lines) assert.ok(num(tick, 'x') >= [...line].length * 11, `${line} ends at ${num(tick, 'x')} and is ${[...line].length * 11} pixels long`);
+  assert.equal(tick.querySelector('title')?.textContent, long);
+  await p.close();
+});
+
+test('a name is cut between written characters, and a mark written on a letter takes no room', async () => {
+  // Two picture characters joined into one: a cut never parts them.
+  const pair = String.fromCodePoint(0x1f468, 0x200d, 0x1f469);
+  const p = paint(chartView({ orientation: 'horizontal', items: [{ week: `A${pair.repeat(23)}`, hours: 3 }, { week: 'IT', hours: 5 }] }), { locale: 'en-US' });
+  const tick = p.el('/c').querySelector('.oad-c-chart-name-tick') as SVGElement;
+  const lines = Array.from(tick.querySelectorAll('tspan')).map((t) => t.textContent ?? '');
+  assert.equal(lines.length, 2);
+  assert.equal((lines[0]!.length - 1) % pair.length, 0, 'the first line ends after a whole picture');
+  assert.ok(lines[0]!.length > 1 + pair.length);
+  assert.ok(lines[1]!.endsWith('…'));
+  assert.equal((lines[1]!.length - 1) % pair.length, 0, 'the second line is cut after a whole picture');
+  // Arabic written with its vowel marks: as many characters as the plain name beside it, half of them marks on a letter.
+  const voweled = 'اَلْعَرَبِيَّةُ الْفُصْحَى';
+  const marks = [...voweled].filter((c) => /\p{M}/u.test(c)).length;
+  assert.ok(marks >= 10, 'the name is written with its marks');
+  const plain = 'x'.repeat([...voweled].length);
+  p.session.push(chartView({ items: [{ week: voweled, hours: 3 }, { week: plain, hours: 5 }, { week: 'IT', hours: 2 }] }));
+  await settle();
+  const names = texts(p.el('/c'), '.oad-c-chart-axis .oad-c-chart-tick');
+  assert.ok(names.some((t) => t.includes(voweled)), `the name written with marks is drawn whole: ${JSON.stringify(names)}`);
+  assert.ok(names.some((t) => t.startsWith('xxx') && t.endsWith('…')), `a plain name of as many characters is cut: ${JSON.stringify(names)}`);
+  await p.close();
+});

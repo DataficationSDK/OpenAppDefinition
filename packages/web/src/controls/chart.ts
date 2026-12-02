@@ -65,26 +65,84 @@ const MAX_POINTS = 2000;
 /** The width the drawing allows for one character of its 11 pixel text. */
 const CH = 6.6;
 
-/** Text of at most `most` characters, cut with an ellipsis. */
+/** Whether a character is written the full height of the text: Chinese, Japanese and Korean writing, full-width forms and picture characters. */
+const fullWidth = (cp: number): boolean =>
+  (cp >= 0x1100 && cp <= 0x115f) ||
+  (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
+  (cp >= 0xac00 && cp <= 0xd7a3) ||
+  (cp >= 0xf900 && cp <= 0xfaff) ||
+  (cp >= 0xfe30 && cp <= 0xfe4f) ||
+  (cp >= 0xff00 && cp <= 0xff60) ||
+  (cp >= 0xffe0 && cp <= 0xffe6) ||
+  (cp >= 0x1f300 && cp <= 0x1faff) ||
+  (cp >= 0x20000 && cp <= 0x3fffd);
+
+/** A character that takes no room of its own: a mark written on another character, or a formatting character. */
+const NO_ROOM = /[\p{Mn}\p{Me}\p{Cf}]/u;
+
+/**
+ * The room a text takes in the drawing, in thirds of `CH`: three for a
+ * character of Latin text, five for one written the full height of the text
+ * (11 pixels), none for a mark written on another character. Whole numbers,
+ * so that no comparison rests on a rounded fraction.
+ */
+function thirds(text: string): number {
+  let room = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) as number;
+    room += cp < 0x300 ? 3 : fullWidth(cp) ? 5 : NO_ROOM.test(ch) ? 0 : 3;
+  }
+  return room;
+}
+
+/** The room a text takes in the drawing, counted in characters of its Latin text: a text of plain Latin letters takes one for each. */
+const roomOf = (text: string): number => thirds(text) / 3;
+
+let segmenter: Intl.Segmenter | null | undefined;
+
+/** The characters of a text as they are written: a letter with its marks is one, and so is a picture character made of several. */
+function written(text: string): string[] {
+  if (segmenter === undefined) {
+    try {
+      const Segmenter = (Intl as { Segmenter?: typeof Intl.Segmenter }).Segmenter;
+      segmenter = Segmenter === undefined ? null : new Segmenter(undefined, { granularity: 'grapheme' });
+    } catch {
+      segmenter = null;
+    }
+  }
+  return segmenter === null ? [...text] : Array.from(segmenter.segment(text), (s) => s.segment);
+}
+
+/** The start of a text that takes at most `most` characters' room, ending between two written characters; it holds at least one. */
+function startOf(text: string, most: number): string {
+  let kept = '';
+  let room = 0;
+  for (const ch of written(text)) {
+    room += thirds(ch);
+    if (kept !== '' && room > most * 3) break;
+    kept += ch;
+  }
+  return kept;
+}
+
+/** Text that takes at most `most` characters' room, cut with an ellipsis. */
 function cut(text: string, most: number): string {
-  const chars = [...text];
   const n = Math.max(2, most);
-  return chars.length <= n ? text : `${chars.slice(0, n - 1).join('').trimEnd()}…`;
+  return roomOf(text) <= n ? text : `${startOf(text, n - 1).trimEnd()}…`;
 }
 
 /** Text cut to about `px` pixels of the drawing's text. */
 const fit = (text: string, px: number): string => cut(text, Math.floor(px / CH));
 
-/** A name in at most two lines of at most `most` characters, broken between words where it can be; the second line is cut with an ellipsis. */
+/** A name in at most two lines of at most `most` characters' room, broken between words where it can be; the second line is cut with an ellipsis. */
 function wrapName(name: string, most: number): string[] {
-  const chars = [...name];
-  if (chars.length <= most) return [name];
+  if (roomOf(name) <= most) return [name];
   const words = name.split(/\s+/).filter((w) => w !== '');
   const lines: string[] = [];
   let line = '';
   for (const word of words) {
     const next = line === '' ? word : `${line} ${word}`;
-    if ([...next].length <= most || line === '') {
+    if (roomOf(next) <= most || line === '') {
       line = next;
       continue;
     }
@@ -92,9 +150,12 @@ function wrapName(name: string, most: number): string[] {
     line = word;
   }
   if (line !== '') lines.push(line);
-  const first = [...(lines[0] ?? '')];
+  const first = lines[0] ?? '';
   // A first word longer than the line is broken where the line ends.
-  if (first.length > most) return [first.slice(0, most).join(''), cut(first.slice(most).join('') + (lines.length > 1 ? ` ${lines.slice(1).join(' ')}` : ''), most)];
+  if (roomOf(first) > most) {
+    const head = startOf(first, most);
+    return [head, cut(first.slice(head.length) + (lines.length > 1 ? ` ${lines.slice(1).join(' ')}` : ''), most)];
+  }
   if (lines.length <= 1) return [lines[0] ?? ''];
   const rest = lines.slice(1).join(' ');
   return [lines[0] as string, cut(rest, most)];
@@ -376,7 +437,7 @@ export const chart: ControlRenderer = (ctx) => {
     const left = Math.min(90, 12 + Math.max(...ticks.map((t) => tickText(t).length)) * 7.5);
     const band0 = (W - left - 12) / Math.max(1, n);
     // Category names are turned only when the longest would not fit under its own bar.
-    const longest = Math.max(0, ...d.categories.map((c) => [...c].length));
+    const longest = Math.max(0, ...d.categories.map(roomOf));
     const rotate = d.kind !== 'scatter' && Math.min(longest, 16) * 7 > band0 - 6;
     const bottom = (rotate ? 70 : 34) + extraBottom;
     const top = 12 + extraTop;
@@ -417,7 +478,7 @@ export const chart: ControlRenderer = (ctx) => {
       const maxChars = rotate ? 14 : Math.max(4, Math.floor(band / 7.5));
       d.categories.forEach((c, i) => {
         if (i % every !== 0) return;
-        const label = [...c].length > maxChars ? `${[...c].slice(0, maxChars - 1).join('')}…` : c;
+        const label = roomOf(c) > maxChars ? `${startOf(c, maxChars - 1)}…` : c;
         const xx = r1(xCat(i));
         const yy = H - bottom + 18;
         axis.append(s('text', { class: 'oad-c-chart-tick', attrs: rotate ? { x: xx, y: yy - 6, 'text-anchor': 'end', transform: `rotate(-40 ${xx} ${yy - 6})` } : { x: xx, y: yy, 'text-anchor': 'middle' } }, isolated(label)));
@@ -507,7 +568,7 @@ export const chart: ControlRenderer = (ctx) => {
       const room = plotW * 0.7;
       const compact = Math.abs(dom.max) >= 10000 || Math.abs(dom.min) >= 10000;
       const words = goalWords(d, compact);
-      const labelW = Math.min(room, [...words].length * CH) + 8;
+      const labelW = Math.min(room, roomOf(words) * CH) + 8;
       let reachAbove = false;
       let reachBelow = false;
       d.values.forEach((row, i) => {
@@ -560,7 +621,7 @@ export const chart: ControlRenderer = (ctx) => {
       const m = pen.measureText(text).width;
       if (Number.isFinite(m) && m > 0) return m;
     }
-    return [...text].length * CH;
+    return roomOf(text) * CH;
   };
 
   /**
@@ -617,14 +678,14 @@ export const chart: ControlRenderer = (ctx) => {
     for (let t = dom.min; t <= dom.max + dom.step / 2; t += dom.step) ticks.push(Number(t.toPrecision(12)));
     const tickText = (t: number): string => ctx.format.number(t, d.format, d.currency ?? ctx.currency, { maximumFractionDigits: 2, compact: Math.abs(dom.max) >= 10000 || Math.abs(dom.min) >= 10000 });
     // Names take up to half the width when the longest then fits on one line, else two fifths; a phone keeps at least 72 pixels for them.
-    const longest = Math.max(...d.categories.slice(0, n).map((c) => [...c].length)) * CH;
+    const longest = Math.max(...d.categories.slice(0, n).map(roomOf)) * CH;
     const most = Math.max(8, Math.floor(Math.min(260, Math.max(72, W * (longest <= Math.min(260, W * 0.5) ? 0.5 : 0.4))) / CH));
     const names = d.categories.slice(0, n).map((c) => wrapName(c, most));
     const lines = Math.max(1, ...names.map((l) => l.length));
-    const nameW = Math.max(...names.flat().map((l) => [...l].length)) * CH;
+    const nameW = Math.max(...names.flat().map(roomOf)) * CH;
     const left = Math.round(Math.min(most * CH, nameW) + 12);
     const lastTick = tickText(ticks[ticks.length - 1] ?? 0);
-    const right = Math.max(12, Math.round(([...lastTick].length * CH) / 2 + 4));
+    const right = Math.max(12, Math.round((roomOf(lastTick) * CH) / 2 + 4));
     const plotW = W - left - right;
     const valueTitle = axisTitle(d);
     const top = 8 + (d.categoryLabel === '' ? 0 : 18) + (d.goal === undefined ? 0 : 18);
