@@ -180,7 +180,8 @@ function setup(c: Case, start: Def): { dir: string; file: string; patch: (name: 
   const t = tempDir();
   const file = join(t.dir, 'app', 'app.oad.json');
   writeJson(file, start);
-  (c.catalogs ?? []).forEach((catalog, i) => writeJson(join(t.dir, 'app', 'lib', `vendor-${i}.oadcatalog.json`), catalog));
+  // The catalogs folder beside the app's folder is read with the folders below it.
+  (c.catalogs ?? []).forEach((catalog, i) => writeJson(join(t.dir, 'catalogs', 'vendor', `vendor-${i}.oadcatalog.json`), catalog));
   return {
     dir: t.dir,
     file,

@@ -617,7 +617,26 @@ function answeredByCopy(carried: ReturnType<typeof carriedCopies>, ref: unknown)
   return typeof id === 'string' && typeof version === 'string' && carried.definition(id, version) !== undefined;
 }
 
-/** Adds the files named by relative `source` hints of `uses.definitions`, following the hints of what they add. */
+/**
+ * Whether the registry already holds a document of the kind, `id` and
+ * version of `doc`. A file a `source` hint names is added only when it does
+ * not: what the folders and the registry directories gave, or an earlier
+ * hint, is never replaced by what a hint names. Another version of that `id`
+ * is added as any document is.
+ */
+function heldAlready(registry: MemoryRegistry, doc: unknown): boolean {
+  const kind = documentKind(doc);
+  if (kind === undefined) return false;
+  const { id, version } = doc as { id?: unknown; version?: unknown };
+  return typeof id === 'string' && typeof version === 'string' && registry.versions(kind, id).includes(version);
+}
+
+/**
+ * Adds the files named by relative `source` hints of `uses.definitions`,
+ * following the hints of what they add. A file that holds a document of a
+ * kind, `id` and version the registry already has is passed over in
+ * silence, and its own hints are not followed.
+ */
 async function addSourceHints(registry: MemoryRegistry, definition: unknown, base: string, warnings: string[], pictures: Map<string, Uint8Array>): Promise<void> {
   const seen = new Set<string>();
   const queue: { doc: unknown; base: string }[] = [{ doc: definition, base }];
@@ -643,7 +662,9 @@ async function addSourceHints(registry: MemoryRegistry, definition: unknown, bas
       try {
         const s = statSync(path);
         if (!s.isFile() || s.size > MAX_DOCUMENT_BYTES) continue;
-        const included = admit(JSON.parse(await readFile(path, 'utf8')) as unknown, `the included definition ${q(path)}`, pictures, warnings);
+        const read = JSON.parse(await readFile(path, 'utf8')) as unknown;
+        if (heldAlready(registry, read)) continue;
+        const included = admit(read, `the included definition ${q(path)}`, pictures, warnings);
         if (included === undefined) continue;
         if (registry.tryAdd(included)) queue.push({ doc: included, base: dirname(path) });
         else warnings.push(`${q(path)} is not a definition with an id and a version`);
@@ -838,7 +859,13 @@ async function readConfinedJson(real: string, what: string, name: string, code: 
 }
 
 /** Adds a registry document read by its real path, named `name` in warnings. The document, or undefined when it was not added. */
-async function addConfinedDocument(registry: MemoryRegistry, real: string, name: string, kind: string, warnings: string[], pictures: Map<string, Uint8Array>): Promise<unknown> {
+/**
+ * Reads one registry document of a confined load and adds it, giving back
+ * what was added. With `hint`, the document is named by a `source` hint, and
+ * one of a kind, `id` and version the registry already has is passed over in
+ * silence (`heldAlready`).
+ */
+async function addConfinedDocument(registry: MemoryRegistry, real: string, name: string, kind: string, warnings: string[], pictures: Map<string, Uint8Array>, hint = false): Promise<unknown> {
   const read = await readInside(real);
   if ('problem' in read) {
     if (read.problem === 'too large') warnings.push(`${q(name)} is more than the ${limitWords(MAX_DOCUMENT_BYTES)} this host reads and was not read`);
@@ -852,6 +879,7 @@ async function addConfinedDocument(registry: MemoryRegistry, real: string, name:
     warnings.push(`${q(name)} is not valid JSON`);
     return undefined;
   }
+  if (hint && heldAlready(registry, doc)) return undefined;
   const admitted = admit(doc, q(name), pictures, warnings);
   if (admitted === undefined) return undefined;
   if (!registry.tryAdd(admitted)) {
@@ -1032,7 +1060,7 @@ async function addConfinedHints(registry: MemoryRegistry, definition: unknown, f
         passOver("leads outside the app's folder");
         continue;
       }
-      const included = await addConfinedDocument(registry, real, `the included definition ${shown}`, 'a definition', warnings, pictures);
+      const included = await addConfinedDocument(registry, real, `the included definition ${shown}`, 'a definition', warnings, pictures, true);
       if (included !== undefined) queue.push({ doc: included, base: dirname(real) });
     }
   }

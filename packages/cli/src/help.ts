@@ -79,13 +79,16 @@ is refused, with a message that says so; oad upgrade rewrites a 0.1 document.
 
 Every command looks up catalogs, design systems and included definitions the
 same way: an included definition or design system first among the copies the
-file carries ("included"); then the core catalog, the document's own folder,
-a "catalogs" folder beside that folder and every --registry directory; then
-the file a relative "source" hint of an included definition names (a path
-that ends in .oad.json, read from the folder of the document that holds the
-hint, and the hints of what it adds too, at most 32 files; never an address
-or an absolute path, and no hint for a reference a copy answers). A hint
-whose file is not there, cannot be read or holds another app is passed over.
+file carries ("included"); then the core catalog, the files directly in the
+document's own folder (not the folders below it), a "catalogs" folder beside
+that folder and every --registry directory (both with the folders below
+them); then the file a relative "source" hint of an included definition
+names (a path that ends in .oad.json, read from the folder of the document
+that holds the hint, and the hints of what it adds too, at most 32 files;
+never an address or an absolute path, and no hint for a reference a copy
+answers). A hint adds a document only when nothing found before it has the
+same kind, id and version. A hint whose file is not there, cannot be read or
+holds another app is passed over.
 oad look follows a hint only when it stays inside the app's folder. When
 something is not found, a hint line names it, and says when its "source"
 hint led nowhere.
@@ -474,17 +477,18 @@ where a file goes.
 
 Everything is checked first; when anything is refused, nothing is written.
 The file must pass oad validate. Nothing is written over other content: a
-document of the same kind, id and version already in the folder, under any
-name, is kept when it is the same content (the same digest, the bytes of
+document of the same kind, id and version already directly in the folder,
+under any name, is kept when it is the same content (the same digest, the bytes of
 every picture the copy holds, and no copies of its own), and otherwise the
 step is refused and says what differs (--keep-existing keeps the folder's,
 and the app then runs with it); a file name taken by something else is
 refused. When <file> is itself in <folder>, it is written again without its
 copies, which leaves its digest as it is.
 
-When another app of the folder would resolve to a copy about to be written
-(it now resolves to nothing, or to a lower version), the apps are listed and
-nothing is written unless --yes is given; the exit status is then 3.
+When another app directly in the folder would resolve to a copy about to be
+written (it now resolves to nothing, or to a lower version), the apps are
+listed and nothing is written unless --yes is given; the exit status is then
+3.
 
 Without its copies the app resolves its references where every command
 looks (see oad help). A note names each reference of the app, or of a

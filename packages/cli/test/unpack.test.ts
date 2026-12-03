@@ -114,6 +114,28 @@ test('unpack lists the other apps of the folder that would resolve to a copy it 
   }
 });
 
+test('unpack looks only at the files directly in the folder, as the app it writes there looks them up', async () => {
+  const { dir, done } = tempDir();
+  try {
+    await packed(dir);
+    const folder = join(dir, 'folder');
+    // Below the folder: a ledger of other content, and an app that would resolve to the copy if it were read.
+    write(join(folder, 'old', 'my-ledger.oad.json'), ledger('My own ledger.'));
+    write(join(folder, 'old', 'diary.oad.json'), def('com.example.diary', '1.0.0', { uses: { definitions: { ledger: { id: 'com.example.ledger', version: '^1.0.0' } } }, parts: { ledger: { definition: 'ledger' } } }));
+    const r = await run(['unpack', 'share/share.oad.json', '--out', 'folder'], { cwd: dir });
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /^Wrote folder\/com\.example\.ledger-1\.0\.0\.oad\.json: com\.example\.ledger 1\.0\.0\.$/m);
+    assert.doesNotMatch(r.stdout + r.stderr, /old\//);
+    assert.equal(readJson(join(folder, 'old', 'my-ledger.oad.json')).meta.description, 'My own ledger.');
+    // The app written there resolves to the copy written beside it, as every command and the host find it.
+    const explained = await run(['explain', 'folder/share.oad.json', '--json'], { cwd: dir });
+    assert.equal(explained.code, 0, explained.stderr);
+    assert.doesNotMatch(explained.stdout, /My own ledger\./);
+  } finally {
+    done();
+  }
+});
+
 test('unpack into the file\'s own folder writes the file again without its copies, with the same digest', async () => {
   const { dir, done } = tempDir();
   try {

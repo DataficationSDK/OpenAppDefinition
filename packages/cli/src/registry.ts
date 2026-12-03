@@ -2,11 +2,12 @@
  * Finding the catalogs, design systems and included definitions a document
  * uses. Every command that resolves the references of a document finds them
  * the same way, the way `oad run` finds them: the core catalog shipped with
- * this implementation, the document's own folder, a `catalogs` folder beside
- * that folder when there is one, every `--registry` directory, and then the
- * files named by the relative `source` hints of its references. A document
- * in a later place replaces one with the same id and version from an earlier
- * one.
+ * this implementation, the files directly in the document's own folder, a
+ * `catalogs` folder beside that folder when there is one, every `--registry`
+ * directory, and then the files named by the relative `source` hints of its
+ * references. A document of a folder replaces one with the same kind, id and
+ * version from an earlier place; a hint adds a document only when nothing
+ * found before it has that kind, id and version.
  */
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -22,15 +23,40 @@ async function isDirectory(path: string): Promise<boolean> {
   }
 }
 
-/** The directories searched for the document at `file`, without duplicates. */
-export async function registryDirectories(file: string, extra: readonly string[]): Promise<string[]> {
+/** A folder searched for registry documents, and whether the folders below it are searched too. */
+interface Place {
+  dir: string;
+  below: boolean;
+}
+
+/**
+ * The places searched for the document at `file`, in order, without
+ * duplicates: the core catalog, the document's own folder (the files
+ * directly in it, as the host reads it), a `catalogs` folder beside it, and
+ * each `--registry` directory. The last two are folders a person names or
+ * lays out on purpose, and are searched with the folders below them. A
+ * `--registry` directory that is the document's own folder is searched with
+ * its subfolders as well, as the host does.
+ */
+async function places(file: string, extra: readonly string[]): Promise<Place[]> {
   const folder = dirname(resolve(file));
-  const dirs = [resolve(CORE_CATALOG_DIRECTORY), folder];
+  const all: Place[] = [{ dir: resolve(CORE_CATALOG_DIRECTORY), below: true }, { dir: folder, below: false }];
   const beside = join(dirname(folder), 'catalogs');
-  if (beside !== folder && (await isDirectory(beside))) dirs.push(beside);
-  for (const dir of extra) dirs.push(resolve(dir));
+  if (beside !== folder && (await isDirectory(beside))) all.push({ dir: beside, below: true });
+  for (const dir of extra) all.push({ dir: resolve(dir), below: true });
+  const out: Place[] = [];
+  for (const p of all) if (!out.some((o) => o.dir === p.dir && o.below === p.below)) out.push(p);
+  return out;
+}
+
+/**
+ * The directories searched for the document at `file`, in order, without
+ * duplicates. The second is the document's own folder, of which only the
+ * files directly in it are read; the others are read with their subfolders.
+ */
+export async function registryDirectories(file: string, extra: readonly string[]): Promise<string[]> {
   const out: string[] = [];
-  for (const dir of dirs) if (!out.includes(dir)) out.push(dir);
+  for (const { dir } of await places(file, extra)) if (!out.includes(dir)) out.push(dir);
   return out;
 }
 
@@ -54,11 +80,15 @@ export function hintPath(source: unknown, base: string): string | undefined {
   }
 }
 
-/** What the file a relative `source` hint names turned out to hold. */
+/**
+ * What the file a relative `source` hint names turned out to hold. `held`
+ * is true when a document of that kind, id and version was found before
+ * the hint, so the hint's file was passed over and that document answers.
+ */
 export type HintOutcome =
   | { read: false; why: 'absent' | 'notJson' | 'unreadable' }
   | { read: false; why: 'notDocument' }
-  | { read: true; kind: RegistryDocumentKind; id: string; version: string };
+  | { read: true; kind: RegistryDocumentKind; id: string; version: string; held?: true };
 
 /** A relative `source` hint of a reference, with the file it names and what that file held. */
 export interface FollowedHint {
@@ -105,17 +135,18 @@ export class Registries {
     this.report(`note: skipped ${inline(path)} while loading the registry: ${inline(message, 300)}`);
   }
 
-  /** The registry documents of the folders, each with its file, read once for each set of folders. */
-  private read(dirs: readonly string[]): Promise<LocatedDocument[]> {
-    const key = dirs.join('\u0000');
+  /** The registry documents of the places, each with its file, read once for each set of places. */
+  private read(searched: readonly Place[]): Promise<LocatedDocument[]> {
+    const key = searched.map((p) => `${p.below ? '+' : '-'}${p.dir}`).join('\u0000');
     let found = this.folders.get(key);
     if (found === undefined) {
       found = (async () => {
         const out: LocatedDocument[] = [];
-        for (const dir of dirs) {
+        for (const { dir, below } of searched) {
           const files: string[] = [];
           try {
-            await collect(dir, files, 0);
+            if (below) await collect(dir, files, 0);
+            else await topLevel(dir, files);
           } catch (error) {
             this.skipped(dir, error);
             continue;
@@ -146,13 +177,16 @@ export class Registries {
    * `.oad.json`; never an address, never absolute), following the hints of
    * what they add, for every reference the copies its document carries do
    * not answer. A hint is read relative to the folder of the document that
-   * holds it, at most `MAX_SOURCE_HINTS` files in all. A hint whose file is
-   * not there, cannot be read or is not the document named leaves the
-   * reference to the folders; `hints` says what each one held.
+   * holds it, at most `MAX_SOURCE_HINTS` files in all. A hint's file is
+   * added only when nothing found before it has the same kind, id and
+   * version; one passed over for that is not followed further, and its
+   * outcome says `held`. A hint whose file is not there, cannot be read or
+   * is not the document named leaves the reference to the folders; `hints`
+   * says what each one held.
    */
   async located(file: string, definition: unknown): Promise<Located> {
     this.name([file]);
-    const dirs = await registryDirectories(file, this.extra);
+    const searched = await places(file, this.extra);
     const registry = new MemoryRegistry();
     const pathOf = new WeakMap<object, string>();
     const documents: LocatedDocument[] = [];
@@ -163,7 +197,7 @@ export class Registries {
       documents.push({ path, doc });
       return true;
     };
-    for (const d of await this.read(dirs)) add(d.doc, d.path);
+    for (const d of await this.read(searched)) add(d.doc, d.path);
     const outcomes = new Map<string, HintOutcome>();
     const queue: { doc: unknown; base: string }[] = [{ doc: definition, base: dirname(resolve(file)) }];
     while (queue.length > 0 && outcomes.size < MAX_SOURCE_HINTS) {
@@ -188,7 +222,11 @@ export class Registries {
             outcome = { read: false, why: code === 'ENOENT' || code === 'ENOTDIR' ? 'absent' : error instanceof SyntaxError ? 'notJson' : 'unreadable' };
           }
           if (outcome === undefined) {
-            if (add(read, path)) {
+            const held = heldIn(registry, read);
+            if (held !== undefined) {
+              // What a folder or an earlier hint gave is never replaced by what a hint names.
+              outcome = { read: true, ...held, held: true };
+            } else if (add(read, path)) {
               const r = read as { id: string; version: string };
               outcome = { read: true, kind: documentKind(read)!, id: r.id, version: r.version };
               queue.push({ doc: read, base: dirname(path) });
@@ -216,13 +254,46 @@ export interface Located {
   registry: MemoryRegistry;
   /** The file a document of the registry was read from, by the document itself. */
   pathOf: WeakMap<object, string>;
-  /** Every document added, in the order added; a later one of the same kind, id and version replaced an earlier one in the registry. */
+  /** Every document added, in the order added; a later one of the folders with the same kind, id and version replaced an earlier one in the registry. A hint's file passed over for `held` is not among them. */
   documents: LocatedDocument[];
   /** Every relative `source` hint followed, in the order met, with what its file held. */
   hints: FollowedHint[];
 }
 
 const SUFFIXES = ['.oad.json', '.oadcatalog.json', '.oaddesign.json'];
+
+/**
+ * Whether a file directly in a document's own folder is read as a document
+ * beside it: it has the ending of one, and its name does not begin with a
+ * dot (a hidden file is a program's own, such as an editor's lock or a copy
+ * kept for a while). The host that runs an app decides the same way.
+ */
+function besideTheApp(name: string): boolean {
+  return !name.startsWith('.') && SUFFIXES.some((s) => name.endsWith(s));
+}
+
+/**
+ * The registry files directly in `dir`, as the host reads an app's folder:
+ * in name order, the names `besideTheApp` accepts that are regular files or
+ * links to one. The folders below are not entered.
+ */
+async function topLevel(dir: string, out: string[]): Promise<void> {
+  const names = (await readdir(dir)).filter(besideTheApp);
+  names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const name of names) {
+    const path = join(dir, name);
+    if (await stat(path).then((s) => s.isFile(), () => false)) out.push(path);
+  }
+}
+
+/** The kind, id and version of `doc` when the registry already holds a document of that kind, id and version. */
+function heldIn(registry: MemoryRegistry, doc: unknown): { kind: RegistryDocumentKind; id: string; version: string } | undefined {
+  const kind = documentKind(doc);
+  if (kind === undefined) return undefined;
+  const { id, version } = doc as { id?: unknown; version?: unknown };
+  if (typeof id !== 'string' || typeof version !== 'string' || !registry.versions(kind, id).includes(version)) return undefined;
+  return { kind, id, version };
+}
 
 /** The registry files below `dir`, as the core loader finds them: in name order, not in `node_modules` or a folder whose name starts with a dot, at most 32 levels down. */
 async function collect(dir: string, out: string[], depth: number): Promise<void> {
@@ -237,11 +308,15 @@ async function collect(dir: string, out: string[], depth: number): Promise<void>
   }
 }
 
-/** Every registry document below one folder, each with its file, as `collect` finds them; files that cannot be read are passed over. */
+/**
+ * Every registry document directly in one folder, each with its file, as a
+ * lookup from a document in that folder reads it (`topLevel`); files that
+ * cannot be read are passed over.
+ */
 export async function documentsIn(dir: string): Promise<LocatedDocument[]> {
   const files: string[] = [];
   try {
-    await collect(dir, files, 0);
+    await topLevel(dir, files);
   } catch {
     return [];
   }

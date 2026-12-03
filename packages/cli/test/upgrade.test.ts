@@ -249,16 +249,9 @@ test('upgrading the 0.1 examples gives their 0.2 forms, or lists exactly the dec
   delete p.grants.readTickets.operations;
   p.meta.derivedFrom.digest = await digest(readJson(origin));
   assert.deepEqual(p, readJson(join(upgraded, 'support-dashboard-premium/support-dashboard-premium.oad.json')));
-  // The part is pinned to its 0.1 content, and the file its source hint names holds its 0.2 form.
-  const t = tempDir();
-  let planner: Awaited<ReturnType<typeof run>>;
-  try {
-    writeJson(join(t.dir, 'trip-planner', 'trip-planner.oad.json'), readJson(join(fixtures, 'trip-planner/trip-planner.oad.json')));
-    writeJson(join(t.dir, 'trip-savings', 'trip-savings.oad.json'), readJson(join(upgraded, 'trip-savings/trip-savings.oad.json')));
-    planner = await run(['upgrade', '--json', join(t.dir, 'trip-planner', 'trip-planner.oad.json'), ...registry]);
-  } finally {
-    t.done();
-  }
+  // The part is pinned to its 0.1 content, and the registry folder holds its 0.2 form. The file the part's source hint
+  // names holds the 0.1 form of the same id and version, and a hint never replaces what a folder gave.
+  const planner = await run(['upgrade', '--json', join(fixtures, 'trip-planner/trip-planner.oad.json'), ...registry, '--registry', join(upgraded, 'trip-savings')]);
   const pj = JSON.parse(planner.stdout);
   assert.equal(planner.code, 1);
   assert.deepEqual(pj.decisions.map((d: Def) => [d.code, d.pointer]), [['partDigest', '/uses/definitions/tripSavings/digest']]);

@@ -651,7 +651,7 @@ names that differ only in letter case get `-2`, `-3`.
 - All or nothing: the file must pass `oad validate`, and everything is
   checked before anything is written.
 - It never writes over other content. A document of the same kind, id and
-  version already in the folder, under any name, is kept when it is the same
+  version already directly in the folder, under any name, is kept when it is the same
   content: the same digest, the bytes of every picture the copy holds, and
   no copies of its own. A digest covers neither the bytes of pictures nor
   `included`, so a document with the same digest that is without a picture
@@ -665,7 +665,7 @@ names that differ only in letter case get `-2`, `-3`.
   by something else is refused. When `<file>` lies in `<folder>`, it is
   written again without its copies: the same definition, with the same
   digest.
-- Before it writes, it lists the other apps of the folder that would resolve
+- Before it writes, it lists the other apps directly in the folder that would resolve
   to a copy it is about to add (they resolve to nothing now, or to a lower
   version), and writes nothing unless `--yes` is given; the exit status is
   then 3.
@@ -1099,20 +1099,28 @@ in this order:
    nothing else is searched for that reference;
 
 1. the core catalog and default design system shipped in `catalogs/core`;
-2. the definition's own folder (recursively);
+2. the files directly in the definition's own folder, not the folders below
+   it, whose names do not begin with a dot;
 3. a `catalogs` folder beside the definition's folder, when there is one
    (for `examples/trip-savings/trip-savings.oad.json`, that is
-   `examples/catalogs`);
-4. each `--registry <dir>`, in the order given;
+   `examples/catalogs`), with the folders below it;
+4. each `--registry <dir>`, in the order given, with the folders below it;
 5. the file named by the relative `source` hint of each reference of
    `uses.definitions` that no carried copy answers: a path that ends in
    `.oad.json`, read relative to the folder of the document that holds the
    hint, never an address and never an absolute path. The hints of a
    definition found this way are followed too, at most 32 files in all.
 
-A document in a later place replaces one with the same id and version from
-an earlier one. Folders named `node_modules` and folders whose names start
-with a dot are not searched. Files of the folders that cannot be read or are
+A document of a folder replaces one with the same kind, id and version from
+an earlier place. A hint adds a document only when nothing found before it
+has the same kind, `id` and version: what a folder or a registry directory
+holds is never replaced by what a hint names, and the hints of a file passed
+over are not followed. A hint that names another version of that `id` adds
+it, and the highest version that fits a reference is used. Nothing is said
+when a hint's file is passed over this way; `oad pack` names the file each
+copy came from, which is then the folder's. Below a `catalogs` folder and a
+`--registry` folder, folders named `node_modules` and folders whose names
+start with a dot are not searched. Files of the folders that cannot be read or are
 not OAD documents are reported on standard error and skipped, except a file
 named on the command line, whose own diagnostics say what is wrong with it.
 A hint is only a hint: a file it names that is not there, cannot be read or
@@ -1121,9 +1129,8 @@ reference is left to the folders. `oad look` has a rule of its own: it
 follows a hint only when it stays inside the app's folder. No command that
 resolves references reads the definition from standard input, so a hint is
 always read against the folder of a file. `run`, `serve-mcp` and `approve`
-load the app through the host, which looks in the same places and follows
-hints the same way, with one difference: of the definition's own folder it
-reads only the files directly in it, not the folders below.
+load the app through the host, which looks in the same places, in the same
+order, and follows hints the same way.
 
 `examples/book-club` includes `examples/goal` as a part through the hint
 `../goal/goal.oad.json`, and `examples/trip-planner` includes
@@ -1205,12 +1212,9 @@ or `look` needs it.
 
 - The packages are not published, so the command runs from a checkout of
   this repository.
-- The registry search reads the definition's whole folder, recursively
-  (apart from `node_modules` and hidden folders). A definition kept in a
-  large folder, such as a home directory, makes every command slow; keep
-  definitions in their own folders.
-- A definition that includes a part from a sibling folder finds it only
-  through a relative `source` hint or a `--registry` folder (see
+- A definition that includes a part from another folder, beside its own or
+  below it, finds it only through a relative `source` hint, a `catalogs`
+  folder beside its folder, or a `--registry` folder (see
   [How the registry is found](#how-the-registry-is-found)).
 - A finding inside a part is reported at the reference of the part, one
   level deep: for a carried part of a carried part, the line names the outer

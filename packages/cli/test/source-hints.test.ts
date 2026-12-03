@@ -221,8 +221,9 @@ test('hints that lead round in a circle are each read once', withTemp(async (dir
   writeJson(a, def('com.example.a', '1.0.0', { uses: { catalogs: CORE, definitions: { b: { id: 'com.example.b', version: '^1.0.0', source: '../b/b.oad.json' } } }, parts: { b: { definition: 'b' } }, surfaces: textView('A') }));
   writeJson(b, def('com.example.b', '1.0.0', { uses: { catalogs: CORE, definitions: { a: { id: 'com.example.a', version: '^1.0.0', source: '../a/a.oad.json' } } }, parts: { a: { definition: 'a' } }, surfaces: textView('B') }));
   const located = await new Registries([], () => {}).located(a, readJson(a));
-  // a names b, b names a, and a names b again: two files, each read once.
-  assert.deepEqual(located.hints.map((h) => h.path), [b, a, b]);
+  // a names b and b names a: two files, each read once. The folder of a already gave a, so the hint back to it adds nothing and is not followed further.
+  assert.deepEqual(located.hints.map((h) => h.path), [b, a]);
+  assert.deepEqual(located.hints.map((h) => (h.outcome.read ? h.outcome.held === true : 'unread')), [false, true]);
   assert.equal(located.documents.filter((d) => d.path === b).length, 1);
   const r = await run(['validate', a]);
   assert.equal(r.code, 1);

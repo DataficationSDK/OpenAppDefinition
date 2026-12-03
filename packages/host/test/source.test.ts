@@ -123,6 +123,73 @@ test('the definition folder is searched only at its top level', async (t) => {
   assert.ok(source.registry.definition('com.example.hostcounter', '*') !== undefined);
 });
 
+/** A part that says `words`, of version `version`. */
+function sayingPart(words: string, version = '1.0.0'): Record<string, unknown> {
+  return {
+    oad: '0.2',
+    id: 'com.example.saying',
+    version,
+    meta: { name: `Saying ${words}`, description: 'Says one thing.' },
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
+    exports: { views: ['home'] },
+    surfaces: { visual: { start: 'home', views: { home: { title: 'Saying', body: { control: 'core:text', props: { value: words } } } } } },
+  };
+}
+
+/** An app in `dir/app` that draws the part `saying` through the hint `./parts/saying.oad.json` (inside the app's folder, where a confined load follows it). */
+function appWithHint(dir: string, included?: unknown[]): string {
+  mkdirSync(join(dir, 'app', 'parts'), { recursive: true });
+  return writeApp(join(dir, 'app'), {
+    oad: '0.2',
+    id: 'com.example.hinted',
+    version: '1.0.0',
+    meta: { name: 'Hinted', description: 'Draws a part a hint names.' },
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } }, definitions: { saying: { id: 'com.example.saying', version: '^1.0.0', source: './parts/saying.oad.json' } } },
+    parts: { saying: { definition: 'saying' } },
+    surfaces: { visual: { start: 'home', views: { home: { title: 'Hinted', body: { part: 'saying', view: 'home' } } } } },
+    ...(included === undefined ? {} : { included }),
+  });
+}
+
+test('a hint adds a document only when nothing found before it has that kind, id and version, in a confined load or not', async (t) => {
+  for (const confined of [false, true]) {
+    const at = confined ? { confined: true } : {};
+    const said = (source: Awaited<ReturnType<typeof loadSource>>): string => String(source.linked.parts['saying']!.definition.meta.name);
+
+    // The app's folder and the hint hold one id and version with two contents: the folder's is used.
+    const dir = tempDir(t);
+    const path = appWithHint(dir);
+    writeFileSync(join(dir, 'app', 'parts', 'saying.oad.json'), JSON.stringify(sayingPart('from the hint')));
+    writeFileSync(join(dir, 'app', 'saying.oad.json'), JSON.stringify(sayingPart('from the folder')));
+    const beside = await loadSource({ definition: path, sample: false, ...at });
+    assert.equal(said(beside), 'Saying from the folder', `confined: ${confined}`);
+    assert.deepEqual(beside.warnings.filter((w) => w.includes('saying')), [], 'a hint passed over for this is passed over in silence');
+
+    // A registry directory outranks a hint the same way.
+    const other = tempDir(t);
+    const registered = appWithHint(other);
+    mkdirSync(join(other, 'app', 'registry'));
+    writeFileSync(join(other, 'app', 'parts', 'saying.oad.json'), JSON.stringify(sayingPart('from the hint')));
+    writeFileSync(join(other, 'app', 'registry', 'saying.oad.json'), JSON.stringify(sayingPart('from the registry')));
+    const listed = await loadSource({ definition: registered, sample: false, registry: [join(other, 'app', 'registry')], ...at });
+    assert.equal(said(listed), 'Saying from the registry', `confined: ${confined}`);
+
+    // A hint that holds a higher version that fits is added, and the highest version is used.
+    writeFileSync(join(dir, 'app', 'parts', 'saying.oad.json'), JSON.stringify(sayingPart('from the hint', '1.1.0')));
+    const higher = await loadSource({ definition: path, sample: false, ...at });
+    assert.equal(said(higher), 'Saying from the hint', `confined: ${confined}`);
+    assert.deepEqual(higher.registry.versions('definition', 'com.example.saying').sort(), ['1.0.0', '1.1.0']);
+
+    // A copy the file carries answers before either.
+    const third = tempDir(t);
+    const carrying = appWithHint(third, [sayingPart('from the file')]);
+    writeFileSync(join(third, 'app', 'parts', 'saying.oad.json'), JSON.stringify(sayingPart('from the hint', '1.1.0')));
+    writeFileSync(join(third, 'app', 'saying.oad.json'), JSON.stringify(sayingPart('from the folder')));
+    const carried = await loadSource({ definition: carrying, sample: false, ...at });
+    assert.equal(said(carried), 'Saying from the file', `confined: ${confined}`);
+  }
+});
+
 test('a file in the definition folder whose name begins with a dot is not a document beside the app, in a confined load or not', async (t) => {
   for (const confined of [false, true]) {
     const dir = tempDir(t);
