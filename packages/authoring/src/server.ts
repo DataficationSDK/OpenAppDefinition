@@ -19,7 +19,10 @@ import { readFileSync } from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { CallToolRequest, CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
-import { appLanguages, assetLocationWarning, assetsWithLocation, parsePointer, pictureTypeName } from '@openappdefinition/core';
+import { appLanguages, assetLocationWarning, assetsWithLocation, parsePointer, pictureTypeName, withoutIncluded } from '@openappdefinition/core';
+import { andWords, hasIncluded } from './drafts-carried.ts';
+import { NO_PARTS } from './drafts-parts.ts';
+import type { UnpackResult } from './drafts.ts';
 import type { HistoryAuthor } from '@openappdefinition/core';
 import { sizeWords, terminalText } from '@openappdefinition/host';
 import type { RunOptions } from '@openappdefinition/host';
@@ -54,6 +57,19 @@ import { lookLimits } from './look-run.ts';
 import { USE_REPORT_TOOL, markShown, readShown, useLine, useOf, useReportText } from './use-report.ts';
 import { omittedOf, wireScreen } from './server-screen.ts';
 import type { ScreenBuilder } from './server-screen.ts';
+
+/** What taking a draft apart did, in sentences a model can pass on. */
+export function unpackLines(done: UnpackResult): string[] {
+  const lines: string[] = [];
+  const made = done.made.map((m) => `${m.label} is now the draft "${m.name}"`);
+  lines.push(made.length === 0 ? `Took "${done.name}" apart.` : `Took "${done.name}" apart: ${andWords(made)}.`);
+  for (const r of done.reused) lines.push(`The draft "${r.name}" already held ${r.label} as it came, so it is used.`);
+  for (const d of done.dropped) lines.push(`The copy of ${d.label} was dropped: "${done.name}" now runs with the draft "${d.name}" that was there.`);
+  lines.push(...done.now);
+  for (const d of done.designs) lines.push(`The design system ${d.label} stays carried in the file of ${andWords(d.in.map((n) => `"${n}"`))}, since drafts keep no design systems of their own.`);
+  lines.push(`"${done.name}" keeps its definition and history, and finds the apps it includes among the drafts now: change them there. Download writes the one file with copies again.`);
+  return lines;
+}
 
 export { DESCRIPTIONS, INSTRUCTIONS } from './server-text.ts';
 
@@ -91,6 +107,14 @@ export interface AuthoringServerOptions {
    * and messages follow from it (see `sizeBounds`).
    */
   maxDefinitionBytes?: number;
+  /**
+   * The most apps one app includes in all, counting the parts of its parts
+   * once each, whether they are drafts or copies its file carries: a whole
+   * number from 0 to 1024. Default 16. Every look, start and check passes it
+   * to the loader, and Download writes the carried form within it. A refusal
+   * says the number in force and that `oad author --max-included` raises it.
+   */
+  maxIncluded?: number;
   /** Drafts that run at once, at most. Default 3. */
   maxRunning?: number;
   /** The time limit of each look, in milliseconds. Default: the look's own. */
@@ -253,6 +277,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const drafts = await openDrafts({
     folder: options.drafts,
     ...(options.maxDefinitionBytes === undefined ? {} : { maxDefinitionBytes: options.maxDefinitionBytes }),
+    ...(options.maxIncluded === undefined ? {} : { maxIncluded: options.maxIncluded }),
     ...(options.lookTimeoutMs === undefined ? {} : { lookTimeoutMs: options.lookTimeoutMs }),
     ...(options.explainTimeoutMs === undefined ? {} : { explainTimeoutMs: options.explainTimeoutMs }),
     ...(options.threadEntry === undefined ? {} : { threadEntry: options.threadEntry }),
@@ -394,7 +419,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const look = created.look;
       const head = fromFile === undefined ? `Created "${name}": ${created.app.name}, version ${created.app.version}.` : `Created "${name}" from the file: ${created.app.name}, version ${created.app.version}. ${IMPORTED_SENTENCE}`;
       const rest = (shown: boolean): string[] => {
-        const lines = [...(created.languages ?? []), ...withoutPictureLine(created.withoutPicture, 'imported'), ...locatedLines(fromFile?.located), '', ...askedLines(look, shown), ''];
+        const lines = [...(created.carried ?? []), ...(created.languages ?? []), ...withoutPictureLine(created.withoutPicture, 'imported'), ...locatedLines(fromFile?.located), '', ...askedLines(look, shown), ''];
         const first = look.screens[0];
         if (first !== undefined) lines.push('First screen:', ...indented(first.text));
         const tail = [...warningLines(look), ...problemLines(look), ...noteLines(look)];
@@ -465,7 +490,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const named = nameOf('import_app', args);
       if (!named.ok) return named.result;
     }
-    const read = await readImportFile(args['path'], drafts.sizes.fileBytes);
+    const read = await readImportFile(args['path'], drafts.sizes.definitionFileBytes);
     if (!read.ok) return refuse(read.code, read.message);
     const name = (args['name'] as string | undefined) ?? nameFromFile(read.stem, MAX_DRAFT_NAME);
     if (name === undefined) return refuse('bad-name', 'import_app: no name could be made from the file\'s name. Give the app a name with name.');
@@ -540,6 +565,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (changed.languages !== undefined) lines.push(...changed.languages);
     if (changed.explanation !== undefined) lines.push('', 'The change in plain words:', changed.explanation);
     if (changed.leftBehind !== undefined) lines.push('', ...changed.leftBehind);
+    if (changed.carried !== undefined) lines.push('', changed.carried);
     const body = (shown: boolean): string[] => (changed.definitionChanged ? [...lines, '', ...toldLines(changed.told, changed.toldUnknown, shown)] : lines);
     return changedResult(name, replaced, changed.version, body, [...warningLines(changed.look), ...problemLines(changed.look)]);
   };
@@ -579,6 +605,18 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     });
   };
 
+  const unpackApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {
+    const named = nameOf('unpack_app', args);
+    if (!named.ok) return named.result;
+    const name = named.name;
+    return drafts.exclusive(name, async () => {
+      const done = await drafts.unpackDraft({ name, by: author(), ...(args['keepExisting'] === true ? { keepExisting: true } : {}), ...(args['confirm'] === true ? { confirm: true } : {}) });
+      if (!done.ok) return fromRefusal(done);
+      await afterChange(name);
+      return text(unpackLines(done));
+    });
+  };
+
   const undoChange = async (args: Record<string, unknown>): Promise<CallToolResult> => {
     const named = nameOf('undo_change', args);
     if (!named.ok) return named.result;
@@ -609,7 +647,9 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (!options.ok) return refuse('bad-input', options.message);
     const result: LookResult | DraftRefusal = await drafts.lookDraft(named.name, options.value);
     if ('message' in result) return fromRefusal(result);
-    const out: CallToolResult = { content: [{ type: 'text', text: lookText(result) }] };
+    // A copy the file carries that stands in front of another draft with its id is said once, after the look.
+    const shadow = await drafts.exclusive(named.name, () => drafts.shadowOf(named.name));
+    const out: CallToolResult = { content: [{ type: 'text', text: shadow === undefined ? lookText(result) : `${lookText(result)}\n\n${shadow}` }] };
     if (!result.ok) {
       out.isError = true;
       const failed = result.diagnostics !== undefined && result.diagnostics.length > 0;
@@ -627,8 +667,11 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (!languages.ok) return refuse('bad-input', languages.message);
     const read = await drafts.readDraft(named.name);
     if (!read.ok) return fromRefusal(read);
-    let value: unknown = read.definition;
+    // The copies the file carries are not printed, as the data of pictures is not: a line after the JSON says what they are.
+    let value: unknown = withoutIncluded(read.definition);
     const at = pointer.value;
+    const readParts = hasIncluded(read.definition) ? await drafts.partsOf(read.definition, named.name) : undefined;
+    const carriedSaid = readParts === undefined ? [] : await drafts.carriedLines(named.name, read.definition, readParts.ok ? readParts.parts : NO_PARTS);
     if (at !== undefined && at !== '') {
       let tokens: string[] | undefined;
       try {
@@ -640,6 +683,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       for (const t of tokens) {
         if (Array.isArray(value) && /^(?:0|[1-9][0-9]*)$/.test(t) && Number(t) < value.length) value = value[Number(t)];
         else if (value !== null && typeof value === 'object' && !Array.isArray(value) && Object.hasOwn(value, t)) value = (value as Record<string, unknown>)[t];
+        else if (tokens[0] === 'included' && hasIncluded(read.definition)) return refuse('no-value', `read_app: included holds the copies of other apps that came with the file of "${named.name}", and they are not printed. ${carriedSaid.join(' ')}`.trimEnd());
         else return refuse('no-value', `read_app: there is no value at ${terminalText(at, 200)} in "${named.name}". Read the whole definition, or a part above it, to see the paths there are.`);
       }
     }
@@ -647,7 +691,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     const head = whole ? `"${named.name}", version ${terminalText(read.version, 40)}:` : `"${named.name}", version ${terminalText(read.version, 40)}, at ${terminalText(at, 200)}:`;
     // A whole read of an app in several languages shows the default language's texts; the other tables are said after the JSON, and do not count toward its bound.
     const shown = whole ? withLanguages(value, languages.value) : undefined;
-    const after = shown === undefined ? [] : leftOutLines(shown, appLanguages(read.definition as never));
+    const after = [...(shown === undefined ? [] : leftOutLines(shown, appLanguages(read.definition as never))), ...carriedSaid];
     const json = cut(safeJson(shown === undefined ? value : shown.value, MAX_READ_CHARS), MAX_READ_CHARS, 'read a part of it with pointer, such as "/surfaces/visual/views"');
     return { content: [{ type: 'text', text: `${head}\n${json}${after.length === 0 ? '' : `\n\n${after.join('\n')}`}` }] };
   };
@@ -664,6 +708,8 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       if (!showsApps()) lines.push(`Give the person this address to open in their browser. ${opened.elsewhere === true ? ELSEWHERE_SENTENCE : 'It works while this server runs; after the server starts again, open_app gives a new one.'}`);
       if (opened.note !== undefined) lines.push(opened.note);
       if (opened.stopped.length > 0) lines.push(stoppedLine(opened.stopped));
+      const shadow = await drafts.shadowOf(name);
+      if (shadow !== undefined) lines.push(shadow);
       if (!showsApps()) return text(lines);
       // For a client that is shown apps, what to tell the person ends the text.
       lines.push('', OPENED_SENTENCE);
@@ -749,6 +795,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     list_apps: listApps,
     undo_change: undoChange,
     read_use_report: readUseReport,
+    unpack_app: unpackApp,
   };
 
   const answer = async (request: CallToolRequest): Promise<CallToolResult> => {

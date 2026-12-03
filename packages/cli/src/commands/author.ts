@@ -43,6 +43,7 @@ export const AUTHOR_OPTIONS: OptionSpecs = {
   help: {},
   drafts: { value: true },
   'max-definition-bytes': { value: true },
+  'max-included': { value: true },
   'print-config': {},
   'no-screen': {},
   'no-fetch': {},
@@ -69,6 +70,8 @@ function fetchHostsOf(value: string): 'any' | string[] {
 /** The range `--max-definition-bytes` takes, in bytes: 1 KB to 1024 MB. */
 const MIN_DEFINITION_BYTES = 1024;
 const MAX_DEFINITION_BYTES = 1024 * 1024 * 1024;
+/** The range `--max-included` takes: the most apps one app includes in all, 0 to 1024. */
+const MAX_INCLUDED = 1024;
 export const GUIDE_OPTIONS: OptionSpecs = { help: {}, example: { value: true }, sample: {} };
 export const LOOK_OPTIONS: OptionSpecs = {
   help: {},
@@ -164,6 +167,10 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
   if (limit !== undefined && (!/^[0-9]{1,10}$/.test(limit) || Number(limit) < MIN_DEFINITION_BYTES || Number(limit) > MAX_DEFINITION_BYTES)) {
     throw new UsageError(`--max-definition-bytes must be a whole number of bytes from ${MIN_DEFINITION_BYTES} to ${MAX_DEFINITION_BYTES}`);
   }
+  const most = one(parsed, 'max-included');
+  if (most !== undefined && (!/^[0-9]{1,4}$/.test(most) || Number(most) > MAX_INCLUDED)) {
+    throw new UsageError(`--max-included must be a whole number from 0 to ${MAX_INCLUDED}`);
+  }
   const noFetch = parsed.flags.has('no-fetch');
   const noShrink = parsed.flags.has('no-shrink');
   const hostsGiven = one(parsed, 'fetch-hosts');
@@ -176,6 +183,7 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
       'author',
       ...(given === undefined ? [] : ['--drafts', drafts]),
       ...(limit === undefined ? [] : ['--max-definition-bytes', limit]),
+      ...(most === undefined ? [] : ['--max-included', String(Number(most))]),
       ...(noScreen ? ['--no-screen'] : []),
       ...(noFetch ? ['--no-fetch'] : []),
       ...(noShrink ? ['--no-shrink'] : []),
@@ -198,6 +206,7 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
       log: (line) => ctx.err(`${inline(String(line), 4000)}\n`),
       ...(noScreen ? { screen: false } : {}),
       ...(limit === undefined ? {} : { maxDefinitionBytes: Number(limit) }),
+      ...(most === undefined ? {} : { maxIncluded: Number(most) }),
       ...(noFetch ? { fetch: false } : {}),
       ...(noShrink ? { shrink: false } : {}),
       ...(hosts === undefined ? {} : { fetchHosts: hosts }),

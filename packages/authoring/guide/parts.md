@@ -2,7 +2,7 @@
 
 A part is a whole app shown and used inside another app. The app that includes it, the parent, places the part's views on its own screens, reads some of its state, runs some of its actions and hears some of its events. The part keeps its own state, actions, rules and permissions, and offers the parent only what it lists under `exports`.
 
-The examples of this topic are a pair: `jar`, a savings jar that is useful by itself, and `gift`, a gift fund that includes the jar as a part named `jar`. Both are whole examples of the guide, and both are printed in full at the end of this topic.
+The examples of this topic are a pair: `jar`, a savings jar that is useful by itself, and `gift`, a gift fund that includes the jar as a part named `jar`. Both are whole examples, printed in full at the end of this topic.
 
 ## When to reach for a part, and when not
 
@@ -113,11 +113,11 @@ A part's service is answered by the parent's sample document, as when the app ru
 ## How to work
 
 1. Write the part first, as an app of its own, with its `exports`. Save it, then check it and look at it by itself.
-2. Write the parent and save it under another name. The tools find the part among the person's apps by its `id` and the range under `uses.definitions`, whatever the part's name or file; where several versions fit, the highest wins.
+2. Write the parent and save it under another name. The tools find the part among the person's apps by its `id` and the range under `uses.definitions`, whatever its name or file; where several versions fit, the highest wins.
 3. Leave `digest` out while both are drafts: it pins one exact text of the part, and the part changes with every change you make. `source` is not needed either.
 4. A change to the part is seen the next time the parent is shown or looked at. A change that removes an export raises the part's major version, and the parent's range must follow it: `^2.0.0` for 2.0.0.
 5. Taking back a change of the parent brings back the parent only; the part stays as it is now.
-6. An app's file holds that app alone. To run the parent elsewhere, the person needs each part's file beside it in one folder; say so when they take it along.
+6. Download writes one file with copies of the apps it includes, so it opens alone. A file may carry such copies; they are used as they came. To change one, take the draft apart with unpack_app.
 
 What the tools say when a part cannot be used, and what to do:
 

@@ -113,7 +113,8 @@ test('a file that starts with a byte order mark comes with the mark, so the text
 
 test('a file larger than the bound is refused with a code, and so is a draft that is gone; neither says anything of the file', async (t) => {
   const s = await standIn(t);
-  writeFileSync(s.file, `{"oad":"0.2","pad":"${'x'.repeat(MAX_DOCUMENT_BYTES)}"}`);
+  // The bound of a definition file: room for the app and for the copies it carries.
+  writeFileSync(s.file, `{"oad":"0.2","pad":"${'x'.repeat(2 * MAX_DOCUMENT_BYTES)}"}`);
   const large = (await s.tools.call('app_document', { key: s.key, handle: s.handle })).result;
   assert.equal(large.isError, true);
   assert.equal(large.structuredContent!['refused'], 'too-large');

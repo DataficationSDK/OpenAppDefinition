@@ -105,7 +105,7 @@ test('a document that is not an OAD 0.2 definition is named as such, with no dia
 
 test('a file the host would refuse unread is not measured either, so its size is never told', async (t) => {
   const { apps, app, outside } = folders(t);
-  const big = 'x'.repeat(11 * 1024 * 1024);
+  const big = 'x'.repeat(22 * 1024 * 1024);
   writeFileSync(join(outside, 'big.json'), big);
   writeFileSync(join(outside, 'big.oad.json'), big);
   writeFileSync(join(app, 'app.oad.json'), JSON.stringify(CREDS));
@@ -118,5 +118,5 @@ test('a file the host would refuse unread is not measured either, so its size is
   // The control: inside, a file that large is refused by its size.
   writeFileSync(join(app, 'big.oad.json'), big);
   const inside = await look({ definition: join(app, 'big.oad.json'), within: apps }, { now: NOW });
-  assert.equal(inside.failure, 'The definition file big.oad.json is 11 MB, more than the 10.5 MB a look reads.');
+  assert.equal(inside.failure, 'The definition file big.oad.json is 22 MB, more than the 21 MB a look reads.');
 });

@@ -26,12 +26,13 @@ function put(folder: string, name: string, definition: unknown): void {
   writeFileSync(join(folder, name, 'app.oad.json'), JSON.stringify(definition, null, 2));
 }
 
-test('the bounds: 16 drafts and one definition (2.5 MiB at the default limit) included in all, parts 8 levels deep, and as many included definitions in the screen\'s data and the host as an app may include', () => {
+test('the bounds: 16 apps and one definition (2.5 MiB at the default limit) included in all by default, parts 8 levels deep, and as many included definitions in the screen\'s data and the host as an app may include', () => {
   assert.equal(MAX_INCLUDED_DRAFTS, 16);
   assert.equal(MAX_INCLUDED_BYTES, 2_621_440);
   assert.equal(MAX_PART_LEVELS, 8);
   assert.equal(MAX_SCREEN_INCLUDED, MAX_INCLUDED_DRAFTS);
-  assert.ok(MAX_INCLUDED_DEFINITIONS >= MAX_INCLUDED_DRAFTS);
+  // The host's constant is the ceiling of the setting, not the most an app includes.
+  assert.equal(MAX_INCLUDED_DEFINITIONS, 1024);
 });
 
 test('an app that includes a draft is created, looked at, opened, changed with its change worked out, taken back and imported, its part found by id whatever the part\'s name', async (t) => {
@@ -164,7 +165,7 @@ test('parts nested more than 8 levels, more than 16 drafts, or more than a defin
     many.parts[`p${i}`] = { definition: `p${i}` };
   }
   const tooMany = await c.call('create_app', { name: 'many', definition: many, intent: 'x' });
-  assert.equal(tooMany.text, 'This app includes more than 16 drafts in all, counting the parts of its parts, the most an app may include, so nothing was written: use fewer parts, or put what several of them do into one app.');
+  assert.equal(tooMany.text, 'This app includes more than 16 apps in all, counting the parts of its parts and the copies its files carry (the setting maxIncluded is 16, and oad author --max-included raises it), so nothing was written: use fewer parts, or put what several of them do into one app.');
 
   // Two parts of 600 KB each.
   const big = (id: string): unknown => ({ ...(link(id) as object), meta: { name: 'Big', description: 'x'.repeat(600 * 1024) } });
@@ -174,7 +175,7 @@ test('parts nested more than 8 levels, more than 16 drafts, or more than a defin
   large.uses.definitions = { a: { id: 'com.example.big1', version: '^1.0.0' }, b: { id: 'com.example.big2', version: '^1.0.0' } };
   large.parts = { a: { definition: 'a' }, b: { definition: 'b' } };
   const tooLarge = await c.call('create_app', { name: 'large', definition: large, intent: 'x' });
-  assert.equal(tooLarge.text, 'The drafts this app includes come to at least 1.2 MB of JSON in all, more than the 1 MB an app may include, so nothing was written: make them smaller, or use fewer parts.');
+  assert.equal(tooLarge.text, 'The apps this app includes come to at least 1.2 MB of JSON in all, more than the 1 MB an app may include, so nothing was written: make them smaller, or use fewer parts.');
 });
 
 test('a source hint that leads outside the drafts folder is not followed: nothing there is read, and the part is looked for among the drafts alone', async (t) => {

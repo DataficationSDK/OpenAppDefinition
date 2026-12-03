@@ -4,6 +4,7 @@
  * byte or one unit of work more is refused in words that say what was too
  * large, how large it was and what the bound is.
  */
+import { limitWords, sizeWords } from '../src/sizes.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
@@ -71,33 +72,35 @@ test('a patch of the work bound is taken; one unit of work less as the bound ref
   assert.match(r.message, /would take more work to check than one patch may/);
 });
 
-test('a definition file, a file imported and a file looked at of the file bound are read; one byte more is refused with its size and the bound', async (t) => {
+test('a definition file, a file imported and a file looked at of the definition file bound (room for the copies it carries) are read; one byte more is refused with its size and the bound', async (t) => {
   const { folder, drafts } = await tempDrafts(t, SET);
   assert.ok((await drafts.createDraft({ name: 'counter', definition: counter(), intent: 'x', by: AGENT })).ok);
   assert.equal(sizes.fileBytes, 3 * LIMIT + 3 * 1024 * 1024);
+  assert.equal(sizes.definitionFileBytes, 2 * sizes.fileBytes);
+  const over = `${sizeWords(sizes.definitionFileBytes + 1)}, more than the ${limitWords(sizes.definitionFileBytes)}`;
   const padded = (bytes: number): string => {
     const text = JSON.stringify(counter());
     return text + ' '.repeat(bytes - text.length);
   };
   const file = join(folder, 'counter', 'app.oad.json');
-  writeFileSync(file, padded(sizes.fileBytes));
+  writeFileSync(file, padded(sizes.definitionFileBytes));
   assert.equal((await drafts.documentFile('counter')).ok, true);
-  writeFileSync(file, padded(sizes.fileBytes + 1));
-  assert.equal(refused(await drafts.documentFile('counter')).message, 'app.oad.json of "counter" is 3.2 MB, more than the 3.1 MB the tools read.');
+  writeFileSync(file, padded(sizes.definitionFileBytes + 1));
+  assert.equal(refused(await drafts.documentFile('counter')).message, `app.oad.json of "counter" is ${over} the tools read.`);
 
   const { root } = tempRoot(t);
   const outside = join(root, 'given.oad.json');
-  writeFileSync(outside, padded(sizes.fileBytes));
-  assert.equal((await readImportFile(outside, sizes.fileBytes)).ok, true);
-  writeFileSync(outside, padded(sizes.fileBytes + 1));
-  const read = await readImportFile(outside, sizes.fileBytes);
+  writeFileSync(outside, padded(sizes.definitionFileBytes));
+  assert.equal((await readImportFile(outside, sizes.definitionFileBytes)).ok, true);
+  writeFileSync(outside, padded(sizes.definitionFileBytes + 1));
+  const read = await readImportFile(outside, sizes.definitionFileBytes);
   assert.equal(read.ok, false);
-  assert.equal((read as { message: string }).message, 'The file is 3.2 MB, more than the 3.1 MB import_app reads, so it was not read.');
+  assert.equal((read as { message: string }).message, `The file is ${over} import_app reads, so it was not read.`);
 
   // A look of drafts that hold 64 KiB reads files of their bound and no more.
   const looked = await look({ definition: outside }, { maxDefinitionBytes: LIMIT });
-  assert.equal(looked.failure, 'The definition file given.oad.json is 3.2 MB, more than the 3.1 MB a look reads.');
-  writeFileSync(outside, padded(sizes.fileBytes));
+  assert.equal(looked.failure, `The definition file given.oad.json is ${over} a look reads.`);
+  writeFileSync(outside, padded(sizes.definitionFileBytes));
   const within = await look({ definition: outside }, { maxDefinitionBytes: LIMIT });
   assert.doesNotMatch(within.failure ?? '', /a look reads/);
 });

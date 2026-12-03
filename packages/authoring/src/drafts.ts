@@ -31,7 +31,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, opendir, readdir, realpath, rename, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, parse, resolve, sep } from 'node:path';
-import { FLOOR_ASSET_COUNT, FLOOR_ASSETS_DATA_CHARS, PatchError, fixedText, digestBytesSync, readPictureHeader, appendHistory, applyPatch, createHistory, deepEqualJson, digest, isAssetName, makeAssetEntry, parsePointer, splitAssets, withoutAssetData } from '@openappdefinition/core';
+import { FLOOR_ASSET_COUNT, FLOOR_ASSETS_DATA_CHARS, PatchError, fixedText, digestBytesSync, readPictureHeader, appendHistory, applyPatch, createHistory, deepEqualJson, digest, isAssetName, makeAssetEntry, parsePointer, splitAssets, withoutAssetData, withoutIncluded, withIncluded, copyKind, MemoryRegistry, DEFAULT_MAX_INCLUDED, MAX_INCLUDED_CEILING } from '@openappdefinition/core';
+import { loadRegistryFromDirectories } from '@openappdefinition/core/node';
 import type { AssetEntry, AssetSource, History, HistoryAuthor, HistoryEntry, PatchOperation } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
 import { lockPath, takeLock } from './drafts-lock.ts';
@@ -58,8 +59,11 @@ import {
   setAside,
   wholeEntry,
 } from './drafts-history.ts';
-import { DraftIndex, NO_PARTS, appDigest, findParts, includedDefinitions, invalidPartWords, partsWords } from './drafts-parts.ts';
-import type { Parts } from './drafts-parts.ts';
+import { DraftIndex, NO_PARTS, appDigest, draftReader, findParts, includedDefinitions, invalidPartWords, partsWords, shadowedDrafts } from './drafts-parts.ts';
+import { planUnpack } from './drafts-unpack.ts';
+import type { UnpackChoices } from './drafts-unpack.ts';
+import { carriedBoundsProblem, carriedChangeLine, copyWords, carriedLine, carriedPictureDigests, hasIncluded, joinCarried, shadowLine, splitCarried, withIncludedOf, withoutPictureData } from './drafts-carried.ts';
+import type { IncludedDraft, Parts } from './drafts-parts.ts';
 import { DEFAULT_TIMEOUT_MS, look } from './look.ts';
 import type { LookOptions, LookResult } from './look.ts';
 import { DEFAULT_DEFINITION_BYTES, DEFAULT_SIZES, DIFF_POINTERS, SAMPLE_BYTES, definitionLimitProblem, limitWords, sizeBounds, sizeWords } from './sizes.ts';
@@ -115,6 +119,30 @@ export const MAX_POINTER = 2000;
 export const ID_KEPT = "The change was not made: it gives the app another id, and nothing was written. An app's id is its identity: its data and the permissions the person allowed are kept under it, so these tools never change it. Leave id as it is. For an app with another id, create a new app under another name with create_app.";
 
 export const DEFINITION_FILE = 'app.oad.json';
+
+/** The refusal of a patch that addresses `included`, the copies a draft's file carries. */
+export const INCLUDED_KEPT = "The patch addresses included, the copies of other apps this app's file carries, so nothing was written. They came with the file and are used as they came: a change never edits them, and a change of the app keeps them as they are. To change one, take the draft apart first with unpack_app, then change the draft it becomes; Download writes the one file with its copies again.";
+
+/** The refusal of a definition an agent writes with `included`. */
+export const INCLUDED_NOT_WRITTEN = "The definition has included, copies of other apps carried in its file, so nothing was made. Copies come only with a file someone hands over, through import_app. To include an app in an app, make it a draft of its own and name it under uses.definitions.";
+
+/** Whether a definition names other documents under `uses.definitions` or `uses.design`, or carries copies: whether Download has a carried form to write for it. */
+function refersOrCarries(value: unknown): boolean {
+  if (!isObj(value)) return false;
+  if (hasIncluded(value)) return true;
+  const uses = value['uses'];
+  return isObj(uses) && ((isObj(uses['definitions']) && Object.keys(uses['definitions']).length > 0) || uses['design'] !== undefined);
+}
+
+/** Whether a patch addresses `included` at the top of the definition, by its path or its `from`. */
+function addressesIncluded(patch: readonly PatchOperation[]): boolean {
+  if (!Array.isArray(patch)) return false;
+  return patch.some((op) => {
+    if (!isObj(op)) return false;
+    const at = (p: unknown): boolean => typeof p === 'string' && (p === '/included' || p.startsWith('/included/'));
+    return at(op['path']) || at((op as Record<string, unknown>)['from']);
+  });
+}
 export const SAMPLE_FILE = 'sample-data.json';
 export const DATA_FOLDER = '.oad';
 
@@ -151,6 +179,7 @@ export function draftNameProblem(name: unknown): string | undefined {
  */
 export type RefusalCode =
   | 'asset'
+  | 'unconfirmed'
   | 'bad-input'
   | 'bad-name'
   | 'busy'
@@ -222,6 +251,24 @@ export interface CreateResult {
   withoutPicture?: string[];
   /** For an app whose texts are in more than one language: the line that says how much of the default language each gives. */
   languages?: string[];
+  /** For a file that carries copies of the apps it includes: what it carries, and which drafts of the folder those copies stand in front of. */
+  carried?: string[];
+}
+
+/** What taking a draft apart did, for a model to pass on. */
+export interface UnpackResult {
+  ok: true;
+  name: string;
+  /** The copies that became drafts: each draft's name, and the copy's name, id and version. */
+  made: { name: string; label: string }[];
+  /** The copies a draft of the folder already held as they came. */
+  reused: { name: string; label: string }[];
+  /** The copies dropped for a draft of the folder with that id and version (`keepExisting`). */
+  dropped: { name: string; label: string }[];
+  /** The design systems that stay carried, and the drafts whose files carry them. */
+  designs: { label: string; in: string[] }[];
+  /** For a reference of the app that a copy answered, the draft that answers it now, when it is not that copy. */
+  now: string[];
 }
 
 export interface ChangeResult {
@@ -252,6 +299,8 @@ export interface ChangeResult {
   languages?: string[];
   /** The advice when the change gave new default words to keys whose translations it left as they were. */
   leftBehind?: string[];
+  /** The line when the change left a copy the file carries that nothing reaches now, or a reference no copy answers any more. */
+  carried?: string;
 }
 
 export interface UndoResult {
@@ -357,6 +406,22 @@ export interface DraftsOptions {
   maxStartCheckMs?: number;
   /** The bounds and the clock of the kept pictures; for a test. Default: those of pictures.ts. */
   pictures?: PictureStoreOptions;
+  /**
+   * The most apps one app includes in all, counting the parts of its parts
+   * once each, whether they are drafts or copies a file carries (the setting
+   * `maxIncluded`): a whole number from 0 to `MAX_INCLUDED_CEILING` (1024).
+   * Default `DEFAULT_MAX_INCLUDED` (16). Every look, start and check of a
+   * draft passes it to the loader.
+   */
+  maxIncluded?: number;
+}
+
+/** Why `value` cannot be the setting `maxIncluded`, or undefined when it can. */
+export function maxIncludedProblem(value: unknown): string | undefined {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > MAX_INCLUDED_CEILING) {
+    return `The most apps one app includes (maxIncluded) must be a whole number from 0 to ${MAX_INCLUDED_CEILING}.`;
+  }
+  return undefined;
 }
 
 /** The bound a start's checks are held to by default, in milliseconds. */
@@ -574,7 +639,9 @@ function lookRefusal(result: LookResult, tried: LookFor, parts: Parts = NO_PARTS
 function partsInput(p: Parts | { included: unknown[]; partsKey: string }): { included?: unknown[]; parts?: string } {
   const included = 'drafts' in p ? includedDefinitions(p) : p.included;
   const key = 'drafts' in p ? p.key : p.partsKey;
-  return included.length === 0 ? {} : { included, parts: key };
+  // An app that includes no draft may still carry copies in its file: the key names them.
+  if (included.length === 0) return key === '' ? {} : { parts: key };
+  return { included, parts: key };
 }
 
 function inputProblem(field: string, problem: string): DraftRefusal {
@@ -958,6 +1025,8 @@ export class Drafts {
   private readonly index: DraftIndex;
   /** The pictures kept for the whole drafts folder. */
   readonly pictures: PictureStore;
+  /** The most apps one app includes in all (the setting `maxIncluded`). */
+  readonly maxIncluded: number;
 
   constructor(folder: string, options: DraftsOptions) {
     this.folder = folder;
@@ -969,7 +1038,11 @@ export class Drafts {
     this.threadEntry = options.threadEntry;
     this.threadWaitMs = options.threadWaitMs;
     this.maxStartCheckMs = options.maxStartCheckMs ?? DEFAULT_START_CHECK_MS;
-    this.index = new DraftIndex(folder, this.sizes);
+    const most = options.maxIncluded ?? DEFAULT_MAX_INCLUDED;
+    const mostProblem = maxIncludedProblem(most);
+    if (mostProblem !== undefined) throw new TypeError(mostProblem);
+    this.maxIncluded = most;
+    this.index = new DraftIndex(folder, this.sizes, most);
     this.pictures = new PictureStore(folder, options.pictures);
   }
 
@@ -982,8 +1055,13 @@ export class Drafts {
    * names the entries left without their picture.
    */
   private async fileOf(definition: Record<string, unknown>, own: ReadonlyMap<string, Uint8Array> = new Map()): Promise<{ text: string; missing: string[] }> {
-    const joined = await withPictures(definition, [(d) => own.get(d), (d) => this.pictures.get(d)]);
-    return { text: documentText(joined.definition, this.sizes.fileBytes), missing: joined.missing };
+    const sources = [(d: string) => own.get(d), (d: string) => this.pictures.get(d)];
+    const joined = await withPictures(definition, sources);
+    // The copies the file carries go back with their pictures, after the app's own, and `included` last.
+    if (!hasIncluded(joined.definition)) return { text: documentText(joined.definition, this.sizes.fileBytes), missing: joined.missing };
+    // A file that carries copies has the room of the copies too.
+    const carried = (await joinCarried(joined.definition, sources)).definition;
+    return { text: documentText(withIncludedOf(carried, carried), this.sizes.definitionFileBytes), missing: joined.missing };
   }
 
   /** Whether the bytes of the picture with `digest` are in `own` or kept. */
@@ -1011,6 +1089,30 @@ export class Drafts {
   async partsOf(definition: unknown, owner: string, outcome = 'nothing was written'): Promise<Refusable<{ ok: true; parts: Parts }>> {
     const found = await findParts(this.index, definition, owner);
     return found.ok ? found : refusal('parts', partsWords(found, outcome));
+  }
+
+  /**
+   * What a draft's file carries, for a model: the line that names the
+   * copies, and the sentence for copies that stand in front of other drafts
+   * with their id. Empty when the file carries nothing.
+   */
+  async carriedLines(name: string, definition: Record<string, unknown>, parts: Parts): Promise<string[]> {
+    if (!hasIncluded(definition)) return [];
+    const lines: string[] = [];
+    const line = carriedLine(definition, name);
+    if (line !== undefined) lines.push(line);
+    const shadow = shadowLine(await shadowedDrafts(this.index, definition, parts, name), name);
+    if (shadow !== undefined) lines.push(shadow);
+    return lines;
+  }
+
+  /** The sentence for copies a draft's file carries that stand in front of other drafts, for an answer that opens or reads it; undefined when there are none or it cannot be read. */
+  async shadowOf(name: string): Promise<string | undefined> {
+    const cur = await this.current(this.files(name), name);
+    if (!cur.ok || !hasIncluded(cur.current.value)) return undefined;
+    const found = await this.partsOf(cur.current.value, name);
+    if (!found.ok) return undefined;
+    return shadowLine(await shadowedDrafts(this.index, cur.current.value, found.parts, name), name);
   }
 
   /**
@@ -1136,7 +1238,7 @@ export class Drafts {
       const known = this.checkTimes.get(name)?.get(copy.key);
       if (typeof known === 'number' || (known === 'not-in-time' && !again)) return known;
       const files = this.files(name);
-      const timed = await checkInThread({ definition: copy.definition, sample: copy.sample, within: this.folder, data: files.data, maxDefinitionBytes: this.sizes.definitionBytes, ...partsInput(copy) }, this.explainTimeoutMs, this.threadOptions());
+      const timed = await checkInThread({ definition: copy.definition, sample: copy.sample, within: this.folder, data: files.data, maxDefinitionBytes: this.sizes.definitionBytes, maxIncluded: this.maxIncluded, ...partsInput(copy) }, this.explainTimeoutMs, this.threadOptions());
       return this.keepTime(name, copy.key, timed);
     });
   }
@@ -1220,7 +1322,7 @@ export class Drafts {
   private async current(files: DraftFiles, name: string, withDigest = true): Promise<Refusable<{ ok: true; current: Current }>> {
     let read;
     try {
-      read = await readJsonBounded(files.definition, this.sizes.fileBytes, `${DEFINITION_FILE} of "${name}"`);
+      read = await readJsonBounded(files.definition, this.sizes.definitionFileBytes, `${DEFINITION_FILE} of "${name}"`);
     } catch (e) {
       return refusal('unreadable', `${e instanceof DraftFileError ? e.message : 'The definition could not be read.'} The person can fix the file by hand.`);
     }
@@ -1234,12 +1336,17 @@ export class Drafts {
     const split = splitAssets(read.value);
     const bad = split.problems[0];
     if (bad !== undefined) return refusal('unreadable', `${DEFINITION_FILE} of "${name}" carries a picture that cannot be used: the asset ${assetWords(bad.name)} (${bad.code}): ${bad.message}. The person can fix the file by hand.`);
-    const value = split.definition;
-    // A definition is measured without the data of its assets, as every host measures it.
-    const m = measureJson(value, this.sizes.definitionBytes, MAX_JSON_DEPTH);
+    // So are the pictures of the copies it carries, which are passed around without them too.
+    const carried = splitCarried(split.definition);
+    if (carried.problem !== undefined) return refusal('unreadable', `${DEFINITION_FILE} of "${name}" carries a copy of ${terminalText(carried.problem.id, 120)} ${terminalText(carried.problem.version, 40)} with a picture that cannot be used: the asset ${assetWords(carried.problem.name)} (${carried.problem.code}): ${carried.problem.message}. The person can fix the file by hand.`);
+    const value = carried.definition;
+    const bytes = new Map(split.bytes);
+    for (const [d, b] of carried.bytes) if (!bytes.has(d)) bytes.set(d, b);
+    // A definition is measured without the data of its assets and without the copies it carries, as every host measures it.
+    const m = measureJson(withoutIncluded(value), this.sizes.definitionBytes, MAX_JSON_DEPTH);
     if (m.fit === 'large') return refusal('too-large', `${DEFINITION_FILE} of "${name}" is ${jsonSizeWords(value, this.sizes.fileBytes)} as compact JSON, more than the ${limitWords(this.sizes.definitionBytes)} a draft holds.`);
     if (m.fit !== 'ok') return refusal('too-large', `${DEFINITION_FILE} of "${name}" is nested more than ${MAX_JSON_DEPTH} levels deep, or holds a value that is not JSON data, more than a draft holds.`);
-    return { ok: true, current: { value, digest: withDigest ? await digest(value) : '', version: typeof value['version'] === 'string' ? value['version'] : '', text: read.text, bytes: split.bytes } };
+    return { ok: true, current: { value, digest: withDigest ? await digest(value) : '', version: typeof value['version'] === 'string' ? value['version'] : '', text: read.text, bytes } };
   }
 
   private async hasSample(files: DraftFiles): Promise<boolean> {
@@ -1260,7 +1367,7 @@ export class Drafts {
   private async lookAt(definition: string, sample: string | false, options?: LookOptions, of?: DraftFiles, parts: Parts = NO_PARTS): Promise<LookResult> {
     // The drafts it includes come without the data of their assets: their pictures go with them, by digest.
     const pictures = parts.drafts.length === 0 ? new Map<string, Uint8Array>() : await this.partPictures(parts);
-    const result = await look({ definition, sample, within: this.folder, ...(parts.drafts.length === 0 ? {} : { included: includedDefinitions(parts) }), ...(pictures.size === 0 ? {} : { pictures }) }, this.lookOptions(options));
+    const result = await look({ definition, sample, within: this.folder, maxIncluded: this.maxIncluded, ...(parts.drafts.length === 0 ? {} : { included: includedDefinitions(parts) }), ...(pictures.size === 0 ? {} : { pictures }) }, this.lookOptions(options));
     if (of === undefined) return result;
     const copies: CopyOf[] = [];
     if (definition !== of.definition) copies.push([definition, of.definition]);
@@ -1375,13 +1482,23 @@ export class Drafts {
       const split = splitAssets(input.definition);
       const bad = split.problems[0];
       if (bad !== undefined) return refusal('asset', `The file carries a picture that cannot be used, so nothing was made: the asset ${assetWords(bad.name)} (${bad.code}): ${bad.message}. Ask the person for a file whose pictures are whole.`);
-      given = split.definition;
-      own = split.bytes;
+      // The copies the file carries come with it as they are, their pictures taken apart as the app's own are.
+      // Measured with their pictures, as every host measures them.
+      const beyondCarried = carriedBoundsProblem(split.definition, this.sizes.definitionBytes, this.maxIncluded, 'nothing was made');
+      if (beyondCarried !== undefined) return refusal('too-large', beyondCarried);
+      const carried = splitCarried(split.definition);
+      if (carried.problem !== undefined) return refusal('asset', `The file carries a copy of ${terminalText(carried.problem.id, 120)} ${terminalText(carried.problem.version, 40)} with a picture that cannot be used, so nothing was made: the asset ${assetWords(carried.problem.name)} (${carried.problem.code}): ${carried.problem.message}. Ask the person for a file whose pictures are whole.`);
+      given = carried.definition;
+      const both = new Map(split.bytes);
+      for (const [d, b] of carried.bytes) if (!both.has(d)) both.set(d, b);
+      own = both;
     } else {
       const carried = carriedDataProblem(input.definition, 'nothing was made');
       if (carried !== undefined) return refusal('asset', carried);
+      // Copies of other apps come only in a file: an app an agent writes includes drafts of their own.
+      if (hasIncluded(input.definition)) return refusal('bad-input', INCLUDED_NOT_WRITTEN);
     }
-    const def = checkObject(given, 'definition', this.sizes.definitionBytes);
+    const def = checkObject(withoutIncluded(given), 'definition', this.sizes.definitionBytes);
     if (!def.ok) return def;
     if (input.fromFile === undefined) {
       const unheld = await unheldProblem(given, {}, this.heldIn(own), 'nothing was made');
@@ -1452,6 +1569,7 @@ export class Drafts {
         look: result,
         ...(file.missing.length === 0 ? {} : { withoutPicture: file.missing }),
         ...languageFields(definition),
+        ...(hasIncluded(definition) ? { carried: await this.carriedLines(name, definition, parts) } : {}),
       };
     } finally {
       await removeFolder(staging).catch(() => {});
@@ -1492,10 +1610,13 @@ export class Drafts {
       const f = jsonFloor(v, this.sizes.patchBytes);
       return f.fit === 'ok' ? f.size * Math.max(1, f.depth) : Infinity;
     };
+    // No entry holds a copy the file carries: the history is of the definition without them.
+    const was = withoutIncluded(before.value);
+    after = withoutIncluded(after);
     const wholePatch: PatchOperation[] = [{ op: 'replace', path: '', value: after }];
     let entry: HistoryEntry | undefined;
-    if (Math.max(cost(before.value), cost(after)) <= this.sizes.diffWork && diffPointerWork(before.value, after, this.sizes.diffPointers) <= this.sizes.diffPointers) {
-      const diffed = await appendHistory(history, before.value, after, { by: meta.by, intent: meta.intent, at });
+    if (Math.max(cost(was), cost(after)) <= this.sizes.diffWork && diffPointerWork(was, after, this.sizes.diffPointers) <= this.sizes.diffPointers) {
+      const diffed = await appendHistory(history, was, after, { by: meta.by, intent: meta.intent, at });
       const last = diffed.entries[diffed.entries.length - 1]!;
       // An entry is never larger than the one that records the whole document: past it, the entry is that one.
       entry = Buffer.byteLength(JSON.stringify(last.patch), 'utf8') <= Buffer.byteLength(JSON.stringify(wholePatch), 'utf8') ? last : { ...last, patch: wholePatch };
@@ -1568,7 +1689,7 @@ export class Drafts {
         const to = join(files.folder, named);
         steps.push({ write: () => moveFile(files.history, to), undo: () => moveFile(to, files.history) });
       }
-      steps.push({ write: () => writeAtomic(files.base, documentText(before.value, this.sizes.fileBytes)), undo: putBase });
+      steps.push({ write: () => writeAtomic(files.base, documentText(withoutIncluded(before.value), this.sizes.fileBytes)), undo: putBase });
       steps.push({ write: () => writeAtomic(files.history, text), undo: async () => {} });
       steps.push(prune('rolled-over'));
       if (aside !== undefined) steps.push(prune('unreadable'));
@@ -1594,7 +1715,7 @@ export class Drafts {
       const seen = found.ok ? await this.lookAt(files.definition, (await this.hasSample(files)) ? files.sample : false, { acts: [] }, undefined, beforeParts) : undefined;
       if (seen === undefined || !seen.ok) {
         // Nothing is compared, but the version after is still timed: a start of it costs as much.
-        const timed = await checkInThread({ definition: candidate, sample: afterSample, within: this.folder, data: files.data, maxDefinitionBytes: this.sizes.definitionBytes, ...partsInput(afterParts) }, this.explainTimeoutMs, this.threadOptions());
+        const timed = await checkInThread({ definition: candidate, sample: afterSample, within: this.folder, data: files.data, maxDefinitionBytes: this.sizes.definitionBytes, maxIncluded: this.maxIncluded, ...partsInput(afterParts) }, this.explainTimeoutMs, this.threadOptions());
         if (timed === 'busy') return { told: [], busy: true };
         return { told: [], toldUnknown: 'the definition as it was before this change did not pass its checks, so what the change widens could not be worked out', timed };
       }
@@ -1674,14 +1795,18 @@ export class Drafts {
     const cur = await this.current(files, name);
     if (!cur.ok) return cur;
     const before = cur.current;
-    const applied = applyBounded(before.value, input.patch as PatchOperation[], this.sizes);
+    // The copies the file carries are cargo: the patch works on the definition without them, and they are put back as they came.
+    if (addressesIncluded(input.patch as PatchOperation[])) return refusal('patch', INCLUDED_KEPT);
+    const applied = applyBounded(withoutIncluded(before.value), input.patch as PatchOperation[], this.sizes);
     if (!applied.ok) return applied;
-    let after = applied.document;
-    if (!isObj(after)) return refusal('patch', 'The patch leaves something other than a JSON object, which is not a definition. Nothing was written.');
+    const patched = applied.document;
+    if (!isObj(patched)) return refusal('patch', 'The patch leaves something other than a JSON object, which is not a definition. Nothing was written.');
+    if (hasIncluded(patched)) return refusal('patch', INCLUDED_KEPT);
+    let after: Record<string, unknown> = withIncludedOf(patched, before.value);
     // The result is compared, not the patch's paths: a patch that replaces the whole document can change the id too.
     if (!deepEqualJson(before.value['id'], after['id'])) return refusal('id-changed', ID_KEPT);
-    const size = measureJson(after, this.sizes.definitionBytes, MAX_JSON_DEPTH);
-    if (size.fit === 'large') return refusal('too-large', `The patch makes the definition ${jsonSizeWords(after, 2 * this.sizes.patchBytes)} as JSON, more than the ${limitWords(this.sizes.definitionBytes)} a draft holds. Nothing was written.`);
+    const size = measureJson(withoutIncluded(after), this.sizes.definitionBytes, MAX_JSON_DEPTH);
+    if (size.fit === 'large') return refusal('too-large', `The patch makes the definition ${jsonSizeWords(withoutIncluded(after), 2 * this.sizes.patchBytes)} as JSON, more than the ${limitWords(this.sizes.definitionBytes)} a draft holds. Nothing was written.`);
     if (size.fit !== 'ok') return refusal('too-large', `The patch makes the definition nested more than ${MAX_JSON_DEPTH} levels deep, more than a draft holds. Nothing was written.`);
     const hadSample = await this.hasSample(files);
     const definitionChanged = !deepEqualJson(before.value, after);
@@ -1743,7 +1868,7 @@ export class Drafts {
       }
       if (!definitionChanged) {
         // A start checks the sample against the definition: with a new sample, that is timed anew.
-        const timed = await checkInThread({ definition: candidate, sample: sampleForLook, within: this.folder, data: files.data, maxDefinitionBytes: this.sizes.definitionBytes, ...partsInput(parts) }, this.explainTimeoutMs, this.threadOptions());
+        const timed = await checkInThread({ definition: candidate, sample: sampleForLook, within: this.folder, data: files.data, maxDefinitionBytes: this.sizes.definitionBytes, maxIncluded: this.maxIncluded, ...partsInput(parts) }, this.explainTimeoutMs, this.threadOptions());
         const moved = await this.stillAsRead(name, files, start);
         if (moved !== undefined) return moved;
         const failed = await this.commit(files, steps);
@@ -1773,7 +1898,7 @@ export class Drafts {
       this.keepTime(name, timedKey, explained.timed ?? 'not-in-time');
       const extended = await this.extend(base.history, before, definition, { by, intent: input.intent });
       if (!extended.ok) return extended;
-      const putDefinition = await this.restorer(files.definition, this.sizes.fileBytes);
+      const putDefinition = await this.restorer(files.definition, this.sizes.definitionFileBytes);
       steps.push({ write: () => moveFile(candidate, files.definition), undo: putDefinition });
       const hist = await this.historySteps(files, extended.history, before, extended.rolled, base.aside);
       if (!hist.ok) return hist;
@@ -1803,6 +1928,11 @@ export class Drafts {
       Object.assign(out, languageFields(definition));
       const behind = leftBehindLines(before.value, definition);
       if (behind.length > 0) out.leftBehind = behind;
+      if (hasIncluded(before.value)) {
+        const was = await this.partsOf(before.value, name);
+        const line = carriedChangeLine(before.value, was.ok ? was.parts : undefined, definition, parts);
+        if (line !== undefined) out.carried = line;
+      }
       // A history set aside as unreadable is named as such, even when the new one was also rolled over.
       if (base.started !== undefined) out.historyStarted = { ...base.started, ...(hist.asideName === undefined ? {} : { aside: hist.asideName }) };
       else if (extended.rolled) out.historyStarted = { why: 'rolled-over', ...(hist.asideName === undefined ? {} : { aside: hist.asideName }) };
@@ -1872,15 +2002,16 @@ export class Drafts {
     }
     const last = history.entries[history.entries.length - 1]!;
     // Replaying the history checks the digest after every entry, so it runs in a thread of its own, within its time limit.
-    const undone = await undoInThread({ history, current: current.value, ...(baseDoc === undefined ? {} : { base: baseDoc }) }, this.explainTimeoutMs, this.threadOptions());
+    // The history is of the definition without the copies its file carries; they are put back unchanged.
+    const undone = await undoInThread({ history, current: withoutIncluded(current.value), ...(baseDoc === undefined ? {} : { base: withoutIncluded(baseDoc) }) }, this.explainTimeoutMs, this.threadOptions());
     if (!undone.ok) {
       if (undone.why === 'busy') return this.busyRefusal('undo', name);
       if (undone.why === 'replay') return refusal('undo-failed', `The history of "${name}" does not rebuild the app as it was, so the last change cannot be taken back. Make the change you want with change_app instead.`);
       if (undone.why === 'limit') return refusal('undo-failed', `Taking back the last change of "${name}" replays its history, which did not finish within the time limit of ${this.explainTimeoutMs} ms, so nothing was taken back. Make the change you want with change_app instead.`);
       return refusal('undo-failed', `Taking back the last change of "${name}" stopped before it was worked out${undone.why === 'memory' ? ', since it ran out of memory' : ''}, so nothing was taken back. Make the change you want with change_app instead.`);
     }
-    const document = undone.document;
-    const fit = isObj(document) ? measureJson(document, this.sizes.definitionBytes, MAX_JSON_DEPTH).fit : 'not-json';
+    const document = isObj(undone.document) ? withIncludedOf(undone.document, current.value) : undone.document;
+    const fit = isObj(document) ? measureJson(withoutIncluded(document), this.sizes.definitionBytes, MAX_JSON_DEPTH).fit : 'not-json';
     if (fit === 'large') return refusal('undo-failed', `The app as it was before the last change is ${jsonSizeWords(document, this.sizes.fileBytes)} as JSON, more than the ${limitWords(this.sizes.definitionBytes)} a draft holds, so the change cannot be taken back.`);
     if (!isObj(document) || fit !== 'ok') return refusal('undo-failed', `The app as it was before the last change is not a definition a draft holds, so the change cannot be taken back.`);
     if (!deepEqualJson(current.value['id'], document['id'])) return refusal('id-changed', `Taking back the last change of "${name}" would give the app another id, so nothing was taken back. An app's id is its identity: its data and the permissions the person allowed are kept under it, so these tools never change it. Make the change you want with change_app instead, leaving id as it is.`);
@@ -1919,7 +2050,7 @@ export class Drafts {
         rolled = extended.rolled;
       } else next = undone.history;
       const steps: { write: () => Promise<void>; undo: () => Promise<void> }[] = [];
-      const putDefinition = await this.restorer(files.definition, this.sizes.fileBytes);
+      const putDefinition = await this.restorer(files.definition, this.sizes.definitionFileBytes);
       steps.push({ write: () => moveFile(candidate, files.definition), undo: putDefinition });
       const hist = await this.historySteps(files, next, current, rolled, undefined);
       if (!hist.ok) return hist;
@@ -2038,47 +2169,145 @@ export class Drafts {
   }
 
   /**
-   * The definition file of a draft as it is stored: its text, the SHA-256 of
-   * its bytes, and the version it names. A file that carries pictures is
-   * given without the `data` of its assets, written as the tools write a
-   * definition, and the digest is of that text. A file larger than
-   * `sizes.fileBytes`, or one that is not UTF-8 text, is refused.
+   * The file Download writes for a draft, for the page in the chat to put
+   * its pictures in and save: the carried form, as core's `withIncluded`
+   * writes it, with `included` holding a copy of every app the draft's
+   * references reach (found as the draft finds them: the copies its file
+   * carries first, then the drafts) and the design systems they name. The
+   * text leaves out the `data` of every picture, the app's own and the
+   * copies', so that it stays within what one answer of the page's tools
+   * carries; the page puts each in by digest. `included` is the number of
+   * apps the file carries. When the carried form cannot be written, as the
+   * host's Download does, the file is the app without `included` (the same
+   * digest), and `notCarried` says why. `digest` is the SHA-256 of the
+   * text. What was written is kept while the files it came from are
+   * unchanged, so a page that reads it in many parts works it out once.
    */
-  async documentFile(name: string): Promise<{ ok: true; text: string; digest: string; version: string } | DraftRefusal> {
+  async documentFile(name: string): Promise<{ ok: true; text: string; digest: string; version: string; included: number; notCarried?: string } | DraftRefusal> {
     const problem = draftNameProblem(name);
     if (problem !== undefined) return refusal('bad-name', problem);
+    const kept = this.documentRead.get(name);
+    if (kept !== undefined && (await stampOf([this.folder, this.files(name).definition, ...kept.partFiles])) === kept.stamp) return kept.file;
     return this.exclusive(name, async () => {
       const at = await this.existing(name);
       if (!at.ok) return at;
-      let bytes: Buffer | undefined;
-      try {
-        bytes = await readBytesBounded(at.files.definition, this.sizes.fileBytes, `${DEFINITION_FILE} of "${name}"`);
-      } catch (e) {
-        return refusal(e instanceof DraftFileError && e.code === 'too-large' ? 'too-large' : 'unreadable', e instanceof DraftFileError ? e.message : 'The definition could not be read.');
+      const before = await stampOf([this.folder, at.files.definition]);
+      const stored = await this.storedDocument(name, at.files);
+      if (!stored.ok) return stored;
+      // An app that names no other document and carries none is saved as it is stored.
+      if (!refersOrCarries(stored.value)) {
+        const file = { ok: true as const, text: stored.text, digest: stored.digest, version: stored.version, included: 0 };
+        this.documentRead.delete(name);
+        this.documentRead.set(name, { stamp: before, partFiles: [], file });
+        return file;
       }
-      if (bytes === undefined) return refusal('not-an-app', `The app "${name}" has no ${DEFINITION_FILE}.`);
-      let text: string;
-      try {
-        // A byte order mark at the start is kept, so that the text is the file's bytes exactly and matches its digest.
-        text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-      } catch {
-        return refusal('unreadable', `${DEFINITION_FILE} of "${name}" is not UTF-8 text.`);
-      }
-      let version = '';
-      let value: unknown;
-      try {
-        value = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) as unknown;
-        if (isObj(value) && typeof value['version'] === 'string') version = terminalText(value['version'], 40);
-      } catch {
-        // A file that is not JSON is still the file: it is given as it is, with no version.
-      }
-      // The pictures are not given out with the text: it is the definition without them.
-      if (Object.values(assetEntries(value)).some((e) => isObj(e) && Object.hasOwn(e, 'data'))) {
-        const without = documentText(withoutAssetData(value), this.sizes.fileBytes);
-        return { ok: true, text: without, digest: createHash('sha256').update(without, 'utf8').digest('hex'), version };
-      }
-      return { ok: true, text, digest: createHash('sha256').update(bytes).digest('hex'), version };
+      const cur = await this.current(at.files, name, false);
+      if (!cur.ok) return cur;
+      const value = cur.current.value;
+      const found = await this.partsOf(value, name, 'the file could not carry the apps it includes');
+      const partFiles = found.ok ? found.parts.drafts.map((d) => this.files(d.name).definition) : [];
+      const stamp = partFiles.length === 0 ? before : `${before},${await stampOf(partFiles)}`;
+      const written = found.ok ? await this.carriedForm(name, value, found.parts, cur.current.bytes) : { ok: false as const, reason: found.message };
+      const definition = written.ok ? written.definition : withoutIncluded(value);
+      // Nothing to carry, and nothing carried before: the file as it is stored.
+      const text = written.ok && !hasIncluded(definition) && !hasIncluded(value) ? stored.text : documentText(withoutPictureData(definition), this.sizes.definitionFileBytes);
+      const file = {
+        ok: true as const,
+        text,
+        digest: text === stored.text ? stored.digest : createHash('sha256').update(text, 'utf8').digest('hex'),
+        version: stored.version,
+        included: written.ok ? written.included : 0,
+        ...(written.ok ? {} : { notCarried: terminalText(written.reason, 300) }),
+      };
+      this.documentRead.delete(name);
+      this.documentRead.set(name, { stamp, partFiles, file });
+      while (this.documentRead.size > MAX_PAGE_READS) this.documentRead.delete(this.documentRead.keys().next().value!);
+      return file;
     });
+  }
+
+  /**
+   * A draft's definition file as it is stored: its text, the SHA-256 of
+   * its bytes, its version and its value. A file that carries pictures is
+   * given without the `data` of its assets, written as the tools write a
+   * definition, and the digest is of that text. A file larger than
+   * `sizes.definitionFileBytes`, or one that is not UTF-8 text, is refused.
+   */
+  private async storedDocument(name: string, files: DraftFiles): Promise<{ ok: true; text: string; digest: string; version: string; value: unknown } | DraftRefusal> {
+    let bytes: Buffer | undefined;
+    try {
+      bytes = await readBytesBounded(files.definition, this.sizes.definitionFileBytes, `${DEFINITION_FILE} of "${name}"`);
+    } catch (e) {
+      return refusal(e instanceof DraftFileError && e.code === 'too-large' ? 'too-large' : 'unreadable', e instanceof DraftFileError ? e.message : 'The definition could not be read.');
+    }
+    if (bytes === undefined) return refusal('not-an-app', `The app "${name}" has no ${DEFINITION_FILE}.`);
+    let text: string;
+    try {
+      // A byte order mark at the start is kept, so that the text is the file's bytes exactly and matches its digest.
+      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      return refusal('unreadable', `${DEFINITION_FILE} of "${name}" is not UTF-8 text.`);
+    }
+    let version = '';
+    let value: unknown;
+    try {
+      value = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) as unknown;
+      if (isObj(value) && typeof value['version'] === 'string') version = terminalText(value['version'], 40);
+    } catch {
+      // A file that is not JSON is still the file: it is given as it is, with no version.
+    }
+    // The pictures are not given out with the text: it is the definition without them.
+    if (Object.values(assetEntries(value)).some((e) => isObj(e) && Object.hasOwn(e, 'data'))) {
+      const without = documentText(withoutAssetData(value), this.sizes.fileBytes);
+      return { ok: true, text: without, digest: createHash('sha256').update(without, 'utf8').digest('hex'), version, value };
+    }
+    return { ok: true, text, digest: createHash('sha256').update(bytes).digest('hex'), version, value };
+  }
+
+  /** What `documentFile` wrote last, by draft, most recently used last. */
+  private readonly documentRead = new Map<string, { stamp: string; partFiles: string[]; file: { ok: true; text: string; digest: string; version: string; included: number; notCarried?: string } }>();
+
+  /**
+   * The carried form of a draft's definition (`withIncluded`), its parts as
+   * the draft finds them, within the setting `maxIncluded` and the bytes of
+   * one definition, each copy with the pictures the tools hold for it.
+   */
+  private async carriedForm(name: string, value: Record<string, unknown>, parts: Parts, own: ReadonlyMap<string, Uint8Array>): Promise<{ ok: true; definition: Record<string, unknown>; included: number } | { ok: false; reason: string }> {
+    const registry = new MemoryRegistry();
+    for (const d of parts.drafts) registry.tryAdd(d.definition);
+    // The design systems the person keeps beside the drafts, where every look of a draft finds them too.
+    for (const design of await this.keptDesigns()) registry.tryAdd(design);
+    const options = { maxIncluded: this.maxIncluded, maxDefinitionBytes: this.sizes.definitionBytes };
+    try {
+      let written = withIncluded(value, registry, { ...options, pictures: own });
+      if (written.ok && written.missingPictures.length > 0) {
+        // The pictures of copies that came from the drafts: from the kept pictures and the drafts' own files, by digest.
+        const more = new Map(own);
+        const source = this.pictureSource([name, ...parts.drafts.map((d) => d.name)]);
+        for (const m of written.missingPictures) {
+          if (more.has(m.digest)) continue;
+          const got = await source.get(m.digest);
+          if (got !== undefined) more.set(m.digest, got.bytes);
+        }
+        if (more.size > own.size) written = withIncluded(value, registry, { ...options, pictures: more });
+      }
+      if (!written.ok) return { ok: false, reason: written.problems[0]?.message ?? 'the apps it includes could not be put in the file' };
+      return { ok: true, definition: written.definition, included: written.carried.filter((c) => c.kind === 'definition').length };
+    } catch {
+      return { ok: false, reason: 'the apps it includes could not be put in the file' };
+    }
+  }
+
+  /** The design systems in the `catalogs` folder beside the drafts, which a look of a draft finds; none when there is no such folder. */
+  private async keptDesigns(): Promise<unknown[]> {
+    const folder = join(this.folder, 'catalogs');
+    if ((await entryKind(folder)) !== 'folder') return [];
+    try {
+      const found = await loadRegistryFromDirectories([folder], { onError: () => {} });
+      return found.documents().filter((d) => copyKind(d) === 'design');
+    } catch {
+      return [];
+    }
   }
 
   /**
@@ -2148,8 +2377,9 @@ export class Drafts {
     const out = new Map<string, Uint8Array>();
     for (const d of parts.drafts) {
       const source = this.pictureSource([d.name]);
-      for (const entry of Object.values(assetEntries(d.definition))) {
-        const digest = entryDigest(entry);
+      // The pictures of the draft, and of the copies its own file carries.
+      const digests = [...Object.values(assetEntries(d.definition)).map(entryDigest), ...carriedPictureDigests(d.definition)];
+      for (const digest of digests) {
         if (digest === undefined || out.has(digest)) continue;
         const got = await source.get(digest);
         if (got !== undefined) out.set(digest, got.bytes);
@@ -2169,6 +2399,98 @@ export class Drafts {
       if (!cur.ok) return cur;
       return { ok: true, definition: cur.current.value, version: cur.current.version, digest: cur.current.digest };
     });
+  }
+
+  /**
+   * Takes a draft apart (see drafts-unpack.ts): the draft is kept without
+   * the copies its file carries, and each carried definition becomes a
+   * draft of its own, with a history that starts with it. Everything is
+   * worked out first; when anything is refused, nothing changes. The
+   * draft's definition, and so its digest and history, stay as they are.
+   */
+  async unpackDraft(input: { name: string; by: HistoryAuthor } & UnpackChoices): Promise<UnpackResult | DraftRefusal> {
+    const problem = draftNameProblem(input?.name);
+    if (problem !== undefined) return refusal('bad-name', problem);
+    const by = checkAuthor(input.by);
+    if ('ok' in by) return by;
+    const name = input.name;
+    return this.exclusive(name, () => this.exclusive('\0create', () => this.withLock(name, () => this.unpack(name, input, by))));
+  }
+
+  private async unpack(name: string, choices: UnpackChoices, by: HistoryAuthor): Promise<UnpackResult | DraftRefusal> {
+    const at = await this.existing(name);
+    if (!at.ok) return at;
+    const { files } = at;
+    const start = await this.snapshot(files);
+    const cur = await this.current(files, name);
+    if (!cur.ok) return cur;
+    const value = cur.current.value;
+    if (!hasIncluded(value)) return refusal('no-change', `"${name}" carries no copies of other apps in its file, so there is nothing to take apart, and nothing was changed.`);
+    // Every other draft as it is now: what a copy may be reused for, refused by, or stand in front of.
+    const read = draftReader(this.index);
+    const others: IncludedDraft[] = [];
+    let count = 0;
+    for (const other of await this.names()) {
+      if (other === name) continue;
+      if (!(await emptyFolder(join(this.folder, other)))) count++;
+      const r = await read(other);
+      if (r.ok) others.push(r.draft);
+    }
+    const planned = await planUnpack(name, value, others, choices, { maxIncluded: this.maxIncluded, maxDrafts: MAX_DRAFTS, maxName: MAX_DRAFT_NAME, reserved: RESERVED, count: count + 1 });
+    if (!planned.ok) return refusal(planned.code, planned.message);
+    const plan = planned.plan;
+    const moved = await this.stillAsRead(name, files, start);
+    if (moved !== undefined) return moved;
+    // The pictures of the copies are kept, as those of a file that comes in are.
+    for (const bytes of cur.current.bytes.values()) {
+      const kept = await this.pictures.put(bytes);
+      if (!kept.ok) return refusal(kept.code === 'unwritable' ? 'unwritable' : 'full', kept.message);
+    }
+    const placed: string[] = [];
+    const undo = async (): Promise<void> => {
+      for (const folder of placed) await removeFolder(folder).catch(() => {});
+    };
+    const at0 = nowUtc();
+    for (const m of plan.made) {
+      const target = this.files(m.name);
+      if ((await entryKind(target.folder)) !== 'missing' && !(await emptyFolder(target.folder))) {
+        await undo();
+        return refusal('changed-meanwhile', `A draft named "${m.name}" appeared while "${name}" was taken apart, so nothing was changed. Try again.`);
+      }
+      const staging = join(this.folder, `.new-${randomBytes(8).toString('hex')}`);
+      try {
+        await mkdir(staging, { mode: 0o700 });
+        const file = await this.fileOf(m.definition, cur.current.bytes);
+        const history = createHistory(m.copy.id);
+        history.entries.push(await wholeEntry(m.definition, by, `Taken out of the file of "${name}", which carried it.`, at0, 'add'));
+        const historyFile = historyText(history, this.sizes.historyBytes);
+        const ok = historyFile !== undefined && (await written(() => writeAtomic(join(staging, DEFINITION_FILE), file.text))) && (await written(() => writeAtomic(join(staging, HISTORY_FILE), historyFile)));
+        if (!ok) throw new Error('unwritable');
+        await rename(staging, target.folder);
+        placed.push(target.folder);
+      } catch {
+        await removeFolder(staging).catch(() => {});
+        await undo();
+        return unwritable(this.folder, true);
+      }
+    }
+    // The app's own file last: the same definition, without the copies that are drafts now.
+    const putDefinition = await this.restorer(files.definition, this.sizes.definitionFileBytes);
+    const text = (await this.fileOf(plan.app, cur.current.bytes)).text;
+    if (!(await written(() => writeAtomic(files.definition, text)))) {
+      await putDefinition().catch(() => {});
+      await undo();
+      return unwritable(files.folder);
+    }
+    return {
+      ok: true,
+      name,
+      made: plan.made.map((m) => ({ name: m.name, label: copyWords(m.copy) })),
+      reused: plan.reused.map((r) => ({ name: r.draft, label: copyWords(r.copy) })),
+      dropped: plan.dropped.map((d) => ({ name: d.draft, label: copyWords(d.copy) })),
+      designs: plan.designs.map((d) => ({ label: copyWords(d.copy), in: d.in })),
+      now: plan.now,
+    };
   }
 
   /** Whether a draft has a sample document, for a caller that runs it. The name must have been checked. */
@@ -2240,6 +2562,10 @@ export async function openDrafts(options: DraftsOptions): Promise<Drafts> {
   }
   if (options.maxDefinitionBytes !== undefined) {
     const problem = definitionLimitProblem(options.maxDefinitionBytes);
+    if (problem !== undefined) throw new Error(problem);
+  }
+  if (options.maxIncluded !== undefined) {
+    const problem = maxIncludedProblem(options.maxIncluded);
     if (problem !== undefined) throw new Error(problem);
   }
   const written = resolve(options.folder);

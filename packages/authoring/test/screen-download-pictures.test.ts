@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FLOOR_ASSET_COUNT, FLOOR_ASSETS_DATA_CHARS, digestBytesSync, encodeBase64, splitAssets } from '@openappdefinition/core';
+import { FLOOR_ASSET_COUNT, FLOOR_ASSETS_DATA_CHARS, digestBytesSync, encodeBase64, splitAssets, withoutIncluded } from '@openappdefinition/core';
 import type { Client } from '@modelcontextprotocol/sdk/client';
 import { createBridge, HANDLE_KEY } from '../src/screen/bridge.ts';
 import type { Bridge } from '../src/screen/bridge.ts';
@@ -65,7 +65,7 @@ async function relayed(t: T, client: Client, key: string, handle: string): Promi
   return { host, bridge, saved: () => saved, calls };
 }
 
-test('Download saves the whole app: the definition file with every picture put in, equal to the draft\'s file on disk, that loads again and passes oad validate', async (t) => {
+test('Download saves the whole app: the definition file with every picture put in, equal to the draft\'s file on disk with a copy of the app it includes and its picture, that loads again and passes oad validate alone', async (t) => {
   const c = await connectedWith(t, DRAWS_SCREENS, { screenBuilder: standInBuilder, sweepPictures: false });
   const key = await pageKeyOf(c.client);
   const boardPhoto = coloredOfLength(70_000, [20, 40, 220]);
@@ -83,11 +83,17 @@ test('Download saves the whole app: the definition file with every picture put i
   const text = page.saved();
   assert.ok(text !== undefined);
   t.diagnostic(`Download of an app with a picture of ${boardPhoto.length} bytes took ${ms} ms: ${page.calls.filter((x) => x['name'] === 'app_document').length} parts of app_document, ${page.calls.filter((x) => x['name'] === 'app_file').length} of app_file`);
-  // The file as the drafts keep it, byte for byte: the same definition, the same pictures, assets last.
-  assert.equal(text, readFileSync(join(c.folder, 'board', 'app.oad.json'), 'utf8'));
+  // The file as the drafts keep it, byte for byte, with a copy of the badge it includes last: the same definition, the same pictures.
+  const saved = JSON.parse(text) as Record<string, unknown>;
+  assert.equal(`${JSON.stringify(withoutIncluded(saved), null, 2)}\n`, readFileSync(join(c.folder, 'board', 'app.oad.json'), 'utf8'));
+  assert.equal(Object.keys(saved).at(-1), 'included');
+  const copies = saved['included'] as { id: string; assets: Record<string, Record<string, unknown>> }[];
+  assert.deepEqual(copies.map((x) => x.id), ['com.example.badge']);
+  assert.deepEqual(Object.values(copies[0]!.assets).map((a) => a['data']), [encodeBase64(badgePhoto)]);
   assert.equal(page.bridge.missingPictures, 0);
-  // The board's own picture is the one the page asked for by digest; the badge's is not in the board's file.
-  assert.deepEqual(page.calls.filter((x) => x['name'] === 'app_file').map((x) => x['digest']), [digestBytesSync(boardPhoto), digestBytesSync(boardPhoto), digestBytesSync(boardPhoto)]);
+  assert.equal(page.bridge.savedHolds.included, 1);
+  // The board's own picture and the badge's are the ones the page asked for by digest.
+  assert.deepEqual(new Set(page.calls.filter((x) => x['name'] === 'app_file').map((x) => x['digest'])), new Set([digestBytesSync(boardPhoto), digestBytesSync(badgePhoto)]));
   // It loads again, as a draft of its own, with its picture.
   const file = join(c.root, 'saved.oad.json');
   writeFileSync(file, text);
@@ -95,8 +101,8 @@ test('Download saves the whole app: the definition file with every picture put i
   assert.equal(again.isError, false, again.text);
   const loaded = JSON.parse(readFileSync(join(c.folder, 'again', 'app.oad.json'), 'utf8')) as { assets: Record<string, Record<string, unknown>> };
   assert.equal(loaded.assets['photo']!['data'], encodeBase64(boardPhoto));
-  // And it passes oad validate, with the badge it includes found beside it.
-  const v = spawnSync(process.execPath, [CLI, 'validate', '--registry', join(c.folder, 'badge'), file], { encoding: 'utf8', timeout: 60_000 });
+  // And it passes oad validate alone: the badge it includes comes with it.
+  const v = spawnSync(process.execPath, [CLI, 'validate', file], { encoding: 'utf8', timeout: 60_000 });
   assert.equal(v.status, 0, `${v.stdout}\n${v.stderr}`);
 });
 

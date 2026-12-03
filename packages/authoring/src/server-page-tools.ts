@@ -22,9 +22,9 @@
  * by the page alone. That mark is not a boundary: a server cannot tell a
  * model's call from a page's on one connection, and a chat product may
  * ignore it. So nothing here starts or changes a draft's definition; the
- * one tool that reads it, `app_document`, gives the file exactly as stored,
- * which a model that can call these tools could read with `read_app`
- * anyway; and the person's answer to what the app asks them is taken only on a
+ * one tool that reads it, `app_document`, gives the file Download writes,
+ * the app with copies of the apps it includes, which a model that can call
+ * these tools could read with `read_app` anyway; and the person's answer to what the app asks them is taken only on a
  * connection that never carried a call of a model's tool (`closeAnswers`
  * shuts it for good at the first such call), and there only for a request
  * this connection was shown by a call of `app_view` with the same handle.
@@ -73,7 +73,7 @@ export const PAGE_TOOL_NAMES = ['app_view', 'app_answer', 'app_file', 'app_open_
 export type PageToolName = (typeof PAGE_TOOL_NAMES)[number];
 
 /** The furthest a part of the definition file may begin, in characters: the largest file of the largest limit a server may be given. */
-const MAX_DOCUMENT_FROM = sizeBounds(1024 * 1024 * 1024).fileBytes;
+const MAX_DOCUMENT_FROM = sizeBounds(1024 * 1024 * 1024).definitionFileBytes;
 
 /** Calls of the page's tools under way at once across the server, at most. */
 export const MAX_PAGE_CALLS = 16;
@@ -436,7 +436,7 @@ const SYSTEM_CLOCK: HoldClock = {
 };
 
 /** A draft's definition file as `Drafts.documentFile` gives it. */
-export type DocumentFile = { ok: true; text: string; digest: string; version: string } | { ok: false; code: string; message: string };
+export type DocumentFile = { ok: true; text: string; digest: string; version: string; included?: number; notCarried?: string } | { ok: false; code: string; message: string };
 
 /** Where a draft's pictures are found, as `Drafts.pagePictures` gives it. */
 export type DraftPictures = { ok: true; definition: Record<string, unknown>; parts: Parts; source: AssetSource } | { ok: false; code: string; message: string };
@@ -701,7 +701,9 @@ export function createPageTools(options: PageToolsOptions): PageTools {
         if (from > file.text.length) return { result: refused('bad-message', 'The app changed while it was being saved. Try again.'), app, idle: false };
         const text = documentPart(file.text, from, MAX_DOCUMENT_PART_CHARS - DOCUMENT_PART_REST);
         const name = `${app}.oad.json`;
-        return { result: answered("A part of the app's definition file is in the data of this result.", { name, version: file.version, digest: file.digest, total: file.text.length, from, text, more: from + text.length < file.text.length }), app, idle: false };
+        // How many apps the file carries, or why it could not carry them: for the line the page says after the press.
+        const holds = { ...(file.included === undefined || file.included === 0 ? {} : { included: file.included }), ...(file.notCarried === undefined ? {} : { notCarried: file.notCarried }) };
+        return { result: answered("A part of the app's definition file is in the data of this result.", { name, version: file.version, digest: file.digest, total: file.text.length, from, text, more: from + text.length < file.text.length, ...holds }), app, idle: false };
       }
     }
   };

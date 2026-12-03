@@ -9,11 +9,12 @@
  *
  * A part is found as the host links it: the node's part name is a member of
  * the definition's `parts`, whose `definition` names an alias of
- * `uses.definitions`, whose id and range of versions name one of the drafts
- * included (the highest version that fits, as the search of drafts-parts.ts
- * chose it).
+ * `uses.definitions`, which resolved, as the search of drafts-parts.ts
+ * found it, to a copy the file carries or to one of the drafts included.
+ * By digest, the copies the app's file and its drafts' files carry are
+ * searched too, for Download, which writes them with their pictures.
  */
-import { compareVersions, parseAssetRef, satisfies } from '@openappdefinition/core';
+import { carriedCopies, compareVersions, parseAssetRef, satisfies } from '@openappdefinition/core';
 import type { Parts } from './drafts-parts.ts';
 
 /** An entry of `assets` the page may be given the picture of: its name, media type and digest. */
@@ -36,6 +37,9 @@ function partOf(definition: Record<string, unknown>, parts: Parts, partName: str
   const declared = own(definition, 'parts');
   const part = isObj(declared) ? own(declared, partName) : undefined;
   const alias = isObj(part) ? own(part, 'definition') : undefined;
+  // What the search found for that alias: a copy the file carries, or a draft.
+  const found = typeof alias === 'string' ? parts.resolved.get(definition)?.get(alias) : undefined;
+  if (found !== undefined) return found;
   const uses = own(definition, 'uses');
   const defs = isObj(uses) ? own(uses, 'definitions') : undefined;
   const ref = typeof alias === 'string' && isObj(defs) ? own(defs, alias) : undefined;
@@ -80,9 +84,11 @@ export function entryAtPart(root: Record<string, unknown>, parts: Parts, path: r
   return definition === undefined ? undefined : entryOf(definition, name);
 }
 
-/** The first entry, of the app itself and then of each draft it includes, with this digest; undefined when none has it. */
+/** The first entry, of the app itself, of each draft it includes, then of each copy their files carry, with this digest; undefined when none has it. */
 export function entryWithDigest(root: Record<string, unknown>, parts: Parts, digest: string): CarriedEntry | undefined {
-  for (const definition of [root, ...parts.drafts.map((d) => d.definition)]) {
+  const files = [root, ...parts.drafts.map((d) => d.definition)];
+  const copies = files.flatMap((f) => carriedCopies(f).copies.filter((c) => c.kind === 'definition').map((c) => c.document as unknown as Record<string, unknown>));
+  for (const definition of [...files, ...copies]) {
     const assets = own(definition, 'assets');
     if (!isObj(assets)) continue;
     for (const name of Object.keys(assets)) {

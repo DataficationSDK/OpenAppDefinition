@@ -25,6 +25,7 @@ test('the default limit is 2621440 bytes, the size every host accepts, and the b
     diffWork: 32 * MiB,
     diffPointers: 16 * MiB,
     fileBytes: 3 * 2_621_440 + 3 * MiB,
+    definitionFileBytes: 2 * (3 * 2_621_440 + 3 * MiB),
     historyBytes: 8 * MiB,
     includedBytes: 2_621_440,
     messageBytes: 7 * MiB,
@@ -37,7 +38,9 @@ test('the default limit is 2621440 bytes, the size every host accepts, and the b
   assert.equal(MAX_HISTORY_BYTES, DEFAULT_SIZES.historyBytes);
   assert.equal(MAX_INCLUDED_BYTES, DEFAULT_SIZES.includedBytes);
   assert.equal(MAX_MESSAGE_BYTES, DEFAULT_SIZES.messageBytes);
-  for (const file of [MAX_DOCUMENT_BYTES, MAX_IMPORT_BYTES, MAX_LOOK_FILE_BYTES]) assert.equal(file, DEFAULT_SIZES.fileBytes);
+  assert.equal(MAX_DOCUMENT_BYTES, DEFAULT_SIZES.fileBytes);
+  // A definition file has room for the copies it carries as well.
+  for (const file of [MAX_IMPORT_BYTES, MAX_LOOK_FILE_BYTES]) assert.equal(file, DEFAULT_SIZES.definitionFileBytes);
 });
 
 test('a file the tools read or give out holds an app at the limit written with indentation, with 2.5 MiB of pictures', () => {

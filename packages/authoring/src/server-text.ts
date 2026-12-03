@@ -42,7 +42,7 @@ function changeSizes(z: Readonly<SizeBounds>): string {
 
 /** The file import_app reads, as the tools enforce it for these sizes. */
 function importSizes(z: Readonly<SizeBounds>): string {
-  return `Only a file whose name ends in .oad.json, of at most ${limitWords(z.fileBytes)}, is read, and a symbolic link is not followed.`;
+  return `Only a file whose name ends in .oad.json, of at most ${limitWords(z.definitionFileBytes)}, is read, and a symbolic link is not followed.`;
 }
 
 /** Each tool's description, with the sizes of a server whose largest definition is `sizes.definitionBytes`. */
@@ -130,6 +130,7 @@ export function toolDescriptions(sizes: Readonly<SizeBounds> = DEFAULT_SIZES) {
     'An app that includes other apps as parts is brought back with those apps as they are now: taking back a change of one app never changes another.',
     'When taking back widens what the app may do, or whether it does could not be worked out, it is recorded in the history as a change of its own, the result lists what to tell the person, and taking back again would bring back what was just taken back.',
   ].join(' '),
+  unpack_app: 'Take apart an app whose file carries copies of the apps it includes (read_app says so): each copy becomes a draft of its own, to change and build on, and the app finds them among the drafts. It never writes over a draft; the result says what it refused and why.',
   read_use_report: [
     'Read what happened when the person used an app for real, in the chat or in their browser, from the record the host keeps of it; what look_at_app does is not counted.',
     'It gives, newest version first, each action that failed with the host\'s code for how it failed, how many times, in which versions and when last; each permission request the person declined, by its key; the actions the app offers that never ran; and how many actions ran in all and since when, so that nothing going wrong can be told from nobody using it.',
@@ -169,6 +170,7 @@ export const TITLES: Record<keyof typeof DESCRIPTIONS | PageToolName, string> = 
   look_at_app: 'Look at an app',
   open_app: 'Open an app',
   read_use_report: 'Read the use report',
+  unpack_app: 'Take an app file apart',
   app_view: 'Show and use the app',
   app_answer: "Give the person's answer",
   app_file: 'Read a picture of the app',
@@ -206,6 +208,8 @@ export const HINTS: Record<keyof typeof DESCRIPTIONS | PageToolName, Readonly<{ 
   look_at_app: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   // Starts the app when it is not running, which may stop the app used least recently, as create_app does.
   open_app: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  // Adds drafts and rewrites the app's file without the copies that became drafts; its definition and history stay as they are, and a second call finds nothing to take apart.
+  unpack_app: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   // Reads the host's record of real use; the note of what it has shown is the tools' own.
   read_use_report: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   // Opens the app when asked, and passes on what the person does in it, such as removing an entry or adding a file.

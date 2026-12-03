@@ -50,7 +50,7 @@ test('each file that cannot be opened is refused with words that say which, and 
     ['a folder', at('folder.oad.json'), /does not hold a regular file/],
     ['a named pipe', at('pipe.oad.json'), /does not hold a regular file/],
     ['a symbolic link', at('linked.oad.json'), /symbolic link, and import_app does not follow links/],
-    ['too large', at('large.oad.json', `{"oad":"0.2","x":"${MARKER.repeat(Math.ceil(MAX_IMPORT_BYTES / MARKER.length))}"}`), /^The file is 10\.6 MB, more than the 10\.5 MB import_app reads, so it was not read\./],
+    ['too large', at('large.oad.json', `{"oad":"0.2","x":"${MARKER.repeat(Math.ceil(MAX_IMPORT_BYTES / MARKER.length))}"}`), /^The file is 21\.1 MB, more than the 21 MB import_app reads, so it was not read\./],
     ['not text', at('binary.oad.json', Buffer.concat([Buffer.from(`{"oad":"0.2","a":"${MARKER}`), Buffer.from([0xff, 0xfe, 0x22, 0x7d])])), /is not text/],
     ['not JSON', at('broken.oad.json', `{"oad": "0.2", "id": "${MARKER}",`), /does not hold valid JSON/],
     ['JSON that is a list', at('list.oad.json', JSON.stringify([MARKER])), /holds JSON, but not an app's definition/],

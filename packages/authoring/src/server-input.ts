@@ -226,6 +226,16 @@ export const INPUT_SCHEMAS = {
   list_apps: { type: 'object', properties: {}, additionalProperties: false },
   undo_change: { type: 'object', properties: { name: NAME_SCHEMA }, required: ['name'], additionalProperties: false },
   read_use_report: { type: 'object', properties: { name: NAME_SCHEMA }, required: ['name'], additionalProperties: false },
+  unpack_app: {
+    type: 'object',
+    properties: {
+      name: NAME_SCHEMA,
+      keepExisting: { type: 'boolean', description: 'true keeps a draft that has a copy\'s id and version with other content, and drops the copy.' },
+      confirm: { type: 'boolean', description: 'true goes on when other drafts would then use a new draft; only after the person agreed.' },
+    },
+    required: ['name'],
+    additionalProperties: false,
+  },
 } as const;
 
 export type ToolName = keyof typeof INPUT_SCHEMAS;

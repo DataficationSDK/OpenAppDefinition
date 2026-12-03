@@ -14,6 +14,23 @@ export const OPEN_BUTTON = 'Open in browser';
 export const DOWNLOAD_BUTTON = 'Download';
 /** Said in the strip for a few seconds after the chat product saved the app's file. */
 export const DOWNLOADED = 'Downloaded. The file holds the app, not what you entered.';
+/**
+ * Said in the strip for a few seconds after the chat product saved the
+ * app's file: what it holds besides the app. A file that carries copies of
+ * the apps it includes says how many; one the tools could not write them
+ * into says so and why, since it will not open alone.
+ */
+export function downloadedWords(holds: { included: number; notCarried?: string }): string {
+  if (holds.notCarried !== undefined) return `${DOWNLOADED} It does not hold the apps it includes, so it will not open alone: ${quotedReason(holds.notCarried)}.`;
+  if (holds.included === 1) return 'Downloaded. The file holds the app and the app it includes, not what you entered.';
+  if (holds.included > 1) return `Downloaded. The file holds the app and the ${holds.included} apps it includes, not what you entered.`;
+  return DOWNLOADED;
+}
+
+/** A reason the tools gave, as one line without a closing period of its own. */
+function quotedReason(reason: string): string {
+  return reason.replace(/\s+/gu, ' ').trim().replace(/[.]+$/u, '');
+}
 /** Said in the strip for a few seconds when the app's file was not saved. */
 export const NOT_DOWNLOADED = 'Not downloaded.';
 /** What the Download button says while the page puts the file together for longer than a moment: it reads the app's pictures. */

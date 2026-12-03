@@ -18,7 +18,7 @@ import { standInPage } from './server-page-fixtures.ts';
 const STAND_IN = standInPage();
 const standInBuilder: ScreenBuilder = async () => STAND_IN;
 
-const MODEL_TOOLS = ['guide', 'create_app', 'import_app', 'change_app', 'add_asset', 'look_at_app', 'read_app', 'open_app', 'list_apps', 'undo_change', 'read_use_report'];
+const MODEL_TOOLS = ['guide', 'create_app', 'import_app', 'change_app', 'add_asset', 'look_at_app', 'read_app', 'open_app', 'list_apps', 'undo_change', 'read_use_report', 'unpack_app'];
 
 /**
  * What each tool does, as a chat product reads it: read only, destructive,
@@ -26,6 +26,7 @@ const MODEL_TOOLS = ['guide', 'create_app', 'import_app', 'change_app', 'add_ass
  */
 const HINTS: Record<string, [boolean, boolean, boolean, boolean]> = {
   guide: [true, false, true, false],
+  unpack_app: [false, false, true, false],
   list_apps: [true, false, true, false],
   read_app: [true, false, true, false],
   look_at_app: [true, false, true, false],
@@ -44,10 +45,10 @@ const HINTS: Record<string, [boolean, boolean, boolean, boolean]> = {
 };
 
 /** The verbs a title may begin with. */
-const VERBS = new Set(['Read', 'List', 'Create', 'Import', 'Change', 'Undo', 'Add', 'Look', 'Open', 'Show', 'Give']);
+const VERBS = new Set(['Read', 'List', 'Create', 'Import', 'Change', 'Undo', 'Add', 'Look', 'Open', 'Show', 'Give', 'Take']);
 
 /** The growth of each list, in characters of its JSON, from the titles and hints, at most: as measured, with a little room. */
-const MAX_GROWTH = { plain: 1800, shown: 2700 };
+const MAX_GROWTH = { plain: 1950, shown: 2850 };
 
 async function lists(t: Parameters<typeof connected>[0]): Promise<{ plain: Tool[]; shown: Tool[] }> {
   const plain = await connected(t, { sweepPictures: false });

@@ -16,7 +16,7 @@
  * addresses. What the page says in its own words goes to `say`, never into
  * the app's region. Nothing here talks to anything outside the page.
  */
-import { MemoryRegistry, appLanguages, check, fixedText, languageSetting, withoutAssetData } from '@openappdefinition/core';
+import { MAX_INCLUDED_CEILING, MemoryRegistry, appLanguages, check, fixedText, languageSetting, withoutAssetData } from '@openappdefinition/core';
 import type { Definition, Diagnostic } from '@openappdefinition/core';
 import type { InteractionHost, SampleDocument } from '@openappdefinition/providers';
 import type { App, CodeRunner, Principal } from '@openappdefinition/runtime';
@@ -42,8 +42,13 @@ export const TIMERS_PER_TURN = 64;
 /** Lines said through `say` in any one second, at most; more are dropped. */
 export const LINES_PER_SECOND = 3;
 
-/** Included definitions the page takes from its data, at most: as many as an app may include. A list longer than that, or one that holds anything but objects, is not taken. */
-export const MAX_INCLUDED = 16;
+/**
+ * Included definitions the page takes from its data, at most: as many as an
+ * app may include at the largest setting `maxIncluded`, since the tool server
+ * holds an app to its own setting before it sends one. A list longer than
+ * that, or one that holds anything but objects, is not taken.
+ */
+export const MAX_INCLUDED = MAX_INCLUDED_CEILING;
 
 /** Problems named when a definition does not pass its checks, at most. */
 export const PROBLEMS_SHOWN = 3;

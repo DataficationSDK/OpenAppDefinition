@@ -722,12 +722,12 @@ Shows help for oad or for one command.
 
 Serves the tools a model uses to write apps for a person and run them (the
 guide, create_app, change_app, add_asset, look_at_app, read_app, open_app,
-list_apps, undo_change and read_use_report) over standard input and output,
-for an MCP client that starts the command itself, such as a desktop chat app.
-Each app is a folder in the drafts folder, and nothing outside that folder is
-read but the core catalog. Standard output carries only the protocol;
-everything the command says goes to standard error. It stops when its input
-ends or on an interruption, and closes every app it runs.
+list_apps, undo_change, unpack_app and read_use_report) over standard input
+and output, for an MCP client that starts the command itself, such as a
+desktop chat app. Each app is a folder in the drafts folder, and nothing
+outside that folder is read but the core catalog. Standard output carries only
+the protocol; everything the command says goes to standard error. It stops
+when its input ends or on an interruption, and closes every app it runs.
 
 What an app may reach outside itself is allowed by the person, in the app's
 page, and by nobody else: no tool answers a permission.
@@ -747,6 +747,10 @@ Options:
                           the largest app definition the tools take, in bytes
                           as compact JSON (default 2621440, 2.5 MB, the size
                           every host accepts); a lower number refuses more
+  --max-included <n>      the most apps one app includes in all, counting the
+                          parts of its parts once each, whether they are
+                          drafts or copies its file carries, from 0 to 1024
+                          (default 16)
   --print-config          print the entry for an MCP client's configuration
                           and where the Claude desktop app keeps that file,
                           instead of serving

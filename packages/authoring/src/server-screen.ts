@@ -340,7 +340,7 @@ export async function screenDataOf(drafts: Drafts, name: string, address: string
     const read = await filesNow(drafts, name);
     if (read === undefined || !startable(read.digest, read.key)) return undefined;
     const sample = read.sample;
-    const data = screenContent({ app: name, definition: read.definition, version: read.version, ...(sample === undefined ? {} : { sample: sample.value }), ...(read.included.length === 0 ? {} : { included: read.included }), ...(address === undefined ? {} : { address }) });
+    const data = screenContent({ app: name, definition: read.definition, version: read.version, ...(sample === undefined ? {} : { sample: sample.value }), ...(read.included.length === 0 ? {} : { included: read.included, maxIncluded: drafts.maxIncluded }), ...(address === undefined ? {} : { address }) });
     if (JSON.stringify(data).length <= MAX_SCREEN_CONTENT_CHARS) return data;
     return marker(name, 'too-large', address) as ScreenMarker;
   } catch {

@@ -528,7 +528,7 @@ const MAX_CACHED = 16;
 /** The record of use of a draft, read from disk: from the cache while neither the record nor its key changed. */
 export async function useOf(drafts: Drafts, name: string, now: () => number = Date.now): Promise<{ read: UseRead; actions: string[] } | undefined> {
   const files = drafts.files(name);
-  const definition = await definitionOf(files.definition, drafts.sizes.fileBytes);
+  const definition = await definitionOf(files.definition, drafts.sizes.definitionFileBytes);
   if (definition === undefined) return undefined;
   const record = join(files.data, 'apps', definition.id, 'audit.json');
   let stamp: string;

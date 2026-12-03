@@ -15,8 +15,7 @@
  */
 import { realpath, stat } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
-import { FLOOR_ASSET_BYTES, FLOOR_ASSET_COUNT } from '@openappdefinition/core';
-import { MAX_INCLUDED_DEFINITIONS } from '@openappdefinition/host';
+import { DEFAULT_MAX_INCLUDED, FLOOR_ASSET_BYTES, FLOOR_ASSET_COUNT, MAX_INCLUDED_CEILING } from '@openappdefinition/core';
 import { clean, fileName } from './look-clean.ts';
 import { fitResult, lookLines } from './look-fit.ts';
 import { DEFAULT_SIZES, limitWords, sizeBounds, sizeWords } from './sizes.ts';
@@ -36,11 +35,18 @@ export interface LookSource {
    */
   within?: string;
   /**
-   * The definitions the app includes as parts, at every depth, as the caller found them, at most 64: for a caller that keeps its
-   * apps in a store of its own and finds each included definition there by its id and version. With them, no `source` hint is
-   * followed. The caller sets it, never the model it serves.
+   * The definitions the app includes as parts, at every depth, as the caller found them, at most `maxIncluded`: for a caller that
+   * keeps its apps in a store of its own and finds each included definition there by its id and version. With them, no `source`
+   * hint is followed. These are the host's option of that name, not the copies a definition file carries in its own `included`,
+   * which the host reads from the file. The caller sets it, never the model it serves.
    */
   included?: unknown[];
+  /**
+   * The most apps the app may include in all, counting the parts of its parts once each, whether its file carries them or they are
+   * found elsewhere (the setting `maxIncluded`): a whole number from 0 to `MAX_INCLUDED_CEILING`. Default `DEFAULT_MAX_INCLUDED`. It
+   * also bounds `included` and `pictures`. The caller sets it, never the model it serves.
+   */
+  maxIncluded?: number;
   /**
    * The bytes of pictures by digest, for assets that come without `data`, such as those of the included definitions: for a caller
    * that keeps an app's pictures apart from its definitions. At most `MAX_LOOK_PICTURES`, each at most the bytes of one picture
@@ -49,8 +55,12 @@ export interface LookSource {
   pictures?: ReadonlyMap<string, Uint8Array>;
 }
 
-/** Pictures a look takes by digest, at most: those of an app and of every definition it may include, at the count every host accepts. */
-export const MAX_LOOK_PICTURES = FLOOR_ASSET_COUNT * (MAX_INCLUDED_DEFINITIONS + 1);
+/** Pictures a look takes by digest, at most, for a setting `maxIncluded`: those of an app and of every definition it may include, at the count every host accepts. */
+export function lookPictures(maxIncluded: number = DEFAULT_MAX_INCLUDED): number {
+  return FLOOR_ASSET_COUNT * (maxIncluded + 1);
+}
+/** Pictures a look takes by digest, at most, at the default setting `maxIncluded`. */
+export const MAX_LOOK_PICTURES = lookPictures();
 
 export type LookAct =
   /** Go to a main section, by its id or its label. */
@@ -130,7 +140,7 @@ export interface LookOptions {
   /**
    * The largest definition the look takes, in bytes as compact JSON. Default `DEFAULT_DEFINITION_BYTES` (2.5 MiB), the size every
    * host accepts; the drafts give their own. The largest definition file and sample document read follow from it
-   * (`SizeBounds.fileBytes`).
+   * (`SizeBounds.definitionFileBytes`).
    */
   maxDefinitionBytes?: number;
   /**
@@ -254,10 +264,12 @@ export const DEFAULT_TIMEOUT_MS = 20_000;
 export const MAX_TIMEOUT_MS = 60_000;
 
 /**
- * The largest definition file and sample document a look reads by default, in bytes: a definition of the size every host
- * accepts, written with indentation, with room for pictures (see `SizeBounds.fileBytes`).
+ * The largest definition file a look reads by default, in bytes: a definition of the size every host accepts, written with
+ * indentation, with room for pictures and for the copies it carries (see `SizeBounds.definitionFileBytes`).
  */
-export const MAX_LOOK_FILE_BYTES = DEFAULT_SIZES.fileBytes;
+export const MAX_LOOK_FILE_BYTES = DEFAULT_SIZES.definitionFileBytes;
+/** The largest sample document a look reads by default, in bytes (see `SizeBounds.fileBytes`). */
+export const MAX_LOOK_SAMPLE_BYTES = DEFAULT_SIZES.fileBytes;
 /** Registry directories a look searches, at most, besides the definition's own folder. */
 export const MAX_LOOK_REGISTRY = 8;
 /** Entries of `registry` a look takes, at most, duplicates included. */
@@ -300,17 +312,21 @@ function checkSource(source: unknown): LookSource | string {
     if (!path(s['within'])) return `The look could not start: within must be the path of the folder the apps are kept in, at most ${MAX_LOOK_PATH} characters.`;
     out.within = s['within'] as string;
   }
+  const most = s['maxIncluded'] ?? DEFAULT_MAX_INCLUDED;
+  if (typeof most !== 'number' || !Number.isInteger(most) || most < 0 || most > MAX_INCLUDED_CEILING) return `The look could not start: maxIncluded must be a whole number from 0 to ${MAX_INCLUDED_CEILING}.`;
+  if (s['maxIncluded'] !== undefined) out.maxIncluded = most;
   if (s['included'] !== undefined) {
     const list = s['included'];
-    if (!Array.isArray(list) || list.length > MAX_INCLUDED_DEFINITIONS || !list.every((d) => d !== null && typeof d === 'object' && !Array.isArray(d))) {
-      return `The look could not start: included must be a list of at most ${MAX_INCLUDED_DEFINITIONS} definitions.`;
+    if (!Array.isArray(list) || list.length > most || !list.every((d) => d !== null && typeof d === 'object' && !Array.isArray(d))) {
+      return `The look could not start: included must be a list of at most ${most} definitions (the setting maxIncluded is ${most}, and oad author --max-included raises it).`;
     }
     if (list.length > 0) out.included = list;
   }
   if (s['pictures'] !== undefined) {
     const map = s['pictures'];
-    if (!(map instanceof Map) || map.size > MAX_LOOK_PICTURES || ![...map].every(([k, v]) => typeof k === 'string' && k.length <= 128 && v instanceof Uint8Array && v.length <= FLOOR_ASSET_BYTES)) {
-      return `The look could not start: pictures must map at most ${MAX_LOOK_PICTURES} digests to the bytes of a picture of at most ${FLOOR_ASSET_BYTES} bytes.`;
+    const pictures = lookPictures(most);
+    if (!(map instanceof Map) || map.size > pictures || ![...map].every(([k, v]) => typeof k === 'string' && k.length <= 128 && v instanceof Uint8Array && v.length <= FLOOR_ASSET_BYTES)) {
+      return `The look could not start: pictures must map at most ${pictures} digests to the bytes of a picture of at most ${FLOOR_ASSET_BYTES} bytes.`;
     }
     if (map.size > 0) out.pictures = map as ReadonlyMap<string, Uint8Array>;
   }
@@ -327,7 +343,7 @@ function below(path: string, folders: readonly string[]): boolean {
  * that cannot be found is left for the look to report. A file the host would refuse without looking it up (a definition outside
  * `within`, a sample outside the definition's folder) is not looked up here either, so its size is never told.
  */
-async function checkSizes(source: LookSource, maxBytes: number): Promise<string | undefined> {
+async function checkSizes(source: LookSource, bounds: { definition: number; sample: number }): Promise<string | undefined> {
   const definition = resolve(source.definition);
   const folder = dirname(definition);
   const kept: string[] = [];
@@ -354,6 +370,7 @@ async function checkSizes(source: LookSource, maxBytes: number): Promise<string 
     } catch {
       continue;
     }
+    const maxBytes = what === 'definition file' ? bounds.definition : bounds.sample;
     if (size > maxBytes) return `The ${what} ${fileName(file, folder)} is ${sizeWords(size)}, more than the ${limitWords(maxBytes)} a look reads.`;
   }
   return undefined;
@@ -580,8 +597,9 @@ export async function look(source: LookSource, options?: LookOptions): Promise<L
     const endsAt = startedAt + limits.timeoutMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<'late'>((r) => (timer = setTimeout(() => r('late'), Math.max(0, endsAt - Date.now()))));
-    const maxBytes = options?.maxDefinitionBytes === undefined ? MAX_LOOK_FILE_BYTES : sizeBounds(options.maxDefinitionBytes).fileBytes;
-    const sized = await Promise.race([checkSizes(checked, maxBytes), late]).finally(() => clearTimeout(timer));
+    // A definition file has room for the copies it carries; a sample document does not carry any.
+    const sizes = options?.maxDefinitionBytes === undefined ? DEFAULT_SIZES : sizeBounds(options.maxDefinitionBytes);
+    const sized = await Promise.race([checkSizes(checked, { definition: sizes.definitionFileBytes, sample: sizes.fileBytes }), late]).finally(() => clearTimeout(timer));
     if (sized === 'late') return refused(`The app did not open within the time limit of ${limits.timeoutMs} ms.`, [...limits.notes, `the look reached its time limit of ${limits.timeoutMs} ms before its files could be measured`]);
     if (sized !== undefined) return refused(sized, limits.notes);
     return fitResult(await lookInThread({ data: { source: checked, options: sent, endsAt, startedAt }, timeoutMs: limits.timeoutMs, startedAt, notes }), limits.maxChars, limits.show);

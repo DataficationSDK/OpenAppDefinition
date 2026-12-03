@@ -17,6 +17,7 @@ import { modelText } from './look-clean-text.ts';
 import { explainChange, renderChange, renderText } from '@openappdefinition/inspect';
 import type { Change, ChangeExplanation, Line } from '@openappdefinition/inspect';
 import { readBounded } from './drafts-files.ts';
+import { includedKey } from './drafts-carried.ts';
 import { MAX_THREADS, ThreadPool } from './drafts-threads.ts';
 import type { Ended, FollowUp, WaitBudget } from './drafts-threads.ts';
 import { LOOK_HEAP_MB } from './look-thread.ts';
@@ -75,6 +76,8 @@ export interface ExplainInput {
   afterParts?: string;
   /** The largest definition, in bytes as compact JSON; the largest definition file and sample document read follow from it. Default `DEFAULT_DEFINITION_BYTES`. */
   maxDefinitionBytes?: number;
+  /** The most apps an app includes in all (the setting `maxIncluded`), as the loader takes it. Default `DEFAULT_MAX_INCLUDED`. */
+  maxIncluded?: number;
 }
 
 /** What the thread that times a check is given: a definition file, its sample document or false, the folder every read must lie in, and the data folder. */
@@ -88,6 +91,8 @@ export interface CheckInput {
   parts?: string;
   /** The largest definition, in bytes as compact JSON; the largest definition file and sample document read follow from it. Default `DEFAULT_DEFINITION_BYTES`. */
   maxDefinitionBytes?: number;
+  /** The most apps an app includes in all (the setting `maxIncluded`), as the loader takes it. Default `DEFAULT_MAX_INCLUDED`. */
+  maxIncluded?: number;
 }
 
 /** Heap of the thread that works out a change, in megabytes: as much as a look's. */
@@ -132,27 +137,31 @@ export function timeKey(definitionDigest: string, sampleText: string | undefined
 /** The definition's digest and the key of a definition file and sample document as they are read now; undefined when either cannot be read as one. */
 /** The largest definition file and sample document read for a limit of a definition. */
 function fileBound(maxDefinitionBytes: number | undefined): number {
-  return sizeBounds(maxDefinitionBytes ?? DEFAULT_DEFINITION_BYTES).fileBytes;
+  return sizeBounds(maxDefinitionBytes ?? DEFAULT_DEFINITION_BYTES).definitionFileBytes;
 }
 
-async function filesKey(definition: string, sample: string | false, parts: string | undefined, maxBytes: number): Promise<{ digest: string; sample: unknown; key: string } | undefined> {
+async function filesKey(definition: string, sample: string | false, parts: string | undefined, maxBytes: number): Promise<{ digest: string; included: string; sample: unknown; key: string } | undefined> {
   try {
     const text = await readBounded(definition, maxBytes, 'definition');
     if (text === undefined) return undefined;
     const sampleText = sample === false ? undefined : await readBounded(sample, maxBytes, 'sample');
     if (sample !== false && sampleText === undefined) return undefined;
-    const d = await digest(JSON.parse(text));
+    const value = JSON.parse(text) as unknown;
+    const d = await digest(value);
+    // The digest leaves the copies the file carries out; the key of its parts names them, so a file that carries copies is only read as one with parts.
+    const included = includedKey(value);
+    if (included !== '' && (parts === undefined || parts === '')) return undefined;
     // The key of an app with parts names them too, so that a time is kept for the parts it was taken with.
-    return { digest: d, sample: sampleText === undefined ? undefined : JSON.parse(sampleText), key: timeKey(parts === undefined || parts === '' ? d : `${d}+${parts}`, sampleText) };
+    return { digest: d, included, sample: sampleText === undefined ? undefined : JSON.parse(sampleText), key: timeKey(parts === undefined || parts === '' ? d : `${d}+${parts}`, sampleText) };
   } catch {
     return undefined;
   }
 }
 
 /** Whether a load read the files as `read` found them: the same definition, and the same sample document or none. */
-async function loadedAsRead(read: { digest: string; sample: unknown }, loaded: { definition: unknown; sample: unknown }): Promise<boolean> {
+async function loadedAsRead(read: { digest: string; included: string; sample: unknown }, loaded: { definition: unknown; sample: unknown }): Promise<boolean> {
   try {
-    if ((await digest(loaded.definition)) !== read.digest) return false;
+    if ((await digest(loaded.definition)) !== read.digest || includedKey(loaded.definition) !== read.included) return false;
     if (read.sample === undefined || loaded.sample === undefined) return read.sample === loaded.sample;
     return (await digest(loaded.sample)) === (await digest(read.sample));
   } catch {
@@ -213,7 +222,7 @@ function toldOf(change: ChangeExplanation): ToldChange[] {
 export async function explainFiles(input: ExplainInput, loaded: (checkMs: number, key: string | undefined) => void = () => {}, beforeLoaded: () => void = () => {}, troubled: () => void = () => {}): Promise<Explained> {
   try {
     const bounds = { definitionBytes: input.maxDefinitionBytes ?? DEFAULT_DEFINITION_BYTES };
-    const source = (definition: string, sample: string | false, included: unknown[] | undefined) => ({ definition, sample, confined: true, within: input.within, data: input.data, ...(included === undefined || included.length === 0 ? {} : { included }) });
+    const source = (definition: string, sample: string | false, included: unknown[] | undefined) => ({ definition, sample, confined: true, within: input.within, data: input.data, ...(included === undefined || included.length === 0 ? {} : { included }), ...(input.maxIncluded === undefined ? {} : { maxIncluded: input.maxIncluded }) });
     // The version after is loaded and timed even when the version before does not load: the time is what a start costs.
     let was: Awaited<ReturnType<typeof loadSource>> | undefined;
     try {
@@ -364,7 +373,7 @@ export async function explainInThread(input: ExplainInput, timeoutMs: number, op
     ...poolOptions(options),
     ...(options.started === undefined ? {} : { started: options.started }),
     // The version after is timed once more when its time from a new thread is over the bound: what was worked out is kept, and the second time is given.
-    again: (r) => (overBound(r.timed, options) ? retime({ definition: input.after, sample: input.afterSample ?? false, within: input.within, data: input.data, ...(input.afterIncluded === undefined ? {} : { included: input.afterIncluded }), ...(input.afterParts === undefined ? {} : { parts: input.afterParts }) }, (t) => ({ ...r, timed: t })) : undefined),
+    again: (r) => (overBound(r.timed, options) ? retime({ definition: input.after, sample: input.afterSample ?? false, within: input.within, data: input.data, ...(input.afterIncluded === undefined ? {} : { included: input.afterIncluded }), ...(input.maxIncluded === undefined ? {} : { maxIncluded: input.maxIncluded }), ...(input.afterParts === undefined ? {} : { parts: input.afterParts }) }, (t) => ({ ...r, timed: t })) : undefined),
     handle: (m) => {
       // The thread says when the version before has loaded, then how long the version after took to load and check.
       if (m['kind'] === 'before-loaded') return undefined;
@@ -386,7 +395,7 @@ export async function checkFiles(input: CheckInput): Promise<{ checkMs: number; 
   let loaded: Awaited<ReturnType<typeof loadSource>> | undefined;
   let clean = true;
   try {
-    loaded = await loadSource({ definition: input.definition, sample: input.sample, confined: true, within: input.within, data: input.data, ...(input.included === undefined || input.included.length === 0 ? {} : { included: input.included }) }, { definitionBytes: input.maxDefinitionBytes ?? DEFAULT_DEFINITION_BYTES });
+    loaded = await loadSource({ definition: input.definition, sample: input.sample, confined: true, within: input.within, data: input.data, ...(input.included === undefined || input.included.length === 0 ? {} : { included: input.included }), ...(input.maxIncluded === undefined ? {} : { maxIncluded: input.maxIncluded }) }, { definitionBytes: input.maxDefinitionBytes ?? DEFAULT_DEFINITION_BYTES });
   } catch (e) {
     // A load that fails took its time too: the host's start fails the same way, after as long.
     clean = expected(e);

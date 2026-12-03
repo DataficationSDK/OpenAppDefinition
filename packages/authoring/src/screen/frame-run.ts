@@ -28,7 +28,7 @@ import type { Lines } from './frame-lines.ts';
 import { startLive } from './live.ts';
 import type { LiveApp, LiveOptions } from './live.ts';
 import type { RunningApp, ScreenData, ScreenMarker, StartApp } from './types.ts';
-import { cannotStart, cleanText, COULD_NOT_OPEN, DOWNLOADED, downloadedWithout, ifNotOpenLine, NOT_DOWNLOADED, lineText, MAX_LINE, MAX_NAME, notStartedLine, QUIET_CANCELLED, QUIET_ERROR, QUIET_NO_HOST, QUIET_NOTHING, TOO_LARGE, toolsDidNotAnswer } from './words.ts';
+import { cannotStart, cleanText, COULD_NOT_OPEN, downloadedWithout, downloadedWords, ifNotOpenLine, NOT_DOWNLOADED, lineText, MAX_LINE, MAX_NAME, notStartedLine, QUIET_CANCELLED, QUIET_ERROR, QUIET_NO_HOST, QUIET_NOTHING, TOO_LARGE, toolsDidNotAnswer } from './words.ts';
 import { pageLanguages, pageZone, personLanguages } from './person-languages.ts';
 import { languageChoices } from '@openappdefinition/web';
 import type { LanguagesShown } from './types.ts';
@@ -435,7 +435,7 @@ export function runScreen(options: ScreenOptions): Screen {
     if (state !== 'running') return;
     const said = ++sayings;
     const missing = bridge.missingPictures;
-    chrome.say(saved ? (missing > 0 ? downloadedWithout(missing) : DOWNLOADED) : NOT_DOWNLOADED);
+    chrome.say(saved ? (missing > 0 ? downloadedWithout(missing) : downloadedWords(bridge.savedHolds)) : NOT_DOWNLOADED);
     measureSoon();
     clock.setTimeout(() => {
       if (said !== sayings || state === 'stopped') return;

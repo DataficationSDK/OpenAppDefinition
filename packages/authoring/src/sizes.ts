@@ -31,6 +31,9 @@ export const PICTURE_ROOM_BYTES = 3 * 1024 * 1024;
  */
 export const INDENTED_FACTOR = 3;
 
+/** How many times the room of one app a definition file keeps: one for the app, one for the copies it carries. */
+export const CARRIED_ROOM_FACTOR = 2;
+
 /** The largest history file of a draft at the default limit, in bytes; a larger limit makes room for three whole definitions. */
 export const BASE_HISTORY_BYTES = 8 * 1024 * 1024;
 
@@ -72,9 +75,19 @@ export interface SizeBounds {
    * a sample document, a file imported, a draft's base document.
    */
   fileBytes: number;
+  /**
+   * The largest file of an app's definition the tools read or give out: a
+   * draft's file, a file `import_app` reads, the carried form Download
+   * writes. Room for the app (`fileBytes`) and room as large again for the
+   * copies it carries in `included`, which together are held to the bytes of
+   * one definition and their pictures to the sizes of one app's pictures:
+   * the bound the host reads a definition file by (`definitionFileBytes` of
+   * the host package).
+   */
+  definitionFileBytes: number;
   /** The largest history file: three whole definitions, and never less than `BASE_HISTORY_BYTES`. */
   historyBytes: number;
-  /** The drafts an app includes, as compact JSON, in all: one definition. */
+  /** The apps an app includes, drafts and carried copies, as compact JSON, in all: one definition. */
   includedBytes: number;
   /**
    * The largest message the server reads over standard input and output: a
@@ -105,6 +118,7 @@ export function sizeBounds(definitionBytes: number = DEFAULT_DEFINITION_BYTES): 
     diffWork: DIFF_WORK,
     diffPointers: DIFF_POINTERS,
     fileBytes: INDENTED_FACTOR * d + PICTURE_ROOM_BYTES,
+    definitionFileBytes: CARRIED_ROOM_FACTOR * (INDENTED_FACTOR * d + PICTURE_ROOM_BYTES),
     historyBytes: Math.max(BASE_HISTORY_BYTES, 3 * d),
     includedBytes: d,
     messageBytes: 2 * d + 2 * SAMPLE_BYTES,

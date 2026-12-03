@@ -1783,6 +1783,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
         confined: true,
         ...(s['within'] === undefined ? {} : { within: s['within'] as string }),
         ...(s['included'] === undefined ? {} : { included: s['included'] as unknown[] }),
+        ...(typeof s['maxIncluded'] === 'number' ? { maxIncluded: s['maxIncluded'] } : {}),
         // Pictures the caller keeps apart from the definitions; the host checks each against its entry before it is used.
         ...(s['pictures'] instanceof Map ? { assetSource: pictureMap(s['pictures'] as ReadonlyMap<string, Uint8Array>) } : {}),
       }, { definitionBytes: o.maxDefinitionBytes }),

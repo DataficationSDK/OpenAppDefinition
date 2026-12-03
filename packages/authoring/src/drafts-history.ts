@@ -5,7 +5,7 @@
  */
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { digest } from '@openappdefinition/core';
+import { digest, withoutIncluded } from '@openappdefinition/core';
 import type { History, HistoryAuthor, HistoryEntry } from '@openappdefinition/core';
 import { DraftFileError, indentedExtra, readJsonBounded } from './drafts-files.ts';
 import { DEFAULT_SIZES, limitWords } from './sizes.ts';
@@ -103,6 +103,8 @@ export function nowUtc(now: Date = new Date()): string {
 
 /** An entry whose patch replaces the whole document with `document`. */
 export async function wholeEntry(document: Record<string, unknown>, by: HistoryAuthor, intent: string, at: string, root: 'add' | 'replace'): Promise<HistoryEntry> {
+  // No entry holds a copy the file carries: the definition is recorded without `included`, which its digest leaves out too.
+  document = withoutIncluded(document);
   return {
     version: typeof document['version'] === 'string' ? document['version'] : '',
     at,

@@ -53,8 +53,9 @@ async function until(what: string, ok: () => boolean, ms = 20_000): Promise<void
   }
 }
 
-test('the page takes as many included definitions as an app may include', () => {
-  assert.equal(MAX_INCLUDED, MAX_INCLUDED_DRAFTS);
+test('the page takes as many included definitions as an app may include at the largest setting, since the tools hold an app to their own before they send it', () => {
+  assert.equal(MAX_INCLUDED, 1024);
+  assert.ok(MAX_INCLUDED >= MAX_INCLUDED_DRAFTS);
 });
 
 test('with the included definition in its data, the preview draws the part inside the parent, and a press on the parent reaches the part and its event the parent', async () => {

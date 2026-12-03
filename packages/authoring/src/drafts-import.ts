@@ -14,8 +14,8 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { DEFAULT_SIZES, limitWords, sizeWords } from './sizes.ts';
 
-/** The largest file read at the default limit of a definition, in bytes: the definition written with indentation, with room for pictures (see `SizeBounds.fileBytes`). */
-export const MAX_IMPORT_BYTES = DEFAULT_SIZES.fileBytes;
+/** The largest file read at the default limit of a definition, in bytes: the definition written with indentation, with room for pictures and for the copies it carries (see `SizeBounds.definitionFileBytes`). */
+export const MAX_IMPORT_BYTES = DEFAULT_SIZES.definitionFileBytes;
 /** The longest path taken, in characters. */
 export const MAX_IMPORT_PATH = 4096;
 /** The end of the name of a file that is read. */

@@ -82,8 +82,8 @@ export const DOCUMENT_NAME = /^[a-z0-9-]{1,64}\.oad\.json$/;
 export const MAX_VIEW_LANGUAGES = 8;
 export const VIEW_TAG = /^[A-Za-z0-9-]{1,35}$/;
 export const VIEW_ZONE = /^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+){0,2}$/;
-/** The largest document the page saves, in characters. */
-export const MAX_DOCUMENT_CHARS = 2 * 1024 * 1024;
+/** The largest document the page saves, in characters, before its pictures are put in: room for the app and as much again for the copies of the apps it includes. */
+export const MAX_DOCUMENT_CHARS = 2 * 2 * 1024 * 1024;
 /** Most parts of a document the page asks `app_document` for. */
 export const MAX_DOCUMENT_PARTS = 1024;
 /** How long after the person's press on Download the request to save may go out: it covers reading the document's parts. */
@@ -263,6 +263,8 @@ export interface Bridge {
   readonly carried: CarriedPictures;
   /** How many pictures the last document saved lacks, since they could not be had; 0 before any. */
   readonly missingPictures: number;
+  /** What the last document saved holds besides the app: how many apps it includes it carries, and why it carries none when the tools could not write them in. */
+  readonly savedHolds: SavedHolds;
   /** Calls `app_open_in_browser`; the address it answers with may then be opened. */
   openInBrowser(): Promise<{ ok: false } | { ok: true; address: string | undefined; result: Record<string, unknown> }>;
   /** Lets the next `app_view` call start the app, when `event` is a press of the person's own. */
@@ -460,7 +462,24 @@ function canDigest(): boolean {
 interface SavedDocument {
   name: string;
   text: string;
+  /** How many apps the file carries in `included`. */
+  included?: number;
+  /** Why the file does not carry the apps the app includes, as the tools said it. */
+  notCarried?: string;
 }
+
+/** What a saved file holds besides the app, for the line after Download. */
+export interface SavedHolds {
+  /** How many apps it includes the file carries. */
+  included: number;
+  /** Why it carries none of them, when the tools could not write them in. */
+  notCarried?: string;
+}
+
+/** The longest reason the page takes for a file that does not carry the apps it includes. */
+export const MAX_NOT_CARRIED = 400;
+/** The most apps a file may carry, as the page takes the count. */
+const MAX_CARRIED_COUNT = 1024;
 
 interface Pending {
   method: string;
@@ -502,6 +521,7 @@ export function createBridge(options: BridgeOptions): Bridge {
   let downloadPressedAt: number | undefined;
   let downloading = false;
   let missingPictures = 0;
+  let savedHolds: SavedHolds = { included: 0 };
   /** The pictures the app carries, asked for with the page's own handle and key. */
   const carried = createCarried(
     (args) => (handle === undefined || key === undefined ? Promise.resolve({ ok: false, unsent: true }) : request('tools/call', { name: 'app_file', arguments: { handle, key, ...args } }, TOOL_CALL_WAIT_MS)),
@@ -830,7 +850,7 @@ export function createBridge(options: BridgeOptions): Bridge {
    */
   async function documentOfTools(): Promise<SavedDocument | undefined> {
     for (let attempt = 0; attempt < 2; attempt++) {
-      let first: { name: string; version: string; digest: string; total: number } | undefined;
+      let first: { name: string; version: string; digest: string; total: number; included: number; notCarried?: string } | undefined;
       let text = '';
       let changed = false;
       for (let part = 0; part < MAX_DOCUMENT_PARTS; part++) {
@@ -843,7 +863,11 @@ export function createBridge(options: BridgeOptions): Bridge {
         const piece = sc['text'];
         if (typeof name !== 'string' || !DOCUMENT_NAME.test(name) || typeof version !== 'string' || version.length > 64 || typeof digest !== 'string' || !/^[0-9a-f]{64}$/u.test(digest)) return undefined;
         if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0 || total > MAX_DOCUMENT_CHARS || typeof piece !== 'string' || typeof more !== 'boolean') return undefined;
-        if (first === undefined) first = { name, version, digest, total };
+        const count = sc['included'];
+        const reason = sc['notCarried'];
+        const included = typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 && count <= MAX_CARRIED_COUNT ? count : 0;
+        const notCarried = typeof reason === 'string' && reason.length > 0 && reason.length <= MAX_NOT_CARRIED ? reason : undefined;
+        if (first === undefined) first = { name, version, digest, total, included, ...(notCarried === undefined ? {} : { notCarried }) };
         else if (first.name !== name || first.version !== version || first.digest !== digest || first.total !== total) {
           changed = true;
           break;
@@ -855,7 +879,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       if (changed) continue;
       if (first === undefined || text.length !== first.total) return undefined;
       if ((await sha256Hex(text)) !== first.digest) return undefined;
-      return { name: first.name, text };
+      return { name: first.name, text, included: first.included, ...(first.notCarried === undefined ? {} : { notCarried: first.notCarried }) };
     }
     return undefined;
   }
@@ -876,12 +900,17 @@ export function createBridge(options: BridgeOptions): Bridge {
     } catch {
       return { doc, missing: 0 };
     }
-    const assets = isPlain(value) && hasOwn(value, 'assets') ? value['assets'] : undefined;
-    if (!isPlain(assets)) return { doc, missing: 0 };
+    if (!isPlain(value)) return { doc, missing: 0 };
+    // The app's own pictures, and those of each copy of an app it includes that the file carries.
+    const copies = Array.isArray(value['included']) ? value['included'].filter((c): c is Plain => isPlain(c) && hasOwn(c, 'oad') && isPlain(c['assets'])) : [];
     const wanted = new Map<string, string>();
-    for (const name of Object.keys(assets)) {
-      const e = assets[name];
-      if (isPlain(e) && !hasOwn(e, 'data') && typeof e['digest'] === 'string' && typeof e['type'] === 'string' && !wanted.has(e['digest'])) wanted.set(e['digest'], e['type']);
+    for (const holder of [value, ...copies]) {
+      const assets = hasOwn(holder, 'assets') ? holder['assets'] : undefined;
+      if (!isPlain(assets)) continue;
+      for (const name of Object.keys(assets)) {
+        const e = assets[name];
+        if (isPlain(e) && !hasOwn(e, 'data') && typeof e['digest'] === 'string' && typeof e['type'] === 'string' && !wanted.has(e['digest'])) wanted.set(e['digest'], e['type']);
+      }
     }
     if (wanted.size === 0) return { doc, missing: 0 };
     const bytes = new Map<string, Uint8Array>();
@@ -892,10 +921,36 @@ export function createBridge(options: BridgeOptions): Bridge {
       }),
     );
     const joined = await joinAssets(value, bytes);
-    if (bytes.size === 0) return { doc, missing: joined.missing.length };
+    let missing = joined.missing.length;
+    let whole = joined.definition;
+    if (Array.isArray(whole['included'])) {
+      const entries: unknown[] = [];
+      for (const entry of whole['included']) {
+        if (!isPlain(entry) || !hasOwn(entry, 'oad')) {
+          entries.push(entry);
+          continue;
+        }
+        const one = await joinAssets(entry, bytes);
+        missing += one.missing.length;
+        entries.push(one.definition);
+      }
+      whole = { ...whole, included: entries };
+    }
+    if (bytes.size === 0) return { doc, missing };
     const indented = /^\{\r?\n/u.test(bom ? doc.text.slice(1) : doc.text);
-    const text = `${bom ? '\uFEFF' : ''}${indented ? JSON.stringify(joined.definition, null, 2) : JSON.stringify(joined.definition)}\n`;
-    return { doc: { name: doc.name, text }, missing: joined.missing.length };
+    const text = `${bom ? '\uFEFF' : ''}${indented ? JSON.stringify(whole, null, 2) : JSON.stringify(whole)}\n`;
+    return { doc: { ...doc, text }, missing };
+  }
+
+  /** How many copies of apps a definition's text carries in `included`, for a document the tools did not count. */
+  function carriedCount(text: string): number {
+    try {
+      const value = JSON.parse(text) as unknown;
+      const included = isPlain(value) ? value['included'] : undefined;
+      return Array.isArray(included) ? included.filter((c) => isPlain(c) && hasOwn(c, 'oad')).length : 0;
+    } catch {
+      return 0;
+    }
   }
 
   /** The assets a definition's text names without their picture, for a document the page cannot fill in. */
@@ -1047,6 +1102,9 @@ export function createBridge(options: BridgeOptions): Bridge {
     get missingPictures() {
       return missingPictures;
     },
+    get savedHolds() {
+      return savedHolds;
+    },
     async openInBrowser() {
       if (handle === undefined || key === undefined) return { ok: false };
       const answer = await request('tools/call', { name: 'app_open_in_browser', arguments: { handle, key } }, TOOL_CALL_WAIT_MS);
@@ -1101,6 +1159,7 @@ export function createBridge(options: BridgeOptions): Bridge {
         const whole = viaTools ? await withPictures(read) : { doc: read, missing: withoutPictures(read) };
         const doc = whole.doc;
         missingPictures = whole.missing;
+        savedHolds = { included: doc.included ?? carriedCount(doc.text), ...(doc.notCarried === undefined ? {} : { notCarried: doc.notCarried }) };
         try {
           gathered?.();
         } catch {
