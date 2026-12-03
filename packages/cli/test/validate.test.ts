@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from '@openappdefinition/core';
-import { repo, run, readJson, tempDir, writeJson } from './helpers.ts';
+import { copyExample, repo, run, readJson, tempDir, writeJson } from './helpers.ts';
 import { languagesApp } from '../../web/test/languages-fixture.ts';
 
 const conformance = join(repo, 'conformance/0.2');
@@ -58,20 +58,31 @@ test('the core catalog and default design system pass validate', async () => {
   assert.match(r.stdout, /default\.oaddesign\.json: design passes/);
 });
 
-test('trip-planner without the folder that holds its part fails with the code check reports', async () => {
-  const r = await run(['validate', 'examples/trip-planner/trip-planner.oad.json']);
-  assert.equal(r.code, 1);
-  assert.match(r.stdout, /error uses\.definitionNotFound at \/uses\/definitions\/tripSavings: /);
-  assert.match(r.stdout, /trip-planner\.oad\.json: definition fails \(1 error, 0 warnings\)/);
-  const lines = r.stdout.trimEnd().split('\n');
-  assert.equal(lines[1], 'hint: none of the folders searched holds the definition com.example.trip-savings; --registry <dir> adds a folder to search');
-  assert.doesNotMatch(r.stderr, /hint/);
-  const j = await run(['validate', '--json', 'examples/trip-planner/trip-planner.oad.json']);
-  assert.doesNotMatch(j.stdout, /hint/, 'the hint is for people only');
-  for (const command of ['explain', 'manifest']) {
-    const e = await run([command, 'examples/trip-planner/trip-planner.oad.json']);
-    assert.equal(e.code, 1);
-    assert.match(e.stderr, /^hint: none of the folders searched holds the definition com\.example\.trip-savings; --registry <dir> adds a folder to search$/m);
+test('trip-planner finds its part through its source hint, and without the folder the hint names fails with the code check reports', async () => {
+  const found = await run(['validate', 'examples/trip-planner/trip-planner.oad.json']);
+  assert.equal(found.code, 0, found.stdout + found.stderr);
+  const t = tempDir();
+  try {
+    // A copy with the example catalogs beside it, and no trip-savings folder for its hint to name.
+    copyExample(t.dir, 'trip-planner');
+    const r = await run(['validate', 'trip-planner/trip-planner.oad.json'], { cwd: t.dir });
+    assert.equal(r.code, 1);
+    assert.match(r.stdout, /error uses\.definitionNotFound at \/uses\/definitions\/tripSavings: /);
+    assert.match(r.stdout, /trip-planner\.oad\.json: definition fails \(1 error, 0 warnings\)/);
+    const lines = r.stdout.trimEnd().split('\n');
+    assert.equal(lines[1], 'hint: none of the folders searched holds the definition com.example.trip-savings (its source hint ../trip-savings/trip-savings.oad.json names a file that is not there); --registry <dir> adds a folder to search');
+    assert.doesNotMatch(r.stderr, /hint/);
+    const j = await run(['validate', '--json', 'trip-planner/trip-planner.oad.json'], { cwd: t.dir });
+    assert.doesNotMatch(j.stdout, /hint/, 'the hint is for people only');
+    for (const command of ['explain', 'manifest']) {
+      const e = await run([command, 'trip-planner/trip-planner.oad.json'], { cwd: t.dir });
+      assert.equal(e.code, 1);
+      assert.match(e.stderr, /^hint: none of the folders searched holds the definition com\.example\.trip-savings \(its source hint \.\.\/trip-savings\/trip-savings\.oad\.json names a file that is not there\); --registry <dir> adds a folder to search$/m);
+    }
+    const given = await run(['validate', 'trip-planner/trip-planner.oad.json', '--registry', join(repo, 'examples', 'trip-savings')], { cwd: t.dir });
+    assert.equal(given.code, 0, given.stdout);
+  } finally {
+    t.done();
   }
 });
 

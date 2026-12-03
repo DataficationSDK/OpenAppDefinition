@@ -1,8 +1,9 @@
 /** Loading documents, checking them, and printing diagnostics. */
-import { MAX_DOCUMENT_DEPTH, check, checkCatalog, checkDesign, documentKind, parsePointer, replayHistory } from '@openappdefinition/core';
+import { MAX_DOCUMENT_DEPTH, check, checkCatalog, checkDesign, documentKind, parsePointer, replayHistory, satisfies } from '@openappdefinition/core';
 import type { Diagnostic, History, Linked, Registry, RegistryDocumentKind } from '@openappdefinition/core';
 import { validateDocument } from '@openappdefinition/schema';
 import { InputError } from './files.ts';
+import type { FollowedHint } from './registry.ts';
 import { inline } from './text.ts';
 import type { Paint } from './text.ts';
 
@@ -157,19 +158,46 @@ function at(doc: unknown, pointer: string): unknown {
   return cur;
 }
 
+const KIND_WORDS: Readonly<Record<string, string>> = { catalog: 'the catalog ', design: 'the design system ', definition: '' };
+
+/**
+ * Why the file a relative `source` hint names did not answer the reference
+ * that holds the hint, in a few words, or undefined when it holds a
+ * definition the reference accepts.
+ */
+export function hintWords(hint: FollowedHint): string | undefined {
+  const names = `its source hint ${inline(hint.source, 200)} names a file that`;
+  const o = hint.outcome;
+  if (!o.read) {
+    if (o.why === 'absent') return `${names} is not there`;
+    if (o.why === 'notJson') return `${names} is not JSON`;
+    if (o.why === 'unreadable') return `${names} cannot be read`;
+    return `${names} is not a definition with an id and a version`;
+  }
+  const fits = o.kind === 'definition' && o.id === hint.id && hint.range !== undefined && satisfies(o.version, hint.range);
+  return fits ? undefined : `${names} holds ${KIND_WORDS[o.kind] ?? ''}${inline(o.id, 200)} ${inline(o.version, 80)}`;
+}
+
 /**
  * One line to print after the diagnostics when the check could not find a
  * catalog, design system or included definition, naming what was missing
- * and how to add a folder to search. Undefined when nothing was missing.
+ * and how to add a folder to search. When a missing definition has a
+ * relative `source` hint whose file is not there or is not that definition
+ * (`hints`, as the registry followed them), it says so, since that is then
+ * the likeliest cause. Undefined when nothing was missing.
  */
-export function missingHint(doc: unknown, diagnostics: readonly Diagnostic[]): string | undefined {
+export function missingHint(doc: unknown, diagnostics: readonly Diagnostic[], hints: readonly FollowedHint[] = []): string | undefined {
   const missing: string[] = [];
   for (const d of diagnostics) {
     const kind = MISSING[d.code];
     if (kind === undefined) continue;
     const ref = at(doc, d.pointer);
     const id = ref !== null && typeof ref === 'object' && Object.hasOwn(ref, 'id') ? (ref as { id: unknown }).id : undefined;
-    const item = typeof id === 'string' ? `the ${kind} ${inline(id, 200)}` : `a ${kind}`;
+    let item = typeof id === 'string' ? `the ${kind} ${inline(id, 200)}` : `a ${kind}`;
+    if (kind === 'definition' && typeof id === 'string') {
+      const why = hints.filter((h) => h.id === id).map(hintWords).find((w) => w !== undefined);
+      if (why !== undefined) item = `${item} (${why})`;
+    }
     if (!missing.includes(item)) missing.push(item);
   }
   if (missing.length === 0) return undefined;
@@ -178,10 +206,10 @@ export function missingHint(doc: unknown, diagnostics: readonly Diagnostic[]): s
 }
 
 /** A definition that fails its checks, reported on standard error, with a hint when something it uses was not found. */
-export function reportFailure(label: string, doc: unknown, diagnostics: readonly Diagnostic[], paint: Paint, write: (text: string) => void, what = 'fails its checks'): void {
+export function reportFailure(label: string, doc: unknown, diagnostics: readonly Diagnostic[], paint: Paint, write: (text: string) => void, what = 'fails its checks', hints: readonly FollowedHint[] = []): void {
   const { errors, warnings } = counts(diagnostics);
   const lines = diagnostics.map((d) => formatDiagnostic(d, paint));
-  const hint = missingHint(doc, diagnostics);
+  const hint = missingHint(doc, diagnostics, hints);
   if (hint !== undefined) lines.push(hint);
   write(`${lines.join('\n')}${lines.length > 0 ? '\n' : ''}${inline(label)}: ${what} (${plural(errors, 'error')}, ${plural(warnings, 'warning')})\n`);
 }

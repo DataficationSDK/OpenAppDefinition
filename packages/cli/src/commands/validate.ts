@@ -106,7 +106,8 @@ export async function validateCommand(argv: readonly string[], ctx: Context): Pr
     }
     // A history or a signature is told by its version marker and checked against its own schema.
     const sidecar = sidecarKind(doc);
-    const result = sidecar !== undefined ? { diagnostics: await checkSidecar(doc, sidecar) } : checkDocument(doc, path, await regs.for(path));
+    const located = sidecar !== undefined ? undefined : await regs.located(path, doc);
+    const result = located === undefined ? { diagnostics: await checkSidecar(doc, sidecar!) } : checkDocument(doc, path, located.registry);
     if (sidecar === undefined && kindOf(doc, path) === 'definition') result.diagnostics = [...result.diagnostics, ...locationWarnings(doc)];
     const { errors, warnings } = counts(result.diagnostics);
     const languages = sidecar === undefined && kindOf(doc, path) === 'definition' ? languageCounts(doc) : undefined;
@@ -114,7 +115,7 @@ export async function validateCommand(argv: readonly string[], ctx: Context): Pr
     const entry: FileResult = { file, kind: sidecar ?? kindOf(doc, path), ok: errors === 0 && (!strict || warnings === 0), errors, warnings, diagnostics: result.diagnostics, ...(languages === undefined ? {} : { languages }), ...(carried.length === 0 ? {} : { carried }) };
     if (carried.length > 0) carriedLines.set(entry, carriedLine(shown(file), doc)!);
     results.push(entry);
-    const hint = missingHint(doc, result.diagnostics);
+    const hint = missingHint(doc, result.diagnostics, located?.hints);
     if (hint !== undefined) hints.set(entry, hint);
   }
 

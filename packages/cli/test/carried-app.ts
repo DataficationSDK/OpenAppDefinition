@@ -48,10 +48,9 @@ export function ledger(description = 'The ledger.'): Def {
 
 /**
  * Writes the app into `<root>/trip` and the part it finds through a `source`
- * hint into `<root>/shared` (and beside the app too, with `mapBeside`), and
- * gives the path of the app.
+ * hint into `<root>/shared`, and gives the path of the app.
  */
-export function tripFolder(root: string, mapBeside = false): string {
+export function tripFolder(root: string): string {
   const made = makeAssetEntry(COIN, { withData: true });
   if (!made.ok) throw new Error('the picture makes an entry');
   const app = join(root, 'trip', 'trip.oad.json');
@@ -77,7 +76,5 @@ export function tripFolder(root: string, mapBeside = false): string {
   write(join(root, 'trip', 'look.oaddesign.json'), design('com.example.look', '2.0.0'));
   const map = def('com.example.trip-map', '0.4.1', { uses: { design: { id: 'org.openappdefinition.design.default', version: '^0.2.0' } } });
   write(join(root, 'shared', 'map.oad.json'), map);
-  // The commands that check a file in its folder do not follow source hints; with the map beside the app they find it there.
-  if (mapBeside) write(join(root, 'trip', 'map.oad.json'), map);
   return app;
 }

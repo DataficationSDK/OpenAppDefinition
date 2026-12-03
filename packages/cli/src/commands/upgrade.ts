@@ -157,7 +157,7 @@ export async function upgradeCommand(argv: readonly string[], ctx: Context): Pro
       throw error;
     }
   }
-  const registry = found.kind === 'history' ? undefined : await registries(ctx, parsed).for(path);
+  const registry = found.kind === 'history' ? undefined : (await registries(ctx, parsed).located(path, doc)).registry;
   const result = upgradeDocument(parts?.definition ?? doc, registry);
   // A history is written without picture data in any entry; the digests it records do not cover that data.
   if (found.kind === 'history') result.document = historyWithoutData(result.document as History).history;

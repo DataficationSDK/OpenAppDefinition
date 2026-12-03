@@ -105,14 +105,14 @@ export async function readVersion(ctx: Context, files: AppFiles, quiet = false):
     return { ok: false };
   }
   // A registry of its own for every reading, so catalogs beside the definition are read as they are now.
-  const registry = await new Registries(files.registry, (line) => say(`${line}\n`)).for(files.definition);
-  const result = checkDocument(doc, files.definition, registry);
+  const located = await new Registries(files.registry, (line) => say(`${line}\n`)).located(files.definition, doc);
+  const result = checkDocument(doc, files.definition, located.registry);
   if (result.kind !== 'definition') {
     say(`oad: ${inline(files.label)}: this is a ${result.kind}, not a definition\n`);
     return { ok: false };
   }
   if (!result.ok || result.linked === undefined) {
-    if (!quiet) reportFailure(files.label, doc, result.diagnostics, ctx.paintErr, ctx.err, `definition ${ctx.paintErr('red', 'fails')}`);
+    if (!quiet) reportFailure(files.label, doc, result.diagnostics, ctx.paintErr, ctx.err, `definition ${ctx.paintErr('red', 'fails')}`, located.hints);
     return { ok: false };
   }
   let sample: string | undefined;

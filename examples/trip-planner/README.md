@@ -25,10 +25,10 @@ Notifications are optional. The reference hosts show them inside the app and giv
 
 ## Run it
 
-From the repository's root, with the folder that holds Trip savings as a registry, so the included part is found:
+From the repository's root. The included part is found through the relative `source` hint of its reference:
 
 ```sh
-node packages/cli/bin/oad.js run examples/trip-planner/trip-planner.oad.json --registry examples/trip-savings
+node packages/cli/bin/oad.js run examples/trip-planner/trip-planner.oad.json
 ```
 
 Add `--agent` to serve an agent beside you. The page first asks for the part's bank permission; the figures come from `sample-data.json`.

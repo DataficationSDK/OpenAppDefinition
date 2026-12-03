@@ -65,7 +65,7 @@ examples/word-game/word-game.oad.json: definition passes (0 errors, 0 warnings)
 | --- | --- |
 | `--strict` | warnings count as failures |
 | `--json` | the results as one JSON document |
-| `--registry <dir>` | also search `<dir>` (repeatable) |
+| `--registry <dir>` | also search `<dir>` (repeatable; see [How the registry is found](#how-the-registry-is-found)) |
 
 Exits 1 when any file has an error, or a warning with `--strict`. This is the
 one command whose report goes to standard output; the others print
@@ -88,7 +88,7 @@ oad explain examples/trip-savings/trip-savings.oad.json --format markdown --poin
 | `--steps` | describe the steps of each action, rule and flow |
 | `--pointers` | show the JSON Pointer each statement comes from |
 | `--json` | the structured explanation |
-| `--registry <dir>` | also search `<dir>` (repeatable) |
+| `--registry <dir>` | also search `<dir>` (repeatable; see [How the registry is found](#how-the-registry-is-found)) |
 
 ### `oad diff <before> <after>`
 
@@ -107,7 +107,7 @@ oad diff --patch app.oad.json app-edited.oad.json > edit.json
 | `--pointers` | show the JSON Pointer of each change |
 | `--patch` | print the RFC 6902 JSON Patch instead |
 | `--json` | the structured change explanation |
-| `--registry <dir>` | also search `<dir>` (repeatable) |
+| `--registry <dir>` | also search `<dir>` (repeatable; see [How the registry is found](#how-the-registry-is-found)) |
 
 A picture the app carries is described by its type, pixels and size, and
 never shown. When one file carries a picture that the other only names, by
@@ -184,7 +184,7 @@ oad patch app.oad.json --patch edit.json --in-place \
 | `--approved-by person:<id>` | the person who agreed to a change that needs consent (with `--history` and `--allow-wider`) |
 | `--keep-version` | record the change although the version is unchanged |
 | `--json` | the outcome as one JSON document |
-| `--registry <dir>` | also search `<dir>` (repeatable) |
+| `--registry <dir>` | also search `<dir>` (repeatable; see [How the registry is found](#how-the-registry-is-found)) |
 
 #### History
 
@@ -394,7 +394,7 @@ Dry run: nothing was written.
 | `--by person:<id>` or `--by agent:<id>` | with `--in-place`, record the upgrade in the history beside the file (required when there is one) |
 | `--approved-by person:<id>` | the person who agreed to what is wider than before; required to write or print a result that has any, and recorded in the history entry |
 | `--json` | the rewrites, decisions, what is wider than before, notes and diagnostics as one JSON document (with the upgraded document when it is printed rather than written) |
-| `--registry <dir>` | also search `<dir>` (repeatable) |
+| `--registry <dir>` | also search `<dir>` (repeatable; see [How the registry is found](#how-the-registry-is-found)) |
 
 With neither `--out` nor `--in-place`, the upgraded document is printed on
 standard output and the summary goes to standard error. The exit status is 3
@@ -563,7 +563,7 @@ digest of the definition, and so the history, as it is.
 | `--discard` | `unpack`: rewrite `<file>` without its pictures and keep them nowhere |
 | `--from <folder>` | `pack`: the folder that holds the pictures |
 | `--out <file>` | `unpack`, `pack`: write the result to `<file>` instead of rewriting `<file>` |
-| `--registry <dir>` | `remove`: also search `<dir>` (repeatable) |
+| `--registry <dir>` | `remove`: also search `<dir>` (repeatable; see [How the registry is found](#how-the-registry-is-found)) |
 | `--json` | `list`: the list as one JSON document |
 
 ### `oad pack <file>`
@@ -572,10 +572,10 @@ An app can include other apps as parts, and name a design system. The file a
 person hands over should open alone, so it can carry copies of what the app
 includes in a top-level member, `included`. `oad pack` writes that file: the
 definitions the app's parts use, the parts of those, and the design systems
-they name, found as every command finds them (see
-[How the registry is found](#how-the-registry-is-found)) and, as `oad run`
-does, through a relative `source` hint. The format's own documents, such as
-the default design system, are never carried: every host has them. Catalogs
+they name, found as every command finds them, relative `source` hints
+included (see [How the registry is found](#how-the-registry-is-found)).
+The format's own documents, such as the default design system, are never
+carried: every host has them. Catalogs
 are not carried either: a catalog names what a host itself provides, so the
 last line names the catalogs a host needs to open the file, and a note names
 a design system that was not found and so is not carried.
@@ -622,7 +622,7 @@ carries, in a fixed order, so the same app is written as the same bytes.
 | `--dry-run` | say what the file would hold, write nothing |
 | `--fresh` | take every copy from the folders, not from the copies the file carries |
 | `--max-included <n>` | the most apps the app may include in all, counting the parts of its parts once each (0 to 1024, default 16) |
-| `--registry <dir>` | also search `<dir>` (repeatable) |
+| `--registry <dir>` | also search `<dir>` (repeatable; see [How the registry is found](#how-the-registry-is-found)) |
 | `--json` | what the file holds, where each copy came from, and what was dropped, as one JSON document |
 
 ### `oad unpack <file> --out <folder>`
@@ -671,8 +671,9 @@ names that differ only in letter case get `-2`, `-3`.
   then 3.
 - Without its copies the app resolves its references where every command
   looks: the folder, a `catalogs` folder beside it, each `--registry`
-  folder and relative `source` hints. When a reference of the app, or of a
-  part as it then resolves, resolves to something other than the copy the
+  folder and relative `source` hints (see
+  [How the registry is found](#how-the-registry-is-found)). When a
+  reference of the app, or of a part as it then resolves, resolves to something other than the copy the
   file carried (a higher version that fits, already in the folder), a note
   says so, one line for each such reference, and the copy is still written
   as a file of its own:
@@ -691,7 +692,7 @@ names that differ only in letter case get `-2`, `-3`.
 | `--out <folder>` | the folder to write into (required) |
 | `--keep-existing` | keep a document of the folder with the same id and version and other content, in place of the copy |
 | `--yes` | write although other apps of the folder would resolve to a copy written here |
-| `--registry <dir>` | also search `<dir>` when the file is checked (repeatable) |
+| `--registry <dir>` | also search `<dir>` when the file is checked (repeatable; see [How the registry is found](#how-the-registry-is-found)) |
 | `--json` | what was written and kept as one JSON document |
 
 With `--json` the outcome has `written`, `kept` and, when there are any,
@@ -795,7 +796,7 @@ on standard error, one line each.
 | Option | Meaning |
 | --- | --- |
 | `--sample <file>` / `--no-sample` | sample document for scripted providers (default: `sample-data.json` beside the definition, when present) |
-| `--registry <dir>` | also search `<dir>` (repeatable) |
+| `--registry <dir>` | also search `<dir>` (repeatable; see [How the registry is found](#how-the-registry-is-found)) |
 | `--data <dir>` | where state, grants and the audit log live (default `.oad` in the working directory) |
 | `--as <id>` | the id of the owner, when nobody else shares the app |
 | `--person <id>[:<name>[:<role,role>]]` | one of the people, the owner first (repeatable). The name defaults to the id; a member holds the roles listed and none by default, and they must be among the owner's; the owner holds every role unless roles are listed. A name with a colon goes in a `--people` file |
@@ -1087,7 +1088,10 @@ person reviewed and approved, which is a step a person sees.
 
 ## How the registry is found
 
-Commands that need catalogs, design systems or included definitions search,
+Every command that resolves the references of a document (`validate`,
+`explain`, `diff`, `manifest`, `patch`, `undo`, `upgrade`, `asset remove`,
+`catalog`, `pack`, `unpack`, and the check `run --watch` makes before each
+start) finds catalogs, design systems and included definitions the same way,
 in this order:
 
 0. for an included definition or a design system, the copies the file
@@ -1099,27 +1103,49 @@ in this order:
 3. a `catalogs` folder beside the definition's folder, when there is one
    (for `examples/trip-savings/trip-savings.oad.json`, that is
    `examples/catalogs`);
-4. each `--registry <dir>`, in the order given.
+4. each `--registry <dir>`, in the order given;
+5. the file named by the relative `source` hint of each reference of
+   `uses.definitions` that no carried copy answers: a path that ends in
+   `.oad.json`, read relative to the folder of the document that holds the
+   hint, never an address and never an absolute path. The hints of a
+   definition found this way are followed too, at most 32 files in all.
 
-A document in a later directory replaces one with the same id and version
-from an earlier directory. Folders named `node_modules` and folders whose
-names start with a dot are not searched. Files that cannot be read or are not
-OAD documents are reported on standard error and skipped, except a file named
-on the command line, whose own diagnostics say what is wrong with it.
+A document in a later place replaces one with the same id and version from
+an earlier one. Folders named `node_modules` and folders whose names start
+with a dot are not searched. Files of the folders that cannot be read or are
+not OAD documents are reported on standard error and skipped, except a file
+named on the command line, whose own diagnostics say what is wrong with it.
+A hint is only a hint: a file it names that is not there, cannot be read or
+holds another app is passed over without a message of its own, and the
+reference is left to the folders. `oad look` has a rule of its own: it
+follows a hint only when it stays inside the app's folder. No command that
+resolves references reads the definition from standard input, so a hint is
+always read against the folder of a file. `run`, `serve-mcp` and `approve`
+load the app through the host, which looks in the same places and follows
+hints the same way, with one difference: of the definition's own folder it
+reads only the files directly in it, not the folders below.
+
+`examples/book-club` includes `examples/goal` as a part through the hint
+`../goal/goal.oad.json`, and `examples/trip-planner` includes
+`examples/trip-savings` the same way, so both are checked as they run:
+
+```console
+$ oad validate examples/book-club/book-club.oad.json
+examples/book-club/book-club.oad.json: definition passes (0 errors, 0 warnings)
+```
 
 When the check reports that a catalog, design system or included definition
 was not found, a line after the diagnostics names the missing id and says
-that `--registry <dir>` adds a folder to search. `examples/trip-planner`
-includes `examples/trip-savings` as a part, and that folder is a sibling, not
-one of the folders searched:
+that `--registry <dir>` adds a folder to search. When the reference has a
+relative hint whose file is not there, is not JSON, cannot be read or holds
+another app, the line says so, since that is then the likeliest cause. Here
+`book-club.oad.json` was copied into a folder without `goal` beside it:
 
 ```console
-$ oad validate examples/trip-planner/trip-planner.oad.json
-  error uses.definitionNotFound at /uses/definitions/tripSavings: definition com.example.trip-savings ^1.0.0 was not found
-hint: none of the folders searched holds the definition com.example.trip-savings; --registry <dir> adds a folder to search
-examples/trip-planner/trip-planner.oad.json: definition fails (1 error, 0 warnings)
-$ oad validate --registry examples/trip-savings examples/trip-planner/trip-planner.oad.json
-examples/trip-planner/trip-planner.oad.json: definition passes (0 errors, 0 warnings)
+$ oad validate book-club/book-club.oad.json
+  error uses.definitionNotFound at /uses/definitions/goalCard: definition com.example.goal ^1.0.0 was not found
+hint: none of the folders searched holds the definition com.example.goal (its source hint ../goal/goal.oad.json names a file that is not there); --registry <dir> adds a folder to search
+book-club/book-club.oad.json: definition fails (1 error, 0 warnings)
 ```
 
 ## Output and untrusted text
@@ -1183,10 +1209,9 @@ or `look` needs it.
   (apart from `node_modules` and hidden folders). A definition kept in a
   large folder, such as a home directory, makes every command slow; keep
   definitions in their own folders.
-- A definition that includes a part from a sibling folder needs that folder
-  as `--registry` (for example `examples/trip-planner` needs
-  `--registry examples/trip-savings`). `pack`, like `run`, follows a
-  relative `source` hint; the checks of the other commands do not.
+- A definition that includes a part from a sibling folder finds it only
+  through a relative `source` hint or a `--registry` folder (see
+  [How the registry is found](#how-the-registry-is-found)).
 - A finding inside a part is reported at the reference of the part, one
   level deep: for a carried part of a carried part, the line names the outer
   copy and the reference inside it, and `oad unpack` with `oad validate` of

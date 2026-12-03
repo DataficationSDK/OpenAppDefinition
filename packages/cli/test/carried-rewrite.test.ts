@@ -15,7 +15,7 @@ import { assertNoPictureData, png } from './pictures-app.ts';
 
 /** The trip app packed in place in its own folder, with the text of its copies as written. */
 async function packedInPlace(dir: string): Promise<{ cwd: string; file: string; copies: () => string }> {
-  tripFolder(dir, true);
+  tripFolder(dir);
   const cwd = join(dir, 'trip');
   const r = await run(['pack', 'trip.oad.json', '--in-place'], { cwd });
   assert.equal(r.code, 0, r.stderr);
@@ -74,7 +74,7 @@ test('a patch, an undo and an added picture keep the copies byte for byte, as th
 test('a history written before the file carried copies still verifies, and the digest is the same for both forms', async () => {
   const { dir, done } = tempDir();
   try {
-    tripFolder(dir, true);
+    tripFolder(dir);
     const cwd = join(dir, 'trip');
     const first = patchFile(cwd, [{ op: 'replace', path: '/version', value: '1.0.1' }]);
     assert.equal((await run(['patch', 'trip.oad.json', '--patch', first, '--in-place', '--history', '--by', 'agent:editor', '--intent', 'First'], { cwd })).code, 0);
@@ -142,7 +142,7 @@ test('no command prints a carried copy whole, and diff and validate say what the
   const { dir, done } = tempDir();
   try {
     const { cwd } = await packedInPlace(dir);
-    tripFolder(join(dir, 'plain'), true);
+    tripFolder(join(dir, 'plain'));
     const plain = join(dir, 'plain', 'trip', 'trip.oad.json');
     const outputs: [string, string[]][] = [
       ['validate', ['validate', 'trip.oad.json']],

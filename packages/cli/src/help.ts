@@ -77,11 +77,18 @@ Options:
 This tool reads OAD 0.2 documents. A document written for another version
 is refused, with a message that says so; oad upgrade rewrites a 0.1 document.
 
-Catalogs, design systems and included definitions are looked up in the core
-catalog, the document's own folder, a "catalogs" folder beside that folder,
-and every --registry directory; an included definition or design system is
-looked up first among the copies the file carries ("included"). When one is
-not found, a hint names it.
+Every command looks up catalogs, design systems and included definitions the
+same way: an included definition or design system first among the copies the
+file carries ("included"); then the core catalog, the document's own folder,
+a "catalogs" folder beside that folder and every --registry directory; then
+the file a relative "source" hint of an included definition names (a path
+that ends in .oad.json, read from the folder of the document that holds the
+hint, and the hints of what it adds too, at most 32 files; never an address
+or an absolute path, and no hint for a reference a copy answers). A hint
+whose file is not there, cannot be read or holds another app is passed over.
+oad look follows a hint only when it stays inside the app's folder. When
+something is not found, a hint line names it, and says when its "source"
+hint led nowhere.
 
 ${EXIT_CODES}
 `;
@@ -412,9 +419,9 @@ ${EXIT_CODES}
 
 Writes the one file that holds the app and copies of what it includes, so
 that it opens alone: the definitions its parts use, the parts of those, and
-the design systems they name, found as every command finds them (the file's
-folder, a "catalogs" folder beside it, each --registry folder, and relative
-"source" hints, as oad run follows them). The format's own documents, such
+the design systems they name, found as every command finds them (see oad
+help: the file's folder, a "catalogs" folder beside it, each --registry
+folder, and relative "source" hints). The format's own documents, such
 as the default design system, are never carried: every host has them. The
 copies go into the member "included" after everything a person reads, each
 with the pictures its own file carries. Nothing else in the app changes, so
@@ -480,9 +487,9 @@ When another app of the folder would resolve to a copy about to be written
 nothing is written unless --yes is given; the exit status is then 3.
 
 Without its copies the app resolves its references where every command
-looks. A note names each reference of the app, or of a part, that then
-resolves to something other than the copy the file carried, such as a
-higher version already in the folder.
+looks (see oad help). A note names each reference of the app, or of a
+part, that then resolves to something other than the copy the file carried,
+such as a higher version already in the folder.
 
 Options:
   --out <folder>          the folder to write into (required)

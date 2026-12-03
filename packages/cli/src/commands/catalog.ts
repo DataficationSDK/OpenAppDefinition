@@ -327,7 +327,7 @@ export async function catalogCommand(argv: readonly string[], ctx: Context): Pro
     ctx.err(`oad: ${shown(file)}: this is a ${kind}, not a catalog\n`);
     return EXIT_PROBLEM;
   }
-  const checked = checkDocument(doc, path, await registries(ctx, parsed).for(path));
+  const checked = checkDocument(doc, path, (await registries(ctx, parsed).located(path, doc)).registry);
   const { errors, warnings } = counts(checked.diagnostics);
   const summary = summarizeCatalog(doc);
   const contracts = own(doc, 'contracts');

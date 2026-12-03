@@ -4,9 +4,8 @@ import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { check, diff, digest } from '@openappdefinition/core';
 import type { Linked } from '@openappdefinition/core';
-import { loadRegistryFromDirectories } from '@openappdefinition/core/node';
 import { agentManifest, explain, explainChange, renderChange, renderExplanation } from '@openappdefinition/inspect';
-import { registryDirectories } from '../src/index.ts';
+import { Registries } from '../src/registry.ts';
 import { copyExample, readJson, repo, run, tempDir, writeJson } from './helpers.ts';
 
 function examples(): string[] {
@@ -15,40 +14,37 @@ function examples(): string[] {
     .sort();
 }
 
-function extra(name: string): string[] {
-  return name === 'trip-planner' ? [join(repo, 'examples/trip-savings')] : [];
-}
-
-/** Links a definition the way the command does: same directories, same order. */
-async function linked(path: string, more: string[] = []): Promise<Linked> {
-  const registry = await loadRegistryFromDirectories(await registryDirectories(path, more));
-  const result = check(readJson(path), registry);
+/**
+ * Links a definition the way the command does: same directories, same order,
+ * and the relative `source` hints (trip-planner and book-club reach their
+ * parts through one).
+ */
+async function linked(path: string): Promise<Linked> {
+  const doc = readJson(path);
+  const { registry } = await new Registries([], () => {}).located(path, doc);
+  const result = check(doc, registry);
   assert.ok(result.ok && result.linked !== undefined, path);
   return result.linked;
-}
-
-function registryArgs(name: string): string[] {
-  return extra(name).flatMap((d) => ['--registry', d]);
 }
 
 for (const name of examples()) {
   const file = join(repo, 'examples', name, `${name}.oad.json`);
 
   test(`explain ${name} matches the inspect package, in text and Markdown, with and without steps and pointers`, async () => {
-    const l = await linked(file, extra(name));
-    const plain = await run(['explain', ...registryArgs(name), file]);
+    const l = await linked(file);
+    const plain = await run(['explain', file]);
     assert.equal(plain.code, 0, plain.stderr);
     assert.equal(plain.stdout, renderExplanation(explain(l, { steps: false }), 'text'));
-    const md = await run(['explain', ...registryArgs(name), '--format', 'markdown', '--steps', '--pointers', file]);
+    const md = await run(['explain', '--format', 'markdown', '--steps', '--pointers', file]);
     assert.equal(md.code, 0);
     assert.equal(md.stdout, renderExplanation(explain(l, { steps: true }), 'markdown', { pointers: true }));
-    const asJson = await run(['explain', ...registryArgs(name), '--json', '--steps', file]);
+    const asJson = await run(['explain', '--json', '--steps', file]);
     assert.deepEqual(JSON.parse(asJson.stdout), JSON.parse(JSON.stringify(explain(l, { steps: true }))));
   });
 
   test(`manifest ${name} matches the inspect package`, async () => {
-    const l = await linked(file, extra(name));
-    const r = await run(['manifest', ...registryArgs(name), file]);
+    const l = await linked(file);
+    const r = await run(['manifest', file]);
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual(JSON.parse(r.stdout), JSON.parse(JSON.stringify(agentManifest(l))));
   });
@@ -100,9 +96,9 @@ test('diff of an example against an edited copy matches the inspect package, per
 test('diff of each example against itself has no changes and exits 0', async () => {
   for (const name of examples()) {
     const file = join(repo, 'examples', name, `${name}.oad.json`);
-    const r = await run(['diff', ...registryArgs(name), file, file]);
+    const r = await run(['diff', file, file]);
     assert.equal(r.code, 0, `${name}: ${r.stderr}`);
-    const l = await linked(file, extra(name));
+    const l = await linked(file);
     assert.equal(r.stdout, renderChange(explainChange(l, l)));
     assert.match(r.stdout, /There are no other changes\./);
     const p = await run(['diff', '--patch', file, file]);

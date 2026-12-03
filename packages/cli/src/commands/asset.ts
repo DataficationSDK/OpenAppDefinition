@@ -314,10 +314,11 @@ async function removeAsset(argv: readonly string[], ctx: Context): Promise<numbe
   const { definition: joined } = await putTogether(after, loaded.parts.bytes, loaded.parts.included);
 
   // As with oad patch, a result that fails its checks is not written.
-  const checked = checkDocument(joined, loaded.path, await registries(ctx, parsed).for(loaded.path));
+  const located = await registries(ctx, parsed).located(loaded.path, joined);
+  const checked = checkDocument(joined, loaded.path, located.registry);
   if (!checked.ok) {
     const lines = checked.diagnostics.map((d) => formatDiagnostic(d, ctx.paintErr));
-    const hint = missingHint(joined, checked.diagnostics);
+    const hint = missingHint(joined, checked.diagnostics, located.hints);
     if (hint !== undefined) lines.push(hint);
     const { errors, warnings } = counts(checked.diagnostics);
     const refers = checked.diagnostics.some((d) => d.code === 'asset.unknown') ? `; change what refers to asset:${inline(name, 80)} first, for example with oad patch` : '';

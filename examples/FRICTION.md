@@ -470,6 +470,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 - **Wrote:** `--registry examples/goal` on `oad validate` and `oad look`. Without it, `oad validate` reports `uses.definitionNotFound`, and `oad look` adds that `../goal/goal.oad.json` lies outside the app's folder and was not read, while `oad run` and `oad pack` find the card by the same hint.
 - **Severity:** papercut. The same reference resolves for one command and not for the next.
 - **Proposal:** follow a relative `source` hint in every command that resolves references, or say in each command's help which do.
+- **Status:** resolved in 0.2 for the commands that check or describe an app. `oad validate`, `explain`, `manifest`, `diff`, `patch`, `asset`, `upgrade` and `unpack` find an included app the way `oad run` and `oad pack` do, relative `source` hints included, so the club validates as it lies beside `goal`. `oad look` still follows a hint only when it stays inside the app's folder.
 
 ### 10.5 The playground cannot hand over the one file
 

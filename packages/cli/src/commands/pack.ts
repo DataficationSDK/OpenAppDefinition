@@ -196,7 +196,7 @@ export async function packCommand(argv: readonly string[], ctx: Context): Promis
   const checked = checkDocument(written, path, located.registry);
   if (!checked.ok) {
     const lines = checked.diagnostics.filter((d) => d.severity === 'error').map((d) => formatDiagnostic(d, ctx.paintErr));
-    const hint = missingHint(written, checked.diagnostics);
+    const hint = missingHint(written, checked.diagnostics, located.hints);
     if (hint !== undefined) lines.push(hint);
     const { errors } = counts(checked.diagnostics);
     if (parsed.flags.has('json')) {
@@ -514,7 +514,7 @@ export async function unpackCommand(argv: readonly string[], ctx: Context): Prom
     else ctx.out(`${shown(file)} carries no copies; there is nothing to take apart, and nothing was written.\n`);
     return EXIT_OK;
   }
-  const checked = checkDocument(doc, path, await regs.for(path));
+  const checked = checkDocument(doc, path, (await regs.located(path, doc)).registry);
   const { errors } = counts(checked.diagnostics);
   if (errors > 0) {
     return unpackRefused(ctx, parsed, file, [{ message: `the file fails its checks (${plural(errors, 'error')}), so it is not taken apart; oad validate ${shown(file)} lists them` }]);
@@ -664,6 +664,7 @@ export async function unpackCommand(argv: readonly string[], ctx: Context): Prom
 
   // What the app runs with now that it resolves its references where every command looks, with the folder as it is after the writes.
   const keptOther = new Set(steps.filter((s) => s.action === 'keepOther').map((s) => s.path));
+  regs.forget();
   const elsewhere = await resolvesElsewhere(regs, appStepPath(steps) ?? appPath, app, doc, keptOther);
 
   if (parsed.flags.has('json')) {

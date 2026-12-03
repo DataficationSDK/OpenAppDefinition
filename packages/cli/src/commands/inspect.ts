@@ -60,7 +60,8 @@ export async function loadChecked(ctx: Context, file: string, regs: Registries):
     }
     throw error;
   }
-  const result = checkDocument(doc, path, await regs.for(path));
+  const located = await regs.located(path, doc);
+  const result = checkDocument(doc, path, located.registry);
   const version = unsupportedVersion(doc);
   if (version !== undefined) {
     ctx.err(`oad: ${shown(file)}: ${version}\n`);
@@ -71,7 +72,7 @@ export async function loadChecked(ctx: Context, file: string, regs: Registries):
     return { problem: { file, message: `this is a ${result.kind}, not a definition`, diagnostics: [] } };
   }
   if (!result.ok || result.linked === undefined) {
-    reportFailure(file, doc, result.diagnostics, ctx.paintErr, ctx.err);
+    reportFailure(file, doc, result.diagnostics, ctx.paintErr, ctx.err, undefined, located.hints);
     return { problem: { file, message: 'fails its checks', diagnostics: result.diagnostics } };
   }
   return { doc, linked: result.linked };

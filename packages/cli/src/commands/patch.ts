@@ -428,17 +428,18 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
  * stands in the way of writing; the caller then decides where it goes.
  */
 async function evaluate(ctx: Context, regs: Registries, base: Outcome, inputPath: string, before: unknown, after: unknown): Promise<Outcome> {
-  const registry = await regs.for(inputPath);
-  const checked = checkDocument(after, inputPath, registry);
+  // Each version is checked with what its own references reach: a change can add, drop or change a source hint.
+  const located = await regs.located(inputPath, after);
+  const checked = checkDocument(after, inputPath, located.registry);
   const outcome: Outcome = { ...base, diagnostics: checked.diagnostics };
   if (checked.kind !== 'definition') return { ...outcome, status: 'invalid', message: `the result is a ${checked.kind}, not a definition` };
   if (!checked.ok) {
     const invalid: Outcome = { ...outcome, status: 'invalid', message: 'the result fails its checks' };
-    const hint = missingHint(after, checked.diagnostics);
+    const hint = missingHint(after, checked.diagnostics, located.hints);
     if (hint !== undefined) invalid.hint = hint;
     return invalid;
   }
-  const consent = consentFor(before, inputPath, checked, registry);
+  const consent = consentFor(before, inputPath, checked, (await regs.located(inputPath, before)).registry);
   if (consent.change !== undefined) outcome.change = consent.change;
   outcome.consent = { needed: consent.reason !== undefined || consent.changes.length > 0, given: base.consent.given, changes: consent.changes };
   if (consent.reason !== undefined) outcome.consent.reason = consent.reason;
