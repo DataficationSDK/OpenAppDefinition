@@ -50,7 +50,7 @@ export { languageChoices } from './language-names.ts';
 export type { LanguageChoice } from './language-names.ts';
 export { createShell, createShellRouter, appInfoFromApp, declinedPermissions, fileAccessFor, mountLocalApp, mountRemoteApp, sectionsOf } from './shell.ts';
 export type { AppIdentity, FileAccessOptions, FrameSection, LocalApp, LocalAppOptions, LocalInfoOptions, RemoteAppOptions, RemoteOpen, Shell, ShellOptions, ShellRouter, TurnedOffPermission } from './shell.ts';
-export { activityLine, downloadWords, infoPanel, limitPhrases, permissionTitle, shortTime } from './info.ts';
+export { activityLine, downloadWords, fileHolds, infoPanel, notAloneWords, limitPhrases, permissionTitle, shortTime } from './info.ts';
 export type { ActivityPage, AppInfoSource, DownloadOffer, InfoPart, PeoplePage, PermissionEntry, PersonEntry } from './info.ts';
 export { askStep, createInteractionHost, hostLine } from './interactions.ts';
 export type { InteractionOptions, SavedFile, StepFrame, StepOptions } from './interactions.ts';

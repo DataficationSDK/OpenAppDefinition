@@ -2,14 +2,19 @@
  * The playground's Save, pressed in a real browser: the file is saved in
  * the browser's own download folder, inside the test's temporary folder,
  * under the name the playground gave it, from the first tab and again from
- * a tab opened later. The file is the sample's own, byte for byte.
+ * a tab opened later. The file is the sample's own, byte for byte. For a
+ * sample that includes another app, the file carries a copy of it and is
+ * what `oad pack` writes, the words after Save say so, and the file opens
+ * on its own when it is opened again.
  */
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { savedFile } from '../../host/test/start-chrome.ts';
-import { Browser, CHROME, SKIP, buildInto, serve } from './playground-browser.ts';
+import { Browser, CHROME, SKIP, buildInto, serve, until } from './playground-browser.ts';
 import type { Served } from './playground-browser.ts';
 import { repo } from './helpers.ts';
 
@@ -42,10 +47,42 @@ async function save(b: Browser): Promise<void> {
   await b.press('Save', "window.__pg.uiButton('Save the document as a file')");
 }
 
+/** The words said after the last press of Save. */
+async function said(b: Browser): Promise<string> {
+  return until('the words after Save', async () => String(await b.value("window.__pg.ui().querySelector('.oadpg-said').textContent")) || null);
+}
+
+/** What `oad pack` writes for an example. */
+function packed(name: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'oad-pg-pack-'));
+  try {
+    const out = join(dir, `${name}.oad.json`);
+    execFileSync(process.execPath, [join(repo, 'packages/cli/src/bin.ts'), 'pack', join(repo, `examples/${name}/${name}.oad.json`), '--out', out], { stdio: 'pipe', timeout: 60_000 });
+    return readFileSync(out, 'utf8');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Chooses a sample from the list, as a person does, and presses Save once it is shown. */
+async function chooseAndSave(b: Browser, name: string): Promise<void> {
+  await b.press(name, `window.__pg.ui().querySelector('.oadpg-rail [data-sample=${name}]')`);
+  await b.waitFor('the sample', `new URL(location.href).searchParams.get('example') === '${name}' && (window.__pg.state() === 'ready' || !!window.__pg.dialog())`, 30_000);
+  await b.press('Save', "window.__pg.uiButton('Save the document as a file')");
+}
+
+/** The file saved under this name, taken out of the download folder. */
+async function taken(b: Browser, name: string): Promise<string> {
+  const text = String(await savedFile(b.downloads, name));
+  rmSync(join(b.downloads, name));
+  return text;
+}
+
 test('Save puts the file in the browser\'s own download folder, from the first tab and from a tab opened later', { skip: SKIP, timeout: 120_000 }, async () => {
   const b = browser as Browser;
   await save(b);
   assert.equal(String(await savedFile(b.downloads, NAME)), SAMPLE_TEXT);
+  assert.equal(await said(b), 'Saved', 'a sample that includes nothing is saved with the word of before');
   rmSync(join(b.downloads, NAME));
 
   const { targetId } = (await b.send('Target.createTarget', { url: 'about:blank' }, null)) as { targetId: string };
@@ -54,4 +91,58 @@ test('Save puts the file in the browser\'s own download folder, from the first t
   await save(b);
   assert.equal(String(await savedFile(b.downloads, NAME)), SAMPLE_TEXT);
   assert.deepEqual(readdirSync(b.downloads), [NAME]);
+});
+
+test('Book club, chosen from the list and saved, carries Goal: the bytes oad pack writes, the words say so, and the editor keeps its text', { skip: SKIP, timeout: 120_000 }, async () => {
+  const b = browser as Browser;
+  await b.open(`${server?.origin}/site/?example=table-for-two`);
+  await b.waitFor('the page', "window.__pg.state() === 'ready' || !!window.__pg.dialog()", 30_000);
+  await chooseAndSave(b, 'book-club');
+  assert.equal(await said(b), 'Saved. The file holds the app and the app it includes.');
+  const file = await taken(b, 'book-club.oad.json');
+  assert.equal(file, packed('book-club'), 'the same bytes as oad pack');
+  assert.deepEqual((JSON.parse(file) as { included: { id: string }[] }).included.map((c) => c.id), ['com.example.goal']);
+  assert.equal(String(await b.value('window.__pg.editor().value')).includes('"included"'), false, 'the editor holds no copies');
+
+  // Trip planner carries Trip savings, and nothing of the catalog it uses.
+  await chooseAndSave(b, 'trip-planner');
+  assert.equal(await said(b), 'Saved. The file holds the app and the app it includes.');
+  assert.equal(await taken(b, 'trip-planner.oad.json'), packed('trip-planner'));
+});
+
+test('the saved Book club, opened again as a file of one’s own, runs on its own, shows its copy in the editor, and is saved as it came', { skip: SKIP, timeout: 120_000 }, async () => {
+  const b = browser as Browser;
+  const dir = mkdtempSync(join(tmpdir(), 'oad-pg-saved-'));
+  try {
+    const path = join(dir, 'book-club.oad.json');
+    const text = packed('book-club');
+    writeFileSync(path, text);
+    await b.open(`${server?.origin}/site/?example=own`);
+    await b.waitFor('the invitation', "window.__pg.state() === 'invite' || window.__pg.state() === 'ready'", 30_000);
+    await b.send('DOM.getDocument', { depth: 0 });
+    const input = (await b.send('Runtime.evaluate', { expression: "window.__pg.ui().querySelector('.oadpg-file-input')" })) as { result: { objectId: string } };
+    await b.send('DOM.setFileInputFiles', { files: [path], objectId: input.result.objectId });
+    await b.waitFor('the check to pass', "/^passes/.test(window.__pg.check() || '')", 20_000);
+    await b.waitFor('the app', "window.__pg.state() === 'ready' || !!window.__pg.dialog()", 20_000);
+    await b.approve();
+    await b.waitFor('the part', "window.__pg.state() === 'ready' && /books/.test(window.__pg.appText())", 20_000);
+    assert.equal(String(await b.value('window.__pg.editor().value')), text, 'the editor shows the file as it is, its copy in `included`');
+    await b.press('Save', "window.__pg.uiButton('Save the document as a file')");
+    assert.equal(await said(b), 'Saved', 'its own copy answers its reference: saved as before');
+    assert.equal(await taken(b, 'app.oad.json'), text);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Book club edited to name an app nobody has is saved as it stands, and the words say it will not open alone', { skip: SKIP, timeout: 120_000 }, async () => {
+  const b = browser as Browser;
+  await b.open(`${server?.origin}/site/?example=book-club`);
+  await b.waitFor('the sample', "window.__pg.state() === 'ready' || !!window.__pg.dialog()", 30_000);
+  const edited = String(await b.value('window.__pg.editor().value')).replace('"id": "com.example.goal"', '"id": "com.example.goalx"');
+  await b.value(`(() => { const t = window.__pg.editor(); t.focus(); t.select(); return document.execCommand('insertText', false, ${JSON.stringify(edited)}); })()`);
+  assert.equal(String(await b.value('window.__pg.editor().value')), edited);
+  await b.press('Save', "window.__pg.uiButton('Save the document as a file')");
+  assert.equal(await said(b), 'Saved. The file does not hold the apps it includes, so it will not open alone: the playground has no app com.example.goalx that fits ^1.0.0.');
+  assert.equal(await taken(b, 'book-club.oad.json'), edited);
 });

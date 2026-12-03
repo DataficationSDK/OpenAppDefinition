@@ -479,6 +479,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 - **Wrote:** nothing the visitor can use. Save writes the document as the playground shows it, the club without `included`, which on another computer does not find Goal; Copy copies the same text; App info in the playground has no Download. Only `oad pack` and Download on the page `oad run` serves write the file with Goal inside.
 - **Severity:** awkward for a sample whose point is the one file.
 - **Proposal:** let the playground's Save write the carried form when the document includes apps, as the host's Download does, and say so on the button.
+- **Status:** resolved in 0.2. Save in the playground writes the club with Goal in `included`, the same bytes `oad pack` writes, and says what the file holds. The text in the editor stays as it is, and Copy still copies that text.
 
 ### 10.6 A progress bar repeats a count put in its label
 

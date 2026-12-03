@@ -27,6 +27,8 @@ import type { LocalApp, WorkerCodeRunner } from '../src/index.ts';
 import { HELD_DOCUMENTS, OWN, fontData } from './common.ts';
 export { beyondHosts, locatedPictures, pictureSource, takePictures, withPictures } from './picture-bytes.ts';
 export type { TakenPictures } from './picture-bytes.ts';
+export { fileToSave, savedWords } from './save.ts';
+export type { FileToSave } from './save.ts';
 import { samplePlace } from './samples.ts';
 import type { SamplePerson } from './samples.ts';
 
@@ -44,6 +46,8 @@ export interface Sample {
   definition: unknown;
   sample: Record<string, Record<string, unknown>>;
   registry: MemoryRegistry;
+  /** The documents of the registry as they were fetched, pictures and all. */
+  documents: readonly unknown[];
 }
 
 /** The outcome of checking a document. */
@@ -84,7 +88,7 @@ export async function loadSample(name: string, early?: Promise<unknown>): Promis
     }),
   );
   for (const d of docs) registry.tryAdd(d);
-  return { name, definition: file.definition, sample: file.sample ?? {}, registry };
+  return { name, definition: file.definition, sample: file.sample ?? {}, registry, documents: docs };
 }
 
 /**

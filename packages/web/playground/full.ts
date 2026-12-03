@@ -1099,12 +1099,12 @@ function undoToSample(): void {
 }
 
 let saidTimer: ReturnType<typeof setTimeout> | undefined;
-function sayDone(text: string): void {
+function sayDone(text: string, ms = 2500): void {
   said.textContent = text;
   if (saidTimer !== undefined) clearTimeout(saidTimer);
   saidTimer = setTimeout(() => {
     said.textContent = '';
-  }, 2500);
+  }, ms);
 }
 
 async function copy(): Promise<void> {
@@ -1227,23 +1227,23 @@ root.addEventListener('drop', (ev) => {
 });
 
 /**
- * Saves the document as a file. A document that carries pictures is written
- * with each picture back in its entry (matched by digest), `assets` last,
- * indented as the playground writes a sample; an entry whose picture is not
- * held is written as it stands. Any other text is saved as it is.
+ * Saves the document as a file (`fileToSave` of the engine). A document that
+ * includes other apps is written as the one file that opens alone, with
+ * copies of them in `included` from the documents the playground checks it
+ * against, and the words after Save say what the file holds. A document that
+ * carries pictures is written with each picture back in its entry (matched
+ * by digest), `assets` last, indented as the playground writes a sample; an
+ * entry whose picture is not held is written as it stands. Any other text is
+ * saved as it is. The text in the editor does not change.
  */
 function save(): void {
   const name = state.sample?.name ?? state.unlisted ?? 'app';
   let text = editor.text();
-  if (held.size > 0 && engineNow !== undefined) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = undefined;
-    }
-    const joined = parsed === undefined ? undefined : engineNow.withPictures(parsed, held);
-    if (joined !== undefined && joined.joined > 0) text = `${JSON.stringify(joined.definition, null, 2)}\n`;
+  let words = 'Saved';
+  if (engineNow !== undefined) {
+    const file = engineNow.fileToSave(text, sample?.registry, held, sample?.documents);
+    text = file.text;
+    words = engineNow.savedWords(file);
   }
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const a = doc.createElement('a');
@@ -1253,7 +1253,8 @@ function save(): void {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  sayDone('Saved');
+  // A longer line stays long enough to be read.
+  sayDone(words, Math.max(2500, words.length * 70));
 }
 
 /* ------------------------------------------------------------------ */

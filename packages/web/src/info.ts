@@ -211,12 +211,29 @@ export interface DownloadOffer {
  * says so and why, and that the file will not open alone.
  */
 export function downloadWords(offer: DownloadOffer): string {
-  const n = Number.isSafeInteger(offer.included) && offer.included > 0 ? offer.included : 0;
-  const holds = n === 0 ? 'the app' : n === 1 ? 'the app and the app it includes' : `the app and the ${n} apps it includes`;
-  const line = `Saved as ${offer.name}. The file holds ${holds}, not what anyone entered in it.`;
+  const line = `Saved as ${offer.name}. The file holds ${fileHolds(offer.included)}, not what anyone entered in it.`;
   if (typeof offer.notCarried !== 'string' || offer.notCarried.trim() === '') return line;
-  const why = clean(offer.notCarried, 300).replace(/[.\s]+$/, '');
-  return `${line} It does not hold the apps it includes, so it will not open alone: ${why}.`;
+  return `${line} ${notAloneWords('It', offer.notCarried)}`;
+}
+
+/**
+ * What a saved file holds besides what anyone entered, by how many apps it
+ * carries besides the app: `the app`, `the app and the app it includes`,
+ * `the app and the 2 apps it includes`. A count that is not a whole number
+ * above 0 is read as 0.
+ */
+export function fileHolds(included: number): string {
+  const n = Number.isSafeInteger(included) && included > 0 ? included : 0;
+  return n === 0 ? 'the app' : n === 1 ? 'the app and the app it includes' : `the app and the ${n} apps it includes`;
+}
+
+/**
+ * The sentence for a saved file that could not carry the apps it includes:
+ * `<subject> does not hold the apps it includes, so it will not open alone:
+ * <why>.`, the reason cleaned and shortened as everything shown is.
+ */
+export function notAloneWords(subject: string, why: string): string {
+  return `${subject} does not hold the apps it includes, so it will not open alone: ${clean(why, 300).replace(/[.\s]+$/, '')}.`;
 }
 
 /** The name a saved definition may have: letters, digits, dots, hyphens and underscores, then `.oad.json`. */
