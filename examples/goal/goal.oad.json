@@ -1,0 +1,90 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
+  "oad": "0.2",
+  "id": "com.example.goal",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Goal",
+    "description": "A count toward a goal on one card: how far along, how many to go, and the number to reach. On its own you step the count yourself; an app that includes the card gives it the count instead.",
+    "license": "Apache-2.0",
+    "tags": ["goals", "progress", "card"],
+    "icon": "star"
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    },
+    "design": { "id": "org.openappdefinition.design.default", "version": "^0.2.0" }
+  },
+  "state": {
+    "label": { "type": "string", "initial": "Books this year", "description": "What is counted, shown as the card's title. An app that includes the card gives its own." },
+    "unit": { "type": "string", "initial": "books", "description": "The word for what is counted, in the plural, as in 3 of 8 books. An app that includes the card gives its own." },
+    "given": { "type": "integer?", "description": "The count an app that includes the card gives it. While there is none, the card keeps its own count." },
+    "own": { "type": "integer", "initial": 0, "scope": "shared", "description": "The count the card keeps itself, stepped with its buttons, while no app gives it one." },
+    "goal": { "type": "integer", "initial": 8, "scope": "shared", "description": "The number to reach. It is set on the card and stays the card's own, also inside another app." },
+    "count": { "type": "integer", "derive": "default(state.given, state.own)", "description": "The count shown: the one given, or else the card's own." },
+    "toGo": { "type": "integer", "derive": "max(state.goal - state.count, 0)", "description": "How many are still to go." },
+    "reached": { "type": "boolean", "derive": "state.count >= state.goal", "description": "Whether the count has reached the goal." }
+  },
+  "actions": {
+    "step": {
+      "description": "Count one more, or one less. Only while no app gives the card its count.",
+      "input": { "by": { "type": "integer", "description": "1 to count one more, -1 to count one less." } },
+      "require": [
+        { "that": "state.given == null", "message": "The app that includes this card gives it the count." },
+        { "that": "input.by == 1 || input.by == -1", "message": "Step by one at a time." },
+        { "that": "state.own + input.by >= 0", "message": "The count cannot go below zero." }
+      ],
+      "steps": [ { "set": "state.own", "to": "=state.own + input.by" } ]
+    },
+    "setGoal": {
+      "description": "Change the number to reach.",
+      "input": { "goal": { "type": "integer", "description": "The new goal, at least 1." } },
+      "require": [ { "that": "input.goal >= 1", "message": "The goal must be at least 1." } ],
+      "steps": [ { "set": "state.goal", "to": "=input.goal" } ]
+    }
+  },
+  "exports": {
+    "inputs": { "count": "state.given", "label": "state.label", "unit": "state.unit" },
+    "state": ["reached"],
+    "views": ["card"]
+  },
+  "surfaces": {
+    "visual": {
+      "start": "card",
+      "views": {
+        "card": {
+          "title": "=state.label",
+          "body": {
+            "control": "core:group",
+            "props": { "title": "=state.label", "variant": "card" },
+            "children": [
+              { "control": "core:progress", "props": { "value": "=min(state.count / state.goal, 1)", "max": 1, "format": "percent", "label": "=`${state.count} of ${state.goal} ${state.unit}`" } },
+              { "control": "core:text", "props": { "value": "=state.reached ? 'Goal reached.' : `${state.toGo} to go`" } },
+              {
+                "control": "core:stack",
+                "props": { "direction": "horizontal", "align": "end", "gap": "medium" },
+                "children": [
+                  {
+                    "control": "core:stack",
+                    "when": "state.given == null",
+                    "props": { "direction": "horizontal", "gap": "small" },
+                    "children": [
+                      { "control": "core:button", "props": { "label": "One less", "icon": "remove", "iconOnly": true }, "on": { "press": { "run": "step", "with": { "by": -1 } } } },
+                      { "control": "core:button", "props": { "label": "One more", "icon": "add", "iconOnly": true }, "on": { "press": { "run": "step", "with": { "by": 1 } } } }
+                    ]
+                  },
+                  {
+                    "control": "core:numberInput",
+                    "props": { "label": "Goal", "value": "=state.goal", "min": 1, "step": 1 },
+                    "on": { "change": { "if": "event.value != null", "then": [ { "run": "setGoal", "with": { "goal": "=event.value" } } ] } }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

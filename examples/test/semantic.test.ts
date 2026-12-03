@@ -40,8 +40,8 @@ for (const file of catalogs) registry.add(readJson(join(catalogDir, file)) as ne
 for (const file of designs) registry.add(readJson(join(catalogDir, file)) as never);
 for (const name of apps) registry.add(readJson(join(examplesDir, name, `${name}.oad.json`)) as never);
 
-test('there are seventeen example apps', () => {
-  assert.equal(apps.length, 17);
+test('there are nineteen example apps', () => {
+  assert.equal(apps.length, 19);
 });
 
 for (const file of catalogs) {

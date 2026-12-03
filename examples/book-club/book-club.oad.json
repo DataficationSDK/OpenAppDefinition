@@ -1,0 +1,244 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
+  "oad": "0.2",
+  "id": "com.example.book-club",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Book club",
+    "description": "A club's reading list: the book being read now, the books up next and the books finished, with who picked each. Includes Goal, which counts the books finished toward the club's goal for the year.",
+    "license": "Apache-2.0",
+    "tags": ["books", "reading", "goals"],
+    "icon": "list"
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    },
+    "definitions": {
+      "goalCard": { "id": "com.example.goal", "version": "^1.0.0", "source": "../goal/goal.oad.json" }
+    },
+    "design": { "id": "org.openappdefinition.design.default", "version": "^0.2.0" }
+  },
+  "types": {
+    "Book": {
+      "title": "Book",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "author": { "type": "string" },
+        "pickedBy": { "type": "string" },
+        "stage": { "type": "string", "enum": ["next", "reading", "finished"] }
+      },
+      "required": ["id", "title", "author", "pickedBy", "stage"],
+      "additionalProperties": false
+    }
+  },
+  "parts": {
+    "goal": {
+      "definition": "goalCard",
+      "with": { "count": "=state.finished", "label": "Books this year", "unit": "books" }
+    }
+  },
+  "state": {
+    "members": { "type": "string[]", "initial": ["Ana", "Marcus", "Priya", "Jonah"], "scope": "shared", "description": "The members of the club, by first name." },
+    "books": {
+      "type": "Book[]",
+      "scope": "shared",
+      "initial": [
+        { "id": "middlemarch", "title": "Middlemarch", "author": "George Eliot", "pickedBy": "Ana", "stage": "reading" },
+        { "id": "moby-dick", "title": "Moby-Dick", "author": "Herman Melville", "pickedBy": "Jonah", "stage": "next" },
+        { "id": "jane-eyre", "title": "Jane Eyre", "author": "Charlotte Brontë", "pickedBy": "Priya", "stage": "next" },
+        { "id": "pride-and-prejudice", "title": "Pride and Prejudice", "author": "Jane Austen", "pickedBy": "Marcus", "stage": "finished" },
+        { "id": "frankenstein", "title": "Frankenstein", "author": "Mary Shelley", "pickedBy": "Priya", "stage": "finished" },
+        { "id": "great-expectations", "title": "Great Expectations", "author": "Charles Dickens", "pickedBy": "Ana", "stage": "finished" },
+        { "id": "the-odyssey", "title": "The Odyssey", "author": "Homer", "pickedBy": "Jonah", "stage": "finished" },
+        { "id": "anna-karenina", "title": "Anna Karenina", "author": "Leo Tolstoy", "pickedBy": "Marcus", "stage": "finished" }
+      ],
+      "description": "The club's books: the one being read, the ones up next and the ones finished."
+    },
+    "finished": { "type": "integer", "derive": "size(state.books.filter(b, b.stage == 'finished'))", "description": "How many books the club has finished. The goal card counts them." }
+  },
+  "actions": {
+    "addBook": {
+      "description": "Put a book on the list, up next.",
+      "input": {
+        "title": { "type": "string", "description": "The book's title." },
+        "author": { "type": "string", "description": "Who wrote it." },
+        "pickedBy": { "type": "string", "description": "The member who picked it." }
+      },
+      "require": [
+        { "that": "trim(input.title) != '' && trim(input.author) != ''", "message": "Give the book's title and author." },
+        { "that": "input.pickedBy in state.members", "message": "Pick a member of the club." }
+      ],
+      "steps": [
+        { "append": "state.books", "value": { "id": "=uuid()", "title": "=trim(input.title)", "author": "=trim(input.author)", "pickedBy": "=input.pickedBy", "stage": "next" } }
+      ]
+    },
+    "startBook": {
+      "description": "Start reading a book that is up next.",
+      "input": { "id": { "type": "string", "description": "Which book." } },
+      "require": [ { "that": "state.books.exists(b, b.id == input.id && b.stage == 'next')", "message": "That book is not up next." } ],
+      "steps": [ { "set": "state.books[id=input.id].stage", "to": "reading" } ]
+    },
+    "finishBook": {
+      "description": "Mark a book the club is reading as finished.",
+      "input": { "id": { "type": "string", "description": "Which book." } },
+      "require": [ { "that": "state.books.exists(b, b.id == input.id && b.stage == 'reading')", "message": "That book is not being read now." } ],
+      "steps": [
+        { "set": "state.books[id=input.id].stage", "to": "finished" },
+        { "set": "state.books", "to": "=state.books.filter(b, b.id != input.id) + state.books.filter(b, b.id == input.id)" }
+      ]
+    },
+    "addMember": {
+      "description": "Welcome a new member to the club.",
+      "input": { "name": { "type": "string", "description": "The new member's first name." } },
+      "require": [
+        { "that": "trim(input.name) != ''", "message": "Give the member's name." },
+        { "that": "!(trim(input.name) in state.members)", "message": "There is a member by that name already." }
+      ],
+      "steps": [ { "append": "state.members", "value": "=trim(input.name)" } ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "books",
+      "navigation": [
+        { "view": "books", "label": "Books", "icon": "list" },
+        { "view": "members", "label": "Members", "icon": "users" }
+      ],
+      "views": {
+        "books": {
+          "title": "Book club",
+          "body": {
+            "control": "core:stack",
+            "props": { "gap": "large" },
+            "children": [
+              { "part": "goal", "view": "card" },
+              { "control": "core:alert", "when": "parts.goal.state.reached", "props": { "tone": "success", "title": "Time to pick the next one", "message": "The club has finished as many books as it set out to read." } },
+              {
+                "control": "core:group",
+                "props": { "title": "Reading now" },
+                "children": [
+                  {
+                    "control": "core:list",
+                    "props": { "label": "Reading now", "items": "=state.books.filter(b, b.stage == 'reading')", "itemKey": "id", "empty": "Nothing is being read. Start a book from the ones up next." },
+                    "slots": {
+                      "item": {
+                        "control": "core:stack",
+                        "props": { "direction": "horizontal", "align": "center" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "=`**${item.title}**, ${item.author}. Picked by ${item.pickedBy}.`", "format": "markdown" } },
+                          { "control": "core:button", "props": { "label": "Finished", "icon": "check", "emphasis": "high" }, "on": { "press": { "run": "finishBook", "with": { "id": "=item.id" } } } }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": { "title": "Up next" },
+                "slots": { "actions": { "control": "core:button", "props": { "label": "Add a book", "icon": "add" }, "on": { "press": { "navigate": "addBook" } } } },
+                "children": [
+                  {
+                    "control": "core:list",
+                    "props": { "label": "Up next", "items": "=state.books.filter(b, b.stage == 'next')", "itemKey": "id", "empty": "Nothing is up next. Add a book." },
+                    "slots": {
+                      "item": {
+                        "control": "core:stack",
+                        "props": { "direction": "horizontal", "align": "center" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "=`**${item.title}**, ${item.author}. Picked by ${item.pickedBy}.`", "format": "markdown" } },
+                          { "control": "core:button", "props": { "label": "Start", "icon": "play" }, "on": { "press": { "run": "startBook", "with": { "id": "=item.id" } } } }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": { "title": "Finished" },
+                "children": [
+                  {
+                    "control": "core:list",
+                    "props": { "label": "Finished", "items": "=reverse(state.books.filter(b, b.stage == 'finished'))", "itemKey": "id", "empty": "No book finished yet." },
+                    "slots": {
+                      "item": { "control": "core:text", "props": { "value": "=`**${item.title}**, ${item.author}. Picked by ${item.pickedBy}.`", "format": "markdown" } }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "addBook": {
+          "title": "Add a book",
+          "state": {
+            "title": { "type": "string?", "description": "The title being typed." },
+            "author": { "type": "string?", "description": "The author being typed." },
+            "pickedBy": { "type": "string?", "description": "The member who picked it." },
+            "problem": { "type": "string?", "description": "Why the book could not be added." }
+          },
+          "body": {
+            "control": "core:form",
+            "props": { "label": "A book for the club", "submitLabel": "Add book", "cancelLabel": "Cancel" },
+            "on": {
+              "submit": [
+                { "set": "view.problem", "to": null },
+                { "run": "addBook", "with": { "title": "=default(view.title, '')", "author": "=default(view.author, '')", "pickedBy": "=default(view.pickedBy, '')" }, "onError": [ { "set": "view.problem", "to": "=error.message" } ] },
+                { "if": "view.problem == null", "then": [ { "navigate": "back" } ] }
+              ],
+              "cancel": [ { "navigate": "back" } ]
+            },
+            "children": [
+              { "control": "core:textInput", "props": { "label": "Title", "required": true }, "bind": { "value": "view.title" } },
+              { "control": "core:textInput", "props": { "label": "Author", "required": true }, "bind": { "value": "view.author" } },
+              { "control": "core:choice", "props": { "label": "Picked by", "required": true, "options": "=state.members.map(m, {value: m, label: m})" }, "bind": { "value": "view.pickedBy" } },
+              { "control": "core:alert", "when": "view.problem != null", "props": { "tone": "danger", "title": "The book could not be added", "message": "=default(view.problem, '')" } }
+            ]
+          }
+        },
+        "members": {
+          "title": "Members",
+          "state": {
+            "name": { "type": "string?", "description": "The name being typed." },
+            "problem": { "type": "string?", "description": "Why the member could not be added." }
+          },
+          "body": {
+            "control": "core:stack",
+            "props": { "gap": "large" },
+            "children": [
+              {
+                "control": "core:list",
+                "props": { "label": "Members", "items": "=state.members.map(m, {name: m, picked: size(state.books.filter(b, b.pickedBy == m))})", "itemKey": "name" },
+                "slots": {
+                  "item": {
+                    "control": "core:text",
+                    "props": { "value": "=`**${item.name}** picked ${plural(item.picked, {'one': '1 book', 'other': `${item.picked} books`})}.`", "format": "markdown" }
+                  }
+                }
+              },
+              {
+                "control": "core:form",
+                "props": { "label": "A new member", "submitLabel": "Add member" },
+                "on": {
+                  "submit": [
+                    { "set": "view.problem", "to": null },
+                    { "run": "addMember", "with": { "name": "=default(view.name, '')" }, "onError": [ { "set": "view.problem", "to": "=error.message" } ] },
+                    { "if": "view.problem == null", "then": [ { "set": "view.name", "to": null } ] }
+                  ]
+                },
+                "children": [
+                  { "control": "core:textInput", "props": { "label": "First name", "required": true }, "bind": { "value": "view.name" } },
+                  { "control": "core:alert", "when": "view.problem != null", "props": { "tone": "danger", "title": "The member could not be added", "message": "=default(view.problem, '')" } }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

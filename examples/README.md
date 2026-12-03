@@ -20,6 +20,8 @@ Each folder holds one app: its definition (`<name>.oad.json`), the sample data t
 | [`site-inspection`](site-inspection) | A checklist that works with no signal: photos, files, location, and reports sent once there is a connection. |
 | [`expense-agent`](expense-agent) | Built for an agent: typed tools, policy checks and a confirmation, with a small screen of what was filed and paid. |
 | [`trip-savings`](trip-savings) | Money arriving in savings accounts toward a goal and a date, with progress, a weekly amount and milestones. |
+| [`book-club`](book-club) | One app inside another on the core catalog alone: a reading list whose finished books drive the Goal card it includes, and one file that carries both. |
+| [`goal`](goal) | A card made to be included: a count toward a goal, inputs an app can drive, a goal of its own and a value it gives back. |
 | [`support-dashboard-premium`](support-dashboard-premium) | A chart from a vendor's catalog with a fallback: a host that cannot draw it shows the core chart. |
 
 The photo in `table-for-two` is a picture of spaghetti alla carbonara by Mattes Boch, taken from Wikimedia Commons and released into the public domain by its author.

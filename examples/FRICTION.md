@@ -455,6 +455,46 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 - **Severity:** papercut.
 - **Proposal:** say in section 13 that a driven input's type must accept every value the parent can drive, including `null`, and that validators check the `with` expression's type against it.
 
+### 10.3 A part cannot ask whether an input is driven
+
+- **Where:** `goal` `/state/given`, `/state/count/derive`, `/surfaces/visual/views/card/body/children/2/children/0/when`.
+- **Needed:** a card that keeps and steps its own count when it runs alone, and shows the count an including app gives it, without the steppers, when it is a part.
+- **Wrote:** the input `count` drives a nullable `state.given` that nothing else writes; the count shown is `default(state.given, state.own)`, and the steppers are drawn `when` `state.given == null`. It works because an app that includes the card never drives `null`; one that did would bring the steppers back.
+- **Severity:** papercut. Every part meant to be useful alone as well meets it.
+- **Proposal:** let an expression ask whether an input is driven, such as `driven('count')`, true while a parent's `with` names it.
+
+### 10.4 `oad validate` and `oad look` do not follow the relative hint that `oad run` and `oad pack` follow
+
+- **Where:** `book-club` `/uses/definitions/goalCard/source`.
+- **Needed:** check and look at the club as it lies beside `goal`.
+- **Wrote:** `--registry examples/goal` on `oad validate` and `oad look`. Without it, `oad validate` reports `uses.definitionNotFound`, and `oad look` adds that `../goal/goal.oad.json` lies outside the app's folder and was not read, while `oad run` and `oad pack` find the card by the same hint.
+- **Severity:** papercut. The same reference resolves for one command and not for the next.
+- **Proposal:** follow a relative `source` hint in every command that resolves references, or say in each command's help which do.
+
+### 10.5 The playground cannot hand over the one file
+
+- **Where:** the playground's Book club sample.
+- **Needed:** a visitor who likes the club takes it away and opens it elsewhere.
+- **Wrote:** nothing the visitor can use. Save writes the document as the playground shows it, the club without `included`, which on another computer does not find Goal; Copy copies the same text; App info in the playground has no Download. Only `oad pack` and Download on the page `oad run` serves write the file with Goal inside.
+- **Severity:** awkward for a sample whose point is the one file.
+- **Proposal:** let the playground's Save write the carried form when the document includes apps, as the host's Download does, and say so on the button.
+
+### 10.6 A progress bar repeats a count put in its label
+
+- **Where:** `goal` `/surfaces/visual/views/card/body/children/0/props`.
+- **Needed:** "5 of 8 books" over the bar.
+- **Wrote:** the bar as a fraction (`value` from 0 to 1, `format` `percent`), because with `value` 5 and `max` 8 the host writes its own "5 of 8 (63%)" beside a label that already says 5 of 8.
+- **Severity:** papercut.
+- **Proposal:** let a progress bar leave out its own figure, or let its label stand in for it.
+
+### 10.7 No step moves an element of a list
+
+- **Where:** `book-club` `/actions/finishBook/steps/1`.
+- **Needed:** the book just finished at the head of the Finished list.
+- **Wrote:** a second step that sets the whole list to the other books followed by the finished one, `state.books.filter(b, b.id != input.id) + state.books.filter(b, b.id == input.id)`, and the list shown in reverse.
+- **Severity:** papercut.
+- **Proposal:** a `move` step with a path, a `where` and a place (`first`, `last`, or before an element).
+
 ## 11. Catalogs, contracts and trust
 
 ### 11.1 Catalog types cannot reference another catalog's types

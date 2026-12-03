@@ -58,6 +58,8 @@ export const SAMPLE_ORDER: readonly string[] = [
   'site-inspection',
   'expense-agent',
   'trip-savings',
+  'book-club',
+  'goal',
   'support-dashboard-premium',
 ];
 
@@ -110,5 +112,7 @@ export const SAMPLE_WORDS: Readonly<Record<string, SampleWords>> = {
   'site-inspection': { line: 'A checklist that works with no signal: photos, files, location, and reports sent once there is a connection.' },
   'expense-agent': { line: 'Built for an agent: typed tools, policy checks and a confirmation, with a small screen of what was filed and paid.' },
   'trip-savings': { line: 'Money arriving in savings accounts toward a goal and a date, with progress, a weekly amount and milestones.' },
+  'book-club': { line: 'One app inside another on the core catalog alone: a reading list whose finished books drive the Goal card it includes.' },
+  'goal': { line: 'A card made to be included: a count toward a goal, inputs an app can drive, a goal of its own and a value it gives back.' },
   'support-dashboard-premium': { line: 'A chart from a vendor’s catalog with a fallback: this host cannot draw it, so the core chart stands in.' },
 };
