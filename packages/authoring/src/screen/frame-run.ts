@@ -64,8 +64,21 @@ function isPlain(v: unknown): v is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-/** How long the strip says whether the app's file was saved, before its caption comes back. */
+/** The shortest time the strip says whether the app's file was saved, before its caption comes back. */
 export const SAID_MS = 5000;
+/** How much longer the strip holds such a line for each of its characters, in milliseconds. */
+export const SAID_MS_PER_CHAR = 70;
+/** The longest time the strip holds such a line. */
+export const MAX_SAID_MS = 20_000;
+
+/**
+ * How long the strip holds `line`: as long as it takes to read, at
+ * `SAID_MS_PER_CHAR` for each character, never less than `SAID_MS` and
+ * never more than `MAX_SAID_MS`.
+ */
+export function saidMs(line: string): number {
+  return Math.min(MAX_SAID_MS, Math.max(SAID_MS, [...line].length * SAID_MS_PER_CHAR));
+}
 /** How long a save may take before the Download button says that the file is being put together, in milliseconds. */
 export const GATHERING_MS = 400;
 
@@ -435,13 +448,15 @@ export function runScreen(options: ScreenOptions): Screen {
     if (state !== 'running') return;
     const said = ++sayings;
     const missing = bridge.missingPictures;
-    chrome.say(saved ? (missing > 0 ? downloadedWithout(missing) : downloadedWords(bridge.savedHolds, shownName())) : NOT_DOWNLOADED);
+    const line = saved ? (missing > 0 ? downloadedWithout(missing) : downloadedWords(bridge.savedHolds, shownName())) : NOT_DOWNLOADED;
+    chrome.say(line);
     measureSoon();
+    // Each line stays as long as it takes to read; a later press in this frame says its own line and starts its own time.
     clock.setTimeout(() => {
       if (said !== sayings || state === 'stopped') return;
       chrome.say(undefined);
       measureSoon();
-    }, SAID_MS);
+    }, saidMs(line));
   }
 
   /** The strip's buttons, once the page shows an app: Download only where the page can save the app's file. */

@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { catalogWords, downloadWords } from '@openappdefinition/web';
 import { catalogsShown, MAX_SHOWN_CATALOG } from '../src/server-page-tools.ts';
 import { catalogsOfAnswer, holdsOfText } from '../src/screen/bridge.ts';
-import { DOWNLOADED, downloadedWords } from '../src/screen/words.ts';
+import { MAX_SAID_MS, SAID_MS, saidMs } from '../src/screen/frame-run.ts';
+import { DOWNLOADED, NOT_DOWNLOADED, designNotHeldWords, downloadedWithout, downloadedWords } from '../src/screen/words.ts';
 import { tempDrafts } from './drafts-fixtures.ts';
 import { link } from './drafts-parts-fixtures.ts';
 
@@ -178,4 +179,52 @@ test('the file Download writes for a draft: the tools count its design systems a
     assert.equal(downloadedWords({ included: doc.included, designs: doc.designs, catalogs: catalogsOfAnswer(answer.catalogs, answer.moreCatalogs) }), line, name);
     assert.equal(downloadedWords(holdsOfText(doc.text)), line, `${name}, counted from the file`);
   }
+});
+
+test('the strip holds a line as long as it takes to read: 70 ms for each character, at least 5 and at most 20 seconds', () => {
+  assert.equal(SAID_MS, 5000);
+  assert.equal(MAX_SAID_MS, 20_000);
+  // Short lines keep the time they had.
+  for (const short of [DOWNLOADED, NOT_DOWNLOADED, downloadedWithout(1), downloadedWithout(2)]) assert.equal(saidMs(short), SAID_MS, short);
+  assert.equal(saidMs(''), SAID_MS);
+  assert.equal(saidMs('x'.repeat(71)), SAID_MS, '71 characters: still the shortest time');
+  assert.equal(saidMs('x'.repeat(72)), 5040);
+  assert.equal(saidMs('x'.repeat(100)), 7000, '100 characters');
+  assert.equal(saidMs('é'.repeat(100)), 7000, 'a character is counted once, whatever its encoding');
+  // The longest line of the example: three lines at the width of a phone.
+  const trip = downloadedWords({ included: 1, designs: 1, catalogs: ['com.example.finance'] });
+  assert.equal([...trip].length, 194);
+  assert.equal(saidMs(trip), 13_580);
+  // The line for a file saved without the tools that will not open alone is longer still.
+  const notHanded = downloadedWords({ included: 0, notHanded: true }, 'trip');
+  assert.equal([...notHanded].length, 277);
+  assert.equal(saidMs(notHanded), 19_390);
+  // Beyond 20 seconds: that line for an app name of 64 characters, the most a draft's name has, and a reason of the tools as long as the page takes one.
+  const longName = downloadedWords({ included: 0, notHanded: true }, 'a'.repeat(64));
+  assert.equal([...longName].length, 337);
+  assert.equal(saidMs(longName), MAX_SAID_MS);
+  const reason = downloadedWords({ included: 0, notCarried: 'r'.repeat(400) });
+  assert.ok([...reason].length * 70 > MAX_SAID_MS);
+  assert.equal(saidMs(reason), MAX_SAID_MS);
+  assert.equal(saidMs('x'.repeat(10_000)), MAX_SAID_MS);
+});
+
+test('a file saved without the tools whose app names a design system the file does not hold: said after what it holds, before the catalog sentence', () => {
+  const tail = 'It does not hold its design system, so it opens with the default look. For one file that holds it, ask in the chat to open "trip" in your browser and download it there.';
+  assert.equal(designNotHeldWords('trip'), tail);
+  assert.equal(downloadedWords({ included: 0, designNotHeld: true }, 'trip'), `Downloaded. The file holds the app, not what you entered. ${tail}`);
+  assert.equal(
+    downloadedWords({ included: 0, catalogs: ['com.example.finance'], designNotHeld: true }, 'trip'),
+    `Downloaded. The file holds the app, not what you entered. ${tail} It opens where the catalog it uses is at hand (com.example.finance): no file carries a catalog.`,
+  );
+  assert.equal(downloadedWords({ included: 2, designs: 1, designNotHeld: true }, 'trip'), `Downloaded. The file holds the app, the 2 apps it includes and 1 design system, not what you entered. ${tail}`, 'a file that carries the design systems of its parts and not its own');
+  // The name is cleaned, cut and quoted as in the line of a file that will not open alone.
+  assert.equal(designNotHeldWords('tr\u202eip\n"x"'), 'It does not hold its design system, so it opens with the default look. For one file that holds it, ask in the chat to open "trip \\"x\\"" in your browser and download it there.');
+  assert.ok(designNotHeldWords('a'.repeat(200)).includes(`"${'a'.repeat(63)}…"`));
+  // A file that will not open alone keeps its words, to the letter.
+  const notHanded = 'Downloaded. The file holds the app, not what you entered. It does not hold the apps it includes, so it will not open alone: this chat cannot hand this page the apps it includes. For one file that holds them, ask in the chat to open "trip" in your browser and download it there.';
+  assert.equal(downloadedWords({ included: 0, notHanded: true }, 'trip'), notHanded);
+  assert.equal(downloadedWords({ included: 0, catalogs: ['com.example.finance'], notHanded: true, designNotHeld: true }, 'trip'), notHanded);
+  // Without the mark, nothing is added.
+  assert.equal(downloadedWords({ included: 0 }, 'trip'), DOWNLOADED);
 });

@@ -9,9 +9,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createBridge, DOWNLOAD_WINDOW_MS, HANDLE_KEY, namesUncarried } from '../src/screen/bridge.ts';
+import { createBridge, DOWNLOAD_WINDOW_MS, HANDLE_KEY, namesDesignUncarried, namesUncarried } from '../src/screen/bridge.ts';
 import type { Bridge } from '../src/screen/bridge.ts';
-import { GATHERING_MS, SAID_MS } from '../src/screen/frame-run.ts';
+import { GATHERING_MS, SAID_MS, saidMs } from '../src/screen/frame-run.ts';
 import { CAPTION_LIVE, CAPTION_SAMPLED, DOWNLOAD_GATHERING, DOWNLOADED, NOT_DOWNLOADED, downloadedWithout } from '../src/screen/words.ts';
 import { digestBytesSync } from '@openappdefinition/core';
 import { ALL_CAPABILITIES, fakeHost, hostContext, initializeResult, manualClock, screenData, settle, settleUntil, TEST_KEY } from './screen-frame-fakes.ts';
@@ -413,4 +413,82 @@ test('saved without the tools, a definition that names an app it includes and no
   await pass(alone);
   assert.equal(captionText(alone), DOWNLOADED);
   assert.equal(DOWNLOADED, 'Downloaded. The file holds the app, not what you entered.');
+});
+
+test('saved without the tools, an app whose own design system the file does not hold is said to open with the default look, with what to do instead, and the line stays as long as it takes to read', async (t) => {
+  const { serverTools: _none, ...noTools } = ALL_CAPABILITIES;
+  const look = { id: 'com.example.look', version: '^1.0.0' };
+  const styled = { oad: '0.2', id: 'com.example.tasks', version: '3.0.0', uses: { design: look } };
+  const p = await livePage(t, { caps: noTools, data: screenData({ definition: styled }) });
+  await pass(p, 20);
+  trustedClick(p.button('Download')!);
+  await pass(p);
+  assert.equal(p.calls().length, 0, 'no tool is called');
+  const saved = (downloads(p.host)[0]!.params!['contents'] as { resource: { text: string } }[])[0]!.resource.text;
+  assert.equal(saved, `${JSON.stringify(styled, null, 2)}\n`, 'the definition its result held, and nothing else');
+  p.host.answer('ui/download-file', {});
+  await pass(p);
+  const line = 'Downloaded. The file holds the app, not what you entered. It does not hold its design system, so it opens with the default look. For one file that holds it, ask in the chat to open "tasks" in your browser and download it there.';
+  assert.equal(captionText(p), line);
+  assert.equal(spoken(p), line);
+  // The line is longer than the shortest time allows: it stays until its own time is up, and not longer.
+  assert.ok(saidMs(line) > SAID_MS);
+  await pass(p, SAID_MS);
+  assert.equal(captionText(p), line, 'still said after the shortest time');
+  await pass(p, saidMs(line) - SAID_MS - 1);
+  assert.equal(captionText(p), line, 'still said a moment before its time is up');
+  await pass(p, 1);
+  assert.equal(captionText(p), CAPTION_SAMPLED, 'the caption is back once its time is up');
+  assert.equal(spoken(p), '');
+
+  // A second press says its line again and starts its own time: the first line's time does not take it away.
+  trustedClick(p.button('Download')!);
+  await pass(p);
+  p.host.answer('ui/download-file', {});
+  await pass(p);
+  await pass(p, saidMs(line) - 1000);
+  trustedClick(p.button('Download')!);
+  await pass(p);
+  p.host.answer('ui/download-file', {});
+  await pass(p);
+  await pass(p, 1000);
+  assert.equal(captionText(p), line, 'the first line\'s time is up, the second line stays');
+  await pass(p, saidMs(line) - 1001);
+  assert.equal(captionText(p), line);
+  await pass(p, 1);
+  assert.equal(captionText(p), CAPTION_SAMPLED);
+});
+
+test('what the page counts as the app\'s own design system held: a copy the file carries that fits; never the format\'s own; an app that also names an app no copy answers keeps the line it has', async (t) => {
+  const look = { id: 'com.example.look', version: '^1.0.0' };
+  const design = { oadDesign: '0.2', id: 'com.example.look', version: '1.2.0', tokens: {} };
+  const app = { oad: '0.2', id: 'com.example.x', version: '1.0.0', uses: { design: look } };
+  assert.equal(namesDesignUncarried(JSON.stringify(app)), true);
+  assert.equal(namesDesignUncarried(`\ufeff${JSON.stringify({ ...app, included: [design] }, null, 2)}\n`), false, 'carried in the file');
+  assert.equal(namesDesignUncarried(JSON.stringify({ ...app, included: [{ ...design, version: '2.0.0' }] })), true, 'a copy of a version that does not fit');
+  assert.equal(namesDesignUncarried(JSON.stringify({ ...app, uses: { design: { id: 'org.openappdefinition.design.default', version: '^0.2.0' } } })), false, 'the format\'s own design system');
+  assert.equal(namesDesignUncarried(JSON.stringify({ oad: '0.2', id: 'com.example.x', version: '1.0.0' })), false, 'no design system named');
+  assert.equal(namesDesignUncarried(JSON.stringify({ ...app, uses: { design: { id: 'com.example.look' } } })), false, 'a reference without a version is not one the page can look up');
+  assert.equal(namesDesignUncarried('not JSON'), false);
+
+  // The file carries its design system: the line says so, as the tools' file does.
+  const { serverTools: _none, ...noTools } = ALL_CAPABILITIES;
+  const carried = await livePage(t, { caps: noTools, data: screenData({ definition: { ...app, included: [design] } }) });
+  await pass(carried, 20);
+  trustedClick(carried.button('Download')!);
+  await pass(carried);
+  carried.host.answer('ui/download-file', {});
+  await pass(carried);
+  assert.equal(captionText(carried), 'Downloaded. The file holds the app and its design system, not what you entered.');
+
+  // It also names an app no copy in the file answers: the line is the one for a file that will not open alone, word for word.
+  const leaf = { oad: '0.2', id: 'com.example.leaf', version: '1.0.0' };
+  const both = { ...app, uses: { design: look, definitions: { leaf: { id: 'com.example.leaf', version: '^1.0.0' } } }, parts: { leaf: { definition: 'leaf' } } };
+  const p = await livePage(t, { caps: noTools, data: screenData({ definition: both, included: [leaf] }) });
+  await pass(p, 20);
+  trustedClick(p.button('Download')!);
+  await pass(p);
+  p.host.answer('ui/download-file', {});
+  await pass(p);
+  assert.equal(captionText(p), 'Downloaded. The file holds the app, not what you entered. It does not hold the apps it includes, so it will not open alone: this chat cannot hand this page the apps it includes. For one file that holds them, ask in the chat to open "tasks" in your browser and download it there.');
 });

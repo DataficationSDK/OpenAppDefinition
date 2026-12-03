@@ -488,6 +488,33 @@ export interface SavedHolds {
    * includes that no copy in the file answers: this chat could not hand the page those apps, so the file will not open alone.
    */
   notHanded?: true;
+  /**
+   * True when the page saved the definition its result held, without the tools, and the app names a design system of its
+   * own (`uses.design`, not one of the format's own) that no copy in the file answers: the file opens in the default look.
+   */
+  designNotHeld?: true;
+}
+
+/**
+ * Whether a definition's text names, under the app's own `uses.design`, a design system other than the format's own
+ * that no copy in the text answers, by the lookup core does among the copies of a file.
+ */
+export function namesDesignUncarried(text: string): boolean {
+  let value: unknown;
+  try {
+    value = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch {
+    return false;
+  }
+  if (!isPlain(value)) return false;
+  const uses = value['uses'];
+  const ref = isPlain(uses) ? uses['design'] : undefined;
+  if (!isPlain(ref) || typeof ref['id'] !== 'string' || typeof ref['version'] !== 'string' || ref['id'].startsWith('org.openappdefinition.')) return false;
+  try {
+    return carriedCopies(value).design(ref['id'], ref['version']) === undefined;
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -1237,7 +1264,13 @@ export function createBridge(options: BridgeOptions): Bridge {
         missingPictures = whole.missing;
         // What the file holds: as the tools counted it, or worked out from the file the page wrote.
         const counted = viaTools ? { included: doc.included ?? 0, designs: doc.designs ?? 0, catalogs: doc.catalogs ?? [] } : holdsOfText(doc.text);
-        savedHolds = { ...counted, ...(doc.notCarried === undefined ? {} : { notCarried: doc.notCarried }), ...(!viaTools && namesUncarried(doc.text) ? { notHanded: true as const } : {}) };
+        savedHolds = {
+          ...counted,
+          ...(doc.notCarried === undefined ? {} : { notCarried: doc.notCarried }),
+          ...(!viaTools && namesUncarried(doc.text) ? { notHanded: true as const } : {}),
+          // The result's data holds no design system beside the definition: one the app names is in the file only when the file itself carries it.
+          ...(!viaTools && namesDesignUncarried(doc.text) ? { designNotHeld: true as const } : {}),
+        };
         try {
           gathered?.();
         } catch {
