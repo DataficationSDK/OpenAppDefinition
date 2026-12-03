@@ -290,11 +290,16 @@ test('What it does offers "Download this app" where the host names a file, and a
 });
 
 test('the line under "Download this app" says, before the press, how many apps the file holds as the host counted them, or that it cannot hold them and why', async () => {
-  const line = async (offer: unknown): Promise<string> => {
+  // The words of the line, without the mark a warning has before them.
+  const drawn = async (offer: unknown): Promise<Element | null> => {
     const t = open({ you: 'ana', downloadFile: () => offer as DownloadOffer, download: () => {} });
     t.shell.openInfo('what');
     await settle(16);
-    return t.root.layer.querySelector('[data-part="download"] p')?.textContent ?? '';
+    return t.root.layer.querySelector('[data-part="download"] p');
+  };
+  const line = async (offer: unknown): Promise<string> => {
+    const p = await drawn(offer);
+    return (p?.querySelector(':scope > span:not(.oad-notice-mark)') ?? p)?.textContent ?? '';
   };
   const name = 'com.example.trip.oad.json';
   // Nothing included: the line of an app that includes nothing, to the letter.
@@ -305,8 +310,29 @@ test('the line under "Download this app" says, before the press, how many apps t
     await line({ name, included: 0, notCarried: 'the carried copies have 71 assets together, 7 more than the 64 in force, which every host accepts' }),
     'Saved as com.example.trip.oad.json. The file holds the app, not what anyone entered in it. It does not hold the apps it includes, so it will not open alone: the carried copies have 71 assets together, 7 more than the 64 in force, which every host accepts.',
   );
+  // Design systems are said beside apps, in the phrases oad pack uses.
+  assert.equal(await line({ name, included: 1, designs: 1 }), 'Saved as com.example.trip.oad.json. The file holds the app, the app it includes and 1 design system, not what anyone entered in it.');
+  assert.equal(await line({ name, included: 0, designs: 1 }), 'Saved as com.example.trip.oad.json. The file holds the app and its design system, not what anyone entered in it.');
+  // A catalog no file carries is named, also for an app that includes nothing; a file that will not open alone says that instead.
+  assert.equal(
+    await line({ name, included: 1, designs: 1, catalogs: ['com.example.finance'] }),
+    'Saved as com.example.trip.oad.json. The file holds the app, the app it includes and 1 design system, not what anyone entered in it. It opens where the catalog it uses is at hand (com.example.finance): no file carries a catalog.',
+  );
+  assert.equal(
+    await line({ name, included: 0, catalogs: ['com.example.finance', 7, null] }),
+    'Saved as com.example.trip.oad.json. The file holds the app, not what anyone entered in it. It opens where the catalog it uses is at hand (com.example.finance): no file carries a catalog.',
+  );
+  assert.equal(
+    await line({ name, included: 0, catalogs: ['com.example.finance'], notCarried: 'this computer has no app com.example.goalx that fits ^1.0.0' }),
+    'Saved as com.example.trip.oad.json. The file holds the app, not what anyone entered in it. It does not hold the apps it includes, so it will not open alone: this computer has no app com.example.goalx that fits ^1.0.0.',
+  );
+  // The line is a quiet note when the file opens alone, and drawn as a warning when it will not.
+  assert.equal((await drawn({ name, included: 1 }))?.className, 'oad-muted oad-small');
+  const warning = await drawn({ name, included: 0, notCarried: 'this computer has no app com.example.goalx that fits ^1.0.0' });
+  assert.equal(warning?.className, 'oad-notice oad-notice--warning oad-small');
+  assert.equal(warning?.querySelector('.oad-notice-mark')?.getAttribute('aria-hidden'), 'true');
   // A count that is not a whole number above zero counts as none; a name that does not fit is no offer.
-  for (const included of [-1, 1.5, '3', null]) assert.equal(await line({ name, included }), 'Saved as com.example.trip.oad.json. The file holds the app, not what anyone entered in it.');
+  for (const included of [-1, 1.5, '3', null]) assert.equal(await line({ name, included, designs: included }), 'Saved as com.example.trip.oad.json. The file holds the app, not what anyone entered in it.');
   assert.equal(await line({ name: '../trip.oad.json', included: 2 }), '');
   assert.equal(await line(null), '');
   // The words alone, as other pages may use them.

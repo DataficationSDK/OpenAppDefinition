@@ -1099,8 +1099,11 @@ function undoToSample(): void {
 }
 
 let saidTimer: ReturnType<typeof setTimeout> | undefined;
-function sayDone(text: string, ms = 2500): void {
+/** Says a short line beside the privacy line: done, in the tone of a success, or a caution in the tone of a warning. */
+function sayDone(text: string, ms = 2500, tone?: 'warning'): void {
   said.textContent = text;
+  if (tone === undefined) said.removeAttribute('data-tone');
+  else said.setAttribute('data-tone', tone);
   if (saidTimer !== undefined) clearTimeout(saidTimer);
   saidTimer = setTimeout(() => {
     said.textContent = '';
@@ -1240,10 +1243,12 @@ function save(): void {
   const name = state.sample?.name ?? state.unlisted ?? 'app';
   let text = editor.text();
   let words = 'Saved';
+  let warns = false;
   if (engineNow !== undefined) {
     const file = engineNow.fileToSave(text, sample?.registry, held, sample?.documents);
     text = file.text;
     words = engineNow.savedWords(file);
+    warns = engineNow.savedWarns(file);
   }
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const a = doc.createElement('a');
@@ -1254,7 +1259,7 @@ function save(): void {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   // A longer line stays long enough to be read.
-  sayDone(words, Math.max(2500, words.length * 70));
+  sayDone(words, Math.max(2500, words.length * 70), warns ? 'warning' : undefined);
 }
 
 /* ------------------------------------------------------------------ */

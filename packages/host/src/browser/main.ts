@@ -238,10 +238,17 @@ const info: AppInfoSource = {
   ...(data.developer ? { report: () => postJson('info', { part: 'report' }) as never, records: () => postJson('info', { part: 'records' }) as never } : {}),
   // The host names the file, and says what it holds besides the app, for the owner alone; anyone else is refused, and offered nothing.
   downloadFile: async () => {
-    const r = (await postJson('info', { part: 'download' }).catch(() => undefined)) as { name?: unknown; included?: unknown; notCarried?: unknown } | undefined;
+    const r = (await postJson('info', { part: 'download' }).catch(() => undefined)) as { name?: unknown; included?: unknown; designs?: unknown; catalogs?: unknown; notCarried?: unknown } | undefined;
     if (typeof r?.name !== 'string') return null;
-    const included = typeof r.included === 'number' && Number.isSafeInteger(r.included) && r.included > 0 ? r.included : 0;
-    return { name: r.name, included, ...(typeof r.notCarried === 'string' ? { notCarried: r.notCarried } : {}) };
+    const count = (n: unknown): number => (typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : 0);
+    const catalogs = Array.isArray(r.catalogs) ? r.catalogs.filter((c): c is string => typeof c === 'string') : [];
+    return {
+      name: r.name,
+      included: count(r.included),
+      ...(count(r.designs) > 0 ? { designs: count(r.designs) } : {}),
+      ...(catalogs.length > 0 ? { catalogs } : {}),
+      ...(typeof r.notCarried === 'string' ? { notCarried: r.notCarried } : {}),
+    };
   },
   // An ordinary download from the host that served the page, which answers it with the file to save; asked for only
   // while the stream is proved, like every other request, so that nothing is saved from whatever else holds the port.

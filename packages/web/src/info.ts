@@ -200,6 +200,10 @@ export interface DownloadOffer {
   name: string;
   /** How many apps the file carries besides the app, so that it opens alone: 0 for an app that includes nothing. */
   included: number;
+  /** How many design systems the file carries: absent or 0 for none. */
+  designs?: number;
+  /** The `id`s of the catalogs the app and the copies it carries use, other than the format's own, once each: a file never carries a catalog. */
+  catalogs?: readonly string[];
   /** When given, why the file holds the app without the apps it includes, in plain words: it then does not open alone. */
   notCarried?: string;
 }
@@ -207,24 +211,55 @@ export interface DownloadOffer {
 /**
  * The line under `Download this app`, true before the press: what the file
  * holds, counted as the host counted it, and nothing about what anyone
- * entered in the app. For a file that cannot carry the apps it includes, it
- * says so and why, and that the file will not open alone.
+ * entered in the app, then the catalogs it needs at hand (`catalogWords`).
+ * For a file that cannot carry the apps it includes, it says so and why, and
+ * that the file will not open alone, instead of naming catalogs.
  */
 export function downloadWords(offer: DownloadOffer): string {
-  const line = `Saved as ${offer.name}. The file holds ${fileHolds(offer.included)}, not what anyone entered in it.`;
-  if (typeof offer.notCarried !== 'string' || offer.notCarried.trim() === '') return line;
+  const line = `Saved as ${offer.name}. The file holds ${fileHolds(offer.included, offer.designs)}, not what anyone entered in it.`;
+  if (typeof offer.notCarried !== 'string' || offer.notCarried.trim() === '') {
+    const catalogs = catalogWords(offer.catalogs);
+    return catalogs === '' ? line : `${line} ${catalogs}`;
+  }
   return `${line} ${notAloneWords('It', offer.notCarried)}`;
 }
 
+/** A count as a whole number above 0, or 0. */
+function countOf(n: unknown): number {
+  return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
 /**
- * What a saved file holds besides what anyone entered, by how many apps it
- * carries besides the app: `the app`, `the app and the app it includes`,
- * `the app and the 2 apps it includes`. A count that is not a whole number
- * above 0 is read as 0.
+ * What a saved file holds besides what anyone entered, by how many apps and
+ * how many design systems it carries besides the app, in the phrases `oad
+ * pack` uses: `the app`, `the app and the app it includes`, `the app and the
+ * 2 apps it includes`, `the app and its design system`, `the app and 2
+ * design systems`, `the app, the app it includes and 1 design system`. A
+ * count that is not a whole number above 0 is read as 0.
  */
-export function fileHolds(included: number): string {
-  const n = Number.isSafeInteger(included) && included > 0 ? included : 0;
-  return n === 0 ? 'the app' : n === 1 ? 'the app and the app it includes' : `the app and the ${n} apps it includes`;
+export function fileHolds(included: number, designs: number = 0): string {
+  const apps = countOf(included);
+  const looks = countOf(designs);
+  const appWords = apps === 1 ? 'the app it includes' : `the ${apps} apps it includes`;
+  const designWords = looks === 1 ? '1 design system' : `${looks} design systems`;
+  if (apps === 0) return looks === 0 ? 'the app' : looks === 1 ? 'the app and its design system' : `the app and ${designWords}`;
+  return looks === 0 ? `the app and ${appWords}` : `the app, ${appWords} and ${designWords}`;
+}
+
+/**
+ * The sentence for a saved file whose app, or a copy it carries, uses a
+ * catalog other than the format's own: that it opens where that catalog is
+ * at hand, named (the first two and how many more), and that no file
+ * carries a catalog. Empty for none. Anything other than a string in the
+ * list is passed over.
+ */
+export function catalogWords(catalogs: readonly unknown[] | undefined): string {
+  const ids = Array.isArray(catalogs) ? catalogs.filter((c): c is string => typeof c === 'string' && c.trim() !== '') : [];
+  if (ids.length === 0) return '';
+  const first = ids.slice(0, 2).map((c) => clean(c, 120)).join(', ');
+  const named = ids.length <= 2 ? first : `${first} and ${ids.length - 2} more`;
+  const which = ids.length === 1 ? 'the catalog it uses is' : 'the catalogs it uses are';
+  return `It opens where ${which} at hand (${named}): no file carries a catalog.`;
 }
 
 /**
@@ -657,7 +692,12 @@ export function infoPanel(
         // Nothing more to do here: the browser says how a download went.
       }
     });
-    return h('div', { class: 'oad-info-notes', attrs: { 'data-part': 'download' } }, button, h('p', { class: 'oad-muted oad-small' }, downloadWords(offer)));
+    // A file that will not open alone is a warning, drawn as the page draws one; otherwise the line is a quiet note.
+    const warns = typeof offer.notCarried === 'string' && offer.notCarried.trim() !== '';
+    const line = warns
+      ? h('p', { class: 'oad-notice oad-notice--warning oad-small' }, h('span', { class: 'oad-notice-mark', attrs: { 'aria-hidden': 'true' } }, '!'), h('span', null, downloadWords(offer)))
+      : h('p', { class: 'oad-muted oad-small' }, downloadWords(offer));
+    return h('div', { class: 'oad-info-notes', attrs: { 'data-part': 'download' } }, button, line);
   };
 
   const drawPermissions = async (): Promise<void> => {

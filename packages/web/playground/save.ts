@@ -11,9 +11,9 @@
  * This module arrives with the engine (`engine.ts`), which offers it to the
  * rest of the playground, so that the core package comes with the engine.
  */
-import { DEFAULT_MAX_INCLUDED, MemoryRegistry, carriedCopies, decodeBase64, digestBytesSync, findDefinition, findDesign, isFormatId, withIncluded } from '@openappdefinition/core';
+import { DEFAULT_MAX_INCLUDED, MemoryRegistry, carriedCopies, copyKind, decodeBase64, digestBytesSync, findDefinition, findDesign, isFormatId, withIncluded } from '@openappdefinition/core';
 import type { CarriedCopies, CarryProblem, CarryResult, Registry } from '@openappdefinition/core';
-import { fileHolds, notAloneWords } from '../src/index.ts';
+import { carryReason, catalogWords, catalogsUsed, fileHolds, notAloneWords } from '../src/index.ts';
 import { withPictures } from './picture-bytes.ts';
 
 type Entry = Record<string, unknown>;
@@ -26,12 +26,30 @@ function isRecord(value: unknown): value is Entry {
 export interface FileToSave {
   /** The text of the file. */
   text: string;
-  /** How many apps the file carries besides the app, when Save wrote the copies; 0 otherwise. */
+  /** How many apps the file carries besides the app; 0 for a file that carries none. */
   included: number;
-  /** Whether Save wrote copies into `included` (an app, or only a design system). */
+  /** How many design systems the file carries; absent for none. */
+  designs?: number;
+  /** The catalogs the app and its copies use, other than the format's own (`catalogsUsed`), for a file that carries copies; absent for none. */
+  catalogs?: string[];
+  /** Whether the file carries copies in `included` (an app, or only a design system): written by Save, or with the text already. */
   carried: boolean;
   /** When the document includes apps whose copies could not be written: why, in a visitor's words. The file is then saved as before, without them. */
   notCarried?: string;
+}
+
+/**
+ * What a file that carries copies holds, read from the file: how many apps
+ * and design systems it carries, and the catalogs it needs at hand. A file
+ * that carries none gives `carried: false`.
+ */
+function holding(text: string, file: unknown): FileToSave {
+  const copies = isRecord(file) && Array.isArray(file['included']) ? (file['included'] as unknown[]) : [];
+  const apps = copies.filter((c) => copyKind(c) === 'definition').length;
+  const designs = copies.filter((c) => copyKind(c) === 'design').length;
+  if (apps + designs === 0) return { text, included: 0, carried: false };
+  const catalogs = catalogsUsed(file);
+  return { text, included: apps, ...(designs > 0 ? { designs } : {}), ...(catalogs.length > 0 ? { catalogs } : {}), carried: true };
 }
 
 /** A registry that holds nothing: a lookup in it finds only what a file carries. */
@@ -123,6 +141,10 @@ function picturesIn(documents: readonly unknown[], digests: ReadonlySet<string>)
  * - Any other text (not JSON, not a definition, a definition that includes
  *   nothing or whose own copies answer its references) is written as
  *   before, and so is every text while there is no registry yet.
+ *
+ * For a definition whose file carries copies, whether Save wrote them or
+ * they came with the text, `carried` is true and the counts and catalogs
+ * say what the file holds.
  */
 export function fileToSave(text: string, registry: Registry | undefined, held: ReadonlyMap<string, Uint8Array>, documents: readonly unknown[] = []): FileToSave {
   let parsed: unknown;
@@ -133,7 +155,7 @@ export function fileToSave(text: string, registry: Registry | undefined, held: R
   }
   const before = (): string => asBefore(text, parsed, held);
   if (!isRecord(parsed) || !Object.hasOwn(parsed, 'oad') || Object.hasOwn(parsed, 'oadCatalog') || Object.hasOwn(parsed, 'oadDesign') || registry === undefined || !wantsCopies(parsed, registry)) {
-    return { text: before(), included: 0, carried: false };
+    return isRecord(parsed) && Object.hasOwn(parsed, 'oad') && !Object.hasOwn(parsed, 'oadCatalog') && !Object.hasOwn(parsed, 'oadDesign') ? holding(before(), parsed) : { text: before(), included: 0, carried: false };
   }
   // The definition as a file holds it, as Save wrote it before: pictures back in, `assets` after the other members, `included` last.
   const base = withPictures(parsed, held).definition;
@@ -150,80 +172,40 @@ export function fileToSave(text: string, registry: Registry | undefined, held: R
     written = { ok: false, problems: [] };
   }
   if (!written.ok) return { text: before(), included: 0, carried: false, notCarried: reasonWords(written.problems, base, registry) };
-  if (written.carried.length === 0) return { text: before(), included: 0, carried: false };
-  return { text: `${JSON.stringify(written.definition, null, 2)}\n`, included: written.carried.filter((c) => c.kind === 'definition').length, carried: true };
+  if (written.carried.length === 0) return holding(before(), parsed);
+  return holding(`${JSON.stringify(written.definition, null, 2)}\n`, written.definition);
 }
 
-/** The value at a JSON Pointer of a document, or undefined. */
-function at(doc: unknown, pointer: string): unknown {
-  let here: unknown = doc;
-  for (const token of pointer.split('/').slice(1)) {
-    const key = token.replace(/~1/g, '/').replace(/~0/g, '~');
-    if (!isRecord(here) || !Object.hasOwn(here, key)) return undefined;
-    here = here[key];
-  }
-  return here;
-}
-
-/** The `id` and range of the reference a problem of `withIncluded` names, read where it is written: in the definition, a copy it carries, or a definition of the registry. */
-function referenceOf(problem: CarryProblem, root: unknown, registry: Registry): { id: string; range: string } | undefined {
-  const by = problem.reference;
-  if (by === undefined || !isRecord(root)) return undefined;
-  const same = (doc: unknown): boolean => isRecord(doc) && doc['id'] === by.id && doc['version'] === by.version && Object.hasOwn(doc, 'oad');
-  const copies = Array.isArray(root['included']) ? (root['included'] as unknown[]) : [];
-  let holder: unknown = same(root) ? root : copies.find(same);
-  if (holder === undefined) {
-    try {
-      holder = registry.definition(by.id, by.version);
-    } catch {
-      holder = undefined;
-    }
-  }
-  const ref = at(holder, by.pointer);
-  if (!isRecord(ref) || typeof ref['id'] !== 'string' || typeof ref['version'] !== 'string') return undefined;
-  return { id: ref['id'], range: ref['version'] };
-}
+/** The place a reference is looked up in, as the playground's words name it: a limit is the one every host accepts. */
+const PLAYGROUND = { holder: 'the playground' } as const;
 
 /**
  * Why the copies could not be written, in a visitor's words: the first
- * problem `withIncluded` gave, said for what it is. Never a bare code.
+ * problem `withIncluded` gave, said for what it is (`carryReason`, with the
+ * playground as the place that has the apps). Never a bare code.
  */
 export function reasonWords(problems: readonly CarryProblem[], root: unknown, registry: Registry): string {
-  const p = problems[0];
-  const shown = (s: string): string => (s.length > 80 ? `${s.slice(0, 79)}…` : s);
-  switch (p?.code) {
-    case 'carry.notFound': {
-      const ref = referenceOf(p, root, registry);
-      return ref === undefined ? 'an app it includes is not one the playground has' : `the playground has no app ${shown(ref.id)} that fits ${shown(ref.range)}`;
-    }
-    case 'carry.digestMismatch': {
-      const ref = referenceOf(p, root, registry);
-      return ref === undefined ? 'an app it includes is not the one its digest pins' : `the app ${shown(ref.id)} the playground has is not the one its digest pins`;
-    }
-    case 'carry.beyondLimit':
-      return p.limit === DEFAULT_MAX_INCLUDED && /definitions in all/.test(p.message)
-        ? `it includes more than ${DEFAULT_MAX_INCLUDED} apps, the most every host accepts`
-        : 'the apps it includes are larger than every host accepts';
-    case 'carry.conflict': {
-      const c = p.conflict;
-      if (c === undefined) return 'two different apps it includes have one name and version';
-      return `two different ${c.kind === 'design' ? 'design systems' : 'apps'} call themselves ${shown(c.id)} ${shown(c.version)}`;
-    }
-    case 'carry.unsettled':
-      return 'the versions of the apps it includes do not settle on one';
-    default:
-      return 'the apps it includes could not be put in the file';
-  }
+  return carryReason(problems, root, registry, PLAYGROUND);
 }
 
 /**
  * The words said after Save, in the voice of the host's line under
- * Download (`downloadWords`): `Saved` for a file without copies, `Saved. The
- * file holds the app and the app it includes.` for one with them, and for a
- * document whose copies could not be written, that it does not hold the
- * apps it includes and will not open alone, and why.
+ * Download (`downloadWords`): `Saved` for a file without copies; for a file
+ * that carries copies, whether Save wrote them or they came with the text,
+ * what it holds (`Saved. The file holds the app, the app it includes and 1
+ * design system.`) and the catalogs it needs at hand (`catalogWords`); and
+ * for a document whose copies could not be written, that it does not hold
+ * the apps it includes and will not open alone, and why. That last is a
+ * warning (`savedWarns`).
  */
-export function savedWords(file: Pick<FileToSave, 'included' | 'carried' | 'notCarried'>): string {
+export function savedWords(file: Pick<FileToSave, 'included' | 'designs' | 'catalogs' | 'carried' | 'notCarried'>): string {
   if (file.notCarried !== undefined) return `Saved. ${notAloneWords('The file', file.notCarried)}`;
-  return file.carried ? `Saved. The file holds ${fileHolds(file.included)}.` : 'Saved';
+  if (!file.carried) return 'Saved';
+  const catalogs = catalogWords(file.catalogs);
+  return `Saved. The file holds ${fileHolds(file.included, file.designs)}.${catalogs === '' ? '' : ` ${catalogs}`}`;
+}
+
+/** Whether the words after Save are a warning rather than a success: the file will not open alone. */
+export function savedWarns(file: Pick<FileToSave, 'notCarried'>): boolean {
+  return file.notCarried !== undefined;
 }

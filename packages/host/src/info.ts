@@ -25,9 +25,12 @@ export interface InfoOptions {
   /**
    * With `download`: what the saved file will hold, as the host works it out
    * before anyone presses. `included` is the number of apps the file carries
-   * besides the app (`0` for an app that includes nothing); `notCarried`,
-   * when given, says in plain words why the file holds the app without the
-   * apps it includes. `download` then answers both with the name.
+   * besides the app (`0` for an app that includes nothing); `designs`, when
+   * given, the number of design systems it carries; `catalogs`, when given,
+   * the catalogs its app and copies use other than the format's own, which
+   * no file carries; `notCarried`, when given, says in a person's words why
+   * the file holds the app without the apps it includes. `download` then
+   * answers them with the name.
    */
   downloadHolds?: () => Promise<DownloadHolds>;
 }
@@ -35,6 +38,8 @@ export interface InfoOptions {
 /** What the file the owner saves holds besides the app, as `download` answers it. */
 export interface DownloadHolds {
   included: number;
+  designs?: number;
+  catalogs?: string[];
   notCarried?: string;
 }
 

@@ -236,6 +236,7 @@
 .oadpg-private { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 14px 10px; border-top: 1px solid var(--pg-hair); color: var(--pg-muted); font-size: 12px; flex: none; }
 .oadpg-private > .oadpg-icon { width: 14px; height: 14px; }
 .oadpg-said { margin-inline-start: auto; color: var(--pg-success); font-weight: 500; }
+.oadpg-said[data-tone="warning"] { color: color-mix(in srgb, var(--pg-warning) 80%, var(--pg-text)); }
 .oadpg-carries { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 0; padding: 8px 14px 0; color: var(--pg-muted); font-size: 12px; flex: none; }
 .oadpg-carries[hidden] { display: none; }
 .oadpg-carries > .oadpg-icon { width: 14px; height: 14px; }

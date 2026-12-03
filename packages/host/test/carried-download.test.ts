@@ -13,7 +13,7 @@ import { digestBytesSync, digestSync, encodeBase64, withIncluded } from '@openap
 import type { AssetEntry } from '@openappdefinition/core';
 import { loadSource, runApp } from '../src/index.ts';
 import { keptUnlessFailed } from '../src/run.ts';
-import { HeadlessPage, addressOf, counterDefinition, logger, raw, tempDir, writeApp } from './helpers.ts';
+import { HeadlessPage, addressOf, counterDefinition, examplePath, logger, raw, tempDir, writeApp } from './helpers.ts';
 import { carriedTrip, registryOf, tripApps, writeSeparate } from './carried-fixture.ts';
 import { gif } from '../../core/test/pictures.ts';
 
@@ -21,12 +21,17 @@ type T = { after(fn: () => void | Promise<void>): void };
 const ANA = { id: 'ana', name: 'Ana' };
 
 /** Runs the app at `path` for Ana, opens her page, and gives what App info's download part answers and the file saved. */
-async function saved(t: T, path: string): Promise<{ offered: unknown; body: string }> {
+async function saved(t: T, path: string, options: { maxIncluded?: number; sample?: boolean } = {}): Promise<{ offered: unknown; body: string }> {
   const { log } = logger();
-  const running = await runApp({ definition: path, data: join(tempDir(t), 'data'), sample: false, log, people: [ANA] });
+  const { sample, ...rest } = options;
+  // With `sample`, the app's own sample data beside it, as `oad run` reads it.
+  const running = await runApp({ definition: path, data: join(tempDir(t), 'data'), ...(sample === true ? {} : { sample: false as const }), log, people: [ANA], ...rest });
   t.after(() => running.close());
   const page = await HeadlessPage.open(addressOf(running, 'ana'));
   t.after(() => page.close());
+  // An app that asks at load is allowed what it asks.
+  await page.waitFor(() => page.open('approve').length > 0 || ['ready', 'failed', 'declined'].includes(String(page.status?.['state'])), 20_000, 'the sheet or the app');
+  for (const req of page.open('approve')) await page.answer(req['id'], Object.fromEntries((req['requests'] as { key: string }[]).map((r) => [r.key, {}])));
   await page.ready();
   const offered = await page.info('download');
   assert.equal(offered.status, 200);
@@ -47,7 +52,7 @@ test('from separate files, Download writes the carried form with the digest of t
   const apps = tripApps();
   const path = writeSeparate(tempDir(t), apps);
   const { offered, body } = await saved(t, path);
-  assert.deepEqual(offered, { name: 'com.example.trip.oad.json', included: 2 });
+  assert.deepEqual(offered, { name: 'com.example.trip.oad.json', included: 2, designs: 1 });
   const file = JSON.parse(body) as Record<string, unknown>;
   assert.deepEqual(file, await carriedTrip(apps));
   assert.equal(digestSync(file), digestSync(apps.trip));
@@ -63,7 +68,7 @@ test('from separate files, Download writes the carried form with the digest of t
 test('from a carried file, the file written again is byte for byte what withIncluded gives, and the same file', async (t) => {
   const first = await saved(t, writeSeparate(tempDir(t)));
   const again = await saved(t, alone(t, first.body));
-  assert.deepEqual(again.offered, { name: 'com.example.trip.oad.json', included: 2 });
+  assert.deepEqual(again.offered, { name: 'com.example.trip.oad.json', included: 2, designs: 1 });
   assert.equal(again.body, first.body);
   const written = withIncluded(JSON.parse(first.body), await registryOf());
   assert.ok(written.ok);
@@ -127,9 +132,29 @@ test('when the copies cannot be carried together, the file is the app as before,
   const { offered, body } = await saved(t, path);
   assert.equal((offered as { name: string }).name, 'com.example.trip.oad.json');
   assert.equal((offered as { included: number }).included, 0);
-  assert.match((offered as { notCarried: string }).notCarried, /^the carried copies have 71 assets together, 7 more than the 64 in force, which every host accepts$/);
+  assert.equal((offered as { notCarried: string }).notCarried, 'the apps it includes have 71 pictures together, 7 more than the 64 every host accepts');
   const file = JSON.parse(body) as Record<string, unknown>;
   assert.equal(Object.hasOwn(file, 'included'), false);
   assert.equal(digestSync(file), digestSync(apps.trip));
   assert.deepEqual(file['assets'], apps.trip['assets']);
+});
+
+test('App info names the catalog the file needs at hand, for Trip planner, and says the design system of Grid sketch', async (t) => {
+  const trip = await saved(t, examplePath('trip-planner'), { sample: true });
+  assert.deepEqual(trip.offered, { name: 'com.example.trip-planner.oad.json', included: 1, catalogs: ['com.example.finance'] });
+  assert.deepEqual((JSON.parse(trip.body)['included'] as Record<string, unknown>[]).map((c) => c['id']), ['com.example.trip-savings']);
+  const grid = await saved(t, examplePath('grid-sketch'), { sample: true });
+  assert.deepEqual(grid.offered, { name: 'com.example.gridsketch.oad.json', included: 0, designs: 1 });
+});
+
+test('a limit the setting maxIncluded sets is said with the setting and how to raise it', async (t) => {
+  // A reference no part draws: the load counts the parts drawn, the writer every definition a reference reaches.
+  const apps = tripApps();
+  const dir = tempDir(t);
+  writeFileSync(join(dir, 'badge.oad.json'), JSON.stringify(apps.badge));
+  const app = counterDefinition({ uses: { ...(counterDefinition()['uses'] as object), definitions: { badge: { id: 'com.example.trip.badge', version: '^1.0.0' } } } });
+  const { offered, body } = await saved(t, writeApp(dir, app), { maxIncluded: 0 });
+  assert.equal((offered as { included: number }).included, 0);
+  assert.equal((offered as { notCarried: string }).notCarried, 'it includes more than 0 apps (the setting maxIncluded is 0, and --max-included raises it)');
+  assert.equal(Object.hasOwn(JSON.parse(body), 'included'), false);
 });

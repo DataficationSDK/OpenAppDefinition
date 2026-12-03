@@ -50,8 +50,8 @@ import type { App, ApprovalContext, ApprovalRequest, Approver, Clock, DeclinedAt
 import { createSession, serveSession, surfaceForm } from '@openappdefinition/view';
 import type { LocalSession, SessionServer, ViewTransport } from '@openappdefinition/view';
 import { fixedText, joinAssets, languageSetting, looksLikeAssetRef, withIncluded, withoutIncluded } from '@openappdefinition/core';
-import type { AssetEntry, CarryResult, Definition } from '@openappdefinition/core';
-import { AssetBytes, assetEntryAt, sectionsOf } from '@openappdefinition/web';
+import type { AssetEntry, CarryProblem, CarryResult, Definition } from '@openappdefinition/core';
+import { AssetBytes, assetEntryAt, carryReason, catalogsUsed, sectionsOf } from '@openappdefinition/web';
 import { agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
 import type { AgentOptions, Delegation } from './agent.ts';
 import { AGENT_ENV, DEFAULT_CLOSE_MS, agentFiles, assembleHost, carriedParts, checkInstance, checkPeople, loadFailure, loadInstance, markCarried, sameRoles, servedSurfaces, settleWork } from './assemble.ts';
@@ -519,6 +519,19 @@ function leftUnanswered(result: Extract<LoadResult, { ok: false }>, owner: boole
   });
 }
 
+/** The file Download writes, and what it holds besides the app. */
+interface DownloadFile {
+  definition: Record<string, unknown>;
+  /** How many apps the file carries. */
+  included: number;
+  /** How many design systems the file carries. */
+  designs: number;
+  /** The catalogs the file's app and copies use, other than the format's own: no file carries them. */
+  catalogs: string[];
+  /** Why the copies could not be written, in a person's words; the file is then the app without them. */
+  notCarried?: string;
+}
+
 interface Connection {
   id: string;
   seat: Seat;
@@ -748,7 +761,12 @@ class AppServer {
    * when working it out failed.
    */
   private readonly downloadHolds = keptUnlessFailed<DownloadHolds>(() =>
-    this.downloadFile().then((f) => ({ included: f.included, ...(f.notCarried === undefined ? {} : { notCarried: f.notCarried }) })),
+    this.downloadFile().then((f) => ({
+      included: f.included,
+      ...(f.designs > 0 ? { designs: f.designs } : {}),
+      ...(f.catalogs.length > 0 ? { catalogs: f.catalogs } : {}),
+      ...(f.notCarried === undefined ? {} : { notCarried: f.notCarried }),
+    })),
   );
   /** The parts whose definition came with the file, by path joined with dots: the page is told so with their requests. */
   private readonly carried: ReadonlySet<string>;
@@ -1837,10 +1855,13 @@ class AppServer {
    * alone. A picture the host holds no bytes for stays an entry without
    * `data`. When the carried form cannot be written (`withIncluded` names a
    * problem), the file is the app without `included`, and `notCarried` says
-   * why in plain words. Either way the file has the digest of the definition
-   * loaded.
+   * why in a person's words (`carryReason`, with this computer as the place
+   * that has the apps and the setting `maxIncluded` in force). Either way the
+   * file has the digest of the definition loaded. `included` and `designs`
+   * count the apps and design systems the file carries, and `catalogs` names
+   * the catalogs the file's app and copies use, which no file carries.
    */
-  private async downloadFile(): Promise<{ definition: Record<string, unknown>; included: number; notCarried?: string }> {
+  private async downloadFile(): Promise<DownloadFile> {
     const definition = this.source.definition as unknown as Record<string, unknown>;
     const assets = definition['assets'];
     const entries = assets !== null && typeof assets === 'object' ? Object.values(assets as Record<string, AssetEntry>) : [];
@@ -1848,11 +1869,11 @@ class AppServer {
     const { assets: own, ...rest } = joined;
     const plain: Record<string, unknown> = own === undefined ? rest : { ...rest, assets: own };
     const options = { maxIncluded: this.source.maxIncluded, maxDefinitionBytes: this.limits.definitionBytes };
-    const notCarried = (problems: readonly { message: string }[]): { definition: Record<string, unknown>; included: number; notCarried: string } => ({
-      definition: withoutIncluded(plain),
-      included: 0,
-      notCarried: terminalText(problems[0]?.message ?? 'the apps it includes could not be put in the file', 400),
-    });
+    const notCarried = (problems: readonly CarryProblem[]): DownloadFile => {
+      const definition = withoutIncluded(plain);
+      const why = carryReason(problems, plain, this.source.registry, { holder: 'this computer', maxIncluded: this.source.maxIncluded });
+      return { definition, included: 0, designs: 0, catalogs: catalogsUsed(definition), notCarried: terminalText(why, 400) };
+    };
     let written: CarryResult<Record<string, unknown>>;
     try {
       written = withIncluded(plain, this.source.registry, { ...options, pictures: this.pictures.all });
@@ -1870,10 +1891,11 @@ class AppServer {
         if (more.size > this.pictures.all.size) written = withIncluded(plain, this.source.registry, { ...options, pictures: more });
       }
     } catch (e) {
-      return notCarried([{ message: messageOf(e) }]);
+      return notCarried([{ code: 'carry.invalid', message: messageOf(e) }]);
     }
     if (!written.ok) return notCarried(written.problems);
-    return { definition: written.definition, included: written.carried.filter((c) => c.kind === 'definition').length };
+    const apps = written.carried.filter((c) => c.kind === 'definition').length;
+    return { definition: written.definition, included: apps, designs: written.carried.length - apps, catalogs: catalogsUsed(written.definition) };
   }
 
   /**

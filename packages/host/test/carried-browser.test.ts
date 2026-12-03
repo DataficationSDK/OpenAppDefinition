@@ -36,7 +36,7 @@ function drawn(browser: Browser, alt: string): Promise<unknown> {
   return browser.value(`(() => { const walk = (n) => { for (const c of n.querySelectorAll('*')) { if (c.tagName === 'IMG' && c.alt === ${JSON.stringify(alt)}) return c; if (c.shadowRoot) { const f = walk(c.shadowRoot); if (f) return f; } } return null; }; const i = walk(document); return i && i.complete && i.naturalWidth > 0 ? [i.naturalWidth, i.naturalHeight] : null; })()`);
 }
 
-test('in Chrome, App info says before the press that the file holds the 2 apps the trip includes, Download saves the carried form, and it runs alone with the carried part\'s picture', { skip: SKIP, timeout: 120_000 }, async (t) => {
+test('in Chrome, App info says before the press that the file holds the 2 apps the trip includes and its design system, Download saves the carried form, and it runs alone with the carried part\'s picture', { skip: SKIP, timeout: 120_000 }, async (t) => {
   const apps = tripApps();
   const path = writeSeparate(tempDir(t), apps);
   const running = await runApp({ definition: path, data: join(tempDir(t), 'data'), sample: false, log: () => {} });
@@ -52,7 +52,7 @@ test('in Chrome, App info says before the press that the file holds the 2 apps t
     return (await browser.text()).includes('Download this app') ? true : null;
   });
   const line = await until('the line under the button', () => textAt(browser, '[data-part="download"] p'));
-  assert.equal(line, `Saved as ${NAME}. The file holds the app and the 2 apps it includes, not what anyone entered in it.`);
+  assert.equal(line, `Saved as ${NAME}. The file holds the app, the 2 apps it includes and 1 design system, not what anyone entered in it.`);
   await pressAt(browser, 'Download this app', 'dialog[open] button[data-action="download"]');
   const bytes = await savedFile(browser.downloads, NAME);
   const file = JSON.parse(String(bytes)) as Record<string, unknown>;

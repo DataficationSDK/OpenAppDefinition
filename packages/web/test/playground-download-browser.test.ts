@@ -52,6 +52,11 @@ async function said(b: Browser): Promise<string> {
   return until('the words after Save', async () => String(await b.value("window.__pg.ui().querySelector('.oadpg-said').textContent")) || null);
 }
 
+/** The tone the words after Save are said in: `warning` for a caution, null for a success. */
+async function tone(b: Browser): Promise<unknown> {
+  return b.value("window.__pg.ui().querySelector('.oadpg-said').getAttribute('data-tone')");
+}
+
 /** What `oad pack` writes for an example. */
 function packed(name: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'oad-pg-pack-'));
@@ -99,15 +104,21 @@ test('Book club, chosen from the list and saved, carries Goal: the bytes oad pac
   await b.waitFor('the page', "window.__pg.state() === 'ready' || !!window.__pg.dialog()", 30_000);
   await chooseAndSave(b, 'book-club');
   assert.equal(await said(b), 'Saved. The file holds the app and the app it includes.');
+  assert.equal(await tone(b), null, 'said in the tone of a success');
   const file = await taken(b, 'book-club.oad.json');
   assert.equal(file, packed('book-club'), 'the same bytes as oad pack');
   assert.deepEqual((JSON.parse(file) as { included: { id: string }[] }).included.map((c) => c.id), ['com.example.goal']);
   assert.equal(String(await b.value('window.__pg.editor().value')).includes('"included"'), false, 'the editor holds no copies');
 
-  // Trip planner carries Trip savings, and nothing of the catalog it uses.
+  // Trip planner carries Trip savings, and nothing of the catalog it uses, which the words name.
   await chooseAndSave(b, 'trip-planner');
-  assert.equal(await said(b), 'Saved. The file holds the app and the app it includes.');
+  assert.equal(await said(b), 'Saved. The file holds the app and the app it includes. It opens where the catalog it uses is at hand (com.example.finance): no file carries a catalog.');
   assert.equal(await taken(b, 'trip-planner.oad.json'), packed('trip-planner'));
+
+  // Grid sketch carries only its design system.
+  await chooseAndSave(b, 'grid-sketch');
+  assert.equal(await said(b), 'Saved. The file holds the app and its design system.');
+  assert.equal(await taken(b, 'grid-sketch.oad.json'), packed('grid-sketch'));
 });
 
 test('the saved Book club, opened again as a file of one’s own, runs on its own, shows its copy in the editor, and is saved as it came', { skip: SKIP, timeout: 120_000 }, async () => {
@@ -128,7 +139,7 @@ test('the saved Book club, opened again as a file of one’s own, runs on its ow
     await b.waitFor('the part', "window.__pg.state() === 'ready' && /books/.test(window.__pg.appText())", 20_000);
     assert.equal(String(await b.value('window.__pg.editor().value')), text, 'the editor shows the file as it is, its copy in `included`');
     await b.press('Save', "window.__pg.uiButton('Save the document as a file')");
-    assert.equal(await said(b), 'Saved', 'its own copy answers its reference: saved as before');
+    assert.equal(await said(b), 'Saved. The file holds the app and the app it includes.', 'its own copy answers its reference: saved as before, and the words say what it carries');
     assert.equal(await taken(b, 'app.oad.json'), text);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -144,5 +155,8 @@ test('Book club edited to name an app nobody has is saved as it stands, and the 
   assert.equal(String(await b.value('window.__pg.editor().value')), edited);
   await b.press('Save', "window.__pg.uiButton('Save the document as a file')");
   assert.equal(await said(b), 'Saved. The file does not hold the apps it includes, so it will not open alone: the playground has no app com.example.goalx that fits ^1.0.0.');
+  assert.equal(await tone(b), 'warning', 'said as a caution, not in the tone of a success');
+  const colors = (await b.value("(() => { const s = window.__pg.ui().querySelector('.oadpg-said'); const c = getComputedStyle(s).color; s.removeAttribute('data-tone'); const plain = getComputedStyle(s).color; s.setAttribute('data-tone', 'warning'); return [c, plain]; })()")) as [string, string];
+  assert.notEqual(colors[0], colors[1], 'the caution is not drawn in the color of a success');
   assert.equal(await taken(b, 'book-club.oad.json'), edited);
 });

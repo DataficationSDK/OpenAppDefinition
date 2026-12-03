@@ -11,7 +11,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryRegistry, definitionDigestSync, makeAssetEntry } from '@openappdefinition/core';
-import { fileToSave, reasonWords, savedWords, wantsCopies } from '../playground/save.ts';
+import { fileToSave, reasonWords, savedWarns, savedWords, wantsCopies } from '../playground/save.ts';
 import { takePictures, withPictures } from '../playground/picture-bytes.ts';
 import { downloadWords } from '../src/index.ts';
 import { png } from '../../core/test/pictures.ts';
@@ -85,18 +85,20 @@ test('Book club, unedited: the file carries Goal and is what oad pack writes, by
   assert.equal(Object.keys(saved).at(-1), 'included');
   assert.equal(definitionDigestSync(saved), definitionDigestSync(JSON.parse(text)), 'the digest of the app is unchanged');
   assert.equal(savedWords(file), 'Saved. The file holds the app and the app it includes.');
+  assert.equal(savedWarns(file), false);
   assert.ok(!text.includes('"included"'), 'the text in the editor holds no copies');
 });
 
-test('the file Save wrote for Book club, opened again, is saved as before: the same bytes, and the word of before', () => {
+test('the file Save wrote for Book club, opened again, is saved as before: the same bytes, and the words say what it carries', () => {
   const first = fileToSave(shown('book-club').text, REGISTRY, new Map(), DOCUMENTS);
   const taken = takePictures(JSON.parse(first.text));
   const again = `${JSON.stringify(taken.definition, null, 2)}\n`;
   assert.equal(again, first.text, 'the editor shows the file as it is, with its copies');
   assert.equal(wantsCopies(JSON.parse(again), REGISTRY), false, 'its own copies answer its references');
   const file = fileToSave(again, REGISTRY, taken.bytes, DOCUMENTS);
-  assert.deepEqual(file, { text: again, included: 0, carried: false });
-  assert.equal(savedWords(file), 'Saved');
+  assert.deepEqual(file, { text: again, included: 1, carried: true });
+  assert.equal(savedWords(file), 'Saved. The file holds the app and the app it includes.');
+  assert.equal(savedWarns(file), false);
 });
 
 test('Trip planner carries Trip savings and nothing of its catalog, as oad pack writes it', () => {
@@ -105,7 +107,13 @@ test('Trip planner carries Trip savings and nothing of its catalog, as oad pack 
   assert.equal(file.included, 1);
   assert.equal(file.text, packed('trip-planner'));
   assert.deepEqual((JSON.parse(file.text)['included'] as Doc[]).map((c) => c['id']), ['com.example.trip-savings']);
-  assert.equal(savedWords(file), 'Saved. The file holds the app and the app it includes.');
+  assert.deepEqual(file.catalogs, ['com.example.finance']);
+  assert.equal(savedWords(file), 'Saved. The file holds the app and the app it includes. It opens where the catalog it uses is at hand (com.example.finance): no file carries a catalog.');
+  // Opened again and saved again: the same bytes and the same words.
+  const taken = takePictures(JSON.parse(file.text));
+  const again = fileToSave(`${JSON.stringify(taken.definition, null, 2)}\n`, REGISTRY, taken.bytes, DOCUMENTS);
+  assert.equal(again.text, file.text);
+  assert.equal(savedWords(again), savedWords(file));
 });
 
 test('Grid sketch carries the design system it names, and the words count no app', () => {
@@ -113,8 +121,29 @@ test('Grid sketch carries the design system it names, and the words count no app
   const file = fileToSave(text, REGISTRY, held, DOCUMENTS);
   assert.equal(file.carried, true);
   assert.equal(file.included, 0);
+  assert.equal(file.designs, 1);
   assert.equal(file.text, packed('grid-sketch'));
-  assert.equal(savedWords(file), 'Saved. The file holds the app.');
+  assert.equal(savedWords(file), 'Saved. The file holds the app and its design system.');
+  // Opened again: the design system came with the file, and the words still say so.
+  const again = fileToSave(file.text, REGISTRY, new Map(), DOCUMENTS);
+  assert.equal(again.text, file.text);
+  assert.equal(savedWords(again), 'Saved. The file holds the app and its design system.');
+});
+
+test('a file that came with copies says what it carries, whether or not Save wrote them, and its catalogs', () => {
+  const goal = readJson(join(repo, 'examples/goal/goal.oad.json'));
+  const look = readJson(join(repo, 'examples/catalogs/com.example.gridsketch.colours.oaddesign.json'));
+  const maps = { maps: { id: 'com.example.maps', version: '^1.0.0' } };
+  const part = def('com.example.part', { uses: { catalogs: maps } });
+  // A copy nothing reaches any more is still in the file the text is saved as.
+  const loose = { ...def('com.example.loose'), included: [goal, look, part] };
+  const text = JSON.stringify(loose);
+  const file = fileToSave(text, REGISTRY, new Map(), DOCUMENTS);
+  assert.equal(file.text, text);
+  assert.deepEqual(file, { text, included: 2, designs: 1, catalogs: ['com.example.maps'], carried: true });
+  assert.equal(savedWords(file), 'Saved. The file holds the app, the 2 apps it includes and 1 design system. It opens where the catalog it uses is at hand (com.example.maps): no file carries a catalog.');
+  // With no registry yet, the same file and the same words.
+  assert.equal(savedWords(fileToSave(text, undefined, new Map())), savedWords(file));
 });
 
 test('a sample that includes nothing is saved as before: pictures back in their entries, or the text as it stands, and the word Saved', () => {
@@ -176,6 +205,7 @@ test('Book club edited to name an app nobody has: the text is saved as it is, an
   assert.equal(file.text, text);
   assert.equal(file.carried, false);
   assert.equal(savedWords(file), 'Saved. The file does not hold the apps it includes, so it will not open alone: the playground has no app com.example.goalx that fits ^1.0.0.');
+  assert.equal(savedWarns(file), true, 'a warning, not a success');
 });
 
 test('each reason the copies cannot be written, in a visitor’s words, and the file as before', () => {
