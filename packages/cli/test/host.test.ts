@@ -261,6 +261,28 @@ test('a HostError becomes exit 1 with its message and code; a refusal of what th
   assert.match(r.stderr, /the app could not start: boom/);
 });
 
+test('a refusal of several lines keeps its line breaks, its code at the end of the first line, for run, serve-mcp and approve', async () => {
+  const message = `The definition app.oad.json does not pass its checks:\n  uses.definitionNotFound at /uses/definitions/gone: definition com.example.gone ^1.0.0 was not found\n  schema.invalid at /view: unknown property 'view${ESC}[2J'`;
+  for (const command of ['run', 'serve-mcp', 'approve']) {
+    const s = standIn({ fail: new HostError('host.definition', message) });
+    const r = await run([command, FILE], { host: s.host });
+    assert.equal(r.code, 1, command);
+    assert.equal(r.stderr, [
+      'oad: The definition app.oad.json does not pass its checks (host.definition):',
+      '  uses.definitionNotFound at /uses/definitions/gone: definition com.example.gone ^1.0.0 was not found',
+      "  schema.invalid at /view: unknown property 'view\\u001b[2J'",
+      '',
+    ].join('\n'), command);
+    assert.ok(!r.stderr.includes('\\n'), `${command}: no line break is written as a backslash and an n`);
+    assert.ok(!hasControl(r.stderr));
+  }
+  // A refusal of what was given, of several lines, is printed the same way, with a usage error's status.
+  const s = standIn({ fail: new HostError('host.options', 'refused:\n  first\n  second') });
+  const r = await run(['run', FILE], { host: s.host });
+  assert.equal(r.code, 2);
+  assert.equal(r.stderr.endsWith('oad: refused (host.options):\n  first\n  second\n'), true, r.stderr);
+});
+
 test('when the host package cannot be loaded the host commands exit 1 and the other commands still work', async () => {
   const broken = async (): Promise<HostModule> => {
     throw new Error('Cannot find package');

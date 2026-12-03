@@ -334,7 +334,8 @@ const stage = h('section', { class: 'oadpg-stage', attrs: { id: 'oadpg-panel-app
 
 /* The document. */
 const helpId = 'oadpg-editor-help';
-const privateLine = h('p', { class: 'oadpg-private', attrs: { id: 'oadpg-private' } }, icon('lock'), h('span', null, 'This document stays in this tab and is sent nowhere.'), h('span', { class: 'oadpg-said', attrs: { role: 'status' } }));
+// The words said after a press share the line with the privacy sentence when they fit beside it, and go under it otherwise (ui.css).
+const privateLine = h('p', { class: 'oadpg-private', attrs: { id: 'oadpg-private' } }, icon('lock'), h('span', { class: 'oadpg-private-words' }, h('span', { class: 'oadpg-private-sentence' }, 'This document stays in this tab and is sent nowhere.'), h('span', { class: 'oadpg-said', attrs: { role: 'status' } })));
 const said = privateLine.querySelector('.oadpg-said') as HTMLElement;
 /* What the document carries, and what happened to the pictures of a paste: one quiet line, empty when there is nothing to say. */
 const carriesWhat = h('span', { class: 'oadpg-carries-what' });
@@ -1240,8 +1241,10 @@ root.addEventListener('drop', (ev) => {
  * saved as it is. The text in the editor does not change.
  */
 function save(): void {
-  const name = state.sample?.name ?? state.unlisted ?? 'app';
+  // A sample keeps its own name, also after edits; a document of the visitor's own is named as a host's Download names the same app.
+  const listed = state.sample?.name ?? state.unlisted;
   let text = editor.text();
+  const name = listed !== undefined ? `${listed}.oad.json` : (engineNow?.ownFileName(text) ?? 'app.oad.json');
   let words = 'Saved';
   let warns = false;
   if (engineNow !== undefined) {
@@ -1253,7 +1256,7 @@ function save(): void {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const a = doc.createElement('a');
   a.setAttribute('href', url);
-  a.setAttribute('download', `${name}.oad.json`);
+  a.setAttribute('download', name);
   shadow.append(a);
   a.click();
   a.remove();

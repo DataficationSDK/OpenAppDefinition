@@ -18,7 +18,7 @@
  * resolve to a copy it is about to add before it adds one.
  */
 import { lstat, mkdir, readFile, stat, unlink } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative } from 'node:path';
+import { basename, isAbsolute, join, normalize, relative } from 'node:path';
 import {
   DEFAULT_MAX_INCLUDED,
   MAX_PART_DEPTH,
@@ -347,7 +347,8 @@ function packLines(ctx: Context, o: PackOutcome): string[] {
   const lines: string[] = [];
   const holds = holdsWords(o.carried);
   if (o.dryRun === true) lines.push(`Dry run: nothing was written. The file would hold ${holds}.`);
-  else lines.push(`${ctx.paintOut('green', 'Wrote')} ${o.out ?? shown(o.file)}: ${holds}.`);
+  // The file as a person would write it: `a/../b` is said as `b`, and a relative path stays relative.
+  else lines.push(`${ctx.paintOut('green', 'Wrote')} ${normalize(o.out ?? shown(o.file))}: ${holds}.`);
   const names = o.carried.map((c) => (c.kind === 'design' ? `design ${copyWords(c)}` : copyWords(c)));
   const width = Math.max(0, ...names.map((n) => n.length));
   o.carried.forEach((c, i) => lines.push(`  ${names[i]!.padEnd(width)}  ${sourceWords(ctx, c.from)}`));
@@ -401,7 +402,8 @@ function packRefused(ctx: Context, parsed: Parsed, file: string, doc: Obj, locat
         words += '; none of the folders searched holds it, and --registry <dir> adds a folder to search';
       }
     }
-    if (p.code === 'carry.beyondLimit' && /maxIncluded/.test(p.message)) words += '; --max-included <n> raises it';
+    // The count of apps and the count of design systems both follow the setting maxIncluded.
+    if (p.code === 'carry.beyondLimit' && (p.measure === 'definitions' || p.measure === 'designs')) words += '; --max-included <n> raises it';
     if (p.code === 'carry.conflict' && p.conflict !== undefined) {
       const c = p.conflict;
       const where = c.reached.map((r) => {

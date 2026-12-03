@@ -358,7 +358,7 @@ export interface CarryProblem {
   /**
    * `carry.notFound`: a reference of `uses.definitions` did not resolve.
    * `carry.digestMismatch`: it resolved to a definition whose digest is not the one pinned.
-   * `carry.beyondLimit`: the carried copies would be beyond a size in force; `size` and `limit` say by how much.
+   * `carry.beyondLimit`: the carried copies would be beyond a size in force; `measure` says which size, and `size` and `limit` say by how much.
    * `carry.unsettled`: what the references reach did not settle (see `withIncluded`).
    * `carry.invalid`: the value is not a definition object.
    * `carry.conflict`: two different documents (their digests differ) claim one kind, `id` and `version`; `conflict` names both.
@@ -374,9 +374,21 @@ export interface CarryProblem {
    */
   size?: number;
   limit?: number;
+  /**
+   * For `carry.beyondLimit`: which size it is, named as the member of
+   * `IncludedSize` that counts it: `definitions` (the setting `maxIncluded`),
+   * `designs` (the setting `maxIncluded` plus one), `bytes` (the setting
+   * `maxDefinitionBytes`), `assets`, `largestAssetData` and `assetData` (the
+   * sizes every host accepts). A caller tells the sizes apart by this member,
+   * never by the words of `message`.
+   */
+  measure?: CarryMeasure;
   /** For `carry.conflict`: the kind, `id` and `version` both documents claim, and for each its digest and the reference it was first reached through. */
   conflict?: CarryConflict;
 }
+
+/** A size of the carried copies a `carry.beyondLimit` is about: the member of `IncludedSize` that counts it. */
+export type CarryMeasure = keyof IncludedSize;
 
 /** Two different documents that claim one kind, `id` and `version`, as `carry.conflict` names them. */
 export interface CarryConflict {
@@ -615,6 +627,7 @@ export function withIncluded<T>(definition: T, registry: Registry, options: Carr
     message: `the app includes more than ${maxIncluded} definitions in all, counting the parts of its parts once each, and ${maxIncluded} is the most in force (the setting maxIncluded); raise the setting to include more`,
     size,
     limit: maxIncluded,
+    measure: 'definitions',
   });
 
   let scope = carriedCopies(root);
@@ -662,17 +675,18 @@ export function withIncluded<T>(definition: T, registry: Registry, options: Carr
   if (copies.length > 0) written['included'] = copies;
   const size = includedSize(written);
   const problems: CarryProblem[] = [];
-  const over = (n: number, limit: number, what: string, unit: string, setting?: string): void => {
-    if (n > limit) problems.push({ code: 'carry.beyondLimit', message: `${what} ${n} ${unit}, ${n - limit} more than the ${limit} in force${setting === undefined ? ', which every host accepts' : ` (the setting ${setting})`}`, size: n, limit });
+  const over = (measure: CarryMeasure, limit: number, what: string, unit: string, setting?: string): void => {
+    const n = size[measure];
+    if (n > limit) problems.push({ code: 'carry.beyondLimit', message: `${what} ${n} ${unit}, ${n - limit} more than the ${limit} in force${setting === undefined ? ', which every host accepts' : ` (the setting ${setting})`}`, size: n, limit, measure });
   };
   // One design system for the app and one for each definition it may include: the setting plus one. FLOOR_INCLUDED_DESIGNS is what every host accepts, which the checks warn beyond.
   if (size.designs > maxIncluded + 1) {
-    problems.push({ code: 'carry.beyondLimit', message: `the app and the definitions it includes name ${size.designs} design systems, ${size.designs - maxIncluded - 1} more than the ${maxIncluded + 1} in force (one for the app and one for each of the ${maxIncluded} definitions the setting maxIncluded allows)`, size: size.designs, limit: maxIncluded + 1 });
+    problems.push({ code: 'carry.beyondLimit', message: `the app and the definitions it includes name ${size.designs} design systems, ${size.designs - maxIncluded - 1} more than the ${maxIncluded + 1} in force (one for the app and one for each of the ${maxIncluded} definitions the setting maxIncluded allows)`, size: size.designs, limit: maxIncluded + 1, measure: 'designs' });
   }
-  over(size.bytes, maxBytes, 'without the data of their assets the carried copies are', 'bytes together', 'maxDefinitionBytes');
-  over(size.assets, FLOOR_INCLUDED_ASSET_COUNT, 'the carried copies have', 'assets together');
-  over(size.largestAssetData, FLOOR_INCLUDED_ASSET_DATA_CHARS, 'the longest data of an asset of a carried copy is', 'characters');
-  over(size.assetData, FLOOR_INCLUDED_ASSETS_DATA_CHARS, 'the data of all assets of the carried copies is', 'characters together');
+  over('bytes', maxBytes, 'without the data of their assets the carried copies are', 'bytes together', 'maxDefinitionBytes');
+  over('assets', FLOOR_INCLUDED_ASSET_COUNT, 'the carried copies have', 'assets together');
+  over('largestAssetData', FLOOR_INCLUDED_ASSET_DATA_CHARS, 'the longest data of an asset of a carried copy is', 'characters');
+  over('assetData', FLOOR_INCLUDED_ASSETS_DATA_CHARS, 'the data of all assets of the carried copies is', 'characters together');
   if (problems.length > 0) return { ok: false, problems };
   return { ok: true, definition: written as T, carried, size, missingPictures };
 }

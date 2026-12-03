@@ -114,23 +114,29 @@ export function carryReason(problems: readonly CarryProblem[], root: unknown, re
   }
 }
 
-/** A size in force that the copies are beyond, read from which size core's message names. */
+/** A size in force that the copies are beyond, chosen by the size the problem names (`measure`). */
 function limitWords(p: CarryProblem, setting: number | undefined, raise: string): string {
   const size = typeof p.size === 'number' ? p.size : undefined;
   const limit = typeof p.limit === 'number' ? p.limit : undefined;
-  if (/definitions in all/.test(p.message)) {
-    const most = limit ?? setting ?? DEFAULT_MAX_INCLUDED;
-    return setting === undefined ? `it includes more than ${most} apps, the most every host accepts` : `it includes more than ${most} apps${raise}`;
+  switch (p.measure) {
+    case 'definitions': {
+      const most = limit ?? setting ?? DEFAULT_MAX_INCLUDED;
+      return setting === undefined ? `it includes more than ${most} apps, the most every host accepts` : `it includes more than ${most} apps${raise}`;
+    }
+    case 'designs': {
+      const counted = size === undefined || limit === undefined ? '' : ` ${size} design systems, more than the ${limit}`;
+      return setting === undefined
+        ? `the app and the apps it includes name${counted === '' ? ' more design systems than' : counted} every host accepts`
+        : `the app and the apps it includes name${counted === '' ? ' more design systems than' : counted} this host takes${raise}`;
+    }
+    case 'assets':
+      if (size !== undefined && limit !== undefined) return `the apps it includes have ${size} pictures together, ${size - limit} more than the ${limit} every host accepts`;
+      break;
+    case 'largestAssetData':
+    case 'assetData':
+      return 'the pictures of the apps it includes are larger than every host accepts';
+    default:
+      break;
   }
-  if (/design systems/.test(p.message)) {
-    const counted = size === undefined || limit === undefined ? '' : ` ${size} design systems, more than the ${limit}`;
-    return setting === undefined
-      ? `the app and the apps it includes name${counted === '' ? ' more design systems than' : counted} every host accepts`
-      : `the app and the apps it includes name${counted === '' ? ' more design systems than' : counted} this host takes${raise}`;
-  }
-  if (/assets together/.test(p.message) && size !== undefined && limit !== undefined) {
-    return `the apps it includes have ${size} pictures together, ${size - limit} more than the ${limit} every host accepts`;
-  }
-  if (/data of (an|all) asset/.test(p.message)) return 'the pictures of the apps it includes are larger than every host accepts';
   return setting === undefined ? 'the apps it includes are larger than every host accepts' : 'the apps it includes are larger than this host takes';
 }

@@ -92,8 +92,27 @@ export function inline(text: unknown, max = 4000): string {
 }
 
 /** Untrusted text spanning several lines: line feeds are kept, every other control character becomes a visible escape. */
-export function block(text: string): string {
-  return sanitize(text, true, Number.POSITIVE_INFINITY);
+export function block(text: string, max = Number.POSITIVE_INFINITY): string {
+  return sanitize(text, true, max);
+}
+
+/**
+ * A refusal of the host for the terminal, with its code in brackets. A
+ * message of one line is one line, the code at its end. A message of
+ * several lines (the definition that does not pass its checks, with a line
+ * for each finding) keeps its line breaks, and the code goes at the end of
+ * its first line, before the colon that ends it, so that it is not read as
+ * part of the last finding. Each line is untrusted text, as `inline` and
+ * `block` print it.
+ */
+export function refusal(message: string, code: string, max = 2000): string {
+  const named = (line: string): string => {
+    const first = inline(line, max);
+    return first.endsWith(':') ? `${first.slice(0, -1)} (${inline(code, 200)}):` : `${first} (${inline(code, 200)})`;
+  };
+  const at = message.indexOf('\n');
+  if (at < 0) return `${inline(message, max)} (${inline(code, 200)})`;
+  return `${named(message.slice(0, at))}\n${block(message.slice(at + 1), max)}`;
 }
 
 /**

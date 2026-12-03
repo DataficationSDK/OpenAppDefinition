@@ -16,7 +16,7 @@ import { maxIncludedOf } from '../carried.ts';
 import { WatchedRun, fingerprint, readVersion, watchFiles } from '../watch.ts';
 import type { AppFiles } from '../watch.ts';
 import { isHostError, loadHost } from '../host.ts';
-import { block, inline, json } from '../text.ts';
+import { block, inline, json, refusal } from '../text.ts';
 import type { AgentOptions, AgentStdioOptions, AppSource, ApproveOptions, HostModule, LogKind, PersonSpec, RunOptions, RunningApp } from '../types.ts';
 
 const SOURCE: OptionSpecs = {
@@ -177,7 +177,7 @@ async function host(ctx: Context): Promise<HostModule | undefined> {
 }
 
 function reportError(ctx: Context, mod: HostModule | undefined, error: unknown, doing: string): number {
-  if (isHostError(mod, error)) ctx.err(`oad: ${inline(error.message, 2000)} (${inline(error.code, 200)})\n`);
+  if (isHostError(mod, error)) ctx.err(`oad: ${refusal(error.message, error.code)}\n`);
   else ctx.err(`oad: ${doing}: ${inline(error instanceof Error ? error.message : String(error), 2000)}\n`);
   return EXIT_PROBLEM;
 }
@@ -193,7 +193,7 @@ const REFUSED_AT_START: ReadonlySet<string> = new Set(['host.options', 'host.dat
 /** A failure to start: a refusal of what was given is one line in the host's words with a usage error's status. */
 function startFailed(ctx: Context, mod: HostModule, error: unknown, doing: string): number {
   if (isHostError(mod, error) && REFUSED_AT_START.has(error.code)) {
-    ctx.err(`oad: ${inline(error.message, 2000)} (${inline(error.code, 200)})\n`);
+    ctx.err(`oad: ${refusal(error.message, error.code)}\n`);
     return EXIT_USAGE;
   }
   return reportError(ctx, mod, error, doing);

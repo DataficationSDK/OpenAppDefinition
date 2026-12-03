@@ -221,6 +221,26 @@ test('--max-included: accepted and refused values, and an app with 3 parts under
   }
 });
 
+test('the line after pack names the file as a person writes it: a path with .. is said normalized, and a relative path stays relative', async () => {
+  const { dir, done } = tempDir();
+  try {
+    tripFolder(dir);
+    mkdirSync(join(dir, 'share'));
+    const r = await run(['pack', 'trip.oad.json', '--out', '../trip/../share/./one.oad.json'], { cwd: join(dir, 'trip') });
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stdout.split('\n')[0], 'Wrote ../share/one.oad.json: the app, the 3 apps it includes and 1 design system.');
+    assert.ok(existsSync(join(dir, 'share', 'one.oad.json')));
+    // An absolute path stays absolute; the --json answer keeps the path as it was given.
+    const absolute = join(dir, 'share', 'x', '..', 'two.oad.json');
+    const a = await run(['pack', 'trip.oad.json', '--out', absolute], { cwd: join(dir, 'trip') });
+    assert.equal(a.stdout.split('\n')[0], `Wrote ${join(dir, 'share', 'two.oad.json')}: the app, the 3 apps it includes and 1 design system.`);
+    const j = await run(['pack', 'trip.oad.json', '--out', '../trip/../share/three.oad.json', '--json'], { cwd: join(dir, 'trip') });
+    assert.equal(JSON.parse(j.stdout).out, '../trip/../share/three.oad.json');
+  } finally {
+    done();
+  }
+});
+
 test('--max-included reaches the host loader, also for a version started by --watch', async () => {
   const seen: unknown[] = [];
   const fake = async () => ({

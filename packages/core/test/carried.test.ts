@@ -665,3 +665,36 @@ test('more than maxIncluded definitions is said as "more than", since the count 
   assert.deepEqual(over.problems.map((p) => [p.code, p.size, p.limit]), [['carry.beyondLimit', 3, 2]]);
   assert.equal(over.problems[0]!.message, 'the app includes more than 2 definitions in all, counting the parts of its parts once each, and 2 is the most in force (the setting maxIncluded); raise the setting to include more');
 });
+
+test('carry.beyondLimit names the size it is about in measure, at every size the writer holds the copies to', () => {
+  const measures = (result: ReturnType<typeof withIncluded>): unknown[] => (result.ok ? [] : result.problems.map((p) => [p.code, p.measure]));
+
+  // More definitions than the setting maxIncluded.
+  const three = def('com.example.app', '1.0.0', including({ a: 'com.example.a', b: 'com.example.b', c: 'com.example.c' }));
+  assert.deepEqual(measures(withIncluded(three, registry(def('com.example.a'), def('com.example.b'), def('com.example.c')), { maxIncluded: 2 })), [['carry.beyondLimit', 'definitions']]);
+
+  // More bytes than the setting maxDefinitionBytes.
+  const big = def('com.example.big', '1.0.0', { extensions: { 'com.example.pad': { text: 'a'.repeat(5000) } } });
+  assert.deepEqual(measures(withIncluded(def('com.example.app', '1.0.0', including({ big: 'com.example.big' })), registry(big), { maxDefinitionBytes: 1000 })), [['carry.beyondLimit', 'bytes']]);
+
+  // The sizes of the copies' assets that every host accepts: how many, the longest data, and all data together.
+  const entry = makeAssetEntry(png(2, 2));
+  assert.ok(entry.ok);
+  const withAssets = (id: string, n: number, data?: string[]): Definition => def(id, '1.0.0', {
+    assets: Object.fromEntries(Array.from({ length: n }, (_, i) => [`picture${i}`, data === undefined ? entry.entry : { ...entry.entry, data: data[i] }])),
+  });
+  const two = def('com.example.app', '1.0.0', including({ a: 'com.example.a', b: 'com.example.b' }));
+  const one = def('com.example.app', '1.0.0', including({ a: 'com.example.a' }));
+  assert.deepEqual(measures(withIncluded(two, registry(withAssets('com.example.a', 32), withAssets('com.example.b', 33)))), [['carry.beyondLimit', 'assets']]);
+  const text = (n: number): string => 'A'.repeat(n);
+  assert.deepEqual(measures(withIncluded(one, registry(withAssets('com.example.a', 1, [text(FLOOR_INCLUDED_ASSET_DATA_CHARS + 4)])))), [['carry.beyondLimit', 'largestAssetData']]);
+  const quarter = FLOOR_INCLUDED_ASSETS_DATA_CHARS / 4;
+  const all = withIncluded(two, registry(withAssets('com.example.a', 2, [text(quarter), text(quarter)]), withAssets('com.example.b', 2, [text(quarter), text(quarter + 4)])));
+  assert.deepEqual(measures(all), [['carry.beyondLimit', 'assetData']]);
+  // The message is what it was: the member is beside it, not in it.
+  assert.ok(!all.ok);
+  assert.match(all.problems[0]!.message, /^the data of all assets of the carried copies is \d+ characters together, 4 more than the 2621440 in force, which every host accepts$/);
+
+  // Within every size, nothing is said.
+  assert.ok(withIncluded(two, registry(withAssets('com.example.a', 32), withAssets('com.example.b', 32))).ok);
+});

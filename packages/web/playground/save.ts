@@ -13,7 +13,7 @@
  */
 import { DEFAULT_MAX_INCLUDED, MemoryRegistry, carriedCopies, copyKind, decodeBase64, digestBytesSync, findDefinition, findDesign, isFormatId, withIncluded } from '@openappdefinition/core';
 import type { CarriedCopies, CarryProblem, CarryResult, Registry } from '@openappdefinition/core';
-import { carryReason, catalogWords, catalogsUsed, fileHolds, notAloneWords } from '../src/index.ts';
+import { carryReason, catalogWords, catalogsUsed, downloadNameOf, fileHolds, notAloneWords } from '../src/index.ts';
 import { withPictures } from './picture-bytes.ts';
 
 type Entry = Record<string, unknown>;
@@ -174,6 +174,23 @@ export function fileToSave(text: string, registry: Registry | undefined, held: R
   if (!written.ok) return { text: before(), included: 0, carried: false, notCarried: reasonWords(written.problems, base, registry) };
   if (written.carried.length === 0) return holding(before(), parsed);
   return holding(`${JSON.stringify(written.definition, null, 2)}\n`, written.definition);
+}
+
+/**
+ * The name Save gives a document of the visitor's own (one that is not a
+ * listed sample): the name a host's Download gives the same app,
+ * `<id>.oad.json`, when the text is a definition whose `id` is such a name
+ * as it stands (`downloadNameOf`); otherwise `app.oad.json`.
+ */
+export function ownFileName(text: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return 'app.oad.json';
+  }
+  if (!isRecord(parsed) || !Object.hasOwn(parsed, 'oad') || Object.hasOwn(parsed, 'oadCatalog') || Object.hasOwn(parsed, 'oadDesign')) return 'app.oad.json';
+  return downloadNameOf(parsed['id']) ?? 'app.oad.json';
 }
 
 /** The place a reference is looked up in, as the playground's words name it: a limit is the one every host accepts. */

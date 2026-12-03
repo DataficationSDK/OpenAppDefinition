@@ -57,6 +57,24 @@ async function tone(b: Browser): Promise<unknown> {
   return b.value("window.__pg.ui().querySelector('.oadpg-said').getAttribute('data-tone')");
 }
 
+/**
+ * Where the words after Save stand against the privacy sentence: `beside` it
+ * at the end of its line, or `under` it, starting where it starts; the
+ * sentence on one line either way.
+ */
+async function placement(b: Browser): Promise<string> {
+  return String(await b.value(`(() => {
+    const ui = window.__pg.ui();
+    const sentence = ui.querySelector('.oadpg-private-sentence').getBoundingClientRect();
+    const said = ui.querySelector('.oadpg-said').getBoundingClientRect();
+    const line = ui.querySelector('.oadpg-private-words').getBoundingClientRect();
+    if (sentence.height > 24) return 'the sentence wraps';
+    if (Math.abs(said.top - sentence.top) < 2 && Math.abs(said.right - line.right) < 1) return 'beside';
+    if (said.top >= sentence.bottom && Math.abs(said.left - sentence.left) < 1 && said.right <= line.right + 0.5) return 'under';
+    return 'elsewhere';
+  })()`));
+}
+
 /** What `oad pack` writes for an example. */
 function packed(name: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'oad-pg-pack-'));
@@ -88,6 +106,7 @@ test('Save puts the file in the browser\'s own download folder, from the first t
   await save(b);
   assert.equal(String(await savedFile(b.downloads, NAME)), SAMPLE_TEXT);
   assert.equal(await said(b), 'Saved', 'a sample that includes nothing is saved with the word of before');
+  assert.equal(await placement(b), 'beside', 'a short word stays at the end of the sentence’s line');
   rmSync(join(b.downloads, NAME));
 
   const { targetId } = (await b.send('Target.createTarget', { url: 'about:blank' }, null)) as { targetId: string };
@@ -113,6 +132,7 @@ test('Book club, chosen from the list and saved, carries Goal: the bytes oad pac
   // Trip planner carries Trip savings, and nothing of the catalog it uses, which the words name.
   await chooseAndSave(b, 'trip-planner');
   assert.equal(await said(b), 'Saved. The file holds the app and the app it includes. It opens where the catalog it uses is at hand (com.example.finance): no file carries a catalog.');
+  assert.equal(await placement(b), 'under', 'long words take a line of their own under the sentence');
   assert.equal(await taken(b, 'trip-planner.oad.json'), packed('trip-planner'));
 
   // Grid sketch carries only its design system.
@@ -140,7 +160,7 @@ test('the saved Book club, opened again as a file of one’s own, runs on its ow
     assert.equal(String(await b.value('window.__pg.editor().value')), text, 'the editor shows the file as it is, its copy in `included`');
     await b.press('Save', "window.__pg.uiButton('Save the document as a file')");
     assert.equal(await said(b), 'Saved. The file holds the app and the app it includes.', 'its own copy answers its reference: saved as before, and the words say what it carries');
-    assert.equal(await taken(b, 'app.oad.json'), text);
+    assert.equal(await taken(b, 'com.example.book-club.oad.json'), text, 'saved under the name a host’s Download gives the app, byte for byte as it came');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -156,6 +176,7 @@ test('Book club edited to name an app nobody has is saved as it stands, and the 
   await b.press('Save', "window.__pg.uiButton('Save the document as a file')");
   assert.equal(await said(b), 'Saved. The file does not hold the apps it includes, so it will not open alone: the playground has no app com.example.goalx that fits ^1.0.0.');
   assert.equal(await tone(b), 'warning', 'said as a caution, not in the tone of a success');
+  assert.equal(await placement(b), 'under');
   const colors = (await b.value("(() => { const s = window.__pg.ui().querySelector('.oadpg-said'); const c = getComputedStyle(s).color; s.removeAttribute('data-tone'); const plain = getComputedStyle(s).color; s.setAttribute('data-tone', 'warning'); return [c, plain]; })()")) as [string, string];
   assert.notEqual(colors[0], colors[1], 'the caution is not drawn in the color of a success');
   assert.equal(await taken(b, 'book-club.oad.json'), edited);

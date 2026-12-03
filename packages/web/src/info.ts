@@ -274,6 +274,19 @@ export function notAloneWords(subject: string, why: string): string {
 /** The name a saved definition may have: letters, digits, dots, hyphens and underscores, then `.oad.json`. */
 const DOWNLOAD_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.oad\.json$/;
 
+/**
+ * The name a host's Download gives the definition with this `id`,
+ * `<id>.oad.json`, when the `id` is that name's stem as it stands: at most
+ * 64 letters, digits, dots, hyphens and underscores, beginning with a letter
+ * or a digit and ending with neither a dot nor a hyphen. For any other value
+ * undefined: an `id` a host would have to change to make a name of it.
+ */
+export function downloadNameOf(id: unknown): string | undefined {
+  if (typeof id !== 'string' || /[.-]$/.test(id)) return undefined;
+  const name = `${id}.oad.json`;
+  return DOWNLOAD_NAME.test(name) ? name : undefined;
+}
+
 /** Most people listed, and most pages read for them. */
 const MAX_PEOPLE = 200;
 const MAX_PAGES = 20;

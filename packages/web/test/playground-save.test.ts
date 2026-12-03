@@ -11,9 +11,9 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryRegistry, definitionDigestSync, makeAssetEntry } from '@openappdefinition/core';
-import { fileToSave, reasonWords, savedWarns, savedWords, wantsCopies } from '../playground/save.ts';
+import { fileToSave, ownFileName, reasonWords, savedWarns, savedWords, wantsCopies } from '../playground/save.ts';
 import { takePictures, withPictures } from '../playground/picture-bytes.ts';
-import { downloadWords } from '../src/index.ts';
+import { downloadNameOf, downloadWords } from '../src/index.ts';
 import { png } from '../../core/test/pictures.ts';
 import { repo } from './helpers.ts';
 
@@ -229,7 +229,7 @@ test('each reason the copies cannot be written, in a visitor’s words, and the 
   const pinned = def('com.example.pinned', { uses: { definitions: { goal: { id: 'com.example.goal', version: '^1.0.0', digest: 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' } } } });
   assert.equal(savedWords(fileToSave(JSON.stringify(pinned), REGISTRY, new Map())), 'Saved. The file does not hold the apps it includes, so it will not open alone: the app com.example.goal the playground has is not the one its digest pins.');
   // Sizes, a list that does not settle, and anything else: never a bare code.
-  assert.equal(reasonWords([{ code: 'carry.beyondLimit', message: 'the carried copies are 3 bytes, 1 more than the 2 in force', size: 3, limit: 2 }], root, REGISTRY), 'the apps it includes are larger than every host accepts');
+  assert.equal(reasonWords([{ code: 'carry.beyondLimit', message: 'the carried copies are 3 bytes, 1 more than the 2 in force', size: 3, limit: 2, measure: 'bytes' }], root, REGISTRY), 'the apps it includes are larger than every host accepts');
   assert.equal(reasonWords([{ code: 'carry.unsettled', message: 'x' }], root, REGISTRY), 'the versions of the apps it includes do not settle on one');
   assert.equal(reasonWords([{ code: 'carry.conflict', message: 'x', conflict: { kind: 'design', id: 'com.example.look', version: '1.0.0', reached: [] } }], root, REGISTRY), 'two different design systems call themselves com.example.look 1.0.0');
   assert.equal(reasonWords([{ code: 'carry.notFound', message: 'x' }], root, REGISTRY), 'an app it includes is not one the playground has');
@@ -265,4 +265,24 @@ test('a copy’s pictures: from the pictures held beside the editor, else from a
   // The file is the one the pictures and the copies make, the app's own members in their order and `assets` after them.
   assert.deepEqual(Object.keys(saved), [...Object.keys(withPictures(taken.definition, taken.bytes).definition as Doc), 'included']);
   assert.deepEqual(Object.keys(saved).slice(-2), ['assets', 'included']);
+});
+
+test('a document of one’s own is saved under the name a host’s Download gives the app, and under app.oad.json when its id makes no such name', () => {
+  const bookClub = readFileSync(join(repo, 'examples/book-club/book-club.oad.json'), 'utf8');
+  assert.equal(ownFileName(bookClub), 'com.example.book-club.oad.json');
+  const named = (id: unknown, extra: Record<string, unknown> = {}): string => ownFileName(JSON.stringify({ oad: '0.2', id, version: '1.0.0', ...extra }));
+  assert.equal(named('com.example.goal'), 'com.example.goal.oad.json');
+  assert.equal(named('Trip_planner-2'), 'Trip_planner-2.oad.json');
+  assert.equal(named('a'.repeat(64)), `${'a'.repeat(64)}.oad.json`);
+  // An id a host would change to make a name of it, or none at all: the name of before.
+  for (const id of ['a'.repeat(65), 'com example', 'com/example', '.hidden', '-dash', 'trailing.', 'trailing-', '', 'é', 7, null, undefined]) assert.equal(named(id), 'app.oad.json', String(id));
+  // Not a definition: a catalog, a design system, other JSON, and text that is not JSON.
+  assert.equal(named('com.example.look', { oadDesign: '0.2' }), 'app.oad.json');
+  assert.equal(named('com.example.finance', { oadCatalog: '0.2' }), 'app.oad.json');
+  assert.equal(ownFileName(JSON.stringify({ id: 'com.example.goal' })), 'app.oad.json');
+  assert.equal(ownFileName('[1, 2]'), 'app.oad.json');
+  assert.equal(ownFileName('{ "oad": "0.2", "id": '), 'app.oad.json');
+  // The name the host's Download gives is the one its page accepts.
+  assert.equal(downloadNameOf('com.example.book-club'), 'com.example.book-club.oad.json');
+  assert.equal(downloadNameOf('com.example.'), undefined);
 });

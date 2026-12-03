@@ -30,7 +30,7 @@ import { checkDocument, reportFailure, unsupportedVersion } from './document.ts'
 import { InputError, exists, readJsonFile } from './files.ts';
 import { isHostError } from './host.ts';
 import { Registries } from './registry.ts';
-import { block, inline } from './text.ts';
+import { block, inline, refusal } from './text.ts';
 import type { HostModule, RunningApp } from './types.ts';
 
 /** A version of the app as read from its files, once it passed its checks. */
@@ -307,7 +307,7 @@ export class WatchedRun {
     } catch (error) {
       this.moving = undefined;
       if (this.stopping) return 'stopped';
-      const why = isHostError(this.parts.mod, error) ? `${inline(error.message, 2000)} (${inline(error.code, 200)})` : inline(textOf(error), 2000);
+      const why = isHostError(this.parts.mod, error) ? refusal(error.message, error.code) : inline(textOf(error), 2000);
       if (old !== undefined && old.serving !== false) {
         // Refused before the running app was touched: it runs on as it was.
         ctx.err(`oad: the host refused the new version: ${why}\n${KEEPS_RUNNING}\n`);

@@ -27,7 +27,7 @@ import type { LocalApp, WorkerCodeRunner } from '../src/index.ts';
 import { HELD_DOCUMENTS, OWN, fontData } from './common.ts';
 export { beyondHosts, locatedPictures, pictureSource, takePictures, withPictures } from './picture-bytes.ts';
 export type { TakenPictures } from './picture-bytes.ts';
-export { fileToSave, savedWarns, savedWords } from './save.ts';
+export { fileToSave, ownFileName, savedWarns, savedWords } from './save.ts';
 export type { FileToSave } from './save.ts';
 import { samplePlace } from './samples.ts';
 import type { SamplePerson } from './samples.ts';
