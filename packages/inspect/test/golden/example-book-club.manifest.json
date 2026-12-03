@@ -1,0 +1,33 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.book-club",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Book club",
+    "description": "A club's reading list: the book being read now, the books up next and the books finished, with who picked each. Includes Goal, which counts the books finished toward the club's goal for the year.",
+    "license": "Apache-2.0",
+    "tags": [
+      "books",
+      "reading",
+      "goals"
+    ],
+    "icon": "list"
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "navigation": [
+    {
+      "view": "books",
+      "label": "Books",
+      "icon": "list"
+    },
+    {
+      "view": "members",
+      "label": "Members",
+      "icon": "users"
+    }
+  ],
+  "grants": null
+}

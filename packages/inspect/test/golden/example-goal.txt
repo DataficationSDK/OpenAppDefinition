@@ -1,0 +1,149 @@
+App: “Goal”
+===========
+
+SUMMARY
+-------
+
+- “Goal” is an app with the id “com.example.goal”, version “1.0.0”.
+- Its author describes it as: “A count toward a goal on one card: how far along, how many to go, and the number to reach. On its own you step the count yourself; an app that includes the card gives it the count instead.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 8 values and offers 2 actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- People use it on 1 screen.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (8)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Label
+    Described as: “What is counted, shown as the card's title. An app that includes the card gives its own.”
+    - Stored. It starts as “Books this year”.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text.
+    - An app that includes this one can set it, as the input label.
+
+* Unit
+    Described as: “The word for what is counted, in the plural, as in 3 of 8 books. An app that includes the card gives its own.”
+    - Stored. It starts as “books”.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text.
+    - An app that includes this one can set it, as the input unit.
+
+* Given
+    Described as: “The count an app that includes the card gives it. While there is none, the card keeps its own count.”
+    - Stored. It starts empty.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number, or nothing.
+    - An app that includes this one can set it, as the input count.
+
+* Own
+    Described as: “The count the card keeps itself, stepped with its buttons, while no app gives it one.”
+    - Stored. It starts as 0.
+    - Shared: one value for everyone who uses this copy of the app.
+    - It holds a whole number.
+
+* Goal
+    Described as: “The number to reach. It is set on the card and stays the card's own, also inside another app.”
+    - Stored. It starts as 8.
+    - Shared: one value for everyone who uses this copy of the app.
+    - It holds a whole number.
+
+* Count
+    Described as: “The count shown: the one given, or else the card's own.”
+    - Calculated: given, or own if there is none.
+    - It holds a whole number.
+
+* To go
+    Described as: “How many are still to go.”
+    - Calculated: the larger of (goal minus count) and 0.
+    - It holds a whole number.
+
+* Reached
+    Described as: “Whether the count has reached the goal.”
+    - Calculated: whether count is at least goal.
+    - It holds yes or no.
+    - Apps that include this one can read it.
+
+WHAT IT CAN DO (2)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Step
+    Described as: “Count one more, or one less. Only while no app gives the card its count.”
+    - It needs:
+        - By: a whole number. Described as: “1 to count one more, -1 to count one less.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - Given is not set. Otherwise it is refused with the message “The app that includes this card gives it the count.”
+        - The by given is 1 or the by given is -1. Otherwise it is refused with the message “Step by one at a time.”
+        - Own plus the by given is at least 0. Otherwise it is refused with the message “The count cannot go below zero.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Set own to own plus the by given
+
+* Set goal
+    Described as: “Change the number to reach.”
+    - It needs:
+        - Goal: a whole number. Described as: “The new goal, at least 1.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The goal given is at least 1. Otherwise it is refused with the message “The goal must be at least 1.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Set goal to the goal given
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (1)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen card
+    - This is the first screen.
+    - Its title is label.
+    - From here you can start: step and set goal.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

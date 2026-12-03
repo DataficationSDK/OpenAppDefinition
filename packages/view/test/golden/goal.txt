@@ -1,0 +1,11 @@
+drawn as a card
+view card "Books this year"
+design org.openappdefinition.design.default 0.2.0
+- group (group) "Books this year" [variant card]
+  - progressbar (progress) "0 of 8 books" 0%
+  - paragraph (text) "8 to go"
+  - generic (stack) horizontal
+    - generic (stack) horizontal
+      - button (button) "One less" icon remove icon only [on press]
+      - button (button) "One more" icon add icon only [on press]
+    - spinbutton (numberInput) "Goal" value 8 [on change]

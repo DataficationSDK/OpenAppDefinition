@@ -1,0 +1,234 @@
+App: “Book club”
+================
+
+SUMMARY
+-------
+
+- “Book club” is an app with the id “com.example.book-club”, version “1.0.0”.
+- Its author describes it as: “A club's reading list: the book being read now, the books up next and the books finished, with who picked each. Includes Goal, which counts the books finished toward the club's goal for the year.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 3 values and offers 4 actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- People use it on 3 screens.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+- It includes 1 other app: goal.
+
+WHAT IT HOLDS (3)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Members
+    Described as: “The members of the club, by first name.”
+    - Stored. It starts as a list of 4 entries with:
+        - Entry 1: “Ana”
+        - Entry 2: “Marcus”
+        - Entry 3: “Priya”
+        - Entry 4: “Jonah”
+    - Shared: one value for everyone who uses this copy of the app.
+    - It holds a list of text values.
+
+* Books
+    Described as: “The club's books: the one being read, the ones up next and the ones finished.”
+    - Stored. It starts as a list of 8 entries with:
+        - Entry 1: a record with:
+            - Id: “middlemarch”
+            - Title: “Middlemarch”
+            - Author: “George Eliot”
+            - Picked by: “Ana”
+            - Stage: “reading”
+        - Entry 2: a record with:
+            - Id: “moby-dick”
+            - Title: “Moby-Dick”
+            - Author: “Herman Melville”
+            - Picked by: “Jonah”
+            - Stage: “next”
+        - Entry 3: a record with:
+            - Id: “jane-eyre”
+            - Title: “Jane Eyre”
+            - Author: “Charlotte Brontë”
+            - Picked by: “Priya”
+            - Stage: “next”
+        - Entry 4: a record with:
+            - Id: “pride-and-prejudice”
+            - Title: “Pride and Prejudice”
+            - Author: “Jane Austen”
+            - Picked by: “Marcus”
+            - Stage: “finished”
+        - Entry 5: a record with:
+            - Id: “frankenstein”
+            - Title: “Frankenstein”
+            - Author: “Mary Shelley”
+            - Picked by: “Priya”
+            - Stage: “finished”
+        - Entry 6: a record with:
+            - Id: “great-expectations”
+            - Title: “Great Expectations”
+            - Author: “Charles Dickens”
+            - Picked by: “Ana”
+            - Stage: “finished”
+        - Entry 7: a record with:
+            - Id: “the-odyssey”
+            - Title: “The Odyssey”
+            - Author: “Homer”
+            - Picked by: “Jonah”
+            - Stage: “finished”
+        - Entry 8: a record with:
+            - Id: “anna-karenina”
+            - Title: “Anna Karenina”
+            - Author: “Leo Tolstoy”
+            - Picked by: “Marcus”
+            - Stage: “finished”
+    - Shared: one value for everyone who uses this copy of the app.
+    - It holds a list of books.
+
+* Finished
+    Described as: “How many books the club has finished. The goal card counts them.”
+    - Calculated: the number of entries in books where its stage is “finished”.
+    - It holds a whole number.
+
+WHAT IT CAN DO (4)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Add book
+    Described as: “Put a book on the list, up next.”
+    - It needs:
+        - Title: text. Described as: “The book's title.”
+        - Author: text. Described as: “Who wrote it.”
+        - Picked by: text. Described as: “The member who picked it.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - (the title given without spaces at either end) is not empty text and (the author given without spaces at either end) is not empty text. Otherwise it is refused with the message “Give the book's title and author.”
+        - Members includes the picked by given. Otherwise it is refused with the message “Pick a member of the club.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Add an entry to books with:
+            - Id: a new unique id
+            - Title: the title given without spaces at either end
+            - Author: the author given without spaces at either end
+            - Picked by: the picked by given
+            - Stage: “next”
+
+* Start book
+    Described as: “Start reading a book that is up next.”
+    - It needs:
+        - Id: text. Described as: “Which book.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - Books has an entry where its id is the id given and its stage is “next”. Otherwise it is refused with the message “That book is not up next.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Set stage of the book whose id is the id given to “reading”
+
+* Finish book
+    Described as: “Mark a book the club is reading as finished.”
+    - It needs:
+        - Id: text. Described as: “Which book.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - Books has an entry where its id is the id given and its stage is “reading”. Otherwise it is refused with the message “That book is not being read now.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Set stage of the book whose id is the id given to “finished”
+        - Set books to (books where its id is not the id given) followed by (books where its id is the id given)
+
+* Add member
+    Described as: “Welcome a new member to the club.”
+    - It needs:
+        - Name: text. Described as: “The new member's first name.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - (the name given without spaces at either end) is not empty text. Otherwise it is refused with the message “Give the member's name.”
+        - Members does not include (the name given without spaces at either end). Otherwise it is refused with the message “There is a member by that name already.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Add the name given without spaces at either end to members
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (4)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* Main sections
+    - Its main sections, in this order:
+        - The screen books, with the icon “list”, labelled “Books”.
+        - The screen members, with the icon “users”, labelled “Members”.
+    - Choosing a section opens its screen afresh. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.
+
+* The screen books
+    - This is the first screen.
+    - Its title is “Book club”.
+    - From here you can start: finish book and start book.
+    - It leads to the screens: add book.
+    - It shows the screen card of the included app goal.
+
+* The screen add book
+    - Its title is “Add a book”.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Title: text, or nothing (it starts empty). Described as: “The title being typed.”
+        - Author: text, or nothing (it starts empty). Described as: “The author being typed.”
+        - Picked by: text, or nothing (it starts empty). Described as: “The member who picked it.”
+        - Problem: text, or nothing (it starts empty). Described as: “Why the book could not be added.”
+    - From here you can start: add book.
+
+* The screen members
+    - Its title is “Members”.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Name: text, or nothing (it starts empty). Described as: “The name being typed.”
+        - Problem: text, or nothing (it starts empty). Described as: “Why the member could not be added.”
+    - From here you can start: add member.
+
+WHAT IT INCLUDES (1)
+--------------------
+
+An included app keeps its own values. This app sees only what the included app shares, and the included app’s permission requests are shown with this app’s.
+
+* The included app goal
+    - It is the app “com.example.goal” at a version matching “^1.0.0”, not pinned to exact content, so a newer matching version may be used.
+    - Found version “1.0.0”, named “Goal”.
+    - Its author describes it as: “A count toward a goal on one card: how far along, how many to go, and the number to reach. On its own you step the count yourself; an app that includes the card gives it the count instead.”
+    - Its given always follows finished from this app.
+    - Its label always follows “Books this year” from this app.
+    - Its unit always follows “books” from this app.
+    - This app can read its values: reached.
+    - This app can show its screens: card.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

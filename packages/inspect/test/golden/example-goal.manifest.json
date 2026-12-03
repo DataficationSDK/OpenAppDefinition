@@ -1,0 +1,21 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.goal",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Goal",
+    "description": "A count toward a goal on one card: how far along, how many to go, and the number to reach. On its own you step the count yourself; an app that includes the card gives it the count instead.",
+    "license": "Apache-2.0",
+    "tags": [
+      "goals",
+      "progress",
+      "card"
+    ],
+    "icon": "star"
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

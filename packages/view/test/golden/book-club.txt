@@ -1,0 +1,46 @@
+sections: *"Books" (books, icon list), "Members" (members, icon users)
+view books "Book club"
+design org.openappdefinition.design.default 0.2.0
+- generic (stack)
+  - group (group) "Books this year" [variant card]
+    - progressbar (progress) "5 of 8 books" 63%
+    - paragraph (text) "3 to go"
+    - generic (stack) horizontal
+      - spinbutton (numberInput) "Goal" value 8 [on change]
+  - group (group) "Reading now"
+    - list (list) "Reading now" 1 item(s)
+      item "middlemarch":
+        - generic (stack) horizontal
+          - paragraph (text) markdown
+            "Middlemarch, George Eliot. Picked by Ana."
+          - button (button) "Finished" high emphasis icon check [on press]
+  - group (group) "Up next"
+    actions: button (button) "Add a book" icon add [on press]
+    - list (list) "Up next" 2 item(s)
+      item "moby-dick":
+        - generic (stack) horizontal
+          - paragraph (text) markdown
+            "Moby-Dick, Herman Melville. Picked by Jonah."
+          - button (button) "Start" icon play [on press]
+      item "jane-eyre":
+        - generic (stack) horizontal
+          - paragraph (text) markdown
+            "Jane Eyre, Charlotte Brontë. Picked by Priya."
+          - button (button) "Start" icon play [on press]
+  - group (group) "Finished"
+    - list (list) "Finished" 5 item(s)
+      item "anna-karenina":
+        - paragraph (text) markdown
+          "Anna Karenina, Leo Tolstoy. Picked by Marcus."
+      item "the-odyssey":
+        - paragraph (text) markdown
+          "The Odyssey, Homer. Picked by Jonah."
+      item "great-expectations":
+        - paragraph (text) markdown
+          "Great Expectations, Charles Dickens. Picked by Ana."
+      item "frankenstein":
+        - paragraph (text) markdown
+          "Frankenstein, Mary Shelley. Picked by Priya."
+      item "pride-and-prejudice":
+        - paragraph (text) markdown
+          "Pride and Prejudice, Jane Austen. Picked by Marcus."
