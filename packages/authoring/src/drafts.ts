@@ -35,6 +35,7 @@ import { FLOOR_ASSET_COUNT, FLOOR_ASSETS_DATA_CHARS, PatchError, fixedText, dige
 import { loadRegistryFromDirectories } from '@openappdefinition/core/node';
 import type { AssetEntry, AssetSource, History, HistoryAuthor, HistoryEntry, PatchOperation } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
+import { catalogsUsed } from '@openappdefinition/web';
 import { lockPath, takeLock } from './drafts-lock.ts';
 import { checkInThread, explainInThread, threads, timeKey, undoInThread } from './drafts-explain.ts';
 import type { Explained, ThreadOptions, Timed, ToldChange } from './drafts-explain.ts';
@@ -219,6 +220,24 @@ export interface DraftRefusal {
   diagnostics?: string[];
   /** The look's result, when the look ran and the app did not open. */
   look?: LookResult;
+}
+
+/** The file Download writes for a draft, as `Drafts.documentFile` gives it. */
+export interface DocumentFileRead {
+  ok: true;
+  /** The file's text, without the `data` of any picture. */
+  text: string;
+  /** The SHA-256 of the text, in hex. */
+  digest: string;
+  version: string;
+  /** How many apps the file carries in `included`. */
+  included: number;
+  /** How many design systems the file carries in `included`. */
+  designs: number;
+  /** The `id`s of the catalogs the app and its copies use, other than the format's own, once each: no file carries a catalog. */
+  catalogs: string[];
+  /** Why the file does not carry the apps the app includes, when the carried form could not be written. */
+  notCarried?: string;
 }
 
 /** What `createDraft` takes: a draft made by a model, or one made from a file someone else wrote (`fromFile`, with the SHA-256 of its bytes). */
@@ -2177,13 +2196,15 @@ export class Drafts {
    * text leaves out the `data` of every picture, the app's own and the
    * copies', so that it stays within what one answer of the page's tools
    * carries; the page puts each in by digest. `included` is the number of
-   * apps the file carries. When the carried form cannot be written, as the
+   * apps the file carries, `designs` the number of design systems, and
+   * `catalogs` the catalogs the app and its copies use other than the
+   * format's own (`catalogsUsed`), which no file carries. When the carried form cannot be written, as the
    * host's Download does, the file is the app without `included` (the same
    * digest), and `notCarried` says why. `digest` is the SHA-256 of the
    * text. What was written is kept while the files it came from are
    * unchanged, so a page that reads it in many parts works it out once.
    */
-  async documentFile(name: string): Promise<{ ok: true; text: string; digest: string; version: string; included: number; notCarried?: string } | DraftRefusal> {
+  async documentFile(name: string): Promise<DocumentFileRead | DraftRefusal> {
     const problem = draftNameProblem(name);
     if (problem !== undefined) return refusal('bad-name', problem);
     const kept = this.documentRead.get(name);
@@ -2196,7 +2217,7 @@ export class Drafts {
       if (!stored.ok) return stored;
       // An app that names no other document and carries none is saved as it is stored.
       if (!refersOrCarries(stored.value)) {
-        const file = { ok: true as const, text: stored.text, digest: stored.digest, version: stored.version, included: 0 };
+        const file: DocumentFileRead = { ok: true, text: stored.text, digest: stored.digest, version: stored.version, included: 0, designs: 0, catalogs: catalogsUsed(stored.value) };
         this.documentRead.delete(name);
         this.documentRead.set(name, { stamp: before, partFiles: [], file });
         return file;
@@ -2211,12 +2232,14 @@ export class Drafts {
       const definition = written.ok ? written.definition : withoutIncluded(value);
       // Nothing to carry, and nothing carried before: the file as it is stored.
       const text = written.ok && !hasIncluded(definition) && !hasIncluded(value) ? stored.text : documentText(withoutPictureData(definition), this.sizes.definitionFileBytes);
-      const file = {
-        ok: true as const,
+      const file: DocumentFileRead = {
+        ok: true,
         text,
         digest: text === stored.text ? stored.digest : createHash('sha256').update(text, 'utf8').digest('hex'),
         version: stored.version,
         included: written.ok ? written.included : 0,
+        designs: written.ok ? written.designs : 0,
+        catalogs: catalogsUsed(definition),
         ...(written.ok ? {} : { notCarried: terminalText(written.reason, 300) }),
       };
       this.documentRead.delete(name);
@@ -2265,14 +2288,14 @@ export class Drafts {
   }
 
   /** What `documentFile` wrote last, by draft, most recently used last. */
-  private readonly documentRead = new Map<string, { stamp: string; partFiles: string[]; file: { ok: true; text: string; digest: string; version: string; included: number; notCarried?: string } }>();
+  private readonly documentRead = new Map<string, { stamp: string; partFiles: string[]; file: DocumentFileRead }>();
 
   /**
    * The carried form of a draft's definition (`withIncluded`), its parts as
    * the draft finds them, within the setting `maxIncluded` and the bytes of
    * one definition, each copy with the pictures the tools hold for it.
    */
-  private async carriedForm(name: string, value: Record<string, unknown>, parts: Parts, own: ReadonlyMap<string, Uint8Array>): Promise<{ ok: true; definition: Record<string, unknown>; included: number } | { ok: false; reason: string }> {
+  private async carriedForm(name: string, value: Record<string, unknown>, parts: Parts, own: ReadonlyMap<string, Uint8Array>): Promise<{ ok: true; definition: Record<string, unknown>; included: number; designs: number } | { ok: false; reason: string }> {
     const registry = new MemoryRegistry();
     for (const d of parts.drafts) registry.tryAdd(d.definition);
     // The design systems the person keeps beside the drafts, where every look of a draft finds them too.
@@ -2292,7 +2315,7 @@ export class Drafts {
         if (more.size > own.size) written = withIncluded(value, registry, { ...options, pictures: more });
       }
       if (!written.ok) return { ok: false, reason: written.problems[0]?.message ?? 'the apps it includes could not be put in the file' };
-      return { ok: true, definition: written.definition, included: written.carried.filter((c) => c.kind === 'definition').length };
+      return { ok: true, definition: written.definition, included: written.carried.filter((c) => c.kind === 'definition').length, designs: written.carried.filter((c) => c.kind === 'design').length };
     } catch {
       return { ok: false, reason: 'the apps it includes could not be put in the file' };
     }

@@ -3,6 +3,7 @@
  * app (its name, a notification's title and body) is cleaned, cut and
  * quoted here (`quoted`) before it is put into a sentence.
  */
+import { catalogWords, fileHolds } from '@openappdefinition/web';
 import type { ScreenLine } from './types.ts';
 
 /** The caption when a sample answers for the services. */
@@ -16,19 +17,22 @@ export const DOWNLOAD_BUTTON = 'Download';
 export const DOWNLOADED = 'Downloaded. The file holds the app, not what you entered.';
 /**
  * Said in the strip for a few seconds after the chat product saved the
- * app's file: what it holds besides the app. A file that carries copies of
- * the apps it includes says how many; one the tools could not write them
- * into, or one saved without the tools that names an app no copy in it
- * answers, says so and why, since it will not open alone. `name` is the
- * app's name, for what to do instead.
+ * app's file: what it holds besides the app, in the phrases the host's page
+ * and the playground use (`fileHolds`): how many apps it includes and how
+ * many design systems it carries, then, when the app or a copy it carries
+ * uses a catalog other than the format's own, that the file opens where
+ * that catalog is at hand (`catalogWords`). One the tools could not write
+ * the copies into, or one saved without the tools that names an app no copy
+ * in it answers, says so and why instead, since it will not open alone.
+ * `name` is the app's name, for what to do instead.
  */
-export function downloadedWords(holds: { included: number; notCarried?: string; notHanded?: true }, name: unknown = ''): string {
+export function downloadedWords(holds: { included: number; designs?: number; catalogs?: readonly string[]; notCarried?: string; notHanded?: true }, name: unknown = ''): string {
   if (holds.notCarried !== undefined) return `${DOWNLOADED} It does not hold the apps it includes, so it will not open alone: ${quotedReason(holds.notCarried)}.`;
   // Saved from the result's own data, in a chat that does not pass the page's calls to the tools: the page on this computer writes the one file.
   if (holds.notHanded === true) return `${DOWNLOADED} It does not hold the apps it includes, so it will not open alone: this chat cannot hand this page the apps it includes. For one file that holds them, ask in the chat to open ${quoted(name, MAX_NAME)} in your browser and download it there.`;
-  if (holds.included === 1) return 'Downloaded. The file holds the app and the app it includes, not what you entered.';
-  if (holds.included > 1) return `Downloaded. The file holds the app and the ${holds.included} apps it includes, not what you entered.`;
-  return DOWNLOADED;
+  const line = `Downloaded. The file holds ${fileHolds(holds.included, holds.designs ?? 0)}, not what you entered.`;
+  const catalogs = catalogWords(holds.catalogs);
+  return catalogs === '' ? line : `${line} ${catalogs}`;
 }
 
 /** A reason the tools gave, as one line without a closing period of its own. */

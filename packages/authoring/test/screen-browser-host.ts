@@ -125,6 +125,7 @@ window.addEventListener('message', function (e) {
       else post({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: cfg.result });
     }, 50);
   } else if (m.method === 'ui/notifications/size-changed') {
+    if (m.params && typeof m.params.height === 'number') window.__asked = Math.min(m.params.height, max);
     if (window.__mode === 'inline' && m.params && typeof m.params.height === 'number') frame.style.height = Math.min(m.params.height, max) + 'px';
   } else if (m.method === 'ui/request-display-mode') {
     apply(m.params.mode);
@@ -160,6 +161,9 @@ export interface Logged {
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** How long `moveTo` waits, at most, for the frame to take the height it asked for and for the point to stay inside the window. */
+export const AIM_MS = 5000;
 
 export async function until<T>(what: string, cond: () => Promise<T | null | undefined | false> | T | null | undefined | false, limitMs = 15_000): Promise<T> {
   const end = Date.now() + limitMs;
@@ -226,9 +230,16 @@ export interface HostPage {
   focusWindow(): Promise<void>;
   /** Moves the mouse to a point of the host page, outside the frame or in it, as one move. */
   moveOnHost(x: number, y: number): Promise<void>;
-  /** Moves the mouse from where it is, in small steps as a hand moves it, to the point an expression in the frame gives (`{ x, y }` in the frame, or null). */
+  /**
+   * Moves the mouse from where it is, in small steps as a hand moves it, to
+   * the point an expression in the frame gives (`{ x, y }` in the frame, or
+   * null). As a person aims: it waits, for at most `AIM_MS`, until the
+   * frame inline has the height it last asked for, its document fits in it
+   * and the point stays where it is, and fails, saying where, when the point
+   * is never inside the window.
+   */
   moveTo(expression: string, steps?: number): Promise<boolean>;
-  /** A press of the mouse where it is, without moving it: down, then up. A pen presses as a pen. */
+  /** A press of the mouse where it is, without moving it: down, then up. A pen presses as a pen. It fails, saying where, when the mouse is outside the window. */
   pressHere(pointerType?: 'mouse' | 'pen'): Promise<void>;
   /** A real key press, to whatever has the focus; with `text`, the key types it. */
   key(key: string, code: string, keyCode: number, text?: string): Promise<void>;
@@ -466,11 +477,30 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
             await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 });
           },
           async moveTo(expression, steps = 8) {
-            const at = await inFrame<{ x: number; y: number } | null>(expression);
-            if (at === null) return false;
-            const box = await onTop<{ x: number; y: number }>(`(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.left, y: r.top }; })()`);
+            // As a person aims: once the frame has the height it asked for, its document fits in it, and the point stays put inside the window.
+            const end = Date.now() + AIM_MS;
+            let last = '';
+            let to: { x: number; y: number };
+            for (;;) {
+              const at = await inFrame<{ x: number; y: number } | null>(expression);
+              if (at === null) return false;
+              const g = await onTop<{ x: number; y: number; height: number; asked: number | null; inline: boolean; innerWidth: number; innerHeight: number }>(
+                `(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.left, y: r.top, height: r.height, asked: typeof window.__asked === 'number' ? window.__asked : null, inline: window.__mode === 'inline', innerWidth, innerHeight }; })()`,
+              );
+              const fits = await inFrame<boolean>(`(document.scrollingElement || document.documentElement).scrollHeight <= innerHeight + 1`).catch(() => false);
+              to = { x: g.x + at.x, y: g.y + at.y };
+              const inside = to.x >= 0 && to.x < g.innerWidth && to.y >= 0 && to.y < g.innerHeight;
+              const given = !g.inline || g.asked === null || Math.abs(g.height - g.asked) < 1;
+              const now = JSON.stringify([to, Math.round(g.height)]);
+              if (inside && given && fits && now === last) break;
+              if (Date.now() >= end) {
+                if (inside) break;
+                throw new Error(`The point to move to is at ${JSON.stringify({ x: Math.round(to.x), y: Math.round(to.y) })} on the host page, outside its window of ${g.innerWidth}x${g.innerHeight} (the frame from ${Math.round(g.y)}, ${Math.round(g.height)} high): a person cannot reach it there`);
+              }
+              last = now;
+              await sleep(150);
+            }
             const from = mouseAt;
-            const to = { x: box.x + at.x, y: box.y + at.y };
             for (let i = 1; i <= steps; i++) {
               const x = from.x + ((to.x - from.x) * i) / steps;
               const y = from.y + ((to.y - from.y) * i) / steps;
@@ -481,6 +511,8 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
           },
           async pressHere(pointerType = 'mouse') {
             const { x, y } = mouseAt;
+            const win = await onTop<{ w: number; h: number }>('({ w: innerWidth, h: innerHeight })');
+            if (!(x >= 0 && x < win.w && y >= 0 && y < win.h)) throw new Error(`A press: the mouse is at ${JSON.stringify({ x: Math.round(x), y: Math.round(y) })} on the host page, outside its window of ${win.w}x${win.h}: a person cannot press there`);
             await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, pointerType });
             await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, pointerType });
           },

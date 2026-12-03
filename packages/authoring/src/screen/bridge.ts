@@ -63,7 +63,8 @@
  *    state.
  */
 
-import { FLOOR_ASSET_BYTES, carriedCopies, joinAssets } from '@openappdefinition/core';
+import { FLOOR_ASSET_BYTES, carriedCopies, copyKind, joinAssets } from '@openappdefinition/core';
+import { catalogsUsed } from '@openappdefinition/web';
 import { DIGEST, MAX_PART_NAME, MAX_PART_PATH, createCarried } from './carried.ts';
 import type { CarriedPictures } from './carried.ts';
 
@@ -464,6 +465,10 @@ interface SavedDocument {
   text: string;
   /** How many apps the file carries in `included`. */
   included?: number;
+  /** How many design systems the file carries in `included`, as the tools counted them. */
+  designs?: number;
+  /** The catalogs the file needs at hand, as the tools named them: the first two, then a stand-in for each of the others. */
+  catalogs?: string[];
   /** Why the file does not carry the apps the app includes, as the tools said it. */
   notCarried?: string;
 }
@@ -472,6 +477,10 @@ interface SavedDocument {
 export interface SavedHolds {
   /** How many apps it includes the file carries. */
   included: number;
+  /** How many design systems the file carries. */
+  designs?: number;
+  /** The catalogs, other than the format's own, that the app or a copy the file carries uses: no file carries a catalog, so each must be at hand where it opens. */
+  catalogs?: string[];
   /** Why it carries none of them, when the tools could not write them in. */
   notCarried?: string;
   /**
@@ -514,8 +523,33 @@ export function namesUncarried(text: string): boolean {
   return false;
 }
 
+/**
+ * What a definition's text holds besides the app, for a file the page wrote
+ * without the tools' count: how many copies of apps and of design systems it
+ * carries, and the catalogs other than the format's own that the app or a
+ * copy uses (`catalogsUsed`). Nothing for a text that is not a definition.
+ */
+export function holdsOfText(text: string): { included: number; designs: number; catalogs: string[] } {
+  let value: unknown;
+  try {
+    value = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch {
+    return { included: 0, designs: 0, catalogs: [] };
+  }
+  const entries = isPlain(value) && Array.isArray(value['included']) ? (value['included'] as unknown[]) : [];
+  return {
+    included: entries.filter((c) => copyKind(c) === 'definition').length,
+    designs: entries.filter((c) => copyKind(c) === 'design').length,
+    catalogs: catalogsUsed(value),
+  };
+}
+
 /** The longest reason the page takes for a file that does not carry the apps it includes. */
 export const MAX_NOT_CARRIED = 400;
+/** The longest catalog `id` the page takes from the tools: they cut a longer one, and the line shows fewer characters still. */
+const MAX_CATALOG_ID = 160;
+/** The most catalogs the page counts in a file. */
+const MAX_CATALOG_COUNT = 1024;
 /** The most apps a file may carry, as the page takes the count. */
 const MAX_CARRIED_COUNT = 1024;
 
@@ -523,6 +557,18 @@ interface Pending {
   method: string;
   timer: unknown;
   done(answer: Answer): void;
+}
+
+/**
+ * The catalogs an answer of `app_document` names, as the page takes them: at
+ * most the first two `id`s, each a string of at most `MAX_CATALOG_ID`
+ * characters, then a stand-in for each of the `more` others, which the line
+ * counts and never shows. Anything else is taken as no catalog.
+ */
+export function catalogsOfAnswer(shown: unknown, more: unknown): string[] {
+  if (!Array.isArray(shown) || shown.length === 0 || shown.length > 2 || !shown.every((c) => typeof c === 'string' && c.length > 0 && c.length <= MAX_CATALOG_ID)) return [];
+  const others = typeof more === 'number' && Number.isSafeInteger(more) && more > 0 && more <= MAX_CATALOG_COUNT && shown.length === 2 ? more : 0;
+  return [...(shown as string[]), ...Array.from({ length: others }, () => '…')];
 }
 
 /** Starts the conversation with the host: sends `ui/initialize` at once. */
@@ -888,7 +934,7 @@ export function createBridge(options: BridgeOptions): Bridge {
    */
   async function documentOfTools(): Promise<SavedDocument | undefined> {
     for (let attempt = 0; attempt < 2; attempt++) {
-      let first: { name: string; version: string; digest: string; total: number; included: number; notCarried?: string } | undefined;
+      let first: { name: string; version: string; digest: string; total: number; included: number; designs: number; catalogs: string[]; notCarried?: string } | undefined;
       let text = '';
       let changed = false;
       for (let part = 0; part < MAX_DOCUMENT_PARTS; part++) {
@@ -904,8 +950,10 @@ export function createBridge(options: BridgeOptions): Bridge {
         const count = sc['included'];
         const reason = sc['notCarried'];
         const included = typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 && count <= MAX_CARRIED_COUNT ? count : 0;
+        const designs = typeof sc['designs'] === 'number' && Number.isSafeInteger(sc['designs']) && sc['designs'] >= 0 && sc['designs'] <= MAX_CARRIED_COUNT + 1 ? sc['designs'] : 0;
+        const catalogs = catalogsOfAnswer(sc['catalogs'], sc['moreCatalogs']);
         const notCarried = typeof reason === 'string' && reason.length > 0 && reason.length <= MAX_NOT_CARRIED ? reason : undefined;
-        if (first === undefined) first = { name, version, digest, total, included, ...(notCarried === undefined ? {} : { notCarried }) };
+        if (first === undefined) first = { name, version, digest, total, included, designs, catalogs, ...(notCarried === undefined ? {} : { notCarried }) };
         else if (first.name !== name || first.version !== version || first.digest !== digest || first.total !== total) {
           changed = true;
           break;
@@ -917,7 +965,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       if (changed) continue;
       if (first === undefined || text.length !== first.total) return undefined;
       if ((await sha256Hex(text)) !== first.digest) return undefined;
-      return { name: first.name, text, included: first.included, ...(first.notCarried === undefined ? {} : { notCarried: first.notCarried }) };
+      return { name: first.name, text, included: first.included, designs: first.designs, catalogs: first.catalogs, ...(first.notCarried === undefined ? {} : { notCarried: first.notCarried }) };
     }
     return undefined;
   }
@@ -980,16 +1028,6 @@ export function createBridge(options: BridgeOptions): Bridge {
     return { doc: { ...doc, text }, missing };
   }
 
-  /** How many copies of apps a definition's text carries in `included`, for a document the tools did not count. */
-  function carriedCount(text: string): number {
-    try {
-      const value = JSON.parse(text) as unknown;
-      const included = isPlain(value) ? value['included'] : undefined;
-      return Array.isArray(included) ? included.filter((c) => isPlain(c) && hasOwn(c, 'oad')).length : 0;
-    } catch {
-      return 0;
-    }
-  }
 
   /** The assets a definition's text names without their picture, for a document the page cannot fill in. */
   function withoutPictures(doc: SavedDocument): number {
@@ -1197,7 +1235,9 @@ export function createBridge(options: BridgeOptions): Bridge {
         const whole = viaTools ? await withPictures(read) : { doc: read, missing: withoutPictures(read) };
         const doc = whole.doc;
         missingPictures = whole.missing;
-        savedHolds = { included: doc.included ?? carriedCount(doc.text), ...(doc.notCarried === undefined ? {} : { notCarried: doc.notCarried }), ...(!viaTools && namesUncarried(doc.text) ? { notHanded: true as const } : {}) };
+        // What the file holds: as the tools counted it, or worked out from the file the page wrote.
+        const counted = viaTools ? { included: doc.included ?? 0, designs: doc.designs ?? 0, catalogs: doc.catalogs ?? [] } : holdsOfText(doc.text);
+        savedHolds = { ...counted, ...(doc.notCarried === undefined ? {} : { notCarried: doc.notCarried }), ...(!viaTools && namesUncarried(doc.text) ? { notHanded: true as const } : {}) };
         try {
           gathered?.();
         } catch {

@@ -35,9 +35,14 @@ function savedState(dir: string): string {
 
 const example = (name: string): Record<string, unknown> => JSON.parse(guideExamples().find((e) => e.name === name)!.definition) as Record<string, unknown>;
 
+/** How long each `create_app` of the model's process took, in order, for a test that gave up waiting on a frame. */
+const took: string[] = [];
+
 async function create(m: Served, name: string, definition: Record<string, unknown>, sample?: Record<string, unknown>): Promise<DrawnCall> {
   const args = { name, definition, ...(sample === undefined ? {} : { sample }), intent: `The app ${name}` };
+  const started = Date.now();
   const result = await m.call('create_app', args);
+  took.push(`create_app ${name} took ${Date.now() - started} ms`);
   assert.equal(result.isError, undefined, textOf(result));
   return { tool: 'create_app', args, result };
 }
@@ -55,9 +60,16 @@ test('a part in the chat: the frame draws the part\'s view inside the parent, a 
     const drawn = await create(m, 'gift-fund', gift);
     assert.ok((drawn.result.structuredContent?.['included'] as unknown[] | undefined)?.length === 1, 'the part travels with the parent');
     const page = await chat.conversation(u);
+    const drawnAt = Date.now();
     const f = await page.draw(drawn);
-    await f.waitText('40 dollars to go.', 40_000);
-    t.diagnostic(`the frame shows (load ${load()}): ${(await f.text()).slice(0, 300)}`);
+    try {
+      await f.waitText('40 dollars to go.', 40_000);
+    } catch (e) {
+      // What the frame held and sent, and how long each call took, says which step did not happen: a frame that starts late, or one that never asks.
+      t.diagnostic(`the first frame did not show the app (load ${load()}); the model's process: ${took.join(', ')}; ms from a mark 1000 ms before the frame was drawn:\n${await f.explain(drawnAt - 1000)}`);
+      throw e;
+    }
+    t.diagnostic(`the frame shows, ${Date.now() - drawnAt} ms after it was drawn (load ${load()}; ${took.join(', ')}): ${(await f.text()).slice(0, 300)}`);
     assert.ok((await f.text()).includes('2 weeks to go at 20 dollars a week.'), 'the parent reads the part\'s state');
     await page.settle();
     await f.press("Save this week's 20 dollars");

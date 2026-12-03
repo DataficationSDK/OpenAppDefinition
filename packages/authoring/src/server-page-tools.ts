@@ -436,7 +436,7 @@ const SYSTEM_CLOCK: HoldClock = {
 };
 
 /** A draft's definition file as `Drafts.documentFile` gives it. */
-export type DocumentFile = { ok: true; text: string; digest: string; version: string; included?: number; notCarried?: string } | { ok: false; code: string; message: string };
+export type DocumentFile = { ok: true; text: string; digest: string; version: string; included?: number; designs?: number; catalogs?: readonly string[]; notCarried?: string } | { ok: false; code: string; message: string };
 
 /** Where a draft's pictures are found, as `Drafts.pagePictures` gives it. */
 export type DraftPictures = { ok: true; definition: Record<string, unknown>; parts: Parts; source: AssetSource } | { ok: false; code: string; message: string };
@@ -701,8 +701,13 @@ export function createPageTools(options: PageToolsOptions): PageTools {
         if (from > file.text.length) return { result: refused('bad-message', 'The app changed while it was being saved. Try again.'), app, idle: false };
         const text = documentPart(file.text, from, MAX_DOCUMENT_PART_CHARS - DOCUMENT_PART_REST);
         const name = `${app}.oad.json`;
-        // How many apps the file carries, or why it could not carry them: for the line the page says after the press.
-        const holds = { ...(file.included === undefined || file.included === 0 ? {} : { included: file.included }), ...(file.notCarried === undefined ? {} : { notCarried: file.notCarried }) };
+        // What the file holds (how many apps and design systems it carries, the catalogs it needs at hand), or why it could not carry the apps: for the line the page says after the press.
+        const holds = {
+          ...(file.included === undefined || file.included === 0 ? {} : { included: file.included }),
+          ...(file.designs === undefined || file.designs === 0 ? {} : { designs: file.designs }),
+          ...catalogsShown(file.catalogs),
+          ...(file.notCarried === undefined ? {} : { notCarried: file.notCarried }),
+        };
         return { result: answered("A part of the app's definition file is in the data of this result.", { name, version: file.version, digest: file.digest, total: file.text.length, from, text, more: from + text.length < file.text.length, ...holds }), app, idle: false };
       }
     }
@@ -739,6 +744,23 @@ export function createPageTools(options: PageToolsOptions): PageTools {
       holds.clear();
     },
   };
+}
+
+/** The longest catalog `id` an answer of `app_document` names; a longer one is cut, still longer than the page shows. */
+export const MAX_SHOWN_CATALOG = 160;
+
+/**
+ * The catalogs a saved file needs at hand, as an answer of `app_document`
+ * names them: the first two `id`s, which the page shows, each cut at
+ * `MAX_SHOWN_CATALOG` characters, and how many more there are, which it
+ * counts. Nothing for none. The answer stays within the room it has
+ * besides the part's text however many catalogs the app uses.
+ */
+export function catalogsShown(catalogs: readonly string[] | undefined): { catalogs?: string[]; moreCatalogs?: number } {
+  const ids = (catalogs ?? []).filter((c) => typeof c === 'string' && c !== '');
+  if (ids.length === 0) return {};
+  const shown = ids.slice(0, 2).map((c) => (c.length > MAX_SHOWN_CATALOG ? c.slice(0, MAX_SHOWN_CATALOG) : c));
+  return ids.length > 2 ? { catalogs: shown, moreCatalogs: ids.length - 2 } : { catalogs: shown };
 }
 
 /**

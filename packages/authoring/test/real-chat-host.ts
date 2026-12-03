@@ -28,6 +28,23 @@ export { until };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** How long a press waits, at most, for the frame to take the height it asked for and for its button to stay inside the window. */
+export const AIM_MS = 5000;
+
+/** Whether a frame's document fits in its window, so that nothing in it is scrolled out of sight by its own size. */
+const FITS = `(document.scrollingElement || document.documentElement).scrollHeight <= innerHeight + 1`;
+
+/** What the chat page draws at a point of its window over frame `index`: null when it is the frame itself, else what covers it there (the chat's own text field, say). */
+const COVER = (index: number, x: number, y: number) =>
+  `(() => { const f = document.querySelectorAll('iframe')[${index}]; const e = document.elementFromPoint(${x}, ${y}); if (e === f) return null; return e === null ? 'nothing of the chat page' : 'the chat page\\'s ' + e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (e === document.documentElement || e === document.body ? ' (outside the frame)' : ''); })()`;
+
+/** Listens, in a frame, for what of the next press reaches its document: each event's type, whether it is the person's own, its target, and whether something stopped it. */
+const HEARD = `(() => { window.__heard = []; window.__heardFrom = Date.now(); if (window.__heardOn) return true; window.__heardOn = true; const name = (e) => { const p = e.composedPath ? e.composedPath()[0] : e.target; return p && p.tagName ? p.tagName.toLowerCase() + ' ' + JSON.stringify((p.innerText || p.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40)) : String(p); }; for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) { window.addEventListener(type, (e) => { if (window.__heard.length < 20) window.__heard.push({ type, ms: Date.now() - window.__heardFrom, trusted: e.isTrusted, on: name(e) }); }, { capture: true }); window.addEventListener(type, (e) => { if (window.__heard.length < 20 && e.defaultPrevented) window.__heard.push({ type: type + ' stopped', ms: Date.now() - window.__heardFrom }); }); } return true; })()`;
+
+/** Whether the button with this label, or a part of it, is what is drawn at a point of the frame, and what is drawn there. */
+const UNDER = (x: number, y: number, label: string) =>
+  `(() => { let e = document.elementFromPoint(${x}, ${y}); while (e && e.shadowRoot) { const inner = e.shadowRoot.elementFromPoint(${x}, ${y}); if (!inner || inner === e) break; e = inner; } const t = (b) => (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim(); let b = e; while (b && !(b.matches && b.matches('button, [role=button]'))) b = b.parentElement || (b.getRootNode && b.getRootNode().host) || null; return { on: b !== null && t(b) === ${JSON.stringify(label)}, what: e === null ? 'nothing' : e.tagName.toLowerCase() + ' ' + JSON.stringify(t(e).slice(0, 60)) }; })()`;
+
 export interface Logged {
   from: 'host' | 'page';
   at: number;
@@ -53,9 +70,9 @@ export interface Frame {
   readonly index: number;
   text(): Promise<string>;
   waitText(part: string, limitMs?: number): Promise<string>;
-  /** A real press on the visible button with this label. */
+  /** A real press on the visible button with this label, aimed as `moveTo` aims. */
   press(label: string): Promise<void>;
-  /** A real press at the point an expression in the frame gives, or false when it gives null. */
+  /** A real press at the point an expression in the frame gives, aimed as `moveTo` aims, or false when it gives null. */
   pressAt(expression: string): Promise<boolean>;
   type(text: string): Promise<void>;
   inFrame<T>(expression: string): Promise<T>;
@@ -68,11 +85,23 @@ export interface Frame {
   state(): Promise<FrameState>;
   /** The frame element's height in the conversation. */
   height(): Promise<number>;
-  /** Moves the mouse, in steps, from where it is onto the visible button with this label; false when there is none. */
+  /**
+   * Moves the mouse, in steps, from where it is onto the visible button with
+   * this label; false when there is none. As a person aims: it waits, for at
+   * most `AIM_MS`, until the frame has the height it last asked for, its
+   * document fits in it and the button stays where it is, scrolling the chat
+   * as needed, and fails, saying where the button was and where the window
+   * ended, when the button is never inside the window.
+   */
   moveTo(label: string): Promise<boolean>;
-  /** A real press where the mouse is now, without moving it. */
+  /**
+   * A real press where the mouse is now, without moving it. It fails, saying
+   * where, when the mouse is outside the window, or when the button the last
+   * `moveTo` aimed at is no longer under it: a person does not press where
+   * the button was.
+   */
   pressHere(): Promise<void>;
-  /** Where the visible button with this label is, in the chat page's viewport, after the chat page is scrolled to show it. */
+  /** Where the visible button with this label is, in the chat page's viewport, aimed as `moveTo` aims. */
   pointAt(label: string): Promise<{ x: number; y: number }>;
   /** A command of the browser's input to the chat page, as a keyboard or a mouse sends it. */
   input(method: string, params: Record<string, unknown>): Promise<unknown>;
@@ -211,6 +240,7 @@ window.addEventListener('message', function (e) {
     rec.givenAt = Date.now();
     post(rec, { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: cfg.result });
   } else if (m.method === 'ui/notifications/size-changed') {
+    if (m.params && typeof m.params.height === 'number') rec.asked = Math.min(m.params.height, 5000);
     if (m.params && typeof m.params.height === 'number') rec.el.style.height = Math.min(m.params.height, 5000) + 'px';
   } else if (m.method === 'ui/request-display-mode') {
     post(rec, { jsonrpc: '2.0', id: m.id, result: { mode: 'inline' } });
@@ -251,6 +281,10 @@ const TEXT = `(() => { const out = []; const walk = (n) => { for (const c of n.c
 const FIND = (label: string) =>
   `(() => { const all = []; const walk = (n) => { for (const c of n.querySelectorAll('*')) { all.push(c); if (c.shadowRoot) walk(c.shadowRoot); } }; walk(document); const want = ${JSON.stringify(label)}; const t = (b) => (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim(); const b = all.find((b) => b.matches('button, [role=button]') && !b.disabled && t(b) === want && b.getClientRects().length > 0); if (!b) return null; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`;
 const STATE = `(() => { const root = document.querySelector('.oad-screen'); const cap = document.querySelector('.oad-screen-caption'); const region = document.querySelector('.oad-screen-app'); let stripOnTop = null; if (cap && !cap.hidden) { const r = cap.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + 4, r.top + r.height / 2); stripOnTop = hit !== null && cap.contains(hit); } return { rootHeight: root ? root.getBoundingClientRect().height : null, mode: root ? root.getAttribute('data-mode') : null, display: root ? root.getAttribute('data-display') : null, caption: cap && !cap.hidden ? cap.textContent : null, stripOnTop, regionScrolls: region ? region.scrollHeight > region.clientHeight + 1 : null, innerHeight: window.innerHeight, violations: window.__violations || [], scriptsByAddress: [...document.querySelectorAll('script')].filter((e) => e.hasAttribute('src')).map((e) => e.getAttribute('src')), loaded: performance.getEntriesByType('resource').map((e) => e.name) }; })()`;
+
+// What is drawn at a point of the frame (in its own coordinates), shadow roots included: the element and the start of its text, and how far the frame's document is scrolled.
+const HIT = (x: number, y: number) =>
+  `(() => { let e = document.elementFromPoint(${x}, ${y}); while (e && e.shadowRoot) { const inner = e.shadowRoot.elementFromPoint(${x}, ${y}); if (!inner || inner === e) break; e = inner; } const what = e === null ? 'nothing' : e.tagName.toLowerCase() + (e.className && typeof e.className === 'string' ? '.' + e.className.split(' ')[0] : '') + ' ' + JSON.stringify((e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60)); return what + ', the frame scrolled by ' + Math.round(scrollY); })()`;
 
 // Whether the frame's document is visible and has the focus, and what a new observer of sight says of it within two seconds.
 const SIGHT = `(async () => { const io = await new Promise((resolve) => { if (typeof IntersectionObserver !== 'function') { resolve('no observer'); return; } const o = new IntersectionObserver((es) => { o.disconnect(); const e = es[es.length - 1]; resolve(e ? { intersecting: e.isIntersecting, ratio: Number(e.intersectionRatio.toFixed(3)), root: e.rootBounds ? [Math.round(e.rootBounds.width), Math.round(e.rootBounds.height)] : null } : 'no entry'); }); o.observe(document.documentElement); setTimeout(() => resolve('no entry within 2 s'), 2000); }); return JSON.stringify({ visibility: document.visibilityState, focus: document.hasFocus(), innerHeight, observer: io }); })()`;
@@ -556,20 +590,70 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
             const toPage = async (at: { x: number; y: number }): Promise<{ x: number; y: number }> => {
               return onTop<{ x: number; y: number }>(`(() => { const f = document.querySelectorAll('iframe')[${index}]; let r = f.getBoundingClientRect(); const y = r.top + ${at.y}; if (y < 20 || y > innerHeight - 20) { window.scrollBy(0, y - innerHeight / 2); r = f.getBoundingClientRect(); } return { x: r.left + ${at.x}, y: r.top + ${at.y} }; })()`);
             };
+            /** Where the last `moveTo` of this frame pointed, and the frame's place then, for `pressHere` and `explain`. */
+            let pointed: { label: string; inFrame: { x: number; y: number }; onPage: { x: number; y: number }; at: number; frame: string } | undefined;
+            /** The frame's place in the chat page and the height it last asked for, as the chat page holds them. */
+            const geometry = () =>
+              onTop<{ left: number; top: number; bottom: number; height: number; asked: number | null; innerWidth: number; innerHeight: number; scrollY: number }>(
+                `(() => { const rec = window.__frames[${index}]; const r = rec.el.getBoundingClientRect(); return { left: r.left, top: r.top, bottom: r.bottom, height: r.height, asked: typeof rec.asked === 'number' ? rec.asked : null, innerWidth, innerHeight, scrollY }; })()`,
+              );
+            const placeText = (g: Awaited<ReturnType<typeof geometry>>) => JSON.stringify({ top: Math.round(g.top), bottom: Math.round(g.bottom), asked: g.asked, innerHeight: g.innerHeight, scrollY: Math.round(g.scrollY) });
+            /**
+             * Where to press what `expression` finds in the frame, as a person
+             * aims: the frame has the height it last asked for and its document
+             * fits in it (so the frame will not grow and move what it shows),
+             * the point is inside the chat's window after scrolling, and it is
+             * the same twice in a row. Waits for that for at most `AIM_MS`;
+             * then a point inside the window is taken as it is. Null when the
+             * expression finds nothing; an error that says where the point was
+             * when it never is inside the window.
+             */
+            const aim = async (expression: string, what: string): Promise<{ inFrame: { x: number; y: number }; onPage: { x: number; y: number }; place: string } | null> => {
+              const end = Date.now() + AIM_MS;
+              let last = '';
+              for (;;) {
+                const at = await inFrame<{ x: number; y: number } | null>(expression);
+                if (at === null) return null;
+                const onPage = await toPage(at);
+                const g = await geometry();
+                const fits = await inFrame<boolean>(FITS).catch(() => false);
+                const given = g.asked === null || Math.abs(g.height - g.asked) < 1;
+                const inside = onPage.x >= 0 && onPage.x < g.innerWidth && onPage.y >= 0 && onPage.y < g.innerHeight;
+                // The chat draws things of its own over the conversation (its text field at the window's bottom): a point under one is not the frame's.
+                const covered = inside ? await onTop<string | null>(COVER(index, onPage.x, onPage.y)) : null;
+                const now = JSON.stringify([onPage, Math.round(g.top), Math.round(g.height)]);
+                if (inside && covered === null && given && fits && now === last) return { inFrame: at, onPage, place: placeText(g) };
+                if (Date.now() >= end) {
+                  if (inside && covered === null) return { inFrame: at, onPage, place: placeText(g) };
+                  const where = `${what} in frame ${index} is at ${JSON.stringify({ x: Math.round(onPage.x), y: Math.round(onPage.y) })} on the chat page`;
+                  throw new Error(covered !== null ? `${where}, under ${covered} (the frame ${placeText(g)}): a person cannot press it there` : `${where}, outside its window of ${g.innerWidth}x${g.innerHeight} (the frame ${placeText(g)}, its document ${fits ? 'fits in it' : 'is taller than it'}): a person cannot press it there`);
+                }
+                // As a person scrolls the chat to bring a covered button into the clear: to the middle of the window.
+                if (covered !== null) await onTop(`window.scrollBy(0, ${Math.round(onPage.y - g.innerHeight / 2)})`);
+                last = now;
+                await sleep(150);
+              }
+            };
+            /** Fails, saying where, when a point of the chat page is outside its window or under something the chat draws over the frame. */
+            const inWindow = async (p: { x: number; y: number }, what: string): Promise<void> => {
+              const g = await geometry();
+              const at = JSON.stringify({ x: Math.round(p.x), y: Math.round(p.y) });
+              if (!(p.x >= 0 && p.x < g.innerWidth && p.y >= 0 && p.y < g.innerHeight)) throw new Error(`${what}: the mouse is at ${at} on the chat page, outside its window of ${g.innerWidth}x${g.innerHeight} (frame ${index} ${placeText(g)}): a person cannot press there`);
+              const covered = await onTop<string | null>(COVER(index, p.x, p.y));
+              if (covered !== null && !covered.endsWith('(outside the frame)')) throw new Error(`${what}: the mouse is at ${at} on the chat page, under ${covered} (frame ${index} ${placeText(g)}): a press there does not reach the frame`);
+            };
             const frame: Frame = {
               index,
               text,
               waitText: (part, limitMs = 15_000) => until(`frame ${index} to show ${JSON.stringify(part)}`, async () => ((await text()).includes(part) ? text() : null), limitMs),
               async press(label) {
-                const at = await until(`a button "${label}" in frame ${index}`, () => inFrame<{ x: number; y: number } | null>(FIND(label)), 8000);
-                const p = await toPage(at);
-                await mouse(p.x, p.y);
+                const aimed = await until(`a button "${label}" in frame ${index}`, () => aim(FIND(label), `The button "${label}"`), 8000);
+                await mouse(aimed.onPage.x, aimed.onPage.y);
               },
               async pressAt(expression) {
-                const at = await inFrame<{ x: number; y: number } | null>(expression);
-                if (at === null) return false;
-                const p = await toPage(at);
-                await mouse(p.x, p.y);
+                const aimed = await aim(expression, 'The point to press');
+                if (aimed === null) return false;
+                await mouse(aimed.onPage.x, aimed.onPage.y);
                 return true;
               },
               async type(t) {
@@ -583,15 +667,31 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
               state: () => inFrame<FrameState>(STATE),
               height: () => onTop<number>(`document.querySelectorAll('iframe')[${index}].getBoundingClientRect().height`),
               async moveTo(label) {
-                const at = await inFrame<{ x: number; y: number } | null>(FIND(label));
-                if (at === null) return false;
-                await glide(await toPage(at));
+                const aimed = await aim(FIND(label), `The button "${label}"`);
+                if (aimed === null) return false;
+                pointed = { label, inFrame: aimed.inFrame, onPage: aimed.onPage, at: Date.now(), frame: aimed.place };
+                await glide(aimed.onPage);
                 return true;
               },
-              pressHere,
+              async pressHere() {
+                const p = mouseAt;
+                await inWindow(p, `A press in frame ${index}`);
+                if (pointed !== undefined && pointed.onPage.x === p.x && pointed.onPage.y === p.y) {
+                  // The button the mouse was brought to is still what is drawn under it: the frame did not move it away since.
+                  const g = await geometry();
+                  const under = await inFrame<{ on: boolean; what: string }>(UNDER(p.x - g.left, p.y - g.top, pointed.label));
+                  if (!under.on) {
+                    throw new Error(`The button "${pointed.label}" in frame ${index} moved after the mouse reached it: the mouse is at ${JSON.stringify({ x: Math.round(p.x), y: Math.round(p.y) })} on the chat page, over ${under.what}; when it was aimed the frame was ${pointed.frame}, now ${placeText(g)}. A person does not press where the button was.`);
+                  }
+                }
+                // What of the press reaches the frame's document, for `explain`.
+                await inFrame(HEARD).catch(() => undefined);
+                await onTop(HEARD).catch(() => undefined);
+                await pressHere();
+              },
               async pointAt(label) {
-                const at = await until(`a button "${label}" in frame ${index}`, () => inFrame<{ x: number; y: number } | null>(FIND(label)), 8000);
-                return toPage(at);
+                const aimed = await until(`a button "${label}" in frame ${index}`, () => aim(FIND(label), `The button "${label}"`), 8000);
+                return aimed.onPage;
               },
               input: (method, params) => send(method, params),
               markup: () => inFrame<string>(MARKUP),
@@ -601,6 +701,15 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
                 out.push(`frame ${index} text: ${await text().catch((e: Error) => `(could not be read: ${e.message})`)}`);
                 out.push(`frame ${index} in the chat page: ${await onTop<string>(`(() => { const f = document.querySelectorAll('iframe')[${index}]; const r = f.getBoundingClientRect(); return JSON.stringify({ top: Math.round(r.top), bottom: Math.round(r.bottom), innerHeight, scrollY, visibility: document.visibilityState }); })()`).catch((e: Error) => e.message)}`);
                 out.push(`frame ${index} as its document sees itself: ${await inFrame<string>(SIGHT).catch((e: Error) => e.message)}`);
+                out.push(`what the frame's document received of the last press: ${await inFrame<string>(`JSON.stringify(window.__heard || 'nothing was listened for')`).catch((e: Error) => e.message)}; the chat page: ${await onTop<string>(`JSON.stringify(window.__heard || 'nothing was listened for')`).catch((e: Error) => e.message)}`);
+                if (pointed !== undefined) out.push(`the last move went to ${JSON.stringify(pointed.label)} at ${at(pointed.at)}: ${JSON.stringify(pointed.inFrame)} in the frame, ${JSON.stringify(pointed.onPage)} on the chat page, when the frame was ${pointed.frame}`);
+                const place = await onTop<{ left: number; top: number; width: number; height: number }>(`(() => { const r = document.querySelectorAll('iframe')[${index}].getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; })()`).catch(() => undefined);
+                if (place !== undefined) {
+                  const fx = Math.round(mouseAt.x - place.left);
+                  const fy = Math.round(mouseAt.y - place.top);
+                  const inside = fx >= 0 && fy >= 0 && fx <= place.width && fy <= place.height;
+                  out.push(`the mouse is at ${JSON.stringify(mouseAt)} on the chat page: ${inside ? `in the frame at ${JSON.stringify({ x: fx, y: fy })}, over ${await inFrame<string>(HIT(fx, fy)).catch((e: Error) => e.message)}` : `outside the frame, ${JSON.stringify({ x: fx, y: fy })} from its corner`}`);
+                }
                 const logged = await log().catch(() => [] as Logged[]);
                 out.push(`frame ${index} messages (${logged.length}), ms from the mark:`);
                 for (const l of logged) {
