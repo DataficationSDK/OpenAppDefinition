@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createBridge, DOWNLOAD_WINDOW_MS, HANDLE_KEY } from '../src/screen/bridge.ts';
+import { createBridge, DOWNLOAD_WINDOW_MS, HANDLE_KEY, namesUncarried } from '../src/screen/bridge.ts';
 import type { Bridge } from '../src/screen/bridge.ts';
 import { GATHERING_MS, SAID_MS } from '../src/screen/frame-run.ts';
 import { CAPTION_LIVE, CAPTION_SAMPLED, DOWNLOAD_GATHERING, DOWNLOADED, NOT_DOWNLOADED, downloadedWithout } from '../src/screen/words.ts';
@@ -378,4 +378,39 @@ test('a save that takes more than a moment says so on the button until the file 
   assert.equal(captionText(p), downloadedWithout(1));
   assert.equal(downloadedWithout(1), 'Downloaded, but one picture could not be read, so the file lacks it.');
   assert.equal(downloadedWithout(2), 'Downloaded, but 2 pictures could not be read, so the file lacks them.');
+});
+
+test('saved without the tools, a definition that names an app it includes and no copy in the file answers is said not to open alone, with what to do instead; one that includes nothing keeps its line', async (t) => {
+  const { serverTools: _none, ...noTools } = ALL_CAPABILITIES;
+  const leaf = { oad: '0.2', id: 'com.example.leaf', version: '1.0.0' };
+  const includes = { oad: '0.2', id: 'com.example.tasks', version: '3.0.0', uses: { definitions: { leaf: { id: 'com.example.leaf', version: '^1.0.0' } } }, parts: { leaf: { definition: 'leaf' } } };
+  const p = await livePage(t, { caps: noTools, data: screenData({ definition: includes, included: [leaf] }) });
+  await pass(p, 20);
+  trustedClick(p.button('Download')!);
+  await pass(p);
+  assert.equal(p.calls().length, 0, 'no tool is called');
+  const saved = (downloads(p.host)[0]!.params!['contents'] as { resource: { text: string } }[])[0]!.resource.text;
+  assert.equal(saved, `${JSON.stringify(includes, null, 2)}\n`, 'the definition its result held, and nothing else');
+  p.host.answer('ui/download-file', {});
+  await pass(p);
+  assert.equal(captionText(p), 'Downloaded. The file holds the app, not what you entered. It does not hold the apps it includes, so it will not open alone: this chat cannot hand this page the apps it includes. For one file that holds them, ask in the chat to open "tasks" in your browser and download it there.');
+
+  // What the page counts as answered: a copy the file carries that fits, also for a reference of a copy; never the format's own documents.
+  assert.equal(namesUncarried(JSON.stringify(includes)), true);
+  assert.equal(namesUncarried(JSON.stringify({ ...includes, included: [leaf] })), false);
+  assert.equal(namesUncarried(JSON.stringify({ ...includes, included: [{ ...leaf, version: '2.0.0' }] })), true, 'a copy of a version that does not fit');
+  assert.equal(namesUncarried(JSON.stringify({ ...includes, included: [{ ...leaf, uses: { definitions: { more: { id: 'com.example.more', version: '^1.0.0' } } } }] })), true, 'a reference of a copy that no copy answers');
+  assert.equal(namesUncarried(JSON.stringify({ oad: '0.2', id: 'com.example.x', version: '1.0.0', uses: { definitions: { own: { id: 'org.openappdefinition.thing', version: '^1.0.0' } } } })), false);
+  assert.equal(namesUncarried(JSON.stringify({ oad: '0.2', id: 'com.example.x', version: '1.0.0' })), false);
+  assert.equal(namesUncarried('not JSON'), false);
+
+  // An app that includes nothing keeps today's line to the letter.
+  const alone = await livePage(t, { caps: noTools });
+  await pass(alone, 20);
+  trustedClick(alone.button('Download')!);
+  await pass(alone);
+  alone.host.answer('ui/download-file', {});
+  await pass(alone);
+  assert.equal(captionText(alone), DOWNLOADED);
+  assert.equal(DOWNLOADED, 'Downloaded. The file holds the app, not what you entered.');
 });

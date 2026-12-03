@@ -805,6 +805,7 @@ Options:
                           sample-data.json beside the definition, when present)
   --no-sample             use no sample document
 ${SOURCE_OPTIONS}
+${MAX_INCLUDED_OPTION}
   --as <id>               whose screen to look at (default: the owner)
   --person <id>[:<name>[:<role,role>]]
                           someone who shares the app, the owner first

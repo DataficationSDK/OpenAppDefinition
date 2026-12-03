@@ -18,10 +18,14 @@ export const DOWNLOADED = 'Downloaded. The file holds the app, not what you ente
  * Said in the strip for a few seconds after the chat product saved the
  * app's file: what it holds besides the app. A file that carries copies of
  * the apps it includes says how many; one the tools could not write them
- * into says so and why, since it will not open alone.
+ * into, or one saved without the tools that names an app no copy in it
+ * answers, says so and why, since it will not open alone. `name` is the
+ * app's name, for what to do instead.
  */
-export function downloadedWords(holds: { included: number; notCarried?: string }): string {
+export function downloadedWords(holds: { included: number; notCarried?: string; notHanded?: true }, name: unknown = ''): string {
   if (holds.notCarried !== undefined) return `${DOWNLOADED} It does not hold the apps it includes, so it will not open alone: ${quotedReason(holds.notCarried)}.`;
+  // Saved from the result's own data, in a chat that does not pass the page's calls to the tools: the page on this computer writes the one file.
+  if (holds.notHanded === true) return `${DOWNLOADED} It does not hold the apps it includes, so it will not open alone: this chat cannot hand this page the apps it includes. For one file that holds them, ask in the chat to open ${quoted(name, MAX_NAME)} in your browser and download it there.`;
   if (holds.included === 1) return 'Downloaded. The file holds the app and the app it includes, not what you entered.';
   if (holds.included > 1) return `Downloaded. The file holds the app and the ${holds.included} apps it includes, not what you entered.`;
   return DOWNLOADED;

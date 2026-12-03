@@ -6,25 +6,64 @@
  *
  * Everything is worked out before anything is written (`planUnpack`), so
  * that a refusal changes nothing. It never writes over other content: a
- * draft that already has a copy's id and version with an equal digest is
- * reused, and one with other content refuses the step unless the caller
- * keeps the folder's (`keepExisting`). Before it adds a draft it says which
- * other drafts would then resolve to it, and goes on only when told to
+ * draft that already has a copy's id and version is reused only when it is
+ * the same content, and one with other content refuses the step unless the
+ * caller keeps the folder's (`keepExisting`). Before it adds a draft it says
+ * which other drafts would then resolve to it, and goes on only when told to
  * (`confirm`). A draft's name is made from the copy's id by the rules of a
  * draft name, so it never names a place outside the drafts folder.
+ *
+ * "The same content" is more than an equal digest, since a digest covers
+ * neither the `data` of pictures nor `included`: the draft must also carry
+ * no copies of its own, which it would answer its references from, and hold
+ * the bytes of every picture the copy holds. A picture is the one thing the
+ * copy may give a draft: a picture the draft names and does not hold, whose
+ * bytes the file holds and match the digest the draft's own entry names, is
+ * kept by the tools as every picture that comes in is, and the draft then
+ * holds it. That changes no definition and loses nothing, so the draft is
+ * reused, and the answer says so.
  *
  * The drafts folder has no place of its own for design systems, so a
  * carried design system stays carried: in the app's file when the app names
  * it, and in the file of each new draft that names it.
  */
-import { carriedCopies, digest, maxSatisfying, satisfies, withoutIncluded } from '@openappdefinition/core';
+import { carriedCopies, digest, digestBytesSync, maxSatisfying, satisfies, withoutIncluded } from '@openappdefinition/core';
 import type { CarriedCopy } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
-import { copyWords, includedSize } from './drafts-carried.ts';
+import { assetEntries, assetWords, entryDigest } from './drafts-assets.ts';
+import { andWords, copyWords, includedSize } from './drafts-carried.ts';
 import type { IncludedDraft } from './drafts-parts.ts';
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** Whether a definition carries copies of its own: an `included` that holds anything. */
+function carriesOwnCopies(definition: Record<string, unknown>): boolean {
+  const included = definition['included'];
+  return Array.isArray(included) ? included.length > 0 : included !== undefined;
+}
+
+/** `the picture of the asset "a"`, `the pictures of the assets "a" and "b"`. */
+export function picturesWords(names: readonly string[]): string {
+  const s = names.length === 1 ? '' : 's';
+  return `the picture${s} of the asset${s} ${andWords(names.map(assetWords))}`;
+}
+
+/** How a draft with a copy's id, version and digest differs from the copy: what keeps it from being the same content. */
+export interface SameDigest {
+  /** The assets whose picture the copy holds and the draft does not, and that the tools cannot give it. */
+  without: string[];
+  /** The draft's file carries copies of its own, which it answers its references from. */
+  ownCopies: boolean;
+}
+
+/** What the step knows of pictures: the bytes the file of the draft taken apart holds, and whether a draft holds a picture. */
+export interface PicturesHeld {
+  /** The bytes of the pictures of the file, by digest: the app's own and those of its copies. */
+  bytes: ReadonlyMap<string, Uint8Array>;
+  /** Whether the draft `draft` holds the bytes of the picture with `digest`: in its own file, or kept by the tools. */
+  holds(draft: string, digest: string): Promise<boolean>;
 }
 
 /** What the caller allows the step. */
@@ -46,8 +85,10 @@ export interface Made {
 /** The step worked out: what becomes a draft, what is reused or dropped, and the app as it is kept. */
 export interface UnpackPlan {
   made: Made[];
-  reused: { copy: CarriedCopy; draft: string }[];
-  dropped: { copy: CarriedCopy; draft: string }[];
+  /** Drafts that are the same content as a copy; `added` names the assets whose picture the draft holds from the copy now. */
+  reused: { copy: CarriedCopy; draft: string; added: string[] }[];
+  /** Copies dropped for a draft with other content (`keepExisting`); `same` says how a draft with the copy's digest differs. */
+  dropped: { copy: CarriedCopy; draft: string; same?: SameDigest }[];
   /** The design systems that stay carried, and in whose files. */
   designs: { copy: CarriedCopy; in: string[] }[];
   /** The app's definition as it is kept: without `included`, or with the design systems it names. */
@@ -120,11 +161,49 @@ function chosen<T extends { id: string; version: string; name: string }>(drafts:
 }
 
 /**
+ * How a draft with a copy's id, version and digest differs from the copy,
+ * or undefined when it is the same content. `added` gets the assets whose
+ * picture the draft does not hold and the file does, with bytes that match
+ * the digest the draft's own entry names: the step gives the draft those.
+ */
+async function sameDigestDifference(copy: CarriedCopy, draft: IncludedDraft, held: PicturesHeld, added: string[]): Promise<SameDigest | undefined> {
+  const without: string[] = [];
+  const own = assetEntries(draft.definition);
+  for (const [asset, entry] of Object.entries(assetEntries(copy.document))) {
+    const d = entryDigest(entry);
+    const bytes = d === undefined ? undefined : held.bytes.get(d);
+    // A picture the file holds no bytes of is one the copy does not hold either.
+    if (d === undefined || bytes === undefined || (await held.holds(draft.name, d))) continue;
+    if (entryDigest(own[asset]) === d && digestBytesSync(bytes) === d) added.push(asset);
+    else without.push(asset);
+  }
+  const ownCopies = carriesOwnCopies(draft.definition);
+  return without.length === 0 && !ownCopies ? undefined : { without, ownCopies };
+}
+
+/** Why a draft with the copy's id, version and digest is not taken for it, after "the draft X is that id and version too". */
+function sameDigestWords(name: string, same: SameDigest): string {
+  const but: string[] = [];
+  if (same.without.length > 0) but.push(`it is without ${picturesWords(same.without)}, which the copy holds`);
+  if (same.ownCopies) but.push(`its file carries copies of its own and it answers its references from them, not from the copies the file of "${name}" carries`);
+  return `with the same digest as the copy, but ${but.join(', and ')}`;
+}
+
+/** The end of the line for a copy dropped for a draft with its digest that differs (`keepExisting`), after "now runs with the draft X that was there". */
+export function keptSameDigestWords(same: SameDigest): string {
+  const which: string[] = [];
+  if (same.without.length > 0) which.push(`is without ${picturesWords(same.without)}`);
+  if (same.ownCopies) which.push('answers its references from the copies its own file carries');
+  return `, which has the copy's digest and ${which.join(' and ')}`;
+}
+
+/**
  * Works out taking the draft `name` apart, whose definition is `value`
  * (its pictures taken apart), among `others`, every other draft of the
- * folder as it is now. Nothing is written here.
+ * folder as it is now. `held` says which pictures the file and the drafts
+ * hold. Nothing is written here.
  */
-export async function planUnpack(name: string, value: Record<string, unknown>, others: readonly IncludedDraft[], choices: UnpackChoices, limits: { maxIncluded: number; maxDrafts: number; maxName: number; reserved: ReadonlySet<string>; count: number }): Promise<PlanResult> {
+export async function planUnpack(name: string, value: Record<string, unknown>, others: readonly IncludedDraft[], choices: UnpackChoices, limits: { maxIncluded: number; maxDrafts: number; maxName: number; reserved: ReadonlySet<string>; count: number }, held: PicturesHeld): Promise<PlanResult> {
   const raw = Array.isArray(value['included']) ? (value['included'] as unknown[]) : undefined;
   if (raw === undefined || raw.length === 0) return { ok: false, code: 'no-change', message: `"${name}" carries no copies of other apps in its file, so there is nothing to take apart, and nothing was changed.` };
   // The bound first, so that a file with very many copies is refused before any of them is looked at.
@@ -152,13 +231,15 @@ export async function planUnpack(name: string, value: Record<string, unknown>, o
     const same = others.filter((o) => o.id === copy.id && o.version === copy.version);
     if (same.length > 1) return { ok: false, code: 'exists', message: `The drafts "${same[0]!.name}" and "${same[1]!.name}" are both ${terminalText(copy.id, 120)} ${terminalText(copy.version, 40)}, so which one a copy of it would be is not known, and nothing was changed. Give one of them a higher version with change_app first.` };
     const there = same[0];
-    if (there !== undefined && there.digest === d) {
-      reused.push({ copy, draft: there.name });
-      continue;
-    }
     if (there !== undefined) {
-      if (choices.keepExisting === true) dropped.push({ copy, draft: there.name });
-      else conflicts.push(`the file carries ${copyWords(copy)}, and the draft "${there.name}" is that id and version too, with other content`);
+      const added: string[] = [];
+      const differs = there.digest === d ? await sameDigestDifference(copy, there, held, added) : undefined;
+      if (there.digest === d && differs === undefined) {
+        reused.push({ copy, draft: there.name, added });
+        continue;
+      }
+      if (choices.keepExisting === true) dropped.push({ copy, draft: there.name, ...(differs === undefined ? {} : { same: differs }) });
+      else conflicts.push(`the file carries ${copyWords(copy)}, and the draft "${there.name}" is that id and version too, ${differs === undefined ? 'with other content' : sameDigestWords(name, differs)}`);
       continue;
     }
     const draftName = freeName(draftNameOf(copy.id, limits.maxName), taken, limits.maxName);

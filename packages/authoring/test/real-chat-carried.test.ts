@@ -24,6 +24,7 @@ import { link, morning, quotePart } from './drafts-parts-fixtures.ts';
 import { png } from './assets-fixtures.ts';
 import { CHROME, SKIP } from './real-chat-checks.ts';
 import { until, withChat } from './real-chat-host.ts';
+import { HOST_CAPABILITIES } from './screen-browser-host.ts';
 import type { Frame } from './real-chat-host.ts';
 import { endAll, startServer, textOf } from './real-chat-server.ts';
 
@@ -154,6 +155,38 @@ test('Download in the chat frame: the line for 0, 1 and 2 included apps, and the
   assert.equal(await served.end(), 0);
   // The tools read the draft's own file: what the folder holds is unchanged by Download.
   assert.equal(readFileSync(join(drafts, 'two', 'app.oad.json'), 'utf8'), `${JSON.stringify(two, null, 2)}\n`);
+});
+
+test('Download in a chat that does not pass the page\'s calls to the tools: the file is the definition the result held, and the line says when it will not open alone', { skip: SKIP, timeout: 200_000 }, async (t) => {
+  const { drafts } = tempRoot(t);
+  mkdirSync(drafts, { recursive: true });
+  t.after(endAll);
+  const alone = link('com.example.alone');
+  const one = link('com.example.one', 'com.example.leaf');
+  put(drafts, 'alone', alone);
+  put(drafts, 'one', one);
+  put(drafts, 'leaf', link('com.example.leaf'));
+  const served = await startServer('carried-no-tools', drafts);
+  const { serverTools: _none, ...noTools } = HOST_CAPABILITIES;
+  const lines: Record<string, string> = {
+    alone: DOWNLOADED,
+    one: 'Downloaded. The file holds the app, not what you entered. It does not hold the apps it includes, so it will not open alone: this chat cannot hand this page the apps it includes. For one file that holds them, ask in the chat to open "one" in your browser and download it there.',
+  };
+  await withChat(CHROME!, async (chat) => {
+    const page = await chat.conversation(served);
+    for (const name of ['alone', 'one']) {
+      const opened = await served.call('open_app', { name });
+      assert.equal(opened.isError, undefined, textOf(opened));
+      const f = await page.draw({ tool: 'open_app', args: { name }, result: opened }, { capabilities: noTools });
+      await f.waitText(DOWNLOAD_BUTTON, 40_000);
+      const file = await download(f, lines[name]!, () => page.settle(), () => page.relayed);
+      assert.equal(file.name, `${name}.oad.json`);
+      assert.equal(JSON.parse(file.text)['included'], undefined, 'the file holds the app alone');
+      assert.equal(page.relayed.filter((r) => r.frame === f.index).length, 0, 'the page called no tool');
+    }
+    assert.deepEqual(page.errors(), []);
+  });
+  assert.equal(await served.end(), 0);
 });
 
 test('a permission a part asks whose definition came with the file is said, on the sheet in the frame, to come with the app\'s file', { skip: SKIP, timeout: 200_000 }, async (t) => {

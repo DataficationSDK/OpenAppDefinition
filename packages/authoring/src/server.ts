@@ -23,6 +23,7 @@ import { appLanguages, assetLocationWarning, assetsWithLocation, parsePointer, p
 import { andWords, hasIncluded } from './drafts-carried.ts';
 import { NO_PARTS } from './drafts-parts.ts';
 import type { UnpackResult } from './drafts.ts';
+import { picturesWords } from './drafts-unpack.ts';
 import type { HistoryAuthor } from '@openappdefinition/core';
 import { sizeWords, terminalText } from '@openappdefinition/host';
 import type { RunOptions } from '@openappdefinition/host';
@@ -63,8 +64,11 @@ export function unpackLines(done: UnpackResult): string[] {
   const lines: string[] = [];
   const made = done.made.map((m) => `${m.label} is now the draft "${m.name}"`);
   lines.push(made.length === 0 ? `Took "${done.name}" apart.` : `Took "${done.name}" apart: ${andWords(made)}.`);
-  for (const r of done.reused) lines.push(`The draft "${r.name}" already held ${r.label} as it came, so it is used.`);
-  for (const d of done.dropped) lines.push(`The copy of ${d.label} was dropped: "${done.name}" now runs with the draft "${d.name}" that was there.`);
+  for (const r of done.reused) {
+    const added = r.added.length === 0 ? '' : `; ${picturesWords(r.added)}, which it was without, ${r.added.length === 1 ? 'was' : 'were'} added from the copy`;
+    lines.push(`The draft "${r.name}" already held ${r.label} as it came, so it is used${added}.`);
+  }
+  for (const d of done.dropped) lines.push(`The copy of ${d.label} was dropped: "${done.name}" now runs with the draft "${d.name}" that was there${d.which ?? ''}.`);
   lines.push(...done.now);
   for (const d of done.designs) lines.push(`The design system ${d.label} stays carried in the file of ${andWords(d.in.map((n) => `"${n}"`))}, since drafts keep no design systems of their own.`);
   lines.push(`"${done.name}" keeps its definition and history, and finds the apps it includes among the drafts now: change them there. Download writes the one file with copies again.`);

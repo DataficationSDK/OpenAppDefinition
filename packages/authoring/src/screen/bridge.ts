@@ -63,7 +63,7 @@
  *    state.
  */
 
-import { FLOOR_ASSET_BYTES, joinAssets } from '@openappdefinition/core';
+import { FLOOR_ASSET_BYTES, carriedCopies, joinAssets } from '@openappdefinition/core';
 import { DIGEST, MAX_PART_NAME, MAX_PART_PATH, createCarried } from './carried.ts';
 import type { CarriedPictures } from './carried.ts';
 
@@ -474,6 +474,44 @@ export interface SavedHolds {
   included: number;
   /** Why it carries none of them, when the tools could not write them in. */
   notCarried?: string;
+  /**
+   * True when the page saved the definition its result held, without the tools, and that definition names an app it
+   * includes that no copy in the file answers: this chat could not hand the page those apps, so the file will not open alone.
+   */
+  notHanded?: true;
+}
+
+/**
+ * Whether a definition's text names an app it includes, under `uses.definitions` of the app or of a copy the text
+ * carries, that no copy in the text answers, by the lookup core does among the copies of a file. The format's own
+ * documents are never carried and are not counted.
+ */
+export function namesUncarried(text: string): boolean {
+  let value: unknown;
+  try {
+    value = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch {
+    return false;
+  }
+  if (!isPlain(value)) return false;
+  const scope = carriedCopies(value);
+  const documents: unknown[] = [value, ...scope.copies.filter((c) => c.kind === 'definition').map((c) => c.document)];
+  for (const doc of documents) {
+    const uses = isPlain(doc) ? doc['uses'] : undefined;
+    const defs = isPlain(uses) ? uses['definitions'] : undefined;
+    if (!isPlain(defs)) continue;
+    for (const ref of Object.values(defs)) {
+      if (!isPlain(ref) || typeof ref['id'] !== 'string' || typeof ref['version'] !== 'string' || ref['id'].startsWith('org.openappdefinition.')) continue;
+      let answered = false;
+      try {
+        answered = scope.definition(ref['id'], ref['version']) !== undefined;
+      } catch {
+        answered = false;
+      }
+      if (!answered) return true;
+    }
+  }
+  return false;
 }
 
 /** The longest reason the page takes for a file that does not carry the apps it includes. */
@@ -1159,7 +1197,7 @@ export function createBridge(options: BridgeOptions): Bridge {
         const whole = viaTools ? await withPictures(read) : { doc: read, missing: withoutPictures(read) };
         const doc = whole.doc;
         missingPictures = whole.missing;
-        savedHolds = { included: doc.included ?? carriedCount(doc.text), ...(doc.notCarried === undefined ? {} : { notCarried: doc.notCarried }) };
+        savedHolds = { included: doc.included ?? carriedCount(doc.text), ...(doc.notCarried === undefined ? {} : { notCarried: doc.notCarried }), ...(!viaTools && namesUncarried(doc.text) ? { notHanded: true as const } : {}) };
         try {
           gathered?.();
         } catch {

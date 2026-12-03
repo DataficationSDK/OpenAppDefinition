@@ -942,7 +942,9 @@ folder (`--drafts <dir>`; by default `oad-drafts` in your home folder, made
 readable by you only when it does not exist), and nothing outside that folder
 is read but the core catalog. Standard output carries only the protocol;
 everything the command says goes to standard error. It stops when its input
-ends or on an interruption, and closes every app it runs.
+ends or on an interruption, and closes every app it runs. `--max-included <n>`
+sets the most apps one app may include in all, counting the parts of its
+parts once each (0 to 1024, default 16).
 
 What an app may reach outside itself is allowed by you, in the app's page,
 and by nobody else: no tool answers a permission or approves one in advance.
@@ -1034,7 +1036,8 @@ default, or only the last, each one before it as a line), `--language
 <tag,tag>` (the languages of the person looked as, in order of preference,
 read and refused as `run` reads them: an app that carries its texts in
 several languages is shown in the one chosen from them; by default in its
-language for the look's locale, `en-US`, else in its default) and `--json`. The
+language for the look's locale, `en-US`, else in its default), `--max-included
+<n>` (the most apps the app may include in all, as `run` takes it) and `--json`. The
 status is 0 when the app opened and no screen had a problem line, and 1
 otherwise.
 
@@ -1222,7 +1225,7 @@ or `look` needs it.
   the part's own file shows the rest.
 - Files are read up to 16 MiB. A file that carries copies of the largest
   apps every host accepts, with their pictures, can be larger than that.
-- `--max-included` is taken by `run`, `serve-mcp`, `approve` and `pack`.
+- `--max-included` is taken by `run`, `serve-mcp`, `approve`, `pack`, `author` and `look`.
 - The history records the patch from the previous document to the new one as
   computed by the core package, which is equivalent to the patch given but
   not always identical to it (a `test` operation, for example, is not kept).

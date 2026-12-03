@@ -435,7 +435,7 @@ export function runScreen(options: ScreenOptions): Screen {
     if (state !== 'running') return;
     const said = ++sayings;
     const missing = bridge.missingPictures;
-    chrome.say(saved ? (missing > 0 ? downloadedWithout(missing) : downloadedWords(bridge.savedHolds)) : NOT_DOWNLOADED);
+    chrome.say(saved ? (missing > 0 ? downloadedWithout(missing) : downloadedWords(bridge.savedHolds, shownName())) : NOT_DOWNLOADED);
     measureSoon();
     clock.setTimeout(() => {
       if (said !== sayings || state === 'stopped') return;

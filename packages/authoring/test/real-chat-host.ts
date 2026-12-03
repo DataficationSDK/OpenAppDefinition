@@ -94,8 +94,11 @@ export interface DrawnCall {
 }
 
 export interface Conversation {
-  /** Draws the page of a tool result below every frame drawn before; `top` puts that much room above it first, as a long conversation does. */
-  draw(call: DrawnCall, options?: { top?: number }): Promise<Frame>;
+  /**
+   * Draws the page of a tool result below every frame drawn before; `top` puts that much room above it first, as a long
+   * conversation does; `capabilities` are what the chat declares to that page, in place of the usual ones.
+   */
+  draw(call: DrawnCall, options?: { top?: number; capabilities?: Record<string, unknown> }): Promise<Frame>;
   /** The page as U served it for this conversation, before the chat product put its policy in. */
   readonly served: string;
   /** The person types in the chat: the focus goes to the chat's own text field, above the frames, and the mouse rests on it. */
@@ -520,7 +523,7 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
             }, 15_000);
           },
           async draw(call, options = {}) {
-            const cfg = { capabilities: HOST_CAPABILITIES, context: hostContext({ theme: 'light', toolInfo: { id: frames.length + 1, tool: { name: call.tool, inputSchema: { type: 'object' } } }, ...said }), input: call.args, result: call.result, top: options.top ?? 0 };
+            const cfg = { capabilities: options.capabilities ?? HOST_CAPABILITIES, context: hostContext({ theme: 'light', toolInfo: { id: frames.length + 1, tool: { name: call.tool, inputSchema: { type: 'object' } } }, ...said }), input: call.args, result: call.result, top: options.top ?? 0 };
             const index = await onTop<number>(`window.__add(${JSON.stringify(cfg)})`);
             const frameId = await until(`the frame ${index}`, async () => {
               const tree = (await send('Page.getFrameTree')) as { frameTree: { childFrames?: { frame: { id: string } }[] } };

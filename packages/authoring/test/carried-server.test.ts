@@ -7,11 +7,14 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { digest } from '@openappdefinition/core';
+import { digest, digestBytesSync, encodeBase64 } from '@openappdefinition/core';
 import { connected } from './server-helpers.ts';
+import { png } from './assets-fixtures.ts';
 import { day, link, tally } from './drafts-parts-fixtures.ts';
+import { draftNameOf } from '../src/drafts-unpack.ts';
 
 type App = Record<string, unknown>;
 
@@ -35,6 +38,27 @@ function fileOf(dir: string, name: string, definition: unknown): string {
 
 function onDisk(folder: string, name: string): App {
   return JSON.parse(readFileSync(join(folder, name, 'app.oad.json'), 'utf8')) as App;
+}
+
+/** Every file below `folder`, kept pictures included, with its text: what a step that changes nothing leaves as it was. */
+function everything(folder: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) {
+      const path = join(entry.parentPath, entry.name);
+      out[path.slice(folder.length + 1)] = readFileSync(path, 'latin1');
+    }
+  }
+  return out;
+}
+
+const BADGE = png(5, 5, [40, 90, 160]);
+
+/** A link with a picture: the entry names its digest, and `data` holds its bytes unless `withData` is false. */
+function badged(id: string, includedId?: string, withData = true): App {
+  const l = link(id, includedId) as App & { surfaces: { visual: { views: { card: { body: { children: unknown[] } } } } } };
+  l.surfaces.visual.views.card.body.children.push({ control: 'core:image', props: { source: 'asset:badge', alt: 'Badge' } });
+  return { ...l, assets: { badge: { type: 'image/png', digest: digestBytesSync(BADGE), ...(withData ? { data: encodeBase64(BADGE) } : {}) } } };
 }
 
 test('import_app keeps a file with copies as the one file it is and says what it carries; with a draft of that id in the folder it says the copy is the one in use; read_app leaves the copies out', async (t) => {
@@ -146,7 +170,7 @@ test('unpack_app into a folder with an equal draft reuses it; with a draft that 
   assert.equal((await c.call('look_at_app', { name: 'top' })).isError, false);
 });
 
-test('unpack_app with a hostile file: ids that are paths, start with a dot or run to 300 characters make drafts named inside the folder; ten thousand copies are refused at once', async (t) => {
+test('unpack_app with a hostile file: a copy whose id is a path refuses the step as one that is not a draft; ids that make no name of their own make drafts named inside the folder; ten thousand copies are refused at once', async (t) => {
   const c = await connected(t, { screen: false });
   const ids = ['com.example.x/../../../escape', '.hidden', `com.example.${'a'.repeat(288)}`];
   const top = link('com.example.top') as App & { uses: { definitions?: Record<string, unknown> }; parts?: Record<string, unknown> };
@@ -166,12 +190,28 @@ test('unpack_app with a hostile file: ids that are paths, start with a dot or ru
     assert.equal(existsSync(join(c.root, 'escape')), false);
     assert.equal(done.isError, false, done.text);
   }
-  // Written into the folder by hand, past the checks: taking it apart names each draft inside the folder.
+  // Written into the folder by hand, past the checks: a copy that would not pass the checks of a draft refuses the step, and nothing is made.
   put(c.folder, 'hostile', hostile);
-  const done = await c.call('unpack_app', { name: 'hostile' });
+  const beforeHostile = readdirSync(c.folder).sort();
+  const refused = await c.call('unpack_app', { name: 'hostile' });
+  assert.equal(refused.isError, true);
+  assert.equal(refused.text, 'Nothing was changed: the copy of /escape (com.example.x/../../../escape 1.0.0) that the file of "hostile" carries does not pass the checks of a draft of its own, so it cannot become the draft "escape"; its first problem is schema.invalid at /id: must be a valid reverse-DNS identifier (pattern ^[a-z0-9-]+(?:\\.[a-z0-9-]+)+$). The copies came with the file as they are, and the person can fix the file by hand.');
+  assert.deepEqual(readdirSync(c.folder).sort(), beforeHostile);
+  // The names are made inside the folder all the same, whatever the id.
+  assert.equal(draftNameOf('com.example.x/../../../escape', 40), 'escape');
+  assert.equal(draftNameOf('.hidden', 40), 'hidden');
+  assert.equal(draftNameOf('com.example.42', 40), 'com-example-42');
+  // Ids that pass the checks but make no name of their own (digits first, 60 letters): each draft is named inside the folder.
+  const odd = ['com.example.9-lives', `com.example.${'a'.repeat(60)}`];
+  const top2 = link('com.example.top2') as App & { uses: { definitions?: Record<string, unknown> }; parts?: Record<string, unknown> };
+  top2.uses.definitions = {};
+  odd.forEach((id, i) => {
+    top2.uses.definitions![`p${i}`] = { id, version: '^1.0.0' };
+  });
+  put(c.folder, 'odd', { ...top2, included: odd.map((id) => link(id)) });
+  const done = await c.call('unpack_app', { name: 'odd' });
   assert.equal(done.isError, false, done.text);
-  assert.match(done.text, /is now the draft "escape"/);
-  assert.match(done.text, /is now the draft "hidden"/);
+  assert.match(done.text, /is now the draft "lives"/);
   assert.match(done.text, new RegExp(`is now the draft "${'a'.repeat(40)}"`));
   assert.equal(existsSync(join(c.root, 'escape')), false);
   for (const n of readdirSync(c.folder)) assert.match(n, /^(\.[a-z0-9.-]+|[a-z][a-z0-9-]{0,39})$/, n);
@@ -186,4 +226,56 @@ test('unpack_app with a hostile file: ids that are paths, start with a dot or ru
   assert.equal(r.isError, true);
   assert.match(r.text, /^The file of "many" carries 10000 apps and 0 design systems, more than the 16 apps and 17 design systems a draft takes \(the setting maxIncluded is 16, and oad author --max-included raises it\), so nothing was changed\.$|is .* as compact JSON|could not be read/);
   assert.deepEqual(readdirSync(c.folder).filter((n) => n.startsWith('c')), []);
+});
+
+test('unpack_app with a draft of the copy\'s digest that is without a picture the copy holds: the draft is used and holds the picture from then on, and the answer says so', async (t) => {
+  const c = await connected(t, { screen: false });
+  // Written by hand, so that the tools keep none of the pictures yet.
+  put(c.folder, 'same', badged('com.example.inner', undefined, false));
+  put(c.folder, 'top', { ...link('com.example.top', 'com.example.inner'), included: [badged('com.example.inner')] });
+  assert.equal(await digest(onDisk(c.folder, 'same')), await digest(badged('com.example.inner')), 'the same digest: the data of a picture is outside it');
+  const kept = createHash('sha256').update(BADGE).digest('hex');
+  assert.equal(readdirSync(c.folder).includes('.pictures') && readdirSync(join(c.folder, '.pictures')).length > 0, false, 'no picture is kept yet');
+  const done = await c.call('unpack_app', { name: 'top' });
+  assert.equal(done.isError, false, done.text);
+  assert.equal(done.text, 'Took "top" apart.\nThe draft "same" already held inner (com.example.inner 1.0.0) as it came, so it is used; the picture of the asset "badge", which it was without, was added from the copy.\n"top" keeps its definition and history, and finds the apps it includes among the drafts now: change them there. Download writes the one file with copies again.');
+  assert.equal(Object.hasOwn(onDisk(c.folder, 'top'), 'included'), false);
+  assert.deepEqual(readdirSync(join(c.folder, '.pictures')), [kept], 'the tools keep the picture the draft names');
+  // The draft holds it: the next change of the draft writes it into its own file, and the app opens with it.
+  const changed = await c.call('change_app', { name: 'same', patch: [{ op: 'replace', path: '/meta/description', value: 'The inner link.' }], intent: 'Say what it is.' });
+  assert.equal(changed.isError, false, changed.text.slice(0, 400));
+  assert.equal((onDisk(c.folder, 'same')['assets'] as { badge: { data?: string } }).badge.data, encodeBase64(BADGE));
+  assert.equal((await c.call('look_at_app', { name: 'top' })).isError, false);
+});
+
+test('unpack_app with a draft of the copy\'s digest whose file carries copies of its own: refused in words that say what differs, nothing changed; keepExisting drops the copy and says what the app now runs with', async (t) => {
+  const c = await connected(t, { screen: false });
+  // The draft is the copy's definition, and its own file carries the app it includes.
+  put(c.folder, 'same', { ...link('com.example.inner', 'com.example.leaf'), included: [link('com.example.leaf')] });
+  put(c.folder, 'top', { ...link('com.example.top', 'com.example.inner'), included: [link('com.example.inner', 'com.example.leaf'), link('com.example.leaf')] });
+  assert.equal(await digest(onDisk(c.folder, 'same')), await digest(link('com.example.inner', 'com.example.leaf')), 'the same digest: included is outside it');
+  const before = everything(c.folder);
+  const refused = await c.call('unpack_app', { name: 'top' });
+  assert.equal(refused.isError, true);
+  assert.equal(refused.text, 'Nothing was changed: the file carries inner (com.example.inner 1.0.0), and the draft "same" is that id and version too, with the same digest as the copy, but its file carries copies of its own and it answers its references from them, not from the copies the file of "top" carries. Ask the person which to keep: unpack_app with keepExisting: true keeps the drafts that are there and drops those copies, and "top" then runs with the drafts.');
+  assert.deepEqual(everything(c.folder), before, 'nothing in the folder changed');
+
+  const kept = await c.call('unpack_app', { name: 'top', keepExisting: true });
+  assert.equal(kept.isError, false, kept.text);
+  assert.equal(kept.text, 'Took "top" apart: leaf (com.example.leaf 1.0.0) is now the draft "leaf".\nThe copy of inner (com.example.inner 1.0.0) was dropped: "top" now runs with the draft "same" that was there, which has the copy\'s digest and answers its references from the copies its own file carries.\n"top" now uses the draft "same" (1.0.0) for uses.definitions.next, not the copy of 1.0.0 its file carried.\n"top" keeps its definition and history, and finds the apps it includes among the drafts now: change them there. Download writes the one file with copies again.');
+  assert.equal(Object.hasOwn(onDisk(c.folder, 'top'), 'included'), false);
+  assert.equal((onDisk(c.folder, 'same')['included'] as unknown[]).length, 1, 'the draft that was there is kept as it was');
+});
+
+test('unpack_app with a copy that does not pass the checks of a draft of its own: refused, naming the copy and its first problem, and nothing changed', async (t) => {
+  const c = await connected(t, { screen: false });
+  // A file written into the folder by hand, past the checks, can carry a copy that is not a whole app.
+  const broken = link('com.example.broken') as App & { surfaces: { visual: { views: { card: { body: { children: unknown[] } } } } } };
+  broken.surfaces.visual.views.card.body.children.push({ control: 'core:nothing-like-this' });
+  put(c.folder, 'top', { ...link('com.example.top', 'com.example.inner'), included: [link('com.example.inner'), broken] });
+  const before = everything(c.folder);
+  const refused = await c.call('unpack_app', { name: 'top' });
+  assert.equal(refused.isError, true);
+  assert.equal(refused.text, 'Nothing was changed: the copy of broken (com.example.broken 1.0.0) that the file of "top" carries does not pass the checks of a draft of its own, so it cannot become the draft "broken"; its first problem is schema.invalid at /surfaces/visual/views/card/body/children/1/control: must be a valid contract reference. The copies came with the file as they are, and the person can fix the file by hand.');
+  assert.deepEqual(everything(c.folder), before, 'nothing in the folder changed, and no new draft was left behind');
 });

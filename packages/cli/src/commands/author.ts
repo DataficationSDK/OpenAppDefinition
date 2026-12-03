@@ -14,6 +14,7 @@ import { UsageError, all, expectPositionals, languagesOf, one, parseArgs } from 
 import type { OptionSpecs } from '../args.ts';
 import { EXIT_OK, EXIT_PROBLEM, EXIT_USAGE } from '../context.ts';
 import type { Context } from '../context.ts';
+import { maxIncludedOf } from '../carried.ts';
 import { parseJson, readCapped, readStreamCapped } from '../files.ts';
 import { block, inline, json } from '../text.ts';
 import type { AuthoringModule, LookAct } from '../types.ts';
@@ -70,14 +71,13 @@ function fetchHostsOf(value: string): 'any' | string[] {
 /** The range `--max-definition-bytes` takes, in bytes: 1 KB to 1024 MB. */
 const MIN_DEFINITION_BYTES = 1024;
 const MAX_DEFINITION_BYTES = 1024 * 1024 * 1024;
-/** The range `--max-included` takes: the most apps one app includes in all, 0 to 1024. */
-const MAX_INCLUDED = 1024;
 export const GUIDE_OPTIONS: OptionSpecs = { help: {}, example: { value: true }, sample: {} };
 export const LOOK_OPTIONS: OptionSpecs = {
   help: {},
   sample: { value: true },
   'no-sample': {},
   registry: { value: true, repeat: true },
+  'max-included': { value: true },
   as: { value: true },
   person: { value: true, repeat: true },
   decline: { value: true, repeat: true },
@@ -167,10 +167,7 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
   if (limit !== undefined && (!/^[0-9]{1,10}$/.test(limit) || Number(limit) < MIN_DEFINITION_BYTES || Number(limit) > MAX_DEFINITION_BYTES)) {
     throw new UsageError(`--max-definition-bytes must be a whole number of bytes from ${MIN_DEFINITION_BYTES} to ${MAX_DEFINITION_BYTES}`);
   }
-  const most = one(parsed, 'max-included');
-  if (most !== undefined && (!/^[0-9]{1,4}$/.test(most) || Number(most) > MAX_INCLUDED)) {
-    throw new UsageError(`--max-included must be a whole number from 0 to ${MAX_INCLUDED}`);
-  }
+  const most = maxIncludedOf(parsed);
   const noFetch = parsed.flags.has('no-fetch');
   const noShrink = parsed.flags.has('no-shrink');
   const hostsGiven = one(parsed, 'fetch-hosts');
@@ -183,7 +180,7 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
       'author',
       ...(given === undefined ? [] : ['--drafts', drafts]),
       ...(limit === undefined ? [] : ['--max-definition-bytes', limit]),
-      ...(most === undefined ? [] : ['--max-included', String(Number(most))]),
+      ...(most === undefined ? [] : ['--max-included', String(most)]),
       ...(noScreen ? ['--no-screen'] : []),
       ...(noFetch ? ['--no-fetch'] : []),
       ...(noShrink ? ['--no-shrink'] : []),
@@ -206,7 +203,7 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
       log: (line) => ctx.err(`${inline(String(line), 4000)}\n`),
       ...(noScreen ? { screen: false } : {}),
       ...(limit === undefined ? {} : { maxDefinitionBytes: Number(limit) }),
-      ...(most === undefined ? {} : { maxIncluded: Number(most) }),
+      ...(most === undefined ? {} : { maxIncluded: most }),
       ...(noFetch ? { fetch: false } : {}),
       ...(noShrink ? { shrink: false } : {}),
       ...(hosts === undefined ? {} : { fetchHosts: hosts }),
@@ -290,13 +287,15 @@ export async function lookCommand(argv: readonly string[], ctx: Context): Promis
   expectPositionals(parsed, ['file']);
   const file = parsed.positionals[0]!;
   if (file === '-') throw new UsageError('give the definition as a file path');
-  const source: { definition: string; sample?: string | false; registry?: string[] } = { definition: ctx.path(file) };
+  const source: { definition: string; sample?: string | false; registry?: string[]; maxIncluded?: number } = { definition: ctx.path(file) };
   const sample = one(parsed, 'sample');
   if (sample !== undefined && parsed.flags.has('no-sample')) throw new UsageError('give --sample or --no-sample, not both');
   if (sample !== undefined) source.sample = ctx.path(sample);
   if (parsed.flags.has('no-sample')) source.sample = false;
   const registry = all(parsed, 'registry');
   if (registry.length > 0) source.registry = registry.map((d) => ctx.path(d));
+  const most = maxIncludedOf(parsed);
+  if (most !== undefined) source.maxIncluded = most;
 
   const options: NonNullable<Parameters<AuthoringModule['look']>[1]> = {};
   const as = one(parsed, 'as');

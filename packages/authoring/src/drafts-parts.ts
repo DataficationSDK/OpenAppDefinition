@@ -255,8 +255,10 @@ export function draftReader(index: DraftIndex): (name: string) => Promise<Read> 
  * The drafts `definition` includes, found in the drafts folder of `index`,
  * or why they cannot be. `owner` is the name of the draft the definition is
  * of, left out of the search: its own file is an earlier version of it.
+ * `besides` are drafts about to be added to the folder, searched with the
+ * folder's own, for a step that checks them before it writes them.
  */
-export async function findParts(index: DraftIndex, definition: unknown, owner?: string): Promise<PartsFound> {
+export async function findParts(index: DraftIndex, definition: unknown, owner?: string, besides: readonly IncludedDraft[] = []): Promise<PartsFound> {
   if (!isObj(definition)) return { ok: true, parts: NO_PARTS };
   const rootKey = includedKey(definition);
   const hasDefinitions = isObj(definition['uses']) && isObj((definition['uses'] as Record<string, unknown>)['definitions']);
@@ -337,6 +339,7 @@ export async function findParts(index: DraftIndex, definition: unknown, owner?: 
         const r = await read(name);
         if (r.ok && r.draft.id === id) drafts.push(r.draft);
       }
+      for (const b of besides) if (b.id === id && b.name !== owner && !names.includes(b.name)) drafts.push(b);
       if (drafts.length === 0) {
         return { problem: `No app in the drafts has the id ${shown(id)} that ${where} names`, todo: 'save that app as a draft first with create_app, or correct the id' };
       }

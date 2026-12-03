@@ -60,8 +60,8 @@ import {
   wholeEntry,
 } from './drafts-history.ts';
 import { DraftIndex, NO_PARTS, appDigest, draftReader, findParts, includedDefinitions, invalidPartWords, partsWords, shadowedDrafts } from './drafts-parts.ts';
-import { planUnpack } from './drafts-unpack.ts';
-import type { UnpackChoices } from './drafts-unpack.ts';
+import { keptSameDigestWords, planUnpack } from './drafts-unpack.ts';
+import type { PicturesHeld, UnpackChoices } from './drafts-unpack.ts';
 import { carriedBoundsProblem, carriedChangeLine, copyWords, carriedLine, carriedPictureDigests, hasIncluded, joinCarried, shadowLine, splitCarried, withIncludedOf, withoutPictureData } from './drafts-carried.ts';
 import type { IncludedDraft, Parts } from './drafts-parts.ts';
 import { DEFAULT_TIMEOUT_MS, look } from './look.ts';
@@ -261,10 +261,10 @@ export interface UnpackResult {
   name: string;
   /** The copies that became drafts: each draft's name, and the copy's name, id and version. */
   made: { name: string; label: string }[];
-  /** The copies a draft of the folder already held as they came. */
-  reused: { name: string; label: string }[];
-  /** The copies dropped for a draft of the folder with that id and version (`keepExisting`). */
-  dropped: { name: string; label: string }[];
+  /** The copies a draft of the folder already held as they came; `added` names the assets whose picture the draft was without and holds from the copy now. */
+  reused: { name: string; label: string; added: string[] }[];
+  /** The copies dropped for a draft of the folder with that id and version (`keepExisting`); `which`, for a draft with the copy's digest, says how it differs. */
+  dropped: { name: string; label: string; which?: string }[];
   /** The design systems that stay carried, and the drafts whose files carry them. */
   designs: { label: string; in: string[] }[];
   /** For a reference of the app that a copy answered, the draft that answers it now, when it is not that copy. */
@@ -1364,9 +1364,9 @@ export class Drafts {
    * result names the draft's own file in place of a copy, since the copies
    * are not the person's files and are gone once the work is done.
    */
-  private async lookAt(definition: string, sample: string | false, options?: LookOptions, of?: DraftFiles, parts: Parts = NO_PARTS): Promise<LookResult> {
+  private async lookAt(definition: string, sample: string | false, options?: LookOptions, of?: DraftFiles, parts: Parts = NO_PARTS, more?: ReadonlyMap<string, Uint8Array>): Promise<LookResult> {
     // The drafts it includes come without the data of their assets: their pictures go with them, by digest.
-    const pictures = parts.drafts.length === 0 ? new Map<string, Uint8Array>() : await this.partPictures(parts);
+    const pictures = parts.drafts.length === 0 ? new Map<string, Uint8Array>() : await this.partPictures(parts, more);
     const result = await look({ definition, sample, within: this.folder, maxIncluded: this.maxIncluded, ...(parts.drafts.length === 0 ? {} : { included: includedDefinitions(parts) }), ...(pictures.size === 0 ? {} : { pictures }) }, this.lookOptions(options));
     if (of === undefined) return result;
     const copies: CopyOf[] = [];
@@ -2372,8 +2372,8 @@ export class Drafts {
     };
   }
 
-  /** The bytes of the pictures the drafts of `parts` name, by digest, from the pictures kept and their own files: for a look, which takes them as data. */
-  private async partPictures(parts: Parts): Promise<Map<string, Uint8Array>> {
+  /** The bytes of the pictures the drafts of `parts` name, by digest, from the pictures kept, their own files and then `more`, each checked against its digest: for a look, which takes them as data. */
+  private async partPictures(parts: Parts, more: ReadonlyMap<string, Uint8Array> = new Map()): Promise<Map<string, Uint8Array>> {
     const out = new Map<string, Uint8Array>();
     for (const d of parts.drafts) {
       const source = this.pictureSource([d.name]);
@@ -2383,6 +2383,10 @@ export class Drafts {
         if (digest === undefined || out.has(digest)) continue;
         const got = await source.get(digest);
         if (got !== undefined) out.set(digest, got.bytes);
+        else {
+          const given = more.get(digest);
+          if (given !== undefined && digestBytesSync(given) === digest) out.set(digest, given);
+        }
       }
     }
     return out;
@@ -2436,40 +2440,90 @@ export class Drafts {
       const r = await read(other);
       if (r.ok) others.push(r.draft);
     }
-    const planned = await planUnpack(name, value, others, choices, { maxIncluded: this.maxIncluded, maxDrafts: MAX_DRAFTS, maxName: MAX_DRAFT_NAME, reserved: RESERVED, count: count + 1 });
+    // Whether a draft holds a picture: kept by the tools, or in its own file.
+    const ownBytes = new Map<string, ReadonlyMap<string, Uint8Array>>();
+    const held: PicturesHeld = {
+      bytes: cur.current.bytes,
+      holds: async (draft, d) => {
+        if (await this.pictures.has(d)) return true;
+        let own = ownBytes.get(draft);
+        if (own === undefined) {
+          const c = draftNameProblem(draft) === undefined ? await this.current(this.files(draft), draft, false) : undefined;
+          own = c?.ok === true ? c.current.bytes : new Map<string, Uint8Array>();
+          ownBytes.set(draft, own);
+        }
+        return own.has(d);
+      },
+    };
+    const planned = await planUnpack(name, value, others, choices, { maxIncluded: this.maxIncluded, maxDrafts: MAX_DRAFTS, maxName: MAX_DRAFT_NAME, reserved: RESERVED, count: count + 1 }, held);
     if (!planned.ok) return refusal(planned.code, planned.message);
     const plan = planned.plan;
-    const moved = await this.stillAsRead(name, files, start);
-    if (moved !== undefined) return moved;
-    // The pictures of the copies are kept, as those of a file that comes in are.
-    for (const bytes of cur.current.bytes.values()) {
-      const kept = await this.pictures.put(bytes);
-      if (!kept.ok) return refusal(kept.code === 'unwritable' ? 'unwritable' : 'full', kept.message);
-    }
-    const placed: string[] = [];
-    const undo = async (): Promise<void> => {
-      for (const folder of placed) await removeFolder(folder).catch(() => {});
+    // Each new draft is put together beside the folder's drafts and checked as a draft of its own, as one that is made or
+    // imported is, before anything is written: its parts are found among the drafts as they will be after the step.
+    const staged: { m: (typeof plan.made)[number]; staging: string }[] = [];
+    const unstage = async (): Promise<void> => {
+      for (const s of staged) await removeFolder(s.staging).catch(() => {});
     };
     const at0 = nowUtc();
+    const newDrafts: IncludedDraft[] = [];
+    for (const m of plan.made) newDrafts.push({ name: m.name, id: m.copy.id, version: m.copy.version, digest: await digest(m.definition), definition: m.definition, bytes: JSON.stringify(withoutIncluded(m.definition)).length });
     for (const m of plan.made) {
-      const target = this.files(m.name);
-      if ((await entryKind(target.folder)) !== 'missing' && !(await emptyFolder(target.folder))) {
-        await undo();
-        return refusal('changed-meanwhile', `A draft named "${m.name}" appeared while "${name}" was taken apart, so nothing was changed. Try again.`);
-      }
       const staging = join(this.folder, `.new-${randomBytes(8).toString('hex')}`);
       try {
         await mkdir(staging, { mode: 0o700 });
+        staged.push({ m, staging });
         const file = await this.fileOf(m.definition, cur.current.bytes);
         const history = createHistory(m.copy.id);
         history.entries.push(await wholeEntry(m.definition, by, `Taken out of the file of "${name}", which carried it.`, at0, 'add'));
         const historyFile = historyText(history, this.sizes.historyBytes);
         const ok = historyFile !== undefined && (await written(() => writeAtomic(join(staging, DEFINITION_FILE), file.text))) && (await written(() => writeAtomic(join(staging, HISTORY_FILE), historyFile)));
         if (!ok) throw new Error('unwritable');
+      } catch {
+        await unstage();
+        return unwritable(this.folder, true);
+      }
+      const notADraft = (first: string): DraftRefusal =>
+        refusal('checks', `Nothing was changed: the copy of ${copyWords(m.copy)} that the file of "${name}" carries does not pass the checks of a draft of its own, so it cannot become the draft "${m.name}"; its first problem is ${terminalText(first, 600).replace(/[.]+$/u, '')}. The copies came with the file as they are, and the person can fix the file by hand.`);
+      const found = await findParts(this.index, m.definition, m.name, newDrafts.filter((n) => n.name !== m.name));
+      if (!found.ok) {
+        await unstage();
+        return notADraft(found.problem);
+      }
+      const result = await this.lookAt(join(staging, DEFINITION_FILE), false, undefined, undefined, found.parts, cur.current.bytes);
+      if (!result.ok) {
+        await unstage();
+        const first = result.diagnostics !== undefined && result.diagnostics.length > 0 ? diagnosticLines(result.diagnostics, 1)[0]! : (result.failure ?? 'the look gave no reason').split(staging).join(`the new draft "${m.name}"`);
+        return notADraft(first);
+      }
+    }
+    const moved = await this.stillAsRead(name, files, start);
+    if (moved !== undefined) {
+      await unstage();
+      return moved;
+    }
+    // The pictures of the copies are kept, as those of a file that comes in are: a draft reused for a copy holds those it was without from here.
+    for (const bytes of cur.current.bytes.values()) {
+      const kept = await this.pictures.put(bytes);
+      if (!kept.ok) {
+        await unstage();
+        return refusal(kept.code === 'unwritable' ? 'unwritable' : 'full', kept.message);
+      }
+    }
+    const placed: string[] = [];
+    const undo = async (): Promise<void> => {
+      for (const folder of placed) await removeFolder(folder).catch(() => {});
+      await unstage();
+    };
+    for (const { m, staging } of staged) {
+      const target = this.files(m.name);
+      if ((await entryKind(target.folder)) !== 'missing' && !(await emptyFolder(target.folder))) {
+        await undo();
+        return refusal('changed-meanwhile', `A draft named "${m.name}" appeared while "${name}" was taken apart, so nothing was changed. Try again.`);
+      }
+      try {
         await rename(staging, target.folder);
         placed.push(target.folder);
       } catch {
-        await removeFolder(staging).catch(() => {});
         await undo();
         return unwritable(this.folder, true);
       }
@@ -2486,8 +2540,8 @@ export class Drafts {
       ok: true,
       name,
       made: plan.made.map((m) => ({ name: m.name, label: copyWords(m.copy) })),
-      reused: plan.reused.map((r) => ({ name: r.draft, label: copyWords(r.copy) })),
-      dropped: plan.dropped.map((d) => ({ name: d.draft, label: copyWords(d.copy) })),
+      reused: plan.reused.map((r) => ({ name: r.draft, label: copyWords(r.copy), added: r.added })),
+      dropped: plan.dropped.map((d) => ({ name: d.draft, label: copyWords(d.copy), ...(d.same === undefined ? {} : { which: keptSameDigestWords(d.same) }) })),
       designs: plan.designs.map((d) => ({ label: copyWords(d.copy), in: d.in })),
       now: plan.now,
     };
