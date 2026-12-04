@@ -5,7 +5,7 @@
  * the app is shown in the language chosen from them, laid out in its
  * direction, named in it in the bar and the tab's title, with the painter's
  * figures written as the app's own. A person chooses another language the
- * way a person does, with a press on the globe in the bar or with the keys
+ * way a person does, with a press on the Language button in the bar or with the keys
  * alone, or in App info: the choice turns the app in place and holds when
  * the page loads again. Runs only when OAD_CHROME holds
  * the path of a Chrome binary. With OAD_PICTURES set to a folder, the
@@ -159,12 +159,17 @@ async function chooseByName(browser: Browser, name: string): Promise<void> {
   await key(browser, 'Enter', '\r');
 }
 
-const GLOBE = '.oad-shell-language-list';
+const LANGUAGE = '.oad-shell-language-list';
+
+/** The Language button in the bar: its word, whether the word is seen, and whether its list lies over the whole of it. */
+async function languageButton(browser: Browser): Promise<{ word: string | null; seen: boolean; covered: boolean } | null> {
+  return (await browser.value(`(() => { ${ALL} const b = all.find((e) => e.matches && e.matches('.oad-shell-nav > .oad-shell-language')); if (!b) return null; const w = b.querySelector('.oad-shell-language-word'); const r = (x) => { const q = x.getBoundingClientRect(); return [Math.round(q.left), Math.round(q.top), Math.round(q.width), Math.round(q.height)].join(); }; const wr = w ? w.getBoundingClientRect() : null; return { word: w ? w.textContent : null, seen: !!wr && wr.width > 1 && wr.height > 1, covered: r(b) === r(b.querySelector('select')) }; })()`)) as { word: string | null; seen: boolean; covered: boolean } | null;
+}
 const FIELD = '.oad-info-language select';
 
 /** What the two lists show: the choice in force in each, and whether each is drawn. */
-async function lists(browser: Browser): Promise<{ globe: string | null; field: string | null; options: string[] }> {
-  return (await browser.value(`(() => { ${ALL} const g = all.find((e) => e.matches && e.matches(${JSON.stringify(GLOBE)})); const f = all.find((e) => e.matches && e.matches(${JSON.stringify(FIELD)})); return { globe: g ? g.value : null, field: f ? f.value : null, options: g ? Array.from(g.options).map((o) => o.textContent) : [] }; })()`)) as { globe: string | null; field: string | null; options: string[] };
+async function lists(browser: Browser): Promise<{ bar: string | null; field: string | null; options: string[] }> {
+  return (await browser.value(`(() => { ${ALL} const g = all.find((e) => e.matches && e.matches(${JSON.stringify(LANGUAGE)})); const f = all.find((e) => e.matches && e.matches(${JSON.stringify(FIELD)})); return { bar: g ? g.value : null, field: f ? f.value : null, options: g ? Array.from(g.options).map((o) => o.textContent) : [] }; })()`)) as { bar: string | null; field: string | null; options: string[] };
 }
 
 async function picture(browser: Browser, name: string): Promise<void> {
@@ -219,12 +224,13 @@ test('a browser that prefers Japanese, then the person chooses Arabic: the app t
   await browser.send('Input.insertText', { text: 'Pack the camera' });
   await seen(browser, (x) => x.note === 'Pack the camera', 'the typed note');
   const viewsBefore = (await browser.value(SEEN) as Seen).views;
-  // The person presses the globe in the bar and chooses Arabic in the list it opens.
+  // The person presses the Language button in the bar and chooses Arabic in the list it opens.
+  assert.deepEqual(await languageButton(browser), { word: 'Language', seen: true, covered: true }, 'the button shows its word, and its list lies over the whole of it');
   assert.deepEqual((await lists(browser)).options, ['Match my device', 'English', 'العربية', '日本語']);
-  await pressAt(browser, GLOBE);
+  await pressAt(browser, LANGUAGE);
   await chooseByName(browser, 'العربية');
   s = await seen(browser, (x) => x.dir === 'rtl' && x.bar === AR.appName, 'the app turned to Arabic');
-  assert.equal((await lists(browser)).globe, 'ar', 'the list shows the choice');
+  assert.equal((await lists(browser)).bar, 'ar', 'the list shows the choice');
   assert.equal(s.lang, 'ar');
   assert.equal(s.title, AR.appName);
   assert.equal(s.note, 'Pack the camera', 'what was typed is kept');
@@ -241,7 +247,7 @@ test('a browser that prefers Japanese, then the person chooses Arabic: the app t
   await chooseByName(browser, 'Match my device');
   s = await seen(browser, (x) => x.lang === 'ja' && x.dir === 'ltr' && x.bar === JA.appName, 'the app in Japanese again');
   assert.equal(s.said, 'language ja direction ltr locale ja-JP end');
-  assert.deepEqual(await lists(browser), { globe: '', field: '', options: ['Match my device', 'English', 'العربية', '日本語'] });
+  assert.deepEqual(await lists(browser), { bar: '', field: '', options: ['Match my device', 'English', 'العربية', '日本語'] });
   assert.match(await browser.text(), /Follows this device: 日本語 now\./);
   // Loaded again, still Japanese.
   await browser.send('Page.reload');
@@ -249,7 +255,7 @@ test('a browser that prefers Japanese, then the person chooses Arabic: the app t
   assert.equal(s.said, 'language ja direction ltr locale ja-JP end');
 });
 
-test('the same with the keyboard alone: Tab to the globe and choose Arabic, then Match my device in App info', { skip: SKIP }, async (t) => {
+test('the same with the keyboard alone: Tab to the Language button and choose Arabic, then Match my device in App info', { skip: SKIP }, async (t) => {
   const running = await start(t);
   const browser = await chrome(t, ['ja-JP', 'ja']);
   await browser.send('Page.navigate', { url: running.url });
@@ -259,7 +265,7 @@ test('the same with the keyboard alone: Tab to the globe and choose Arabic, then
   await seen(browser, (x) => x.note !== null, 'the trip view');
   await tabTo(browser, 'input.oad-input');
   await browser.send('Input.insertText', { text: 'Pack the camera' });
-  await tabTo(browser, GLOBE);
+  await tabTo(browser, LANGUAGE);
   await chooseByName(browser, 'العربية');
   s = await seen(browser, (x) => x.dir === 'rtl' && x.bar === AR.appName, 'the app turned to Arabic');
   assert.equal(s.title, AR.appName);
@@ -285,7 +291,7 @@ test('a person shown Arabic chooses English: the figures the painter writes chan
   assert.ok(s.cells.includes(arabic), `a table cell holds the figure: ${JSON.stringify(s.cells)}`);
   const arabicDate = s.cells[0] ?? '';
   assert.match(arabicDate, /[\u0660-\u0669]/, 'the date cell in Arabic digits');
-  await tabTo(browser, GLOBE);
+  await tabTo(browser, LANGUAGE);
   await chooseByName(browser, 'English');
   const english = new Intl.NumberFormat('en-EG').format(FIGURE);
   s = await seen(browser, (x) => x.lang === 'en' && x.dir === 'ltr' && x.figure === english, 'the app in English');

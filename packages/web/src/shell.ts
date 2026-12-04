@@ -78,11 +78,12 @@ export interface ShellOptions extends Omit<HostRootOptions, 'label'> {
   /**
    * Whether the frame itself offers the person the choice of the app's
    * language. Default true. With `onLanguage`, and while the app carries
-   * more than one language, the frame then draws a globe beside App info in
-   * its bar and a `Language` row in App info, each the browser's own list:
-   * `Match my device`, then the app's languages by their own names. A host
-   * that draws that choice in its own
-   * interface around the frame passes `false`, so the person meets one
+   * more than one language, the frame then draws a `Language` button just
+   * before App info in its bar, made as App info is (its globe alone in the
+   * folded strip and on a narrow window), and a `Language`
+   * row in App info, each the browser's own list: `Match my device`, then
+   * the app's languages by their own names. A host that draws that choice
+   * in its own interface around the frame passes `false`, so the person meets one
    * control and not two; `Shell.setLanguage` still keeps and gives a choice.
    */
   languageControl?: boolean;
@@ -297,12 +298,17 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   const infoButton = h('button', { class: 'oad-shell-info oad-hosted', attrs: { type: 'button', 'data-action': 'app-info', 'aria-haspopup': 'dialog' } }, iconElement(e, 'shield', undefined, true) ?? '', hostWords(e, 'App info'), infoMark) as HTMLButtonElement;
   const withInfo = options.appInfo !== false;
   let infoRenamed: (() => void) | undefined;
-  // The choice of the language the app is shown in: a globe beside App info, over which the browser's own list lies
-  // unseen, so the system draws the list where nothing clips it. Only for a host that carries the choice to the session
-  // and draws no choice of its own around the frame; shown only while the app carries more than one language.
+  // The choice of the language the app is shown in: a button drawn as App info is, a globe and the word `Language`,
+  // just before App info. The browser's own list lies over the whole of it, unseen, so a press opens the list the
+  // system draws, where nothing clips it. The list is the control and carries the name; the seen word is kept out of
+  // what is read aloud, so the name is said once. Only for a host that carries the choice to the session and draws no
+  // choice of its own around the frame; shown only while the app carries more than one language.
   const offersLanguage = typeof options.onLanguage === 'function' && options.languageControl !== false;
   const languageSelect = h('select', { class: 'oad-shell-language-list', attrs: { 'aria-label': LANGUAGE_WORDS.label, 'data-action': 'language', dir: 'ltr', lang: 'en' } }) as HTMLSelectElement;
-  const globe = h('span', { class: 'oad-shell-language oad-hosted' }, iconElement(e, 'globe', undefined, true) ?? '', languageSelect);
+  const languageWord = hostWords(e, LANGUAGE_WORDS.label);
+  languageWord.classList.add('oad-shell-language-word');
+  languageWord.setAttribute('aria-hidden', 'true');
+  const globe = h('span', { class: 'oad-shell-language oad-hosted' }, iconElement(e, 'globe', undefined, true) ?? '', languageWord, languageSelect);
   const barOnlyForSections = options.bar === 'sections';
   const nav = h('nav', { class: 'oad-shell-nav' }, brand, menuButton, sections, withInfo ? infoButton : null);
   const main = h('div', { class: 'oad-shell-main' });
@@ -328,7 +334,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   const banner = h('div', { class: 'oad-host-banner', attrs: { role: 'status', hidden: true } });
   const notice = h('div', { class: 'oad-host-notice', attrs: { hidden: true } });
   root.layer.append(banner, notice);
-  const notices = createNotices(root, { ...notifyOptions(options, () => identity, () => told.language, (part) => openInfo(part)), keepClear: () => (withInfo ? [infoButton] : []) });
+  const notices = createNotices(root, { ...notifyOptions(options, () => identity, () => told.language, (part) => openInfo(part)), keepClear: () => (withInfo ? [infoButton, globe] : [globe]) });
 
   let session: ViewSession | undefined;
   let info: AppInfoSource | undefined;
@@ -492,9 +498,19 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       tip.textContent = '';
     }
   }
+  /** Whether the word `Language` is drawn in its button: the stylesheet takes it out of sight in the strip and on a narrow window. */
+  const languageWordSeen = (): boolean => {
+    try {
+      const r = languageWord.getBoundingClientRect();
+      return r.width > 1 && r.height > 1;
+    } catch {
+      return true;
+    }
+  };
   const tipText = (target: Element): string | null => {
     if (target === foldButton) return foldButton.getAttribute('aria-label');
-    if (target === globe) return LANGUAGE_WORDS.label;
+    // Language, as App info: its name shows as a tip only where its word is not seen (the strip, a narrow window).
+    if (target === globe) return languageWordSeen() ? null : LANGUAGE_WORDS.label;
     const wide = !narrow();
     if (target === infoButton) return wide && folded ? 'App info' : null;
     const label = target.querySelector('.oad-shell-label') as HTMLElement | null;
@@ -533,19 +549,21 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     tipTimer = setTimeout(() => showTip(target), 400);
   });
   nav.addEventListener('pointerleave', hideTip);
-  // The list a press on the globe opens is the system's: no tip is shown over it.
+  // The list a press on the Language button opens is the system's: no tip is shown over it, nor once a key opens it.
   let globePressedAt = -Infinity;
   globe.addEventListener('pointerdown', () => {
     globePressedAt = root.now();
     hideTip();
   });
+  languageSelect.addEventListener('keydown', hideTip);
   nav.addEventListener('focusin', (event) => {
     const target = tipTarget(event);
     hideTip();
     if (target === globe && root.now() - globePressedAt < 1000) return;
     let visible = true;
     try {
-      visible = target?.matches(':focus-visible') ?? false;
+      // The Language button's focus is its list's.
+      visible = (target === globe ? languageSelect : target)?.matches(':focus-visible') ?? false;
     } catch {
       visible = true;
     }
@@ -941,7 +959,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     return { languages: offered, chosen: kept !== null && offered.includes(kept) ? kept : '', shown: shownLanguage };
   };
   const chooseLanguage = (language: string | null): void => shell.setLanguage(language);
-  /** Shows the globe in the bar and the row in App info while there is a choice, each with the choice in force. */
+  /** Shows the Language button in the bar and the row in App info while there is a choice, each with the choice in force. */
   const drawLanguage = (): void => {
     const offer = languageOffer();
     if (offer === null) {

@@ -123,7 +123,7 @@ interface Config {
     locale: local?.session?.current().locale ?? null,
     greeter: part('g'),
     plain: part('p'),
-    globe: s.querySelector('.oad-shell-language') !== null,
+    languageButton: s.querySelector('.oad-shell-language') !== null,
     row: layer?.querySelector('.oad-info-language') !== null && layer?.querySelector('.oad-info-language') !== undefined,
   };
 };
@@ -138,6 +138,48 @@ interface Config {
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }
   return null;
+};
+
+/** How the Language button and App info are drawn in the bar: their boxes and looks, the word and icon of the first, and the tip. */
+(window as unknown as { __controls(): Record<string, unknown> }).__controls = () => {
+  const s = shadow();
+  const rect = (el: Element | null | undefined): { x: number; y: number; w: number; h: number } | null => {
+    if (el === null || el === undefined) return null;
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+  };
+  const look = (el: Element | null): Record<string, unknown> | null => {
+    if (el === null) return null;
+    const c = getComputedStyle(el);
+    return {
+      box: rect(el),
+      border: `${c.borderTopWidth} ${c.borderTopStyle} ${c.borderTopColor} ${c.borderBottomWidth} ${c.borderLeftWidth} ${c.borderRightWidth}`,
+      radius: c.borderTopLeftRadius,
+      background: c.backgroundColor,
+      color: c.color,
+      weight: c.fontWeight,
+      size: c.fontSize,
+      outline: `${c.outlineStyle} ${c.outlineWidth} ${c.outlineColor} ${c.outlineOffset}`,
+    };
+  };
+  const language = s.querySelector('.oad-shell-nav > .oad-shell-language');
+  const info = s.querySelector('.oad-shell-nav > .oad-shell-info');
+  const word = language?.querySelector('.oad-shell-language-word') ?? null;
+  const wordBox = rect(word);
+  const icon = language?.querySelector('svg') ?? null;
+  const tip = s.querySelector('.oad-shell-tip') as HTMLElement | null;
+  return {
+    language: look(language ?? null),
+    info: look(info),
+    word: wordBox,
+    wordSeen: wordBox !== null && wordBox.w > 1 && wordBox.h > 1,
+    wordColor: word === null ? null : getComputedStyle(word).color,
+    icon: rect(icon),
+    iconStroke: icon === null ? null : getComputedStyle(icon).stroke,
+    list: rect(language?.querySelector('select')),
+    tip: tip === null || tip.hidden ? null : (tip.textContent ?? ''),
+    dir: language === null || language === undefined ? null : getComputedStyle(language).direction,
+  };
 };
 
 /** Whether the element that has the keyboard focus is one `selector` finds. */

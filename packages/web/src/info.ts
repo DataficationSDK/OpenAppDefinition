@@ -73,7 +73,7 @@ export interface LanguageRow {
 }
 
 /**
- * The `Language` row of App info: the same list as the globe in the bar, as
+ * The `Language` row of App info: the same list as the Language button in the bar, as
  * a labelled field that shows the choice in force. Under it, while the choice
  * is `Match my device`, one quiet line says which language that gives now.
  * The host's words are English and read left to right; each language's name

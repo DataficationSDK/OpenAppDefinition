@@ -1225,7 +1225,7 @@ const RULES = `
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-brand > .oad-shell-icon, .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-name { display: none; }
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-fold { position: static; transform: none; width: 44px; border-width: 0; border-radius: var(--oad-ui-r-m); }
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-section { position: relative; width: 44px; height: 44px; min-height: 44px; padding: 0; gap: 0; justify-content: center; }
-  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-section > .oad-shell-label, .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-section > .oad-badge, .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-group, .oad-root .oad-shell[data-nav="side"][data-folded] li[data-more] > span, .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-info > span:not(.oad-shell-info-mark) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-section > .oad-shell-label, .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-section > .oad-badge, .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-group, .oad-root .oad-shell[data-nav="side"][data-folded] li[data-more] > span, .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-info > span:not(.oad-shell-info-mark), .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-language-word { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
   /* A section without an icon shows the first character of its label, as the app wrote it, in the icon's place. Here and below, the second content declaration keeps the drawn text out of what is read aloud, in engines that know that form; the first serves the others. */
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-section[data-initial]::before { content: attr(data-initial); content: attr(data-initial) / ""; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 7px; background: color-mix(in srgb, currentColor 12%, transparent); font-size: 13px; font-weight: 600; line-height: 1; }
   /* A count above zero is a small mark on the icon; the whole count stays in the name. */
@@ -1235,11 +1235,11 @@ const RULES = `
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-sections > li[data-group]:not(:first-child) { margin-top: 12px; }
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-sections > li[data-more] { padding: 8px 0 4px; }
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-sections > li[data-more]::before { content: attr(data-more); content: attr(data-more) / ""; display: block; width: 44px; text-align: center; color: var(--oad-ui-muted); font-size: var(--oad-ui-small); line-height: 1.4; }
-  /* App info stays reachable from the strip, as its icon. */
-  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-info { width: 44px; height: 44px; padding: 0; justify-content: center; }
+  /* App info and Language stay reachable from the strip, as their icons. */
+  .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-info, .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-language { width: 44px; height: 44px; padding: 0; justify-content: center; }
   .oad-root .oad-shell[data-nav="side"][data-folded] .oad-shell-info-mark { position: absolute; top: 7px; inset-inline-end: 7px; }
-  /* The globe stands at the foot of the sidebar, on its own line just above App info; in the strip, as one more icon. */
-  .oad-root .oad-shell[data-nav="side"] .oad-shell-language { align-self: flex-start; margin-bottom: -12px; }
+  /* Language stands at the foot of the sidebar, as wide as App info and 8px above it. */
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-language { margin-bottom: -12px; }
 }
 /* The change of width takes a moment, and nothing else moves. */
 @media (prefers-reduced-motion: no-preference) {
@@ -1247,24 +1247,22 @@ const RULES = `
   .oad-root .oad-shell-nav[data-open] > .oad-shell-sections { animation: oad-nav-panel 140ms ease-out; }
 }
 @keyframes oad-nav-panel { from { opacity: 0; } }
-.oad-root .oad-shell-info { position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-m); background: var(--oad-ui-surface); color: var(--oad-ui-secondary); font-weight: 500; cursor: pointer; flex: none; }
-.oad-root .oad-shell-info > svg { width: 16px; height: 16px; flex: none; }
-.oad-root .oad-shell-info:hover { color: var(--oad-ui-text); border-color: var(--oad-ui-control); }
-.oad-root .oad-shell[data-nav="top"] .oad-shell-info { border-radius: 999px; }
+.oad-root .oad-shell-info, .oad-root .oad-shell-language { position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-m); background: var(--oad-ui-surface); color: var(--oad-ui-secondary); font-weight: 500; cursor: pointer; flex: none; }
+.oad-root .oad-shell-info > svg, .oad-root .oad-shell-language > svg { width: 16px; height: 16px; flex: none; }
+.oad-root .oad-shell-info:hover, .oad-root .oad-shell-language:hover { color: var(--oad-ui-text); border-color: var(--oad-ui-control); }
+.oad-root .oad-shell[data-nav="top"] .oad-shell-info, .oad-root .oad-shell[data-nav="top"] .oad-shell-language { border-radius: 999px; }
 /* The bar on top has no room under its controls, and the app's area paints over what reaches below it: the ring that
    shows the keyboard focus is drawn inside the control, where it is whole. */
-.oad-root .oad-shell[data-nav="top"] .oad-shell-info:focus-visible { outline-offset: -2px; }
+.oad-root .oad-shell[data-nav="top"] .oad-shell-info:focus-visible, .oad-root .oad-shell[data-nav="top"] .oad-shell-language:has(> .oad-shell-language-list:focus-visible) { outline-offset: -2px; }
 .oad-root .oad-shell-info-mark { width: 8px; height: 8px; border-radius: 999px; background: var(--oad-ui-warning); flex: none; }
-/* The choice of the app's language: a quiet globe beside App info. The browser's own list lies over it, unseen, and a
-   press opens the list the system draws, which nothing in the page clips; its name is its tip. Its focus ring is drawn
-   inside its circle: the globe sits close to its neighbors in every arrangement, and at the bar's lower edge. */
-.oad-root .oad-shell-language { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 999px; color: var(--oad-ui-secondary); }
-.oad-root .oad-shell-language > svg { width: 18px; height: 18px; flex: none; pointer-events: none; }
-.oad-root .oad-shell-language:hover { background: var(--oad-ui-hover); color: var(--oad-ui-text); }
-.oad-root .oad-shell-language:has(> .oad-shell-language-list:focus-visible) { outline: 2px solid var(--oad-ui-focus); outline-offset: -2px; }
-.oad-root .oad-shell-language-list { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: inherit; opacity: 0; cursor: pointer; font: inherit; font-size: 16px; color: var(--oad-ui-text); background: var(--oad-ui-surface); -webkit-appearance: none; appearance: none; }
+/* The choice of the app's language: a button made as App info is, the globe and the word Language. The browser's own
+   list lies over the whole of it, unseen, and a press opens the list the system draws, which nothing in the page clips.
+   The list holds the focus; its ring is drawn on the button, as App info's is in the same place. */
+.oad-root .oad-shell-language > svg { pointer-events: none; }
+.oad-root .oad-shell-language:has(> .oad-shell-language-list:focus-visible) { outline: 2px solid var(--oad-ui-focus); outline-offset: 2px; }
+.oad-root .oad-shell-language-list { position: absolute; inset: -1px; width: calc(100% + 2px); height: calc(100% + 2px); margin: 0; padding: 0; border: 0; border-radius: inherit; opacity: 0; cursor: pointer; font: inherit; font-size: 16px; color: var(--oad-ui-text); background: var(--oad-ui-surface); -webkit-appearance: none; appearance: none; }
 .oad-root .oad-shell-language-list:focus-visible { outline: none; }
-/* In the bar on top: at its end, just before App info. */
+/* In the bar on top: at its end, 8px before App info. */
 .oad-root .oad-shell[data-nav="top"] .oad-shell-nav[data-language] { position: relative; }
 .oad-root .oad-shell[data-nav="top"] .oad-shell-language { margin-inline-start: auto; margin-inline-end: -12px; }
 .oad-root .oad-shell-main { position: relative; contain: layout paint; isolation: isolate; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
@@ -1304,10 +1302,13 @@ const RULES = `
   .oad-root .oad-shell-sections[data-more-start]:dir(rtl) { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
   .oad-root .oad-shell-sections[data-more-start][data-more-end]:dir(rtl) { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
   .oad-root .oad-shell[data-nav="side"] .oad-shell-info, .oad-root .oad-shell[data-nav="top"] .oad-shell-info { grid-column: 2; grid-row: 1; border-radius: 999px; padding: 0 12px; }
-  /* The globe takes a column of its own between the app's name and App info, which keeps its place at the end. */
-  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav[data-language] { grid-template-columns: minmax(0, 1fr) auto auto; }
-  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav[data-language] > .oad-shell-language { grid-column: 2; grid-row: 1; margin: 0; margin-inline-end: -4px; }
+  /* Language takes a column of its own between the app's name and App info, which keeps its place at the end, 8px apart. */
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav[data-language] { grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 8px; }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav[data-language] > .oad-shell-language { grid-column: 2; grid-row: 1; }
   .oad-root .oad-shell[data-nav="side"] .oad-shell-nav[data-language] > .oad-shell-info { grid-column: 3; }
+  /* On a narrow window the app's name needs the room: Language is its globe alone, in a round button of App info's border. */
+  .oad-root .oad-shell[data-nav] .oad-shell-language { width: 44px; height: 44px; padding: 0; justify-content: center; border-radius: 999px; }
+  .oad-root .oad-shell[data-nav] .oad-shell-language-word { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
   .oad-root .oad-shell[data-nav="top"] .oad-shell-nav { padding: 12px 16px 0; }
   /* A navigation of groups or many sections: one control shows the chosen section and opens the whole navigation as a panel under it. */
   .oad-root .oad-shell[data-nav="side"][data-nav-form="menu"] .oad-shell-nav { position: relative; z-index: 3; overflow: visible; }

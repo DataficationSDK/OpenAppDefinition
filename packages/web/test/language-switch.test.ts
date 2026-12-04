@@ -1,6 +1,6 @@
 /**
- * The control a person chooses an app's language with: a globe in the bar,
- * just before App info, and a `Language` row in App info, each the
+ * The control a person chooses an app's language with: a `Language` button
+ * in the bar, just before App info, and a `Language` row in App info, each the
  * browser's own list (`Match my device`, then the app's languages by their
  * own names). Shown only for an app that carries more than one language, in
  * a shell whose host carries the choice (`onLanguage`) and draws no choice
@@ -68,12 +68,20 @@ async function infoRow(f: Framed): Promise<HTMLElement | null> {
   return what.querySelector<HTMLElement>('.oad-info-language');
 }
 
-test('an app with three languages: a globe in the bar just before App info, named Language, listing Match my device and each language by its own name in its own language and direction', () => {
+test('an app with three languages: a Language button in the bar just before App info, named Language once, listing Match my device and each language by its own name in its own language and direction', () => {
   const f = framed(surface(THREE));
   const globe = globeOf(f.shadow);
-  assert.ok(globe !== null, 'the globe is in the bar');
-  assert.ok(globe.querySelector('svg[data-icon="globe"]') !== null, 'drawn as the globe of the icon set');
+  assert.ok(globe !== null, 'the button is in the bar');
+  assert.ok(globe.querySelector(':scope > svg[data-icon="globe"]') !== null, 'drawn with the globe of the icon set');
   assert.equal(globe.nextElementSibling?.classList.contains('oad-shell-info'), true, 'just before App info, in reading order too');
+  // The globe, then the host's word, made as App info's word is; the list over them is the control and carries the name.
+  const word = globe.querySelector(':scope > .oad-shell-language-word');
+  assert.ok(word !== null, 'the word is in the button');
+  assert.equal(word.textContent, 'Language');
+  assert.deepEqual([word.getAttribute('lang'), word.getAttribute('dir')], ['en', 'ltr'], 'the host’s own words');
+  assert.equal(word.getAttribute('aria-hidden'), 'true', 'the seen word is not read aloud: the name is said once, by the list');
+  assert.deepEqual(Array.from(globe.children).map((c) => c.tagName.toLowerCase()), ['svg', 'span', 'select'], 'the list lies over the icon and the word');
+  assert.equal(globe.querySelector('svg')?.getAttribute('aria-hidden'), 'true');
   const list = listOf(f.shadow);
   assert.equal(list.tagName, 'SELECT', 'the browser’s own list');
   assert.equal(list.getAttribute('aria-label'), 'Language');
@@ -116,7 +124,7 @@ test('a kept choice that is not one of the app’s languages shows Match my devi
   shell.dispose();
 });
 
-test('the globe comes with a surface that carries languages and goes with one that does not, and nothing else in the bar changes', () => {
+test('the Language button comes with a surface that carries languages and goes with one that does not, and nothing else in the bar changes', () => {
   const f = framed(surface({ language: null, direction: 'ltr' }));
   const nav = f.shadow.querySelector('.oad-shell-nav') as HTMLElement;
   const without = Array.from(nav.children).map((c) => c.className);
@@ -196,20 +204,20 @@ test('App info of an app with one language or none has no Language row', async (
   }
 });
 
-test('an app drawn as a card: no globe on its face and the line under it as before; the choice is in App info', async () => {
+test('an app drawn as a card: no Language button on its face and the line under it as before; the choice is in App info', async () => {
   const card = surface({ ...THREE, form: 'card' } as Partial<ResolvedSurface>);
   const f = framed(card);
   const foot = f.shadow.querySelector('.oad-shell-foot') as HTMLElement;
   assert.equal(foot.hidden, false);
   assert.deepEqual(Array.from(foot.children).map((c) => c.className), ['oad-shell-foot-app', 'oad-shell-info oad-hosted']);
   const nav = f.shadow.querySelector('.oad-shell-nav') as HTMLElement;
-  assert.equal(nav.hidden, true, 'the bar, and the globe in it, are not drawn');
+  assert.equal(nav.hidden, true, 'the bar, and the Language button in it, are not drawn');
   const row = await infoRow(f);
   assert.ok(row !== null, 'the row in App info');
   f.shell.dispose();
 });
 
-test('in the bar the globe stands before App info in every place App info takes, and with no App info at the end of the bar', () => {
+test('in the bar the Language button stands before App info in every place App info takes, and with no App info at the end of the bar', () => {
   const f = framed(surface(THREE), { appInfo: false });
   const nav = f.shadow.querySelector('.oad-shell-nav') as HTMLElement;
   const globe = globeOf(f.shadow)!;
@@ -217,7 +225,7 @@ test('in the bar the globe stands before App info in every place App info takes,
   assert.equal(nav.querySelector('.oad-shell-info'), null);
   assert.equal(globe.nextElementSibling?.classList.contains('oad-shell-tip'), true);
   f.shell.dispose();
-  // Card and back: App info returns to the bar just after the globe.
+  // Card and back: App info returns to the bar just after the Language button.
   const g = framed(surface(THREE));
   g.session.push(surface({ ...THREE, form: 'card' } as Partial<ResolvedSurface>));
   g.session.push(surface(THREE));
@@ -253,7 +261,7 @@ async function local(definition: unknown, languages: string[]): Promise<{ w: Win
   return { w, local: opened };
 }
 
-test('a page that runs the app itself: the globe chooses Arabic and the app turns in place, and the choice is kept', async () => {
+test('a page that runs the app itself: the Language button chooses Arabic and the app turns in place, and the choice is kept', async () => {
   const { w, local: opened } = await local(languagesApp(), ['ja-JP']);
   const shadow = opened.shell.root.shadow as ShadowRoot;
   const list = listOf(shadow);
@@ -268,7 +276,7 @@ test('a page that runs the app itself: the globe chooses Arabic and the app turn
   await opened.app?.dispose();
 });
 
-test('an app without localization in a page that runs it: no globe and no row', async () => {
+test('an app without localization in a page that runs it: no Language button and no row', async () => {
   const { local: opened } = await local(languagesApp(false), ['ja-JP']);
   const shadow = opened.shell.root.shadow as ShadowRoot;
   assert.equal(shadow.querySelector('.oad-shell-language'), null);

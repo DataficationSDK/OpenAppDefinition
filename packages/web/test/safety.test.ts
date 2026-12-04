@@ -450,7 +450,9 @@ test('an app’s tokens cannot reach what the host draws: every variable the hos
 test('the shell’s own controls: the app’s drawing is clipped to its box and the App info button has an opaque background and a border of its own', () => {
   assert.match(BASE_CSS, /\.oad-root \.oad-shell-main \{[^}]*contain: layout paint/);
   assert.match(BASE_CSS, /\.oad-root \.oad-app \{[^}]*contain: layout paint/);
-  const rule = BASE_CSS.match(/\.oad-root \.oad-shell-info \{[^}]*\}/)?.[0] ?? '';
+  // App info's rule, which the Language button beside it shares.
+  const rule = BASE_CSS.match(/\.oad-root \.oad-shell-info(?:, \.oad-root \.oad-shell-language)? \{[^}]*\}/)?.[0] ?? '';
+  assert.match(rule, /\.oad-shell-language \{/, 'the Language button is made as App info is');
   assert.match(rule, /background: var\(--oad-ui-surface\)/);
   assert.match(rule, /border: 1px solid var\(--oad-ui-border\)/);
   const { box: container } = win();
