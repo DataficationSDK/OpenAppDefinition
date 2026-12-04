@@ -102,6 +102,8 @@ export interface DialogControl<T> {
    * own content changed in a way that may have moved it (a line added): a
    * box that moved counts from now. A dialog placed next to an anchor is
    * measured once more when it has been placed again for its new size.
+   * The dialogs that say to press again call it then, and from that call
+   * `HostRoot.dialogRoom` stays what it was.
    */
   measure(): void;
 }
@@ -188,6 +190,17 @@ export interface HostRoot {
   setMode(mode: string): TokenProblem[];
   /** Opens a host dialog. Dialogs are shown one at a time in the order they were opened. */
   openDialog<T>(spec: DialogSpec<T>): DialogHandle<T>;
+  /**
+   * With `dialogs: 'contained'`, the height the layer needs to show the open
+   * dialog whole: the dialog's own height with nothing limiting it, and the
+   * layer's padding round it, in pixels. Undefined while no dialog is open,
+   * and always with `modal` dialogs. For a page that sizes the root's
+   * container to the dialog, such as a frame in a chat. Once the dialog has
+   * said to press again (a press that came too soon), it gives the height it
+   * gave before, so that the line it added never changes the room it is
+   * given, and with it the place of the button the person is pressing.
+   */
+  dialogRoom(): number | undefined;
   /** The focused element inside the root, if any. */
   activeElement(): Element | null;
   /** The clock activation delays are measured with, in milliseconds. */
@@ -283,6 +296,38 @@ interface Pending {
   resolve(value: unknown): void;
   dismissed: boolean;
   dismiss?: () => void;
+  /** The room the dialog needs while it is shown (`HostRoot.dialogRoom`). */
+  room?: () => number | undefined;
+}
+
+/**
+ * The height of a dialog with nothing limiting it, and the padding of the
+ * layer it is in. Its limit is lifted and put back before the browser draws
+ * again, so nothing is seen of it and no observer of sizes hears of it.
+ */
+function naturalRoom(dialog: HTMLElement, layer: HTMLElement): number | undefined {
+  const win = dialog.ownerDocument.defaultView;
+  if (win === null || !dialog.isConnected) return undefined;
+  const style = dialog.style;
+  const before = style.getPropertyValue('max-height');
+  const priority = style.getPropertyPriority('max-height');
+  let height: number;
+  style.setProperty('max-height', 'none', 'important');
+  try {
+    height = dialog.getBoundingClientRect().height;
+  } finally {
+    if (before === '') style.removeProperty('max-height');
+    else style.setProperty('max-height', before, priority);
+  }
+  if (!Number.isFinite(height) || height <= 0) return undefined;
+  let padding = 0;
+  try {
+    const l = win.getComputedStyle(layer);
+    padding = (parseFloat(l.paddingTop) || 0) + (parseFloat(l.paddingBottom) || 0);
+  } catch {
+    padding = 0;
+  }
+  return Math.ceil(height + padding);
 }
 
 /** Creates the host root in a container. */
@@ -693,6 +738,15 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
     let shown: Activation | undefined;
     // Set when the content changed: the next time an anchored dialog is placed for its new size, it is measured again.
     let remeasure = false;
+    // The room the dialog needs, as last measured, and whether it is held there since the dialog said to press again.
+    let room: number | undefined;
+    let roomHeld = false;
+    p.room = () => {
+      if (finished || !contained) return undefined;
+      if (roomHeld && room !== undefined) return room;
+      room = naturalRoom(dialog, layer) ?? room;
+      return room;
+    };
     let content: DialogContent;
     try {
       content = p.spec.build({
@@ -701,6 +755,8 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
         shownFor: () => (shown === undefined ? 0 : shown.elapsed()),
         measure: () => {
           if (finished || shown === undefined) return;
+          // Called when the dialog says to press again: the room it needs stays as it was.
+          roomHeld = true;
           shown.measure();
           remeasure = anchored;
         },
@@ -830,6 +886,9 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
     setMode(next) {
       requestedMode = next;
       return refresh();
+    },
+    dialogRoom() {
+      return active?.room?.();
     },
     openDialog<T>(spec: DialogSpec<T>): DialogHandle<T> {
       let resolve!: (value: T) => void;

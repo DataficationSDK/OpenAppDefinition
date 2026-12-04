@@ -288,6 +288,8 @@ const RULES = `
     radial-gradient(farthest-side at 50% 100%, rgba(16, 18, 22, 0.14), transparent) bottom / 100% 10px no-repeat scroll;
 }
 .oad-root .oad-sheet-actions { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 16px 32px 26px; }
+/* The status line and the two buttons: laid out as members of the actions, until a short window makes them a bar of their own. */
+.oad-root .oad-sheet-answer { display: contents; }
 .oad-root .oad-host-mark--shield::before { display: none; }
 .oad-root .oad-host-mark--shield > svg { width: 16px; height: 16px; }
 .oad-root .oad-sheet-head { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -1479,6 +1481,41 @@ const RULES = `
   .oad-root .oad-sheet-actions { padding: 14px 20px 20px; }
   .oad-root .oad-sheet-title { font-size: 22px; }
   .oad-root:not([data-dialogs="contained"]) .oad-dialog.oad-sheet-dialog { --oad-sheet-foot: 4px; width: calc(100vw - 2 * 4px); }
+}
+/*
+ * Short windows (a frame in a chat, a phone on its side, a page zoomed in): the heading and the two stacked
+ * buttons would leave the requests less room than one request takes, or not fit at all. A taller window keeps
+ * the sheet as it is. The whole sheet scrolls instead, the footnote comes after the requests, and the buttons
+ * stand side by side in a bar that stays at the foot of the sheet, with a line above it that the content
+ * passes under. The status line is a strip lying over the foot of the content, just above the bar, so that its
+ * words appearing, changing or wrapping never move the buttons; the content ends with room for it. A control the
+ * focus moves to is scrolled clear of the bar and the strip.
+ */
+@media (max-height: 420px) {
+  .oad-root .oad-sheet {
+    overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 12px 96px;
+    background:
+      linear-gradient(var(--oad-ui-surface) 30%, transparent) top / 100% 24px no-repeat local,
+      radial-gradient(farthest-side at 50% 0, rgba(16, 18, 22, 0.14), transparent) top / 100% 10px no-repeat scroll;
+  }
+  .oad-root .oad-sheet-top { gap: 10px; padding: 18px 20px 10px; }
+  .oad-root .oad-sheet-title { font-size: 22px; }
+  .oad-root .oad-sheet-scroll { flex: none; overflow: visible; padding: 2px 20px 12px; background: none; }
+  .oad-root .oad-sheet-actions { display: contents; }
+  .oad-root .oad-sheet-note { order: 1; margin: 0; padding: 0 20px 12px; }
+  /* Two columns that share the row by what each button says; a label longer than its share wraps inside its button. */
+  .oad-root .oad-sheet-answer { order: 2; position: sticky; bottom: 0; z-index: 1; display: grid; grid-template-columns: auto auto; gap: 8px; margin-top: auto; padding: 10px 12px 12px; border-top: 1px solid var(--oad-ui-border); background: var(--oad-ui-surface); }
+  .oad-root .oad-sheet-answer > .oad-sheet-status { position: absolute; inset-inline: 0; bottom: 100%; padding: 8px 20px; border-top: 1px solid var(--oad-ui-border); background: var(--oad-ui-surface); }
+  /* Room at the end of the content for the strip: a line of it always, more for a sheet that has words in it from the start. */
+  .oad-root .oad-sheet::after { content: ""; order: 1; flex: none; height: 40px; }
+  .oad-root .oad-sheet[data-told]::after { height: 120px; }
+  .oad-root .oad-sheet:has(.oad-sheet-status:not(:empty)) { scroll-padding-bottom: 116px; }
+  .oad-root .oad-sheet-answer > .oad-btn--wide { width: auto; min-width: 0; min-height: 44px; padding-inline: 14px; font-size: 15px; white-space: normal; }
+  /*
+   * Drawn inside the root: a root whose container gives it no height of its own is as tall as the app's content,
+   * which may run past the window. The sheet then starts at the top of the root and is no taller than the window.
+   */
+  .oad-root[data-dialogs="contained"] .oad-dialog.oad-sheet-dialog { margin-top: 0; max-height: min(100%, calc(100dvh - 2 * var(--oad-ui-s))); }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -635,7 +635,10 @@ interface SheetContext {
  * The sheet: everything asked at one moment, answered by one act. The
  * heading and the buttons stay put while the requests scroll between them,
  * so the approving button is always in view, and its own box is what the
- * activation delay watches: opening a request does not move it.
+ * activation delay watches: opening a request does not move it. In a window
+ * too short for that (the styles say how short), the heading, the requests
+ * and the footnote scroll together above a bar that holds the two buttons
+ * side by side, which stays at the foot of the sheet.
  */
 function buildSheet(e: Elements, entries: Entry[], ctx: SheetContext, control: DialogControl<Answer | null>): DialogContent {
   const { h } = e;
@@ -704,10 +707,13 @@ function buildSheet(e: Elements, entries: Entry[], ctx: SheetContext, control: D
   const content = e.fragment(
     h(
       'div',
-      { class: 'oad-sheet' },
+      // `data-told`: the status line has words from the start, so a short window keeps more room for it at the end of the content.
+      { class: 'oad-sheet', attrs: { 'data-told': blocked || ctx.unshown > 0 ? '' : null } },
       h('div', { class: 'oad-sheet-top' }, h('span', { class: 'oad-host-mark oad-host-mark--shield' }, iconElement(e, 'shield', undefined, true) ?? '', 'This computer is asking, not the app'), h('div', { class: 'oad-sheet-head' }, heading, h('p', { class: 'oad-sheet-lead', attrs: { id: leadId } }, lead))),
       h('div', { class: 'oad-sheet-scroll', attrs: { 'data-part': 'requests' } }, rows),
-      h('div', { class: 'oad-sheet-actions' }, status, approve, notNow, note),
+      // The answer (its status line and its two buttons) is a group of its own, so that in a short window it can stay
+      // in view while everything else on the sheet scrolls above it.
+      h('div', { class: 'oad-sheet-actions' }, h('div', { class: 'oad-sheet-answer' }, status, approve, notNow), note),
     ),
   );
   return { content, labelledBy: titleId, describedBy: leadId, initialFocus: heading, activationBox: () => approve };
