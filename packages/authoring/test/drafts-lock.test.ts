@@ -32,7 +32,9 @@ test('two stores on one folder changing one draft at once: one changes it, the o
   ]);
   assert.equal([ra, rb].filter((r) => r.ok).length, 1, JSON.stringify([ra, rb]).slice(0, 600));
   const loser = ra.ok ? rb : ra;
-  assert.match(refused(loser).message, /^"counter" is being changed right now by another process \(\d+\) on the same drafts folder, such as a second chat app with these tools\. Nothing was done; try again in a moment\.$/);
+  // The holder is named by its number when its record was already written as the other store looked; a store that
+  // looks between the lock being made and its record being written cannot name it.
+  assert.match(refused(loser).message, /^"counter" is being changed right now by another process (\(\d+\) )?on the same drafts folder, such as a second chat app with these tools\. Nothing was done; try again in a moment\.$/);
   // Tried again, it changes the app as it is now.
   const again = ra.ok ? await b.changeDraft({ name: 'counter', patch: [{ op: 'replace', path: '/state/count/initial', value: 5 }], intent: 'B', by: AGENT }) : await a.changeDraft({ name: 'counter', patch: describe('Changed by A'), intent: 'A', by: AGENT });
   assert.ok(again.ok, JSON.stringify(again).slice(0, 400));
