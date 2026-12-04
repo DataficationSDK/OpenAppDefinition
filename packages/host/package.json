@@ -17,7 +17,8 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./text": "./src/text.ts"
+    "./text": "./src/text.ts",
+    "./costs": "./src/costs.ts"
   },
   "scripts": {
     "test": "node ../../scripts/test.ts --test-timeout=60000 \"test/*.test.ts\"",

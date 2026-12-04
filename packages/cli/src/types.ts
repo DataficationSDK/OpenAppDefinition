@@ -90,9 +90,10 @@ export interface AgentOptions {
 /**
  * What a log line of `runApp` is about, when a caller that prints may want
  * to pick it out: where a person's pages are served, where an agent is
- * served, or that the app runs on with no page open.
+ * served, that the app runs on with no page open, or that a part of a
+ * screen sent to a page could not be drawn as the app gives it.
  */
-export type LogKind = 'listening' | 'agent' | 'unattended';
+export type LogKind = 'listening' | 'agent' | 'unattended' | 'problem';
 
 /** The host's bounds on what the people and an agent may hold open or send. */
 export interface RunLimits {

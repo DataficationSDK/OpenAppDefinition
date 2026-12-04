@@ -64,12 +64,48 @@ examples/word-game/word-game.oad.json: definition passes (0 errors, 0 warnings)
 | Option | Meaning |
 | --- | --- |
 | `--strict` | warnings count as failures |
+| `--costs` | also draw the first screen of each definition that passes, and warn about an expression near or over its cost budget (below) |
 | `--json` | the results as one JSON document |
 | `--registry <dir>` | also search `<dir>` (repeatable; see [How the registry is found](#how-the-registry-is-found)) |
 
 Exits 1 when any file has an error, or a warning with `--strict`. This is the
 one command whose report goes to standard output; the others print
 diagnostics on standard error.
+
+#### What the expressions cost
+
+The checks are static: they evaluate nothing, so an expression that needs
+more than the 100,000 cost units one expression may use passes them, and
+the part it draws is left out when the app runs. With `--costs`, each
+definition that passes its checks also has its first screen drawn once, in
+memory, as its owner would see it, and an expression that used more than 80
+percent of that budget, or ran out of it, is a warning (`expression.cost`)
+with where it is, what it used and what to do, in the words the authoring
+tools use:
+
+```console
+$ oad validate --costs square.oad.json
+  warning expression.cost at /surfaces/visual/views/home/body/children/1/props/scene: the scene of "Board" used 89,015 of the 100,000 cost units one expression may use (89 percent) when the first screen was drawn; a frame that needs more is not drawn, so an animation stutters, and a canvas whose scene cannot be drawn at all shows a placeholder. Move what is the same on every frame into a derived state entry, which is evaluated only when what it reads changes and has a budget of its own, or split the scene into several expressions, such as the shapes of several groups, each with its own budget
+square.oad.json: definition passes (0 errors, 1 warning)
+```
+
+The warning counts as every warning does: it fails the file only with
+`--strict`. A definition that fails its checks is not drawn. Drawing reads
+no file but those `validate` reads (no sample document), makes no request,
+writes nothing and asks nothing: each capability the app uses is a stand-in
+that fails every call as an unreachable service would, every permission is
+given without asking, a code module is refused when it is called, the app's
+own rules run on state held in memory, and the clock stands still, so no
+timer falls due and an animation is checked on its first frame alone. A
+first screen that does not open, or is not drawn within 5 seconds, is said
+in one line, and nothing is warned about. In the JSON results a file checked
+this way has `costs`: whether the first screen was drawn, why not, and how
+many evaluations were counted.
+
+It is an option because it loads the runtime and draws a screen: a quarter
+to a third of a second more for each example of this repository, and about
+half a second more for a definition of 1 MB whose first screen has 1,500
+parts.
 
 ### `oad explain <file>`
 
@@ -792,6 +828,26 @@ Press Ctrl+C to stop.
 Everything else the host says (the data directory it created, the
 permissions it is asking for, pages and agents connecting, errors) follows
 on standard error, one line each.
+
+So does a part of a screen sent to a page that could not be drawn as the
+app gives it: a prop, a `when` or a view title that could not be evaluated.
+Such a problem is said once, in a line that starts with `problem:`, when it
+is first seen in this start, with where it is (the pointer, and the node's
+label where the definition gives one in plain words) and why, in the words
+of the presenter, which name no value of the app's state. While it lasts it
+is counted, not repeated: at most one more line a minute, with how many of
+the screens sent in that minute had it, and none once a minute passes
+without it. When the app stops, a problem still counted gets its last
+count. At most 20 distinct problems are followed in one start; the screens
+that have others are counted together, in lines of their own.
+
+```console
+problem: "Game screen" at /surfaces/visual/views/home/body/children/1: the prop "scene" could not be evaluated, as it needed more than the budget of cost units one expression may use; it is left out (view.expression); while it lasts, it is counted once a minute
+problem: "Game screen" at /surfaces/visual/views/home/body/children/1: the same again on 212 of the 479 screens sent in the minute after its first line
+```
+
+`oad validate --costs` finds an expression near its budget before the app
+runs (see [What the expressions cost](#what-the-expressions-cost)).
 
 | Option | Meaning |
 | --- | --- |

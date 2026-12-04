@@ -105,9 +105,22 @@ diagnostics, sorted, with severity, code, JSON Pointer and message, then a
 summary line per file that names the kind checked. A history or signature
 is checked against its own schema, and a history must also replay.
 
+With --costs, each definition that passes its checks also has its first
+screen drawn once, in memory, as its owner would see it, and an expression
+that used more than 80 percent of the 100,000 cost units one expression may
+use, or ran out of them, is a warning (expression.cost) that says where it
+is, what it used and what to do. Drawing reads no file but those validate
+reads, makes no request, writes nothing and asks nothing: each capability
+is a stand-in that fails as an unreachable service would, every permission
+is given, code modules are refused, and the clock stands still, so an
+animation is checked on its first frame alone. It adds a quarter to a third
+of a second to each file, more for a large first screen.
+
 Options:
 ${SOURCE_OPTIONS}
   --strict                treat warnings as failures
+  --costs                 also draw the first screen and warn about an
+                          expression near or over its cost budget
   --json                  print the results as one JSON document
   -h, --help              show this help
 
@@ -598,6 +611,14 @@ pages load it by themselves. A change that fails its checks, that describes
 another app, or that the host refuses leaves the app running as it was. When
 the new version cannot start once the running app has closed, the next change
 starts it anew at new addresses: on the --port given, or on any free port.
+
+A part of a screen sent to a page that could not be drawn as the app gives
+it (a prop, a when or a view title that could not be evaluated) is said on
+standard error in a line that starts with problem: once when it is first
+seen, with where it is and why; then, while it lasts, at most one line a
+minute that counts the screens that had it, and its last count when the app
+stops. oad validate --costs finds an expression near its cost budget before
+the app runs.
 
 Whoever sets the app up in a data directory stays its owner there, so name
 them first on every later run. A member's roles are among the owner's: leave

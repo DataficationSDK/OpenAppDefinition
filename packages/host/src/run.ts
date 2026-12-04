@@ -46,6 +46,7 @@ import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { egressOrigins } from '@openappdefinition/inspect';
 import { createAgentServer } from '@openappdefinition/mcp';
 import type { AgentServer, EndReason } from '@openappdefinition/mcp';
+import { SystemClock } from '@openappdefinition/runtime';
 import type { App, ApprovalContext, ApprovalRequest, Approver, Clock, DeclinedAtLoad, Decision, HostConfig, LoadResult, Principal, Surface } from '@openappdefinition/runtime';
 import { createSession, serveSession, surfaceForm } from '@openappdefinition/view';
 import type { LocalSession, SessionServer, ViewTransport } from '@openappdefinition/view';
@@ -77,6 +78,7 @@ import { painterControls } from './painter.ts';
 import { hostPlace, languagesOf, localeSaid, placeOf, placeSaid, samePlace } from './place.ts';
 import type { Place } from './place.ts';
 import { PageViews } from './shown.ts';
+import { ScreenProblems } from './problems.ts';
 import type { PageView } from './shown.ts';
 import { HostRequests } from './requests.ts';
 import { DEFAULT_DEFINITION_BYTES, loadSource } from './source.ts';
@@ -172,7 +174,10 @@ export interface RunOptions extends AppSource {
    * want to pick out: `'listening'` for a line that says where a person's
    * pages are served, `'agent'` for the line that says where an agent is
    * served, `'unattended'` for a line that says the app runs with no page
-   * open; it is absent for every other line.
+   * open, `'problem'` for a line about a part of a screen sent to a page
+   * that could not be drawn as the app gives it (a prop, a `when` or a view
+   * title that could not be evaluated: see "Problems on the screens" in the
+   * README); it is absent for every other line.
    */
   log?: (line: string, kind?: LogKind) => void;
   /** Include the addresses, with their tokens, in the listening lines. Default false. */
@@ -182,7 +187,8 @@ export interface RunOptions extends AppSource {
   /**
    * The time source for the app: `env.now` and `env.today`, `every` rules,
    * flow `after` timers, sourced entries' `refresh.every`, scheduled
-   * wake-ups, and the times the grant store and audit log record. Default:
+   * wake-ups, the times the grant store and audit log record, and the
+   * minute over which a problem of the screens is counted. Default:
    * the system clock. Pass a `ManualClock` from the runtime package to move
    * time by hand in a test. Two of the host's own waits follow it too: how
    * long an upload waits to be taken (`timeouts.interactionMs`) and how long
@@ -248,7 +254,7 @@ export interface RunOptions extends AppSource {
 export type ReadyResult = { ok: true } | { ok: false; error: HostError };
 
 /** What a log line is about, for the lines a caller that prints may pick out. */
-export type LogKind = 'listening' | 'agent' | 'unattended';
+export type LogKind = 'listening' | 'agent' | 'unattended' | 'problem';
 
 /** A replacement answer for one operation: a value to return, or a failure with a message. */
 export type ProviderAnswer = { value: unknown } | { error: string };
@@ -774,6 +780,8 @@ class AppServer {
   private readonly assembled: Assembled;
   private readonly limits: RunLimits;
   private readonly log: (line: string, kind?: LogKind) => void;
+  /** What could not be drawn on the screens sent to the pages of this start, for the log. */
+  private readonly problems: ScreenProblems;
   private readonly requests: HostRequests;
   /** The words of the last upload refused for each person, which a step that person has open fails with. */
   private readonly refusedUploads = new Map<string, string>();
@@ -884,6 +892,7 @@ class AppServer {
     this.data = parts.data;
     this.limits = parts.limits;
     this.log = parts.log;
+    this.problems = new ScreenProblems(parts.source.linked, parts.log, parts.clock ?? new SystemClock());
     this.approvalMs = parts.approvalMs;
     this.agent = parts.agent;
     this.agentFor = parts.agentFor;
@@ -1581,7 +1590,12 @@ class AppServer {
     if (presenter === undefined || conn.view !== undefined || conn.closed) return;
     const transport: ViewTransport = {
       // A result is the session's message that starts with its type after the version, as the protocol writes it.
-      send: (text) => (this.writeBeforeResult && text.startsWith('{"v":2,"type":"result"') ? void this.data.written().then(() => this.send(conn, 'view', text)) : this.send(conn, 'view', text)),
+      send: (text) => {
+        // A screen is the page's tree as the session has it now: its problems are counted from the list it already holds.
+        if (text.startsWith('{"v":2,"type":"tree"') && !conn.closed) this.countScreen(conn);
+        if (this.writeBeforeResult && text.startsWith('{"v":2,"type":"result"')) void this.data.written().then(() => this.send(conn, 'view', text));
+        else this.send(conn, 'view', text);
+      },
       listen: (handler) => {
         conn.handler = handler;
         return () => {
@@ -1596,6 +1610,15 @@ class AppServer {
     }
     conn.page = pages.page();
     conn.view = serveSession(conn.page, transport, { maxMessageLength: 65536, maxPending: 64 });
+  }
+
+  /** Counts the screen a page is sent now, by the diagnostics of its tree. */
+  private countScreen(conn: Connection): void {
+    try {
+      this.problems.screen(conn.page?.current().diagnostics);
+    } catch {
+      // Counting changes nothing for the page.
+    }
   }
 
   private drop(conn: Connection): void {
@@ -2436,6 +2459,7 @@ class AppServer {
     for (const g of this.gathering.values()) clearTimeout(g.timer);
     this.gathering.clear();
     for (const conn of [...this.connections.values()]) this.drop(conn);
+    this.problems.close();
     for (const res of [...this.answering]) res.destroy();
     for (const s of [...this.agentSessions.values()]) {
       await s.transport.close().catch(() => {});
@@ -2480,6 +2504,8 @@ class AppServer {
       this.setStatus(seat, inPlace ? { state: 'closed', returning: true } : { state: 'closed' });
     }
     for (const conn of [...this.connections.values()]) this.drop(conn);
+    // No page is sent a screen any more: the problems still counted get their last count.
+    this.problems.close();
     for (const s of [...this.agentSessions.values()]) {
       await s.transport.close().catch(() => {});
       await s.served.close().catch(() => {});
