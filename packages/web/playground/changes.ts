@@ -10,7 +10,7 @@
  * line stays as it was written. A test applies each change to the sample's
  * file and requires the result to pass the check.
  */
-import { lineStarts, placeOf, readJson } from './json.ts';
+import { lineStarts, memberAfterLast, placeOf, readJson } from './json.ts';
 
 /** A value a change writes. */
 export type EditValue = string | number | boolean | null;
@@ -210,10 +210,6 @@ function lastToken(pointer: string): { parent: string; key: string } {
   return { parent: pointer.slice(0, at), key: pointer.slice(at + 1).replace(/~1/g, '/').replace(/~0/g, '~') };
 }
 
-function escapeToken(key: string): string {
-  return key.replace(/~/g, '~0').replace(/\//g, '~1');
-}
-
 function linesOf(starts: readonly number[], from: number, to: number): number[] {
   const a = placeOf(starts, from).line;
   const b = placeOf(starts, Math.max(from, to - 1)).line;
@@ -245,15 +241,10 @@ function place(text: string, edit: Edit): Placed {
   const { parent, key } = lastToken(edit.at);
   const holder = reading.spans.get(parent);
   if (holder === undefined || text[holder.start] !== '{') throw new Error(`nothing in the text holds ${edit.at}`);
-  const keys = Object.keys(JSON.parse(text.slice(holder.start, holder.end)) as Record<string, unknown>);
-  const last = keys.length === 0 ? undefined : reading.spans.get(`${parent}/${escapeToken(keys[keys.length - 1] as string)}`);
-  if (last?.name === undefined) throw new Error(`the object at ${parent} has no member to follow`);
-  const lineStart = starts[placeOf(starts, last.name).line] as number;
-  const before = text.slice(lineStart, last.name);
   // A member on a line of its own is followed by one on a line of its own, indented as it is; one written inline is followed inline.
-  const own = /^[ \t]*$/.test(before) && placeOf(starts, holder.start).line < placeOf(starts, last.name).line;
-  const member = `${JSON.stringify(key)}: ${value}`;
-  return { from: last.end, to: last.end, insert: own ? `,\n${before}${member}` : `, ${member}`, rewrites: linesOf(starts, last.end - 1, last.end), addsLine: own };
+  const added = memberAfterLast(text, reading, starts, parent, key, value);
+  if (added === undefined) throw new Error(`the object at ${parent} has no member to follow`);
+  return { from: added.at, to: added.at, insert: added.insert, rewrites: linesOf(starts, added.at - 1, added.at), addsLine: added.ownLine };
 }
 
 /** Applies a change to a text, in place: every line the change does not touch stays as it was written. Throws when the text does not hold what the change edits. */

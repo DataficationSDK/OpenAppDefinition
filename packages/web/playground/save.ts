@@ -4,9 +4,10 @@
  * alone: with copies of what its references reach in `included`, written by
  * core's `withIncluded` from the registry the playground checks the document
  * against, as the host's Download and `oad pack` write it. Every other text
- * is saved as it was before: a picture kept beside the editor is put back in
- * its entry, and a text with no picture kept is saved as it stands. The text
- * in the editor is never changed by a save.
+ * is saved as the editor holds it, character for character, with the data
+ * of each picture kept beside the editor written back into its entry as the
+ * entry's last member; a text with no picture kept is saved as it stands.
+ * The text in the editor is never changed by a save.
  *
  * This module arrives with the engine (`engine.ts`), which offers it to the
  * rest of the playground, so that the core package comes with the engine.
@@ -14,6 +15,8 @@
 import { DEFAULT_MAX_INCLUDED, MemoryRegistry, carriedCopies, copyKind, decodeBase64, digestBytesSync, findDefinition, findDesign, isFormatId, withIncluded } from '@openappdefinition/core';
 import type { CarriedCopies, CarryProblem, CarryResult, Registry } from '@openappdefinition/core';
 import { carryReason, catalogWords, catalogsUsed, downloadNameOf, fileHolds, notAloneWords } from '../src/index.ts';
+import { lineStarts, memberAfterLast, readJson } from './json.ts';
+import type { AddedMember } from './json.ts';
 import { withPictures } from './picture-bytes.ts';
 
 type Entry = Record<string, unknown>;
@@ -89,11 +92,111 @@ export function wantsCopies(definition: unknown, registry: Registry): boolean {
   return false;
 }
 
-/** The text Save wrote before copies were carried: the held pictures put back in their entries when any is, otherwise the text as it stands. */
+/**
+ * The text of a file that carries no copies Save writes: the text as it
+ * stands, with each held picture's `data` written into its entry
+ * (`picturesWritten`). Where that cannot be done, the definition with its
+ * pictures joined (`withPictures`) is written anew, two spaces to a level.
+ */
 function asBefore(text: string, parsed: unknown, held: ReadonlyMap<string, Uint8Array>): string {
   if (held.size === 0 || parsed === undefined) return text;
   const joined = withPictures(parsed, held);
-  return joined.joined > 0 ? `${JSON.stringify(joined.definition, null, 2)}\n` : text;
+  if (joined.joined === 0) return text;
+  return picturesWritten(text, parsed, joined.definition) ?? `${JSON.stringify(joined.definition, null, 2)}\n`;
+}
+
+/** The JSON Pointer of the `assets` entry `name` of the definition at `at`. */
+function entryPointer(at: string, name: string): string {
+  return `${at}/assets/${name.replace(/~/g, '~0').replace(/\//g, '~1')}`;
+}
+
+/** The `data` that `after` gives an entry of `before`'s `assets` that had none, by the pointer of the entry (the definition is at `at`). */
+function dataGiven(before: unknown, after: unknown, at: string, out: [string, string][]): void {
+  if (!isRecord(before) || !isRecord(after) || !isRecord(before['assets']) || !isRecord(after['assets'])) return;
+  const was = before['assets'];
+  const now = after['assets'];
+  for (const name of Object.keys(was)) {
+    const entry = was[name];
+    const next = now[name];
+    if (!isRecord(entry) || Object.hasOwn(entry, 'data') || !isRecord(next) || typeof next['data'] !== 'string') continue;
+    out.push([entryPointer(at, name), next['data']]);
+  }
+}
+
+/**
+ * The text with the `data` that `joined` (the definition `withPictures`
+ * gave for `parsed`, which is `text` read as JSON) puts in an entry written
+ * into that entry in the text, as its last member, the way the entry is
+ * written (`memberAfterLast`): every other character stays as it is, the
+ * order of the members, the indentation, the line endings and the final
+ * line feed or its absence included. The entries of the copies the text
+ * carries in `included` are written in place the same way. Undefined when a
+ * member cannot be placed: the text names a member twice in one object, an
+ * entry is not an object in the text, or the text read with the members
+ * added is not `joined`.
+ */
+export function picturesWritten(text: string, parsed: unknown, joined: unknown): string | undefined {
+  const given: [string, string][] = [];
+  dataGiven(parsed, joined, '', given);
+  if (isRecord(parsed) && isRecord(joined) && Array.isArray(parsed['included']) && Array.isArray(joined['included'])) {
+    const was = parsed['included'] as unknown[];
+    const now = joined['included'] as unknown[];
+    was.forEach((copy, i) => {
+      if (copy !== now[i]) dataGiven(copy, now[i], `/included/${i}`, given);
+    });
+  }
+  if (given.length === 0) return undefined;
+  const reading = readJson(text, true, true);
+  if (reading.error !== undefined || reading.twice !== undefined) return undefined;
+  const starts = lineStarts(text);
+  const added: AddedMember[] = [];
+  for (const [pointer, data] of given) {
+    const member = memberAfterLast(text, reading, starts, pointer, 'data', JSON.stringify(data));
+    if (member === undefined) return undefined;
+    added.push(member);
+  }
+  added.sort((a, b) => a.at - b.at);
+  const parts: string[] = [];
+  let from = 0;
+  for (const a of added) {
+    parts.push(text.slice(from, a.at), a.insert);
+    from = a.at;
+  }
+  parts.push(text.slice(from));
+  const out = parts.join('');
+  let read: unknown;
+  try {
+    read = JSON.parse(out);
+  } catch {
+    return undefined;
+  }
+  return sameJson(read, joined) ? out : undefined;
+}
+
+/** Whether two values read from JSON are the same value, the order of an object's members aside. Read with a stack of its own, so deep nesting cannot exhaust the call stack. */
+function sameJson(a: unknown, b: unknown): boolean {
+  const pairs: [unknown, unknown][] = [[a, b]];
+  while (pairs.length > 0) {
+    const [x, y] = pairs.pop() as [unknown, unknown];
+    if (x === y) continue;
+    if (typeof x !== 'object' || typeof y !== 'object' || x === null || y === null) return false;
+    if (Array.isArray(x) !== Array.isArray(y)) return false;
+    if (Array.isArray(x)) {
+      const ys = y as unknown[];
+      if (x.length !== ys.length) return false;
+      x.forEach((v, i) => pairs.push([v, ys[i]]));
+      continue;
+    }
+    const xo = x as Entry;
+    const yo = y as Entry;
+    const keys = Object.keys(xo);
+    if (keys.length !== Object.keys(yo).length) return false;
+    for (const k of keys) {
+      if (!Object.hasOwn(yo, k)) return false;
+      pairs.push([xo[k], yo[k]]);
+    }
+  }
+  return true;
 }
 
 /**
@@ -140,7 +243,10 @@ function picturesIn(documents: readonly unknown[], digests: ReadonlySet<string>)
  *   `notCarried` says why in a visitor's words.
  * - Any other text (not JSON, not a definition, a definition that includes
  *   nothing or whose own copies answer its references) is written as
- *   before, and so is every text while there is no registry yet.
+ *   before, and so is every text while there is no registry yet: the text
+ *   as it stands, each held picture's `data` written into its entry in
+ *   place (`picturesWritten`), and the definition written anew only where a
+ *   member cannot be placed in the text.
  *
  * For a definition whose file carries copies, whether Save wrote them or
  * they came with the text, `carried` is true and the counts and catalogs

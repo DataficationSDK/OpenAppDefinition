@@ -133,3 +133,15 @@ test('a member written inline is added inline, and a text that does not hold wha
   assert.throws(() => applySuggestion('{ "x": 1 }', s), /holds \/a\/c/);
   assert.throws(() => applySuggestion('not json', s), /not JSON/);
 });
+
+test('a member added on a line of its own takes the line ending the text uses there and what the member before it has between its name and value', () => {
+  const s: Suggestion = { title: 't', why: 'w.', done: 'd.', edits: [{ at: '/a/c', to: 2 }], shows: [{ at: '/a' }] };
+  assert.equal(applySuggestion('{\r\n  "a": {\r\n    "b": 1\r\n  }\r\n}', s).text, '{\r\n  "a": {\r\n    "b": 1,\r\n    "c": 2\r\n  }\r\n}');
+  assert.equal(applySuggestion('{\n\t"a": {\n\t\t"b" :1\n\t}\n}\n', s).text, '{\n\t"a": {\n\t\t"b" :1,\n\t\t"c" :2\n\t}\n}\n');
+  // On one line, the comma is written as the object writes its own: with no space in a text written without any, with one where the members have one.
+  assert.equal(applySuggestion('{"a":{"b":1}}', s).text, '{"a":{"b":1,"c":2}}');
+  assert.equal(applySuggestion('{"a": {"b": 1}}', s).text, '{"a": {"b": 1, "c": 2}}');
+  assert.equal(applySuggestion('{"a":{"x":0,  "b":1}}', s).text, '{"a":{"x":0,  "b":1,  "c":2}}');
+  // The member last in the text is followed, whatever order the object's names are listed in.
+  assert.equal(applySuggestion('{ "a": { "b": 1, "2": 3 } }', s).text, '{ "a": { "b": 1, "2": 3, "c": 2 } }');
+});

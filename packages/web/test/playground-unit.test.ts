@@ -193,3 +193,10 @@ test('every example of the repository with a visual surface is a sample, with wo
   assert.ok(!offered.some((x) => x.name === 'component-gallery'));
   for (const name of SAMPLE_ROW) assert.ok(offered.some((x) => x.name === name), `${name} of the row is offered`);
 });
+
+test('the reader says where a name is first written twice in one object, when asked, at any depth', () => {
+  assert.equal(readJson('{"a": 1, "b": {"a": 2}}', true, true).twice, undefined, 'one name in two objects is not twice');
+  assert.equal(readJson('{"a": 1, "b": {"c": 2, "c": 3}, "a": 4}', true, true).twice, 23);
+  assert.equal(readJson('[{"x": 1}, {"x": 2, "x": 3}]', false, true).twice, 20);
+  assert.equal(readJson('{"a": 1, "a": 2}').twice, undefined, 'not asked');
+});

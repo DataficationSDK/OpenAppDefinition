@@ -1624,10 +1624,11 @@ root.addEventListener('drop', (ev) => {
  * includes other apps is written as the one file that opens alone, with
  * copies of them in `included` from the documents the playground checks it
  * against, and the words after Save say what the file holds. A document that
- * carries pictures is written with each picture back in its entry (matched
- * by digest), `assets` last, indented as the playground writes a sample; an
- * entry whose picture is not held is written as it stands. Any other text is
- * saved as it is. The text in the editor does not change.
+ * carries pictures is written as the editor holds it, with each held
+ * picture's data back in its entry (matched by digest) as the entry's last
+ * member, written the way the entry is; an entry whose picture is not held
+ * is written as it stands. Any other text is saved as it is. The text in the
+ * editor does not change.
  */
 function save(): void {
   // A sample keeps its own name, also after edits; a document of the visitor's own is named as a host's Download names the same app.

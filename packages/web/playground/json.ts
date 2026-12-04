@@ -95,6 +95,8 @@ export interface JsonReading {
   error?: NotJson;
   /** Each value's span by its JSON Pointer, for the values read before any error. */
   spans: Map<string, Span>;
+  /** When names were asked to be checked, the offset of the first name written a second time in the same object, or undefined when none is. */
+  twice?: number;
 }
 
 function escapeToken(token: string): string {
@@ -125,24 +127,28 @@ interface Frame {
   keyAt: number;
   /** The offset of the name just read, for the member's value. */
   nameAt: number;
+  /** The names of the object read so far, when names are checked. */
+  names?: Set<string>;
 }
 
 /**
  * Reads a text as JSON without evaluating it: says where it stops being
  * JSON and why, and gives each value's span by its JSON Pointer (only when
- * `spans` is true, and down to `SPAN_DEPTH`). Deep nesting is read with a
- * stack of its own.
+ * `spans` is true, and down to `SPAN_DEPTH`). With `names` true it also says
+ * where a name is first written twice in one object (`twice`), at any depth.
+ * Deep nesting is read with a stack of its own.
  */
-export function readJson(text: string, spans = true): JsonReading {
+export function readJson(text: string, spans = true, names = false): JsonReading {
   const out = new Map<string, Span>();
   const stack: Frame[] = [];
   const n = text.length;
   let i = 0;
   let done = false;
+  let twice: number | undefined;
   const skip = (): void => {
     while (i < n && WS.has(text.charCodeAt(i))) i++;
   };
-  const fail = (message: string, at = i): JsonReading => ({ error: { offset: Math.min(at, n), message }, spans: out });
+  const fail = (message: string, at = i): JsonReading => ({ error: { offset: Math.min(at, n), message }, spans: out, ...(twice === undefined ? {} : { twice }) });
   const record = (pointer: string, start: number, end: number, name?: number): void => {
     if (spans && stack.length <= SPAN_DEPTH) out.set(pointer, name === undefined ? { start, end } : { start, end, name });
   };
@@ -245,6 +251,11 @@ export function readJson(text: string, spans = true): JsonReading {
       const at = i;
       const s = string();
       if (typeof s !== 'string') return fail(s.message, s.offset);
+      if (names) {
+        top.names ??= new Set();
+        if (top.names.has(s)) twice ??= at;
+        else top.names.add(s);
+      }
       top.key = s;
       top.nameAt = at;
       top.state = 'colon';
@@ -267,7 +278,7 @@ export function readJson(text: string, spans = true): JsonReading {
   }
   skip();
   if (i < n) return fail('the document ends before this: a definition is one JSON value, with nothing after it');
-  return { spans: out };
+  return twice === undefined ? { spans: out } : { spans: out, twice };
 }
 
 /** The start offset of every line of a text. */
@@ -287,6 +298,62 @@ export function placeOf(starts: readonly number[], offset: number): { line: numb
     else hi = mid - 1;
   }
   return { line: lo, column: offset - (starts[lo] as number) };
+}
+
+/** A member added to an object of a text: the offset it goes at and the text that adds it, comma included. */
+export interface AddedMember {
+  at: number;
+  insert: string;
+  /** Whether it is on a line of its own. */
+  ownLine: boolean;
+}
+
+/**
+ * Where a member named `key` with the value written as `value` goes when it
+ * is added after the last member of the object at `parent`, written the way
+ * that object is written: an object whose last member is on a line of its
+ * own gets it on a line of its own, indented as that member and after the
+ * line ending the text uses there (CRLF stays CRLF); an object written on
+ * one line gets it on that line, after a comma followed by what the object
+ * writes after its own commas (a space, or nothing). Between the name and the value
+ * is what the last member has between its own. `reading` and `starts` are
+ * `readJson` and `lineStarts` of `text`. Undefined when nothing at `parent`
+ * is an object, or the object has no member to follow.
+ */
+export function memberAfterLast(text: string, reading: JsonReading, starts: readonly number[], parent: string, key: string, value: string): AddedMember | undefined {
+  const holder = reading.spans.get(parent);
+  if (holder === undefined || text[holder.start] !== '{') return undefined;
+  let names: string[];
+  try {
+    names = Object.keys(JSON.parse(text.slice(holder.start, holder.end)) as Record<string, unknown>);
+  } catch {
+    return undefined;
+  }
+  // The last member as written: the one whose name comes last in the text (an object's keys may be listed in another order).
+  let last: Span | undefined;
+  for (const name of names) {
+    const span = reading.spans.get(`${parent}/${escapeToken(name)}`);
+    if (span?.name !== undefined && (last?.name === undefined || span.name > last.name)) last = span;
+  }
+  if (last?.name === undefined) return undefined;
+  const lineAt = placeOf(starts, last.name).line;
+  const lineStart = starts[lineAt] as number;
+  const before = text.slice(lineStart, last.name);
+  // Between the name and the value, as the last member writes it: the name is a string, read up to its closing quote.
+  let nameEnd = last.name + 1;
+  while (nameEnd < last.start && text.charCodeAt(nameEnd) !== 34) nameEnd += text.charCodeAt(nameEnd) === 92 ? 2 : 1;
+  const between = text.slice(nameEnd + 1, last.start);
+  const member = `${JSON.stringify(key)}${between}${value}`;
+  const ownLine = /^[ \t]*$/.test(before) && placeOf(starts, holder.start).line < lineAt;
+  if (!ownLine) {
+    // After the comma, what the object writes after its own: the space between the comma before its last member and that member; for an object of one member, a space where the member has one after its colon.
+    let comma = last.name - 1;
+    while (comma > holder.start && WS.has(text.charCodeAt(comma))) comma--;
+    const gap = text[comma] === ',' ? text.slice(comma + 1, last.name) : /\s$/.test(between) ? ' ' : '';
+    return { at: last.end, insert: `,${/[\r\n]/.test(gap) ? ' ' : gap}${member}`, ownLine };
+  }
+  const eol = text[lineStart - 2] === '\r' ? '\r\n' : '\n';
+  return { at: last.end, insert: `,${eol}${before}${member}`, ownLine };
 }
 
 /**

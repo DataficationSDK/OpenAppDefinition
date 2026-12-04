@@ -2,7 +2,9 @@
  * What the playground's Save writes, with no browser: the one file that
  * opens alone for a document that includes other apps (the same bytes `oad
  * pack` writes for an unedited sample), the file as before for every other
- * text, and the words said after Save in each case.
+ * text (the editor's text with each held picture's data written back into
+ * its entry, every other character as it stands, in every layout), and the
+ * words said after Save in each case.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,9 +12,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MemoryRegistry, definitionDigestSync, makeAssetEntry } from '@openappdefinition/core';
-import { fileToSave, ownFileName, reasonWords, savedWarns, savedWords, wantsCopies } from '../playground/save.ts';
+import { MemoryRegistry, check, definitionDigestSync, makeAssetEntry } from '@openappdefinition/core';
+import { fileToSave, ownFileName, picturesWritten, reasonWords, savedWarns, savedWords, wantsCopies } from '../playground/save.ts';
 import { takePictures, withPictures } from '../playground/picture-bytes.ts';
+import { hasPictureData, withoutDataText } from '../playground/pictures.ts';
 import { downloadNameOf, downloadWords } from '../src/index.ts';
 import { png } from '../../core/test/pictures.ts';
 import { repo } from './helpers.ts';
@@ -285,4 +288,222 @@ test('a document of one’s own is saved under the name a host’s Download give
   // The name the host's Download gives is the one its page accepts.
   assert.equal(downloadNameOf('com.example.book-club'), 'com.example.book-club.oad.json');
   assert.equal(downloadNameOf('com.example.'), undefined);
+});
+
+/* The editor's text, saved with its pictures written back in place. */
+
+/** An entry of `assets` with its data, for a square of one color; `pad` makes the picture longer. */
+function square(rgb: [number, number, number], pad = 0): Doc {
+  const made = makeAssetEntry(png(3, 2, rgb, pad), { withData: true });
+  if (!made.ok) throw new Error(made.message);
+  return made.entry as unknown as Doc;
+}
+
+const RED = square([200, 10, 10]);
+const BLUE = square([10, 10, 200]);
+
+/** An entry without its data. */
+function bare(entry: Doc): Doc {
+  return Object.fromEntries(Object.entries(entry).filter(([k]) => k !== 'data'));
+}
+
+const CORE = { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } };
+
+/** A view that shows each named picture, and the parts named, in order. */
+function showing(pictures: string[], parts: string[] = []): Doc {
+  const children = [...parts.map((part) => ({ part, view: 'home' })), ...pictures.map((n) => ({ control: 'core:image', props: { source: `asset:${n}`, alt: `The picture ${n}.` } }))];
+  return { visual: { start: 'home', views: { home: { title: 'Home', body: { control: 'core:stack', props: { gap: 'medium' }, children } } } } };
+}
+
+/** A definition that shows its pictures, `assets` after the other members, or before the views when `early`. */
+function pictured(id: string, assets: Record<string, Doc>, early = false): Doc {
+  const head = { oad: '0.2', id, version: '1.0.0', meta: { name: 'Pictured', description: 'Shows its pictures.' }, uses: { catalogs: CORE } };
+  const surfaces = showing(Object.keys(assets));
+  return early ? { ...head, assets, surfaces } : { ...head, surfaces, assets };
+}
+
+/** An entry written on one line, with `colon` between each name and its value. */
+function oneLine(entry: Doc, colon = ': '): string {
+  return `{ ${Object.entries(entry).map(([k, v]) => `${JSON.stringify(k)}${colon}${JSON.stringify(v)}`).join(', ')} }`;
+}
+
+/** A two-space text whose asset entries are each written on one line: `red` with a space after each colon, `blue` with none. */
+function entriesOnOneLine(doc: Doc): string {
+  let text = `${JSON.stringify(doc, null, 2)}\n`;
+  const assets = doc['assets'] as Record<string, Doc>;
+  for (const [name, entry] of Object.entries(assets)) {
+    const written = JSON.stringify(entry, null, 2).split('\n').join('\n    ');
+    assert.ok(text.includes(written));
+    text = text.replace(written, oneLine(entry, name === 'blue' ? ':' : ': '));
+  }
+  return text;
+}
+
+/**
+ * The layouts a file may come in, each from the definition, with the file
+ * Save gives back for it. Each gives the file byte for byte: an entry on
+ * one line gets its data after a comma written as the entry writes its own,
+ * with a space after it or with none.
+ */
+const LAYOUTS: [string, (doc: Doc) => string, (file: string) => string][] = [
+  ['two spaces', (d) => `${JSON.stringify(d, null, 2)}\n`, (f) => f],
+  ['four spaces', (d) => `${JSON.stringify(d, null, 4)}\n`, (f) => f],
+  ['tabs', (d) => `${JSON.stringify(d, null, '\t')}\n`, (f) => f],
+  ['CRLF line endings', (d) => `${JSON.stringify(d, null, 2)}\n`.replace(/\n/g, '\r\n'), (f) => f],
+  ['no final line feed', (d) => JSON.stringify(d, null, 2), (f) => f],
+  ['all on one line', (d) => JSON.stringify(d), (f) => f],
+  ['each entry on one line', entriesOnOneLine, (f) => f],
+];
+
+/** A file as the playground opens it: the text the editor shows, without any data, and the pictures held beside it. */
+function opened(file: string): { text: string; held: Map<string, Uint8Array> } {
+  const parsed = JSON.parse(file) as unknown;
+  const text = withoutDataText(file, parsed);
+  assert.ok(text !== undefined, 'the data leaves the text in place');
+  return { text, held: takePictures(parsed).bytes };
+}
+
+/** What Save writes still reads as the same app: the editor's text read with its pictures joined, and it passes the check. */
+function sameApp(saved: string, text: string, held: ReadonlyMap<string, Uint8Array>, label: string): void {
+  assert.deepEqual(JSON.parse(saved), withPictures(JSON.parse(text), held).definition, `${label}: the file reads as the editor's text with its pictures`);
+  const r = check(JSON.parse(saved), REGISTRY);
+  assert.deepEqual(r.diagnostics.map((d) => d.code), [], `${label}: the file passes the check`);
+  assert.equal(r.ok, true, label);
+}
+
+test('Save writes the editor’s text with each held picture’s data back in its entry as its last member, every other character as it stands, in every layout', () => {
+  for (const early of [false, true]) {
+    for (const [layout, write, back] of LAYOUTS) {
+      const label = `${layout}${early ? ', assets before the views' : ''}`;
+      const file = write(pictured('com.example.pictured', { red: RED, blue: BLUE }, early));
+      const { text, held } = opened(file);
+      assert.equal(held.size, 2, label);
+      assert.ok(!/"data"/.test(text), `${label}: the editor holds no data`);
+      const before = text;
+      const saved = fileToSave(text, REGISTRY, held, DOCUMENTS);
+      assert.equal(saved.text, back(file), `${label}: the file as it came`);
+      assert.deepEqual(saved, { text: back(file), included: 0, carried: false });
+      assert.equal(text, before, `${label}: the editor's text is not changed`);
+      sameApp(saved.text, text, held, label);
+    }
+  }
+});
+
+test('an edit stays as it was made, and the data goes in after the entry’s last member, on a line of its own indented as the others', () => {
+  const file = `${JSON.stringify(pictured('com.example.pictured', { red: RED, blue: BLUE }), null, 4)}\n`;
+  const { text, held } = opened(file);
+  // The name changed, and the members of the meta written on one line, as a person may write them.
+  const meta = '"meta": {\n        "name": "Pictured",\n        "description": "Shows its pictures."\n    }';
+  assert.ok(text.includes(meta));
+  const edited = text.replace(meta, '"meta": { "name": "Pictured, edited", "description": "Shows its pictures." }');
+  const saved = fileToSave(edited, REGISTRY, held, DOCUMENTS).text;
+  assert.equal(saved, file.replace(meta, '"meta": { "name": "Pictured, edited", "description": "Shows its pictures." }'));
+  const members = Object.entries(bare(RED)).map(([k, v]) => `            ${JSON.stringify(k)}: ${JSON.stringify(v)},`).join('\n');
+  assert.ok(saved.includes(`"red": {\n${members}\n            "data": ${JSON.stringify(RED['data'])}\n        }`));
+  sameApp(saved, edited, held, 'edited');
+});
+
+test('a picture held for one entry of two: only that entry gets its data; an entry whose data is already in the text keeps it as written', () => {
+  for (const [layout, write, back] of LAYOUTS) {
+    const both = write(pictured('com.example.pictured', { red: RED, blue: BLUE }));
+    const { text, held } = opened(both);
+    // Only the red picture is held: the blue entry is written as it stands.
+    const redOnly = new Map([...held].filter(([digest]) => digest === RED['digest']));
+    const saved = fileToSave(text, REGISTRY, redOnly, DOCUMENTS).text;
+    assert.equal(saved, back(write(pictured('com.example.pictured', { red: RED, blue: bare(BLUE) }))), `${layout}: the red entry with its data, the blue one as it stands`);
+    sameApp(saved, text, redOnly, `${layout}, one held`);
+    // The blue entry's data is in the text, the red one's is held: the red entry gets it, the blue one is not touched.
+    const mixed = write(pictured('com.example.pictured', { red: bare(RED), blue: BLUE }));
+    const again = fileToSave(mixed, REGISTRY, redOnly, DOCUMENTS).text;
+    // The blue entry keeps its data as written, and the red one gets its own written the same way.
+    assert.equal(again, both, `${layout}: both entries with their data, each as written`);
+    sameApp(again, mixed, redOnly, `${layout}, one already in the text`);
+  }
+});
+
+test('the copies a text carries in `included` get their pictures back in place, as the document’s own do', () => {
+  const part = pictured('com.example.pictured-part', { red: RED, blue: BLUE });
+  const root = {
+    oad: '0.2',
+    id: 'com.example.holder',
+    version: '1.0.0',
+    meta: { name: 'Holder', description: 'Shows a part that carries pictures.' },
+    uses: { catalogs: CORE, definitions: { pic: { id: 'com.example.pictured-part', version: '^1.0.0' } } },
+    parts: { pic: { definition: 'pic' } },
+    surfaces: showing(['own'], ['pic']),
+    assets: { own: RED },
+    included: [{ ...part, exports: { views: ['home'] } }],
+  };
+  for (const [layout, write, back] of LAYOUTS) {
+    const file = write(root);
+    const { text, held } = opened(file);
+    assert.equal(wantsCopies(JSON.parse(text), REGISTRY), false, `${layout}: its own copy answers its reference`);
+    const saved = fileToSave(text, REGISTRY, held, DOCUMENTS);
+    assert.equal(saved.text, back(file), `${layout}: the file as it came, the copy's pictures in its own entries`);
+    assert.equal(saved.carried, true);
+    assert.equal(savedWords(saved), 'Saved. The file holds the app and the app it includes.');
+    sameApp(saved.text, text, held, `${layout}, with a copy`);
+  }
+});
+
+test('where a member cannot be placed in the text, Save writes the definition anew as before', () => {
+  const file = `${JSON.stringify(pictured('com.example.pictured', { red: RED, blue: BLUE }), null, 4)}\n`;
+  const { text, held } = opened(file);
+  const anew = (t: string): string => `${JSON.stringify(withPictures(JSON.parse(t), held).definition, null, 2)}\n`;
+  // A name written twice: in a view, and in an entry.
+  const twiceInView = text.replace('"title": "Home",', '"title": "Home",\n                "title": "Home",');
+  const twiceInEntry = text.replace(`"digest": ${JSON.stringify(RED['digest'])}`, `"type": "image/png",\n            "digest": ${JSON.stringify(RED['digest'])}`);
+  for (const [label, t] of [['a name twice in a view', twiceInView], ['a name twice in an entry', twiceInEntry]] as const) {
+    assert.notEqual(t, text, label);
+    const saved = fileToSave(t, REGISTRY, held, DOCUMENTS);
+    assert.deepEqual(saved, { text: anew(t), included: 0, carried: false }, label);
+    assert.equal(savedWords(saved), 'Saved', `${label}: nothing new is said`);
+    sameApp(saved.text, t, held, label);
+  }
+  // An entry the text does not write as an object, and a text the reader cannot follow: nothing is placed.
+  const parsed = JSON.parse(text) as Doc;
+  const joined = withPictures(parsed, held).definition;
+  assert.equal(picturesWritten(text.replace(/"red": \{[^}]*\}/, '"red": "a word"'), parsed, joined), undefined);
+  assert.equal(picturesWritten(`${text}}`, parsed, joined), undefined);
+  assert.equal(typeof picturesWritten(text, parsed, joined), 'string');
+  // A text that is not JSON is saved as it stands, pictures held or not.
+  const broken = text.slice(0, -3);
+  assert.deepEqual(fileToSave(broken, REGISTRY, held, DOCUMENTS), { text: broken, included: 0, carried: false });
+});
+
+test('every sample whose file holds picture data comes back byte for byte from the text the playground shows for it', () => {
+  const found: string[] = [];
+  for (const e of readdirSync(join(repo, 'examples'), { withFileTypes: true })) {
+    const path = join(repo, 'examples', e.name, `${e.name}.oad.json`);
+    if (!e.isDirectory() || !existsSync(path)) continue;
+    const file = readFileSync(path, 'utf8');
+    const parsed = JSON.parse(file) as unknown;
+    if (!hasPictureData(parsed)) continue;
+    found.push(e.name);
+    const { text, held } = opened(file);
+    const saved = fileToSave(text, REGISTRY, held, DOCUMENTS);
+    assert.equal(saved.text, file, `${e.name}: the sample's own file`);
+    sameApp(saved.text, text, held, e.name);
+  }
+  assert.deepEqual(found, ['table-for-two']);
+});
+
+test('a text with 4 MB of picture data, in its own entries and in a copy’s, is written in place', () => {
+  const big = (rgb: [number, number, number]): Doc => square(rgb, 750_000);
+  const part = { ...pictured('com.example.pictured-part', { p2: big([10, 200, 10]), p3: big([10, 10, 200]) }), exports: { views: ['home'] } };
+  const root = {
+    ...pictured('com.example.holder', { p0: big([200, 10, 10]), p1: big([200, 200, 10]) }),
+    uses: { catalogs: CORE, definitions: { pic: { id: 'com.example.pictured-part', version: '^1.0.0' } } },
+    parts: { pic: { definition: 'pic' } },
+    surfaces: showing(['p0', 'p1'], ['pic']),
+    included: [part],
+  };
+  const file = JSON.stringify(root, null, '\t').replace(/\n/g, '\r\n');
+  const { text, held } = opened(file);
+  assert.equal(held.size, 4);
+  const data = [...held.values()].reduce((n, b) => n + Math.ceil(b.length / 3) * 4, 0);
+  assert.ok(data > 4_000_000, `${data} characters of data`);
+  const saved = fileToSave(text, REGISTRY, held, DOCUMENTS);
+  assert.equal(saved.text, file);
+  sameApp(saved.text, text, held, '4 MB');
 });

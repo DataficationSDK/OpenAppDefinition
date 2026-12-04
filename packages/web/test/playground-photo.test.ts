@@ -176,6 +176,40 @@ test('Save gives a file equal to the sample’s own: the same digest, the photo 
   assert.equal(second.assets.hero.data, HERO.data);
 });
 
+test('one word changed in the editor: Save writes the editor’s text with the photo’s data added to its entry, and that file, opened again, runs and shows its photo', { skip: SKIP }, async () => {
+  const b = browser as Browser;
+  await b.open(`${server?.origin}/site/?example=table-for-two&file=1`);
+  await runsWithoutAsking(b);
+  await b.value(`(() => { window.__saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { if (blob.type === 'application/json') window.__saved.push(blob); return make(blob); }; return true; })()`);
+  // The word changed as a person types it.
+  const shown = String(await b.value('window.__pg.editor().value'));
+  assert.ok(shown.includes('"name": "Table for two"'));
+  const edited = shown.replace('"name": "Table for two"', '"name": "Table for three"');
+  await b.value(`(() => { const t = window.__pg.editor(); t.focus(); t.select(); return document.execCommand('insertText', false, ${JSON.stringify(edited)}); })()`);
+  assert.equal(String(await b.value('window.__pg.editor().value')), edited);
+  await checked(b, 'passes');
+  await b.press('Save', "window.__pg.uiButton('Save the document as a file')");
+  await b.waitFor('the file', 'window.__saved.length === 1', 10_000);
+  const saved = String(await b.value('window.__saved[0].text()'));
+  // The editor's text, every character as it stands, with the data as the entry's last member, on a line of its own indented as the others.
+  const last = `"source": "https://commons.wikimedia.org/wiki/File:Spaghetti_alla_Carbonara.jpg"`;
+  assert.ok(edited.includes(`      ${last}\n    }`));
+  assert.equal(saved, edited.replace(`      ${last}\n    }`, `      ${last},\n      "data": ${JSON.stringify(HERO.data)}\n    }`));
+  assert.equal(saved, SAMPLE_TEXT.replace('"name": "Table for two"', '"name": "Table for three"'), 'the sample’s own file with the one word changed');
+  assert.equal(String(await b.value('window.__pg.editor().value')), edited, 'the editor’s text is not changed by Save');
+  // The saved file, opened again as a file of one's own.
+  await own(b);
+  const path = join(files, 'table-for-three.oad.json');
+  writeFileSync(path, saved);
+  await openFile(b, path);
+  assert.match(await checked(b, 'passes'), /^Passes the check\./);
+  await runsWithoutAsking(b);
+  assert.deepEqual(await photo(b), { width: 1280, height: 720, alt: 'A plate of spaghetti alla carbonara, glossy with egg and cheese, with pieces of crisp pork and black pepper.' });
+  assert.equal(await b.value(CARRIES), 'Carries 1 picture, 134 KB');
+  assert.match(String(await b.value('window.__pg.editor().value')), /"name": "Table for three"/);
+  await editorHoldsNoData(b);
+});
+
 test('a file with pictures, chosen and dropped, opens with its photo kept beside the editor and shown', { skip: SKIP }, async () => {
   const b = browser as Browser;
   await own(b);
