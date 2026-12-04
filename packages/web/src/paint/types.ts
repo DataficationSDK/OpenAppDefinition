@@ -99,6 +99,11 @@ export interface MountOptions {
   panelWidth?: number;
   /** How long after an in-place confirmation appears its approving button ignores activation. Default 500 ms. */
   activationDelayMs?: number;
+  /**
+   * How long a canvas that has drawn keeps its last picture while its scene cannot be drawn, from the first frame it
+   * cannot; when no scene can be drawn within it, the placeholder is shown. Default 2000 ms, at most 10000.
+   */
+  keptPictureMs?: number;
   /** Where to draw, inside the root's app region. Default the app region itself. */
   container?: HTMLElement;
   /**

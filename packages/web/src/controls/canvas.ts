@@ -1919,6 +1919,11 @@ export const canvas: ControlRenderer = (ctx) => {
 
   const keyName = (event: KeyboardEvent): string => KEY_NAMES[event.key] ?? event.key;
   const takes = (name: string): boolean => name !== 'Tab' && list(ctx.node().props, 'keys').includes(name) && ctx.can('key') && ctx.handles('key');
+  // The keys the canvas listed when it last drew. While the painter keeps its picture (its node is then the host's
+  // placeholder, which takes no keys) such a key still does nothing of the page's own, such as scrolling it, and
+  // reaches nobody.
+  let listedKeys: string[] = [];
+  const swallows = (name: string): boolean => name !== 'Tab' && ctx.node().control === null && listedKeys.includes(name);
   // The key events sent from this canvas that have no answer yet.
   let keysUnanswered = 0;
   const sendKey = (payload: { key: string; phase: 'down' | 'up'; repeat: boolean }, options?: { report: false }): void => {
@@ -1933,7 +1938,11 @@ export const canvas: ControlRenderer = (ctx) => {
   const letGo = new Set<string>();
   board.addEventListener('keydown', (event) => {
     const name = keyName(event);
-    if (event.ctrlKey || event.metaKey || event.altKey || !takes(name)) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!takes(name)) {
+      if (swallows(name)) event.preventDefault();
+      return;
+    }
     event.preventDefault();
     const repeat = event.repeat === true;
     if (repeat && keysUnanswered >= KEY_REPEAT_ROOM) return;
@@ -1943,7 +1952,11 @@ export const canvas: ControlRenderer = (ctx) => {
   });
   board.addEventListener('keyup', (event) => {
     const name = keyName(event);
-    if (event.ctrlKey || event.metaKey || event.altKey || !takes(name)) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!takes(name)) {
+      if (swallows(name)) event.preventDefault();
+      return;
+    }
     event.preventDefault();
     // A key already reported released when the surface lost the focus is not reported again.
     if (!keysDown.delete(name) && letGo.delete(name)) return;
@@ -2146,6 +2159,7 @@ export const canvas: ControlRenderer = (ctx) => {
     element,
     update(node) {
       const read = sceneOf(node);
+      listedKeys = list(node.props, 'keys').filter((k): k is string => typeof k === 'string');
       canvasMotion = motionOf(node.props['motion'] as Json | undefined);
       // Shapes that stay move from where they are drawn now, when anything in the scene can move.
       const next = new Map<string, Move>();

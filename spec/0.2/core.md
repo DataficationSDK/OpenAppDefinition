@@ -1243,7 +1243,7 @@ Expression errors are contained where they occur: a failing `derive` yields `nul
 
 Elsewhere a failing expression has these effects:
 
-- A failing prop or view title is absent, so its default applies; a failing required prop gives the node's placeholder (section 14).
+- A failing prop or view title is absent, so its default applies; a failing required prop gives the node's placeholder (section 14). A canvas that has already drawn keeps its last picture in the placeholder's place for a short time (`contracts.md` section 8.3).
 - A failing `each.in` repeats nothing.
 - A failing binding or selector shows an empty, disabled control and writes nothing.
 - A failing `source.with` or `source.when` is a failed read with `expression.error`.

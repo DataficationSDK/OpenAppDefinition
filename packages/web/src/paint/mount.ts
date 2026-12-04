@@ -102,6 +102,14 @@ interface NodeView {
   errorEl: HTMLElement | undefined;
   /** The mode of the design this view keeps its colors and those of the views inside it in (`keepMode`), whatever the page's. */
   keptMode?: string;
+  /** The last node a canvas drew from: set once a canvas has drawn a scene, so its picture can be kept. */
+  drew?: ViewNode;
+  /** Whether a canvas that has drawn shows its last picture while its node is a placeholder (`keepsPicture`). */
+  kept?: boolean;
+  /** Ends the stretch of kept frames when its time is up (`keptMs`); cleared when the stretch ends or the view goes. */
+  keptTimer?: ReturnType<typeof setTimeout>;
+  /** The stretch of kept frames outlasted its time: the next paint replaces the canvas with the placeholder. */
+  keptOver?: boolean;
 }
 
 /** One shown view of the navigation stack: the view itself, or a panel opened from the view beside it. */
@@ -151,6 +159,24 @@ function canvasAspect(node: ViewNode): number {
   const a = node.props['aspect'];
   return typeof a === 'number' && Number.isFinite(a) && a >= 0.1 && a <= 10 ? a : 1;
 }
+
+/**
+ * Whether the view drawn for a key keeps its picture for the node given now: a canvas that has drawn a scene, whose
+ * node is now the host's placeholder for that same canvas (its scene could not be evaluated or does not fit). The
+ * canvas then stays as it is, in the same element and at its size, and draws again from the next node that is a
+ * canvas. The picture is kept for a short time only (`keptMs`): a scene that cannot be drawn within it is shown as the
+ * placeholder, so a canvas that fails for good does not look like an app that stopped. A canvas that never drew, and
+ * every other control, is replaced by the placeholder.
+ */
+function keepsPicture(v: NodeView, node: ViewNode): boolean {
+  return v.kind === CANVAS && !v.failed && !v.disposed && v.keptOver !== true && v.drew !== undefined && node.control === null && isPlain(node.replaced) && node.replaced.by === 'placeholder' && node.replaced.requested === CANVAS;
+}
+
+/** How long a stretch of kept frames lasts at most, from its first kept frame, by default (`MountOptions.keptPictureMs`). */
+const KEPT_PICTURE_MS = 2000;
+
+/** After a canvas draws again, a stretch of kept frames of the same node that begins within this time is not announced again. */
+const KEPT_QUIET_MS = 10_000;
 
 /** Whether a view's body is one control that draws a card with a head of its own, which then is the app's card. */
 function ownsCard(node: ViewNode): boolean {
@@ -329,6 +355,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     }
   };
   const panelWidth = typeof options.panelWidth === 'number' && Number.isFinite(options.panelWidth) && options.panelWidth > 0 ? options.panelWidth : 900;
+  const keptMs = typeof options.keptPictureMs === 'number' && Number.isFinite(options.keptPictureMs) && options.keptPictureMs >= 0 ? Math.min(options.keptPictureMs, 10_000) : KEPT_PICTURE_MS;
   const askDelay = typeof options.activationDelayMs === 'number' && Number.isFinite(options.activationDelayMs) && options.activationDelayMs >= 0 ? options.activationDelayMs : ACTIVATION_DELAY_MS;
 
   // The surface: messages, the shown views side by side (each with its title and its way back), a live region
@@ -399,6 +426,9 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   let placed = new Set<string>();
   let inerted: Element[] = [];
   const announced = new Set<string>();
+  // The canvases whose stretch of kept frames is timed, and, by node key, the stretches announced and when each ended.
+  const keptTimed = new Set<NodeView>();
+  const keptSaid = new Map<string, { ended?: number }>();
   let shownAsked: number | undefined;
   const maps = new WeakMap<Element, Map<string, NodeView>>();
   const pacers = new Set<PacerImpl>();
@@ -622,6 +652,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   };
   doc.defaultView?.addEventListener('focus', onWindowFocus);
 
+  /** The name a placeholder shows for its node: the node's accessible label, or words for any part. */
+  const placeholderLabel = (node: ViewNode): string => (typeof node.accessibility?.label === 'string' && node.accessibility.label.trim() !== '' ? clean(node.accessibility.label, 200) : 'A part of this app');
   const placeholderView = (v: NodeView, reason: 'placeholder' | 'missing' | 'failed' | 'malformed'): ControlView => {
     const label = h('span', { class: 'oad-strong' });
     const why = h('span', { class: 'oad-small oad-muted' });
@@ -629,7 +661,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     return {
       element,
       update(node) {
-        const l = typeof node.accessibility?.label === 'string' && node.accessibility.label.trim() !== '' ? clean(node.accessibility.label, 200) : 'A part of this app';
+        const l = placeholderLabel(node);
         showOrdered(e, label, l);
         why.replaceChildren(englishWords(e, reason === 'failed' || reason === 'malformed' ? 'could not be drawn here.' : 'cannot be shown by this host.'));
         setAttr(element, 'data-oad-placeholder', reason);
@@ -684,18 +716,25 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     return shown.language !== null && shown.direction === 'rtl' ? 'rtl' : 'ltr';
   };
 
-  const markCommon = (v: NodeView): void => {
+  /**
+   * The attributes every drawn node carries, and what is drawn right after it. A canvas that keeps its picture
+   * (`kept`) keeps the control and the language it was drawn with, is marked `data-oad-kept`, and adds nothing to the
+   * notes of parts shown in a simpler form: it is shown, from its last picture, and a note that came and went with
+   * each frame would only flicker.
+   */
+  const markCommon = (v: NodeView, kept = false): void => {
     const el = v.view.element;
     const node = v.node;
     el.setAttribute('data-oad-key', node.key);
     if (node.control !== null) el.setAttribute('data-oad-control', node.control);
-    else el.removeAttribute('data-oad-control');
+    else if (!kept) el.removeAttribute('data-oad-control');
     setAttr(el, 'hidden', node.hidden || el.hasAttribute('data-oad-self-hidden'));
-    markRegion(el, node);
+    if (!kept) markRegion(el, node);
+    setAttr(el, 'data-oad-kept', kept);
     const degraded = node.replaced !== null || node.degraded.length > 0;
     setAttr(el, 'data-oad-degraded', degraded);
     setAttr(el, 'data-oad-replaced', node.replaced === null ? null : clean(node.replaced.by, 32));
-    if (degraded && !node.hidden) {
+    if (degraded && !node.hidden && !kept) {
       const label = node.accessibility.label !== null && node.accessibility.label.trim() !== '' ? clean(node.accessibility.label, 120) : 'A part of this view';
       const key = node.key;
       if (node.replaced !== null && node.replaced.by !== 'placeholder') noteItems.push({ key, label, note: node.replaced.by === 'fallback' ? 'is shown with the app’s simpler alternative.' : 'is shown with a simpler control.' });
@@ -816,6 +855,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   const disposeView = (v: NodeView): void => {
     if (v.disposed) return;
     v.disposed = true;
+    stopKept(v);
     for (const c of v.containers) {
       const m = maps.get(c);
       if (m !== undefined) for (const child of m.values()) disposeView(child);
@@ -836,6 +876,15 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     v.errorEl?.remove();
   };
 
+  /**
+   * Whether the view, or one it is drawn inside, is a canvas that keeps its picture: nothing in it raises an event or
+   * writes a value then (the tree holds no canvas, and the controls drawn inside it are from its last good node).
+   */
+  const inKept = (v: NodeView): boolean => {
+    for (let p: NodeView | undefined = v; p !== undefined; p = p.parent) if (p.kept === true) return true;
+    return false;
+  };
+
   const contextFor = (v: NodeView): RenderContext => {
     // The computed direction of the control's own element: the app's region's, or the region of the part it is in.
     const ownDirection = (): 'ltr' | 'rtl' => {
@@ -850,8 +899,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       e,
       document: doc,
       node: () => v.node,
-      can: (name) => !ended && !v.disposed && !v.node.hidden && !v.node.disabled && v.node.events.includes(name),
-      canWrite: (prop) => !ended && !v.disposed && !v.node.hidden && !v.node.disabled && Object.hasOwn(v.node.writable, prop),
+      can: (name) => !ended && !v.disposed && !v.node.hidden && !v.node.disabled && !inKept(v) && v.node.events.includes(name),
+      canWrite: (prop) => !ended && !v.disposed && !v.node.hidden && !v.node.disabled && !inKept(v) && Object.hasOwn(v.node.writable, prop),
       handles: (name) => v.node.handled.includes(name),
       event(name, payload, opts) {
         if (disposed || !ctx.can(name)) return Promise.resolve(undefined);
@@ -1002,6 +1051,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         v.view = (renderers[kind] as ControlRenderer)(contextFor(v));
         if (v.view === null || typeof v.view !== 'object' || typeof v.view.update !== 'function' || !isElement(v.view.element)) throw new Error('the renderer returned no drawing');
         v.view.update(node);
+        if (kind === CANVAS) drewFrom(v, node);
       } catch (err) {
         failView(v, err);
         return v;
@@ -1047,13 +1097,84 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
 
   const updateView = (v: NodeView, node: ViewNode): void => {
     v.node = node;
+    // A stretch of kept frames ends with the next node that is a canvas; its return is not announced.
+    if (v.kept === true) {
+      v.kept = false;
+      stopKept(v);
+    }
     try {
       v.view.update(node);
     } catch (err) {
       failView(v, err);
       return;
     }
+    if (v.kind === CANVAS) drewFrom(v, node);
     markCommon(v);
+  };
+
+  /** The node drawn for `node` in `container`: the node a kept canvas last drew from, otherwise `node` itself. */
+  const drawnFor = (container: Element, node: ViewNode): ViewNode => {
+    const v = maps.get(container)?.get(node.key);
+    return v !== undefined && v.drew !== undefined && keepsPicture(v, node) ? v.drew : node;
+  };
+
+  /** A canvas drew from `node`: its picture can be kept from now on, and a stretch of its key that was announced has ended. */
+  const drewFrom = (v: NodeView, node: ViewNode): void => {
+    v.drew = node;
+    const said = keptSaid.get(node.key);
+    if (said !== undefined && said.ended === undefined) said.ended = performance.now();
+  };
+
+  /** Stops the time of a stretch of kept frames. */
+  const stopKept = (v: NodeView): void => {
+    if (v.keptTimer !== undefined) clearTimeout(v.keptTimer);
+    v.keptTimer = undefined;
+    keptTimed.delete(v);
+  };
+
+  /**
+   * The time of a stretch of kept frames is up while the node is still a placeholder: the surface already drawn is
+   * painted once more, and this time the canvas is replaced by the placeholder (`keptOver`), its note handed on with
+   * the others. Nothing happens once the stretch has ended, the view is gone, the session ended or the painter was
+   * disposed.
+   */
+  const keptTimeUp = (v: NodeView): void => {
+    v.keptTimer = undefined;
+    keptTimed.delete(v);
+    if (disposed || ended || v.disposed || v.kept !== true) return;
+    v.keptOver = true;
+    // A paint already on its way draws the newest surface, and this canvas with it.
+    if (!scheduled && current !== undefined) schedule(current);
+  };
+
+  /**
+   * A canvas that has drawn keeps its picture while its node is the host's placeholder (`keepsPicture`), for at most
+   * `keptMs` from the first kept frame of the stretch: the view is not drawn again, so its element, its size, its
+   * focus and its picture stay, and it raises nothing (`inKept`). The first kept frame of a stretch tells assistive
+   * technology, in the placeholder's words, that the part cannot be shown; a stretch of the same node that begins
+   * within `KEPT_QUIET_MS` of the canvas drawing again is not announced, whether or not the canvas was replaced by
+   * the placeholder in between.
+   */
+  const keepView = (v: NodeView, node: ViewNode): void => {
+    const began = v.kept !== true;
+    v.node = node;
+    v.kept = true;
+    markCommon(v, true);
+    if (!began) return;
+    stopKept(v);
+    v.keptTimer = setTimeout(() => keptTimeUp(v), keptMs);
+    keptTimed.add(v);
+    if (node.hidden) return;
+    const now = performance.now();
+    const last = keptSaid.get(node.key);
+    if (last !== undefined && (last.ended === undefined || now - last.ended < KEPT_QUIET_MS)) return;
+    for (const [k, s] of keptSaid) if (s.ended !== undefined && now - s.ended >= KEPT_QUIET_MS) keptSaid.delete(k);
+    keptSaid.set(node.key, {});
+    const text = `${placeholderLabel(node)} cannot be shown by this host.`;
+    afterPaint.push(() => {
+      live.textContent = '';
+      live.textContent = text;
+    });
   };
 
   const malformed = (key: string, parent: NodeView | undefined): NodeView => {
@@ -1092,6 +1213,12 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       }
       seen.add(raw.key);
       let v = before.get(raw.key);
+      if (v !== undefined && keepsPicture(v, raw)) {
+        keepView(v, raw);
+        next.set(raw.key, v);
+        order.push(v);
+        continue;
+      }
       if (v !== undefined && v.kind !== kindOf(raw) && !(v.failed && v.kind === '#failed' && v.node.control === raw.control)) {
         disposeView(v);
         v = undefined;
@@ -1350,6 +1477,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       surface.setAttribute('data-ended', '');
       applyInert();
       for (const p of pacers) p.stop();
+      for (const v of [...keptTimed]) stopKept(v);
       const end = isPlain(s.end) && typeof s.end.reason === 'string' ? s.end.reason : null;
       if (options.onEnded !== undefined) {
         try {
@@ -1399,11 +1527,13 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       col.element.setAttribute('data-position', String(sv.position));
       setAttr(col.element, 'data-panel', i > 0);
       const rootNode = isPlain(sv.root) ? sv.root : null;
+      // A canvas that keeps its picture frames the card as the node it last drew from did.
+      const drawnRoot = rootNode === null ? null : drawnFor(col.content, rootNode);
       // An app of one view and no navigation is one card: its body's own card when the body draws one with a head,
       // otherwise the view itself framed as a card. The view's title, or the app's name, heads it either way, and no
       // page heading is drawn.
       const asCard = form === 'card' && i === 0;
-      const own = asCard && rootNode !== null && ownsCard(rootNode);
+      const own = asCard && drawnRoot !== null && ownsCard(drawnRoot);
       const viewTitle = typeof sv.title === 'string' ? clean(sv.title, 200) : '';
       const title = asCard && viewTitle === '' ? clean(appName(), 200) : viewTitle;
       if (own && rootNode !== null) cardRoot = { key: rootNode.key, title };
@@ -1411,9 +1541,9 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       // A page's view is named by its title; in a card the title is the card's heading, and nothing repeats it.
       setAttr(col.element, 'aria-labelledby', asCard ? null : col.title.id);
       // A canvas that is the card keeps its aspect as the styles fit the card to the window (`fitCard`).
-      const fit = own && rootNode !== null && rootNode.control === CANVAS;
+      const fit = own && drawnRoot !== null && drawnRoot.control === CANVAS;
       setAttr(col.element, 'data-fit', fit);
-      if (fit) col.element.style.setProperty('--oad-card-aspect', String(Number(canvasAspect(rootNode).toFixed(4))));
+      if (fit) col.element.style.setProperty('--oad-card-aspect', String(Number(canvasAspect(drawnRoot).toFixed(4))));
       else {
         col.element.style.removeProperty('--oad-card-aspect');
         col.element.style.removeProperty('--oad-card-rest');
@@ -1665,6 +1795,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       resizer?.disconnect();
       for (const col of columns.values()) disposeColumn(col);
       columns.clear();
+      for (const v of [...keptTimed]) stopKept(v);
+      keptSaid.clear();
       for (const p of pacers) p.stop();
       pacers.clear();
       for (const entry of askEls.values()) entry.shown.dispose();
