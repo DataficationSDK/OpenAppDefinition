@@ -872,7 +872,8 @@ const windows: AppWindow[] = [];
 
 function makeWindow(): AppWindow {
   const iframe = doc.createElement('iframe');
-  iframe.setAttribute('title', 'The app');
+  // Named for a screen reader with aria-label, not title: a title on the frame is shown by the browser as a tip wherever the pointer rests in the app.
+  iframe.setAttribute('aria-label', 'The app');
   iframe.setAttribute('referrerpolicy', 'no-referrer');
   const waiting = h('div', { class: 'oadpg-waiting', attrs: { 'aria-hidden': 'true' } }, h('span'), h('span'), h('span'));
   const device = h('div', { class: 'oadpg-device' }, waiting);
@@ -905,7 +906,7 @@ function syncWindows(): void {
     const p = people[i] as SamplePerson;
     w.label.hidden = count === 1;
     w.label.replaceChildren(h('strong', null, p.name), i === 0 ? ' · opened the app' : ' · on the same app');
-    w.iframe.setAttribute('title', `The app, as ${p.name} sees it`);
+    w.iframe.setAttribute('aria-label', `The app, as ${p.name} sees it`);
   });
   sizeWindows();
 }

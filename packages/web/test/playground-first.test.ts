@@ -69,6 +69,8 @@ test('first sight: Trip savings running, one sentence, the row, a change to try,
   // The quiet controls under the app.
   for (const name of ['Wide', 'Tablet', 'Phone', 'Light', 'Dark', 'Start again']) assert.ok(await b.value(`!!window.__pg.uiButton(${JSON.stringify(name)})`), name);
   assert.equal(await b.value(shown('.oadpg-own-button')), true, 'Paste your own is one press away');
+  // The app's window is named for a screen reader and has no title: a browser shows a title as a tip wherever the pointer rests in the app.
+  assert.deepEqual(await b.value("window.__pg.frames().map((f) => [f.getAttribute('aria-label'), f.hasAttribute('title')])"), [['The app, as Pat Example sees it', false]]);
 });
 
 test('the file is shown and hidden: the working view, the address in step, and the focus back where it was', { skip: SKIP }, async () => {

@@ -89,7 +89,8 @@ export function aloneApp(element: HTMLElement): AloneApp {
     // A frame is made again each time the element enters the page: one taken out of the page loses its document.
     const iframe = document.createElement('iframe');
     iframe.setAttribute('referrerpolicy', 'no-referrer');
-    iframe.setAttribute('title', 'The app');
+    // Named for a screen reader with aria-label, not title: a title on the frame is shown by the browser as a tip wherever the pointer rests in the app.
+    iframe.setAttribute('aria-label', 'The app');
     frame.iframe = iframe;
     frame.sheet = undefined;
     frame.box.replaceChildren(iframe, waiting);
@@ -117,7 +118,7 @@ export function aloneApp(element: HTMLElement): AloneApp {
 
   function named(title: string): void {
     root.setAttribute('aria-label', title);
-    frame.iframe.setAttribute('title', `${title}, the app`);
+    frame.iframe.setAttribute('aria-label', `${title}, the app`);
   }
 
   async function stop(): Promise<void> {

@@ -106,7 +106,9 @@ test('the gallery on its own: the app and nothing of the playground, named for t
   assert.equal(fill[1], 560, 'the element is as tall as the page made it');
   // Named for what it is.
   assert.equal(await b.value(`window.__one.root().getAttribute('role') + ' ' + window.__one.root().getAttribute('aria-label')`), 'region Component gallery');
-  assert.match(String(await b.value('window.__one.frame().title')), /^Component gallery/);
+  assert.match(String(await b.value("window.__one.frame().getAttribute('aria-label')")), /^Component gallery/);
+  // No title on the frame: a browser shows a title as a tip wherever the pointer rests in the app.
+  assert.equal(await b.value("window.__one.frame().hasAttribute('title')"), false, 'the frame has no title');
   // Every page of the gallery, opened once through its own navigation.
   for (const label of ['Words and figures', 'Inputs', 'Forms and actions', 'Lists and tables', 'Charts', 'Diagrams', 'Layout', 'Canvas', 'Overview']) {
     await pressIn(b, label, `window.__one.button(${JSON.stringify(label)})`);
