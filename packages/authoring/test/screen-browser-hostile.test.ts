@@ -12,14 +12,15 @@ import { screenPage } from '../src/screen-page.ts';
 import { BEYOND_LINE, LINK_LINE, PICTURES_LINE } from '../src/screen/words.ts';
 import { ALLOWED_METHODS, LAX_SANDBOX, framedDocument, hostContext, until, withChrome } from './screen-browser-host.ts';
 import type { Browser, HostPage } from './screen-browser-host.ts';
+import { PERSON_VIEW } from './person-view.ts';
 
 const CHROME = process.env['OAD_CHROME'];
 const CORE = { id: 'org.openappdefinition.core', version: '^0.2.0' };
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** The centre of the first visible element, shadow roots included, that matches a selector and, when given, a text; scrolled into view. */
+/** The centre of the first visible element, shadow roots included, that matches a selector and, when given, a text; brought into view as a person brings it (`PERSON_VIEW`). */
 const DEEP = (selector: string, text?: string) =>
-  `(() => { const all = []; const walk = (n) => { for (const c of n.querySelectorAll('*')) { all.push(c); if (c.shadowRoot) walk(c.shadowRoot); } }; walk(document); const want = ${JSON.stringify(text ?? null)}; const t = (b) => (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim(); const e = all.find((x) => x.matches(${JSON.stringify(selector)}) && x.getClientRects().length > 0 && (want === null || t(x).startsWith(want))); if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`;
+  `(() => { const all = []; const walk = (n) => { for (const c of n.querySelectorAll('*')) { all.push(c); if (c.shadowRoot) walk(c.shadowRoot); } }; walk(document); const want = ${JSON.stringify(text ?? null)}; const t = (b) => (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim(); const e = all.find((x) => x.matches(${JSON.stringify(selector)}) && x.getClientRects().length > 0 && (want === null || t(x).startsWith(want))); if (!e) return null; return ${PERSON_VIEW}(e); })()`;
 /** Focuses the first element, shadow roots included, that matches a selector and, when given, a text. */
 const FOCUS = (selector: string, text?: string) =>
   `(() => { const all = []; const walk = (n) => { for (const c of n.querySelectorAll('*')) { all.push(c); if (c.shadowRoot) walk(c.shadowRoot); } }; walk(document); const want = ${JSON.stringify(text ?? null)}; const e = all.find((x) => x.matches(${JSON.stringify(selector)}) && (want === null || (x.textContent || '').trim().startsWith(want))); if (!e) return false; e.focus(); return true; })()`;

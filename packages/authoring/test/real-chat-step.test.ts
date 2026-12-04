@@ -19,6 +19,10 @@ import { CHROME, SKIP, allowHere, checkSent, handleOf, load, servedKey, sleep } 
 import { until, withChat } from './real-chat-host.ts';
 import { endAll, startServer, textOf } from './real-chat-server.ts';
 
+/** The centre of the drawn button with this label, shadow roots included, whether or not a press there reaches it; null when there is none. */
+const DRAWN_AT = (label: string) =>
+  `(() => { const walk = (n) => { for (const c of n.querySelectorAll('*')) { if (c.matches('button') && (c.textContent || '').trim() === ${JSON.stringify(label)} && c.getClientRects().length > 0) return c; if (c.shadowRoot) { const h = walk(c.shadowRoot); if (h) return h; } } return null; }; const b = walk(document); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`;
+
 /**
  * How long the person leaves the frame's notice alone, in real time. A person
  * who takes longer than thirty seconds is the second test of
@@ -73,10 +77,11 @@ test('a step the chat cannot take: the frame waits with its notice, Open in brow
     assert.ok(buttons.includes(OPEN_BUTTON), 'Open in browser is offered');
     assert.equal(await f.inFrame<boolean>(HELD), true, 'the app in the frame is held while the step waits');
 
-    // A real press on the app's button while the step waits does nothing, and nothing is sent to the app.
+    // A real press where the app's button is drawn, dimmed, while the step waits does nothing, and nothing is sent to the app.
+    // The held app takes no press, so the press is aimed at where the button is drawn, not at a button a press could reach.
     await page.settle();
     const heldPressAt = Date.now();
-    await f.press('Choose');
+    assert.equal(await f.pressAt(DRAWN_AT('Choose')), true, 'the app\'s button is drawn in the frame');
 
     // The person leaves it for thirty seconds: the frame answers nothing, and the notice stays.
     const answersBefore = page.relayed.filter((r) => r.name === 'app_answer').length;

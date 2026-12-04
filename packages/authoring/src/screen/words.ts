@@ -74,6 +74,10 @@ export function downloadedWithout(missing: number): string {
   return `Downloaded, but ${missing === 1 ? 'one picture' : `${missing} pictures`} could not be read, so the file lacks ${missing === 1 ? 'it' : 'them'}.`;
 }
 export const EXPAND_BUTTON = 'Expand';
+/** What the strip says while a dialog of the host has too little room in the frame to show what it asks, where the chat offers full screen. */
+export const ROOM_NEEDED_EXPAND = 'Too little room here to show the question. Press Expand, or Open in browser.';
+/** The same, where the chat offers no full screen. */
+export const ROOM_NEEDED = 'Too little room here to show the question. Press Open in browser.';
 export const SHRINK_BUTTON = 'Shrink';
 /** The accessible name of the strip's list of the app's languages. */
 export const LANGUAGE_LABEL = 'Language';

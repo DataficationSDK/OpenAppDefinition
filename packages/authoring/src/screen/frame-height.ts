@@ -42,9 +42,15 @@ export interface HeightOptions {
   send(height: number): boolean;
 }
 
-/** The cap for a host's container: 640 px, or the host's maximum or fixed height when that is less. */
-export function capFor(dims: { maxHeight?: number; height?: number } | undefined): number {
-  let cap = HEIGHT_CAP;
+/**
+ * The tallest the page asks the frame to be while the host draws a dialog
+ * over the app, so that the dialog can be shown whole (`frame-room.ts`).
+ */
+export const ROOM_HEIGHT_CAP = 1600;
+
+/** The cap for a host's container: `most` (640 px by default), or the host's maximum or fixed height when that is less. */
+export function capFor(dims: { maxHeight?: number; height?: number } | undefined, most: number = HEIGHT_CAP): number {
+  let cap = most;
   for (const v of [dims?.maxHeight, dims?.height]) if (typeof v === 'number' && Number.isFinite(v) && v > 0 && v < cap) cap = v;
   return Math.floor(cap);
 }

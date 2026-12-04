@@ -21,7 +21,9 @@ import { APP_NAME, createBridge, localAddress, PAGE_KEY, PAGE_KEY_NAME } from '.
 import type { Bridge, HostContext, MessageTarget } from './bridge.ts';
 import { createChrome } from './frame.ts';
 import type { Chrome } from './frame.ts';
-import { capFor, heightReporter } from './frame-height.ts';
+import { capFor, HEIGHT_CAP, heightReporter, ROOM_HEIGHT_CAP } from './frame-height.ts';
+import { createRoom } from './frame-room.ts';
+import type { Room } from './frame-room.ts';
 import type { HeightReporter, ScreenClock } from './frame-height.ts';
 import { createLines, MAX_SHOWN_MS, SHOWN_MS_PER_CHAR, shownMs } from './frame-lines.ts';
 import type { Lines } from './frame-lines.ts';
@@ -213,8 +215,12 @@ export function runScreen(options: ScreenOptions): Screen {
   // A window the host has not given a size yet is not laid out: what it measures is no height, and none is sent. A frame
   // made as tall as that would never be seen, so the page would wait for good; it measures again once the window has its size.
   // The same holds for a page that measures as tall as nothing: once it has drawn, its strip always has a height.
+  /** The cap of the page's height for the app alone, and while the host draws a dialog over it. */
+  let inlineCap = HEIGHT_CAP;
+  let roomCap = ROOM_HEIGHT_CAP;
+  // While the host draws a dialog over the app, the height is the one the dialog needs (`frame-room.ts`).
   const measure = (): number => {
-    const height = win.innerWidth === 0 ? 0 : chrome.height();
+    const height = win.innerWidth === 0 ? 0 : room.open ? room.ask() : chrome.height();
     return height > 0 ? height : Number.NaN;
   };
   const heights: HeightReporter = heightReporter({ clock, measure, send: (h) => bridge.sizeChanged(h) });
@@ -242,6 +248,9 @@ export function runScreen(options: ScreenOptions): Screen {
   };
   const measureSoon = (): void => {
     chrome.fit();
+    room.update();
+    // While the host draws a dialog, the page may ask for more than an app alone is given, up to what the host allows.
+    heights.setCap(room.open ? roomCap : inlineCap);
     heights.schedule();
     paintGround();
   };
@@ -266,6 +275,21 @@ export function runScreen(options: ScreenOptions): Screen {
   /** Fired at teardown: a page still waiting to be seen then makes no call. */
   const ending = new AbortController();
   cleanups.push(() => win.removeEventListener('resize', measureSoon));
+  /** Counts what the strip was told for a dialog that has too little room, so that the room takes back only its own line. */
+  let roomSaid = -1;
+  const room: Room = createRoom({
+    chrome,
+    clock,
+    changed: () => measureSoon(),
+    say: (text) => {
+      if (text !== undefined) {
+        roomSaid = ++sayings;
+        chrome.say(text);
+      } else if (roomSaid === sayings) chrome.say(undefined);
+    },
+    expandable: () => chrome.expandable,
+  });
+  cleanups.push(() => room.stop());
 
   function quiet(text: string): void {
     if (state === 'stopped') return;
@@ -321,7 +345,9 @@ export function runScreen(options: ScreenOptions): Screen {
     chrome.setInsets(ctx.safeAreaInsets);
     const cap = capFor(ctx.containerDimensions);
     chrome.setCap(cap);
-    heights.setCap(cap);
+    inlineCap = cap;
+    roomCap = capFor(ctx.containerDimensions, ROOM_HEIGHT_CAP);
+    heights.setCap(room.open ? roomCap : inlineCap);
     chrome.setExpandable((ctx.availableDisplayModes ?? []).includes('fullscreen'));
     // The context is the whole of what the host has said, so a mode it said before an answer to `Expand` or `Shrink`
     // is still in it after; only a mode the host says anew is applied.
@@ -523,6 +549,7 @@ export function runScreen(options: ScreenOptions): Screen {
       // The pictures the app carries, by digest through the tools, where the page can call them.
       ...(bridge.canCall ? { pictures: { get: (digest: string) => bridge.carried.byDigest(digest) } } : {}),
       languagesShown: showLanguages,
+      rooted: (root) => room.attach(root),
     }).catch(() => undefined);
     const started = await starting;
     if (state === 'stopped') return;
@@ -569,6 +596,7 @@ export function runScreen(options: ScreenOptions): Screen {
       ...(place.zone !== undefined ? { zone: place.zone } : {}),
       languagesShown: showLanguages,
       changed: measureSoon,
+      rooted: (root) => room.attach(root),
       openInBrowser: () => void openPressed(),
       signal: ending.signal,
     }).catch(() => undefined);

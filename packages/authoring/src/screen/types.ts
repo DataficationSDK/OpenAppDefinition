@@ -8,6 +8,7 @@
  * part that talks to the chat product.
  */
 import type { AssetSource } from '@openappdefinition/core';
+import type { RoomRoot } from './frame-room.ts';
 
 /** What a tool result carries for the screen, in its `structuredContent`. */
 export interface ScreenData {
@@ -92,6 +93,8 @@ export interface StartOptions {
   pictures?: AssetSource;
   /** Told the app's languages, the one it is shown in and the person's choice, each time one of them changes; undefined for an app that carries one language or none. */
   languagesShown?: (shown: LanguagesShown | undefined) => void;
+  /** Given the root the app is drawn in, once it is made, so that the page can make room for the host's dialogs (`frame-room.ts`). */
+  rooted?: (root: RoomRoot) => void;
 }
 
 /** What the frame's language entry shows: the app's languages in its order, the one it is shown in, and the language the person chose (null: their own languages). */

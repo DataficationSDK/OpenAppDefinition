@@ -85,3 +85,56 @@ export function papers(): Record<string, unknown> {
     },
   };
 }
+
+/** The to-do list that asks, as it opens, for `n` things it needs, each a request of its own on the sheet. */
+export function askingMany(n: number): Record<string, unknown> {
+  const d = asking();
+  d['id'] = `com.example.todo${n}`;
+  const grants: Record<string, unknown> = {};
+  for (let i = 1; i <= n; i++) {
+    // Each grant notifies other people, which the host asks for; a notice to the person alone it would not ask for.
+    grants[`tell${i}`] = { capability: 'notify', scopes: ['notify.others'], reason: `Tells the people on list ${i} when the list is done.`, required: true };
+  }
+  d['grants'] = grants;
+  return d;
+}
+
+/**
+ * A counter whose Reset is marked `confirm`: run by the person it asks in
+ * place, run by an agent of theirs it asks in the host's confirmation
+ * dialog. `rows` lines of text below its buttons make it as tall as wanted.
+ */
+export function confirming(rows = 0): Record<string, unknown> {
+  const lines = Array.from({ length: rows }, (_, i) => ({ control: 'core:text', props: { value: `Row ${i + 1} of the long list` } }));
+  return {
+    oad: '0.2',
+    id: 'com.example.counter',
+    version: '1.0.0',
+    meta: { name: 'Counter', description: 'Counts presses.' },
+    uses: { catalogs: { core: CORE } },
+    state: { count: { type: 'integer', initial: 3, description: 'How many presses.' } },
+    actions: {
+      bump: { description: 'Add one.', steps: [{ set: 'state.count', to: '=state.count + 1' }] },
+      reset: { description: 'Start again from zero, and forget every press so far.', confirm: true, steps: [{ set: 'state.count', to: 0 }] },
+    },
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: {
+            title: 'Counter',
+            body: {
+              control: 'core:stack',
+              children: [
+                { control: 'core:text', props: { value: '=`Count ${state.count}`' } },
+                { control: 'core:button', props: { label: 'Go' }, on: { press: { run: 'bump' } } },
+                { control: 'core:button', props: { label: 'Reset' }, on: { press: { run: 'reset' } } },
+                ...lines,
+              ],
+            },
+          },
+        },
+      },
+    },
+  };
+}

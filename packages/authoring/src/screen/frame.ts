@@ -21,6 +21,11 @@
  * there are at most three; when the room is short, the region shrinks first
  * (to nothing, if need be), then the lines. Should even the strip not fit,
  * the column is packed against the bottom edge, so what is cut is above it.
+ *
+ * While the host draws a dialog over the app (`setRoom`), the root is as
+ * high as the frame in either mode and the region takes what the strip and
+ * the lines leave, with the app's own root filling it, so that the dialog is
+ * laid out in the part of the frame the app has.
  */
 import type { Clock } from './bridge.ts';
 import { cleanText, ADDRESS_LEAD, CAPTION_LABEL, CAPTION_LIVE, CAPTION_LIVE_LABEL, CAPTION_PLAIN, CAPTION_SAMPLED, DOWNLOAD_BUTTON, DOWNLOAD_GATHERING, EXPAND_BUTTON, LANGUAGE_LABEL, MATCH_DEVICE, MAX_LINE, OPEN_BUTTON, SHRINK_BUTTON } from './words.ts';
@@ -43,6 +48,10 @@ html{background:Canvas}
 .oad-screen[data-display=fullscreen] .oad-screen-app{flex:1 1 auto}
 .oad-screen-app[hidden],.oad-screen-notice[hidden]{display:none}
 .oad-screen-app[data-held]{opacity:.6}
+.oad-screen[data-room][data-display=inline]{height:100vh;max-height:none}
+.oad-screen[data-room] .oad-screen-app{flex:1 1 auto}
+.oad-screen[data-room] .oad-screen-app>.oad-host{position:absolute;inset:0}
+.oad-screen-app[data-cramped]>.oad-host{opacity:.6}
 .oad-screen-notice{display:flex;align-items:center;gap:4px 10px;padding:6px 10px}
 .oad-screen-notice-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .oad-screen-notice button{font:inherit;color:inherit;background:transparent;border:1px solid var(--oad-screen-hairline);border-radius:4px;padding:1px 8px;cursor:pointer;flex:none}
@@ -122,8 +131,18 @@ export interface Chrome {
   setRegionHidden(hidden: boolean): void;
   /** Holds the app's region: inert and dimmed, as the page dims what cannot be pressed; or releases it. */
   setRegionHeld(held: boolean): void;
+  /**
+   * Lays the page out for a dialog of the host over the app, or as before:
+   * the region takes the height the frame leaves it, in either display mode,
+   * and the root of the app drawn in it fills it (`frame-room.ts`).
+   */
+  setRoom(on: boolean): void;
+  /** Dims the app's root while a dialog over it has too little room to be read, or brings it back. */
+  setCramped(on: boolean): void;
   /** Shows the `Expand` button, or hides it. */
   setExpandable(expandable: boolean): void;
+  /** Whether the `Expand` button is shown. */
+  readonly expandable: boolean;
   /** Lays the page out for a display mode; the button says `Shrink` in full screen. */
   setDisplayMode(mode: 'inline' | 'fullscreen'): void;
   readonly displayMode: 'inline' | 'fullscreen';
@@ -395,8 +414,19 @@ export function createChrome(doc: Document, clock?: Pick<Clock, 'setTimeout'>): 
         region.removeAttribute('data-held');
       }
     },
+    setRoom(on) {
+      if (on) root.setAttribute('data-room', '');
+      else root.removeAttribute('data-room');
+    },
+    setCramped(on) {
+      if (on) region.setAttribute('data-cramped', '');
+      else region.removeAttribute('data-cramped');
+    },
     setExpandable(expandable) {
       expand.hidden = !expandable;
+    },
+    get expandable() {
+      return !expand.hidden;
     },
     setDisplayMode(m) {
       mode = m;

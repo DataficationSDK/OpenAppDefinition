@@ -484,6 +484,7 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
   } catch {
     return closed(name, sampled, undefined);
   }
+  options.rooted?.(shell.root);
   // The choice the person made for this app on this device; where the page may keep nothing, the choice holds while the frame is open.
   let chosen: string | null = localized ? shell.keptLanguage() : null;
   if (chosen !== null) {

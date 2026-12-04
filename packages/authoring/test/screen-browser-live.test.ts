@@ -18,6 +18,7 @@ import type { HostPage } from './screen-browser-host.ts';
 import { TEST_KEY } from './screen-frame-fakes.ts';
 import { sendOver, startLiveTools } from './screen-live-tools.ts';
 import type { LiveTools } from './screen-live-tools.ts';
+import { PERSON_VIEW } from './person-view.ts';
 
 const CHROME = process.env['OAD_CHROME'];
 const CORE = { id: 'org.openappdefinition.core', version: '^0.2.0' };
@@ -118,9 +119,9 @@ function keyOf(tree: unknown, control: string): string | undefined {
   return undefined;
 }
 
-/** The centre of the first element matching `selector` in the frame, shadow roots included. */
+/** The centre of the first element matching `selector` in the frame, shadow roots included, brought into view as a person brings it (`PERSON_VIEW`). */
 const AT = (selector: string) =>
-  `(() => { const walk = (n) => { const hit = n.querySelector(${JSON.stringify(selector)}); if (hit) return hit; for (const c of n.querySelectorAll('*')) if (c.shadowRoot) { const h = walk(c.shadowRoot); if (h) return h; } return null; }; const e = walk(document); if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`;
+  `(() => { const walk = (n) => { const hit = n.querySelector(${JSON.stringify(selector)}); if (hit) return hit; for (const c of n.querySelectorAll('*')) if (c.shadowRoot) { const h = walk(c.shadowRoot); if (h) return h; } return null; }; const e = walk(document); if (!e) return null; return ${PERSON_VIEW}(e); })()`;
 
 /** Arms a watch in the frame: the time from the next press to the text first holding `text`. */
 const ARM = (text: string) =>
@@ -156,9 +157,9 @@ function result(app: string, definition: Record<string, unknown>, tools: LiveToo
   return { content: [{ type: 'text', text: 'Saved the app.' }], structuredContent: { oadScreen: 1, app, definition, version: '1.0.0', address: tools.address }, _meta: { [HANDLE_KEY]: tools.handle } };
 }
 
-/** The centre of the visible button with this label in the frame, shadow roots included, brought into view; null when there is none. */
+/** The centre of the visible button with this label in the frame, shadow roots included, brought into view as a person brings it (`PERSON_VIEW`); null when there is none. */
 const BUTTON = (label: string) =>
-  `(() => { const walk = (n) => { for (const c of n.querySelectorAll('*')) { if (c.matches('button') && !c.disabled && (c.textContent || '').trim() === ${JSON.stringify(label)} && c.getClientRects().length > 0) return c; if (c.shadowRoot) { const h = walk(c.shadowRoot); if (h) return h; } } return null; }; const b = walk(document); if (!b) return null; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`;
+  `(() => { const walk = (n) => { for (const c of n.querySelectorAll('*')) { if (c.matches('button') && !c.disabled && (c.textContent || '').trim() === ${JSON.stringify(label)} && c.getClientRects().length > 0) return c; if (c.shadowRoot) { const h = walk(c.shadowRoot); if (h) return h; } } return null; }; const b = walk(document); if (!b) return null; return ${PERSON_VIEW}(b); })()`;
 
 /** The element that has the focus in the frame, shadow roots included: its text when it is a button. */
 const FOCUSED = `(() => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a && a.matches('button') ? (a.textContent || '').trim() : null; })()`;

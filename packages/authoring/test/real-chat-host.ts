@@ -12,6 +12,13 @@
  * A frame's `ui/download-file` is answered as a chat product does: the
  * file is saved from the chat's own page, into the browser's download
  * folder inside its temporary profile.
+ *
+ * What it assumes of a chat product's frame, to be checked against a real
+ * one: a frame starts 150 px tall and 735 px wide; each height the page
+ * asks for (`ui/notifications/size-changed`) is given at once and exactly,
+ * up to 5000 px, or up to the cap a test sets (`Frame.capHeight`), and the
+ * page is not told of that cap; the frame is never given a height the page
+ * did not ask for; `Expand` is answered with the inline mode.
  */
 import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -23,6 +30,7 @@ import { startChrome } from '../../host/test/start-chrome.ts';
 import { HOST_CAPABILITIES, framedDocument, hostContext, until } from './screen-browser-host.ts';
 import type { FrameState } from './screen-browser-host.ts';
 import type { ListedTool, Served, ToolResult } from './real-chat-server.ts';
+import { hiddenWhy, personButton } from './person-view.ts';
 
 export { until };
 
@@ -30,6 +38,10 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** How long a press waits, at most, for the frame to take the height it asked for and for its button to stay inside the window. */
 export const AIM_MS = 5000;
+
+/** Words that say a point of the frame is outside the frame's window, where a person cannot press it, else null. */
+const OUTSIDE = (p: { x: number; y: number }) =>
+  `(${p.x} >= 0 && ${p.x} < innerWidth && ${p.y} >= 0 && ${p.y} < innerHeight) ? null : 'the point ' + JSON.stringify({ x: ${Math.round(p.x)}, y: ${Math.round(p.y)} }) + ' is outside the window of ' + innerWidth + 'x' + innerHeight`;
 
 /** Whether a frame's document fits in its window, so that nothing in it is scrolled out of sight by its own size. */
 const FITS = `(document.scrollingElement || document.documentElement).scrollHeight <= innerHeight + 1`;
@@ -86,6 +98,12 @@ export interface Frame {
   /** The frame element's height in the conversation. */
   height(): Promise<number>;
   /**
+   * Makes the chat give the frame at most `px` from now on, whatever the
+   * page asks, as a chat that caps a frame's height does without saying so;
+   * null gives it what it asks again.
+   */
+  capHeight(px: number | null): Promise<void>;
+  /**
    * Moves the mouse, in steps, from where it is onto the visible button with
    * this label; false when there is none. As a person aims: it waits, for at
    * most `AIM_MS`, until the frame has the height it last asked for, its
@@ -127,7 +145,8 @@ export interface Conversation {
    * Draws the page of a tool result below every frame drawn before; `top` puts that much room above it first, as a long
    * conversation does; `capabilities` are what the chat declares to that page, in place of the usual ones.
    */
-  draw(call: DrawnCall, options?: { top?: number; capabilities?: Record<string, unknown> }): Promise<Frame>;
+  /** Draws a result in a new frame; `cap` makes the chat give the frame at most that height from the start (`Frame.capHeight`). */
+  draw(call: DrawnCall, options?: { top?: number; capabilities?: Record<string, unknown>; cap?: number }): Promise<Frame>;
   /** The page as U served it for this conversation, before the chat product put its policy in. */
   readonly served: string;
   /** The person types in the chat: the focus goes to the chat's own text field, above the frames, and the mouse rests on it. */
@@ -214,7 +233,7 @@ window.__add = function (cfg) {
     if (cfg.top) { var room = document.createElement('div'); room.style.height = cfg.top + 'px'; document.body.appendChild(room); }
     var f = document.createElement('iframe');
     f.setAttribute('sandbox', 'allow-scripts');
-    var rec = { el: f, cfg: cfg, log: [], opened: [], givenAt: null, index: window.__frames.length, nextId: 1 };
+    var rec = { el: f, cfg: cfg, log: [], opened: [], givenAt: null, index: window.__frames.length, nextId: 1, cap: cfg.cap || null };
     f.title = 'app ' + rec.index;
     window.__frames.push(rec);
     f.srcdoc = html;
@@ -222,6 +241,7 @@ window.__add = function (cfg) {
     return rec.index;
   });
 };
+window.__cap = function (i, cap) { var rec = window.__frames[i]; rec.cap = cap; if (typeof rec.asked === 'number') rec.el.style.height = Math.min(rec.asked, cap || 5000) + 'px'; return true; };
 window.__log = function (i) { return window.__frames[i].log; };
 window.__opened = function (i) { return window.__frames[i].opened; };
 window.__given = function (i) { return window.__frames[i].givenAt; };
@@ -241,7 +261,7 @@ window.addEventListener('message', function (e) {
     post(rec, { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: cfg.result });
   } else if (m.method === 'ui/notifications/size-changed') {
     if (m.params && typeof m.params.height === 'number') rec.asked = Math.min(m.params.height, 5000);
-    if (m.params && typeof m.params.height === 'number') rec.el.style.height = Math.min(m.params.height, 5000) + 'px';
+    if (m.params && typeof m.params.height === 'number') rec.el.style.height = Math.min(m.params.height, rec.cap || 5000) + 'px';
   } else if (m.method === 'ui/request-display-mode') {
     post(rec, { jsonrpc: '2.0', id: m.id, result: { mode: 'inline' } });
   } else if (m.method === 'tools/call') {
@@ -278,8 +298,8 @@ window.addEventListener('message', function (e) {
 
 // Text of a document as a person sees it: text nodes outside script and style, shadow roots included, hidden parts left out.
 const TEXT = `(() => { const out = []; const walk = (n) => { for (const c of n.childNodes) { if (c.nodeType === 3) out.push(c.nodeValue); else if (c.nodeType === 1 && c.tagName !== 'SCRIPT' && c.tagName !== 'STYLE' && c.tagName !== 'NOSCRIPT' && !c.hidden && getComputedStyle(c).display !== 'none') { if (c.shadowRoot) walk(c.shadowRoot); walk(c); } } }; if (document.body) walk(document.body); return out.join(' ').replace(/\\s+/g, ' ').trim(); })()`;
-const FIND = (label: string) =>
-  `(() => { const all = []; const walk = (n) => { for (const c of n.querySelectorAll('*')) { all.push(c); if (c.shadowRoot) walk(c.shadowRoot); } }; walk(document); const want = ${JSON.stringify(label)}; const t = (b) => (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim(); const b = all.find((b) => b.matches('button, [role=button]') && !b.disabled && t(b) === want && b.getClientRects().length > 0); if (!b) return null; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`;
+/** Where a person can press the button with this label (`personButton`). */
+const FIND = (label: string) => personButton(label);
 const STATE = `(() => { const root = document.querySelector('.oad-screen'); const cap = document.querySelector('.oad-screen-caption'); const region = document.querySelector('.oad-screen-app'); let stripOnTop = null; if (cap && !cap.hidden) { const r = cap.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + 4, r.top + r.height / 2); stripOnTop = hit !== null && cap.contains(hit); } return { rootHeight: root ? root.getBoundingClientRect().height : null, mode: root ? root.getAttribute('data-mode') : null, display: root ? root.getAttribute('data-display') : null, caption: cap && !cap.hidden ? cap.textContent : null, stripOnTop, regionScrolls: region ? region.scrollHeight > region.clientHeight + 1 : null, innerHeight: window.innerHeight, violations: window.__violations || [], scriptsByAddress: [...document.querySelectorAll('script')].filter((e) => e.hasAttribute('src')).map((e) => e.getAttribute('src')), loaded: performance.getEntriesByType('resource').map((e) => e.name) }; })()`;
 
 // What is drawn at a point of the frame (in its own coordinates), shadow roots included: the element and the start of its text, and how far the frame's document is scrolled.
@@ -557,7 +577,7 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
             }, 15_000);
           },
           async draw(call, options = {}) {
-            const cfg = { capabilities: options.capabilities ?? HOST_CAPABILITIES, context: hostContext({ theme: 'light', toolInfo: { id: frames.length + 1, tool: { name: call.tool, inputSchema: { type: 'object' } } }, ...said }), input: call.args, result: call.result, top: options.top ?? 0 };
+            const cfg = { capabilities: options.capabilities ?? HOST_CAPABILITIES, context: hostContext({ theme: 'light', toolInfo: { id: frames.length + 1, tool: { name: call.tool, inputSchema: { type: 'object' } } }, ...said }), input: call.args, result: call.result, top: options.top ?? 0, cap: options.cap ?? null };
             const index = await onTop<number>(`window.__add(${JSON.stringify(cfg)})`);
             const frameId = await until(`the frame ${index}`, async () => {
               const tree = (await send('Page.getFrameTree')) as { frameTree: { childFrames?: { frame: { id: string } }[] } };
@@ -595,7 +615,7 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
             /** The frame's place in the chat page and the height it last asked for, as the chat page holds them. */
             const geometry = () =>
               onTop<{ left: number; top: number; bottom: number; height: number; asked: number | null; innerWidth: number; innerHeight: number; scrollY: number }>(
-                `(() => { const rec = window.__frames[${index}]; const r = rec.el.getBoundingClientRect(); return { left: r.left, top: r.top, bottom: r.bottom, height: r.height, asked: typeof rec.asked === 'number' ? rec.asked : null, innerWidth, innerHeight, scrollY }; })()`,
+                `(() => { const rec = window.__frames[${index}]; const r = rec.el.getBoundingClientRect(); return { left: r.left, top: r.top, bottom: r.bottom, height: r.height, asked: typeof rec.asked === 'number' ? Math.min(rec.asked, rec.cap || 5000) : null, innerWidth, innerHeight, scrollY }; })()`,
               );
             const placeText = (g: Awaited<ReturnType<typeof geometry>>) => JSON.stringify({ top: Math.round(g.top), bottom: Math.round(g.bottom), asked: g.asked, innerHeight: g.innerHeight, scrollY: Math.round(g.scrollY) });
             /**
@@ -606,14 +626,25 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
              * the same twice in a row. Waits for that for at most `AIM_MS`;
              * then a point inside the window is taken as it is. Null when the
              * expression finds nothing; an error that says where the point was
-             * when it never is inside the window.
+             * when it never is inside the window. What the expression finds is
+             * aimed at as a person aims (`person-view.ts`): an element a person
+             * cannot see whole in the frame, or a point outside the frame's own
+             * window, is waited for and then fails with words that say why.
              */
             const aim = async (expression: string, what: string): Promise<{ inFrame: { x: number; y: number }; onPage: { x: number; y: number }; place: string } | null> => {
               const end = Date.now() + AIM_MS;
               let last = '';
               for (;;) {
-                const at = await inFrame<{ x: number; y: number } | null>(expression);
-                if (at === null) return null;
+                const found = await inFrame<{ x: number; y: number } | { hidden: string } | null>(expression);
+                if (found === null) return null;
+                // Found where a person cannot see it whole: in a frame that is still taking its height that may change, so the aim waits.
+                const why = hiddenWhy(found) ?? (await inFrame<string | null>(OUTSIDE(found as { x: number; y: number })));
+                if (why !== undefined && why !== null) {
+                  if (Date.now() >= end) throw new Error(`${what} in frame ${index}: ${why} (the frame ${placeText(await geometry())}): a person cannot press it`);
+                  await sleep(150);
+                  continue;
+                }
+                const at = found as { x: number; y: number };
                 const onPage = await toPage(at);
                 const g = await geometry();
                 const fits = await inFrame<boolean>(FITS).catch(() => false);
@@ -666,6 +697,9 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
               givenAt: () => onTop<number | null>(`window.__given(${index})`),
               state: () => inFrame<FrameState>(STATE),
               height: () => onTop<number>(`document.querySelectorAll('iframe')[${index}].getBoundingClientRect().height`),
+              async capHeight(px) {
+                await onTop(`window.__cap(${index}, ${px === null ? 'null' : Math.round(px)})`);
+              },
               async moveTo(label) {
                 const aimed = await aim(FIND(label), `The button "${label}"`);
                 if (aimed === null) return false;
@@ -772,10 +806,15 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
         };
         const text = async () => String((await inTab<unknown>(TEXT).catch(() => '')) ?? '');
         let at = { x: 0, y: 0 };
+        /** Why the last aim found its button where a person cannot press it. */
+        let why: string | undefined;
         const moveTo = async (label: string): Promise<boolean> => {
           await tsend('Page.bringToFront');
-          const to = await inTab<{ x: number; y: number } | null>(FIND(label));
-          if (to === null) return false;
+          const found = await inTab<{ x: number; y: number } | { hidden: string } | null>(FIND(label));
+          if (found === null) return false;
+          why = hiddenWhy(found);
+          if (why !== undefined) return false;
+          const to = found as { x: number; y: number };
           for (let i = 1; i <= 8; i++) await tsend('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x + ((to.x - at.x) * i) / 8, y: at.y + ((to.y - at.y) * i) / 8, button: 'none', buttons: 0 });
           at = to;
           return true;
@@ -791,7 +830,10 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
           moveTo,
           pressHere,
           async press(label) {
-            await until(`a button "${label}" in the tab`, () => moveTo(label), 10_000);
+            why = undefined;
+            await until(`a button "${label}" in the tab`, () => moveTo(label), 10_000).catch((e: Error) => {
+              throw new Error(why === undefined ? e.message : `The button "${label}" in the tab: ${why}: a person cannot press it`);
+            });
             await pressHere();
           },
           async chooseFile(label, path) {

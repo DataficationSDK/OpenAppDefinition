@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { startChrome } from '../../host/test/start-chrome.ts';
 import { TEST_KEY } from './screen-frame-fakes.ts';
+import { hiddenWhy, personButton } from './person-view.ts';
 
 /** The policy the extension gives a page that declares none. */
 export const POLICY = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; connect-src 'none';";
@@ -177,8 +178,8 @@ export async function until<T>(what: string, cond: () => Promise<T | null | unde
 
 // Text of the frame as a person sees it: text nodes outside script and style, shadow roots included, hidden parts left out.
 const TEXT = `(() => { const out = []; const walk = (n) => { for (const c of n.childNodes) { if (c.nodeType === 3) out.push(c.nodeValue); else if (c.nodeType === 1 && c.tagName !== 'SCRIPT' && c.tagName !== 'STYLE' && !c.hidden && getComputedStyle(c).display !== 'none') { if (c.shadowRoot) walk(c.shadowRoot); walk(c); } } }; walk(document.body); return out.join(' ').replace(/\\s+/g, ' ').trim(); })()`;
-const FIND = (label: string) =>
-  `(() => { const all = []; const walk = (n) => { for (const c of n.querySelectorAll('*')) { all.push(c); if (c.shadowRoot) walk(c.shadowRoot); } }; walk(document); const want = ${JSON.stringify(label)}; const t = (b) => (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim(); const b = all.find((b) => b.matches('button, [role=button]') && !b.disabled && t(b) === want && b.getClientRects().length > 0); if (!b) return null; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); const under = b.getRootNode().elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (under === null || !b.contains(under)) return null; return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`;
+/** Where a person can press the button with this label (`personButton`). */
+const FIND = (label: string) => personButton(label);
 const STATE = `(() => { const root = document.querySelector('.oad-screen'); const cap = document.querySelector('.oad-screen-caption'); const region = document.querySelector('.oad-screen-app'); let stripOnTop = null; if (cap && !cap.hidden) { const r = cap.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + 4, r.top + r.height / 2); stripOnTop = hit !== null && cap.contains(hit); } return { rootHeight: root ? root.getBoundingClientRect().height : null, mode: root ? root.getAttribute('data-mode') : null, display: root ? root.getAttribute('data-display') : null, caption: cap && !cap.hidden ? cap.textContent : null, stripOnTop, regionScrolls: region ? region.scrollHeight > region.clientHeight + 1 : null, innerHeight: window.innerHeight, violations: window.__violations || [], scriptsByAddress: [...document.querySelectorAll('script')].filter((e) => e.hasAttribute('src')).map((e) => e.getAttribute('src')), loaded: performance.getEntriesByType('resource').map((e) => e.name) }; })()`;
 
 export interface FrameState {
@@ -439,7 +440,18 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
           text,
           waitText: (part, limitMs = 15_000) => until(`the frame to show ${JSON.stringify(part)}`, async () => ((await text()).includes(part) ? text() : null), limitMs),
           async press(label) {
-            const at = await until(`a button "${label}"`, () => inFrame<{ x: number; y: number } | null>(FIND(label)), 5000);
+            let why: string | undefined;
+            const at = await until(
+              `a button "${label}"`,
+              async () => {
+                const found = await inFrame<{ x: number; y: number } | { hidden: string } | null>(FIND(label));
+                why = hiddenWhy(found);
+                return why === undefined ? (found as { x: number; y: number } | null) : null;
+              },
+              5000,
+            ).catch((e: Error) => {
+              throw new Error(why === undefined ? e.message : `The button "${label}": ${why}: a person cannot press it`);
+            });
             const box = await onTop<{ x: number; y: number }>(`(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.left, y: r.top }; })()`);
             for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
               await send('Input.dispatchMouseEvent', { type, x: box.x + at.x, y: box.y + at.y, button: 'left', clickCount: 1 });
@@ -461,8 +473,11 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
           onHost: onTop,
           errors: () => [...errors],
           async pressAt(expression, button = 'left', modifiers = 0) {
-            const at = await inFrame<{ x: number; y: number } | null>(expression);
-            if (at === null) return false;
+            const found = await inFrame<{ x: number; y: number } | { hidden: string } | null>(expression);
+            if (found === null) return false;
+            const why = hiddenWhy(found);
+            if (why !== undefined) throw new Error(`The point to press: ${why}: a person cannot press it`);
+            const at = found as { x: number; y: number };
             const box = await onTop<{ x: number; y: number }>(`(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.left, y: r.top }; })()`);
             for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
               await send('Input.dispatchMouseEvent', { type, x: box.x + at.x, y: box.y + at.y, button: type === 'mouseMoved' ? 'none' : button, buttons: type === 'mousePressed' ? (button === 'left' ? 1 : 4) : 0, clickCount: 1, modifiers });
@@ -482,8 +497,16 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
             let last = '';
             let to: { x: number; y: number };
             for (;;) {
-              const at = await inFrame<{ x: number; y: number } | null>(expression);
-              if (at === null) return false;
+              const found = await inFrame<{ x: number; y: number } | { hidden: string } | null>(expression);
+              if (found === null) return false;
+              // Found where a person cannot see it whole: the frame may still be taking its height, so this waits, then says why.
+              const why = hiddenWhy(found);
+              if (why !== undefined) {
+                if (Date.now() >= end) throw new Error(`The point to move to: ${why}: a person cannot reach it`);
+                await sleep(150);
+                continue;
+              }
+              const at = found as { x: number; y: number };
               const g = await onTop<{ x: number; y: number; height: number; asked: number | null; inline: boolean; innerWidth: number; innerHeight: number }>(
                 `(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.left, y: r.top, height: r.height, asked: typeof window.__asked === 'number' ? window.__asked : null, inline: window.__mode === 'inline', innerWidth, innerHeight }; })()`,
               );

@@ -108,6 +108,7 @@ import type { ScreenClock } from './frame-height.ts';
 import type { Lines } from './frame-lines.ts';
 import type { LanguagesShown } from './types.ts';
 import { measureData } from './frame-run.ts';
+import type { RoomRoot } from './frame-room.ts';
 import {
   ASK_NOT_SHOWN,
   LIVE_PART_TOO_LARGE,
@@ -279,6 +280,8 @@ export interface LiveOptions {
   zone?: string;
   /** Told the app's languages, the one it is shown in and the person's choice, each time one of them changes; undefined for an app that carries one language or none. */
   languagesShown?: (shown: LanguagesShown | undefined) => void;
+  /** Given the root the app is drawn in, once it is made, so that the page can make room for the host's dialogs (`frame-room.ts`). */
+  rooted?: (root: RoomRoot) => void;
   /** Called after the page changed what it shows, so that its height is sent. */
   changed: () => void;
   /** Called when the person presses a button of a notice that opens the app in the browser; may give back a promise that settles when the opening has ended. */
@@ -997,6 +1000,7 @@ class Live implements LiveApp {
     // An app that declares its language turns its frame with it from the first moment.
     if (language !== null) shell.setIdentity({}, { language, direction });
     this.shell = shell;
+    this.o.rooted?.(shell.root);
     this.shownLanguage = language;
     const say = (): void => {
       if (!this.linkSaid) {
