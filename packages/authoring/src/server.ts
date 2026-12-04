@@ -43,6 +43,7 @@ import { INPUT_SCHEMAS, addAssetSchema, createSchema, fieldsOf, languagesField, 
 import { leftOutLines, withLanguages } from './languages.ts';
 import type { ToolName } from './server-input.ts';
 import { createAppRoad } from './app-road.ts';
+import { RunningProblems, runningProblemLine, takeProblems } from './app-road-problems.ts';
 import { PageHandles } from './page-handle.ts';
 import { CallJournal, IdleCalls, callRecord } from './server-journal.ts';
 import type { Refusal } from './server-journal.ts';
@@ -50,7 +51,7 @@ import { createPageTools, isPageTool, pageCallRecord, pageToolList } from './ser
 import type { PageCall } from './server-page-tools.ts';
 import { DraftRuns, MAX_START_CHECK_MS, slowWords, stoppedWords } from './server-runs.ts';
 import type { Replaced } from './server-runs.ts';
-import { INSTRUCTIONS, MAX_RESULT_CHARS, SERVER_DESCRIPTION, SERVER_TITLE, SERVER_WEBSITE, shownDescriptions, toolDescriptions, titled, askedLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
+import { INSTRUCTIONS, MAX_RESULT_CHARS, SERVER_DESCRIPTION, SERVER_TITLE, SERVER_WEBSITE, shownDescriptions, toolDescriptions, titled, askedLines, costLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
 import { CHANGED_SENTENCE, CREATED_OPEN_SENTENCE, ELSEWHERE_SENTENCE, IMPORTED_SENTENCE, OPENED_SENTENCE, SCREEN_SENTENCE, closedWords, designNotFoundLines, designNotFoundSentence, notShownSentence } from './server-text.ts';
 import { SCREEN_SERVER_CAPABILITIES } from './screen-server.ts';
 import { serverIcons } from './server-icon.ts';
@@ -303,7 +304,9 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const handles = screenOn ? new PageHandles(drafts, { log }) : undefined;
   const screen = screenOn ? wireScreen(server, drafts, { log, ...(handles === undefined ? {} : { pageKey: () => handles.pageKey() }), ...(options.screenBuilder === undefined ? {} : { builder: options.screenBuilder }), ...(options.screenWaitMs === undefined ? {} : { waitMs: options.screenWaitMs }) }) : undefined;
   // The road to each draft's running app, and the page's tools, for a client that draws screens.
-  const road = screenOn ? createAppRoad({ runs, drafts }) : undefined;
+  // What could not be evaluated while a draft's app ran in the chat, for the next result of a tool about it.
+  const running = new RunningProblems(drafts.folder);
+  const road = screenOn ? createAppRoad({ runs, drafts, problems: running }) : undefined;
   const pageTools = road !== undefined && handles !== undefined ? createPageTools({ road, handles, documents: (name) => drafts.documentFile(name), pictures: (name) => drafts.pagePictures(name) }) : undefined;
   const idle = journal !== undefined ? new IdleCalls(journal) : undefined;
   /** Makes a handle for the draft's page, when a result carries the app. */
@@ -465,7 +468,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
         const lines = [...(created.carried ?? []), ...(created.languages ?? []), ...withoutPictureLine(created.withoutPicture, 'imported'), ...locatedLines(fromFile?.located), '', ...askedLines(look, shown), ''];
         const first = look.screens[0];
         if (first !== undefined) lines.push('First screen:', ...indented(first.text));
-        const tail = [...warningLines(look), ...design, ...problemLines(look), ...noteLines(look)];
+        const tail = [...warningLines(look), ...costLines(look), ...design, ...problemLines(look), ...noteLines(look)];
         if (tail.length > 0) lines.push('', ...tail);
         return lines;
       };
@@ -610,7 +613,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (changed.leftBehind !== undefined) lines.push('', ...changed.leftBehind);
     if (changed.carried !== undefined) lines.push('', changed.carried);
     const body = (shown: boolean): string[] => (changed.definitionChanged ? [...lines, '', ...toldLines(changed.told, changed.toldUnknown, shown)] : lines);
-    return changedResult(name, replaced, changed.version, body, [...warningLines(changed.look), ...(await designLines(name, changed.look)), ...problemLines(changed.look)]);
+    return changedResult(name, replaced, changed.version, body, [...warningLines(changed.look), ...costLines(changed.look), ...(await designLines(name, changed.look)), ...problemLines(changed.look)]);
   };
 
   const addAsset = async (args: Record<string, unknown>): Promise<CallToolResult> => {
@@ -679,7 +682,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       if (undone.languages !== undefined) lines.push(...undone.languages);
       if (undone.explanation !== undefined) lines.push('', 'The change in plain words:', undone.explanation);
       const body = (shown: boolean): string[] => [...lines, '', ...toldLines(undone.told, undone.toldUnknown, shown)];
-      return changedResult(name, replaced, undone.version, body, [...warningLines(undone.look), ...(await designLines(name, undone.look)), ...problemLines(undone.look)]);
+      return changedResult(name, replaced, undone.version, body, [...warningLines(undone.look), ...costLines(undone.look), ...(await designLines(name, undone.look)), ...problemLines(undone.look)]);
     });
   };
 
@@ -809,12 +812,27 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const lineFor = async (name: string): Promise<string | undefined> => {
     try {
       if (!(await drafts.check(name)).ok) return undefined;
+      const lines: string[] = [];
       const use = await useOf(drafts, name);
-      if (use === undefined) return undefined;
-      return useLine(use.read, await readShown(drafts.folder, name));
+      const line = use === undefined ? undefined : useLine(use.read, await readShown(drafts.folder, name));
+      if (line !== undefined) lines.push(line);
+      lines.push(...(await runningLines(name)));
+      return lines.length === 0 ? undefined : lines.join('\n');
     } catch {
       return undefined;
     }
+  };
+
+  /** A line for each problem of the draft's app as it ran in the chat that the model was not told yet; each is told once. */
+  const runningLines = async (name: string): Promise<string[]> => {
+    const { problems, beyond } = await takeProblems(drafts.folder, name);
+    if (problems.length === 0 && beyond === 0) return [];
+    const read = await drafts.readDraft(name);
+    const definition = read.ok ? read.definition : undefined;
+    const version = read.ok ? read.version : undefined;
+    const lines = problems.map((p) => runningProblemLine(p, definition, version, (t, max) => terminalText(t, max)));
+    if (beyond > 0) lines.push(`While the app ran in the chat, ${beyond} more ${beyond === 1 ? 'problem was' : 'problems were'} seen than these tools keep; look_at_app shows what the screens hold.`);
+    return lines;
   };
 
   /** The bound a tool's text keeps today, which the line must not push it past. */
@@ -906,6 +924,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       // Every question a page holds is answered now, with nothing new.
       pageTools?.close();
       await road?.close();
+      await running.close();
       await runs.closeAll();
       await server.close().catch(() => {});
       // The polls counted since the last line are written, and the last lines of the record waited for, `RECORD_CLOSE_WAIT_MS` at most.

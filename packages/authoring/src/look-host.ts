@@ -8,7 +8,7 @@
 import { createNodeCodeRunner, describeRequest } from '@openappdefinition/host';
 import type { LoadedSource } from '@openappdefinition/host';
 import type { FetchLike } from '@openappdefinition/providers';
-import type { ApprovalRequest } from '@openappdefinition/runtime';
+import type { ApprovalRequest, ExpressionCost } from '@openappdefinition/runtime';
 import { memoryHost, plainWording, requestLines } from './memory-host.ts';
 import type { MemoryHost } from './memory-host.ts';
 
@@ -25,6 +25,8 @@ export interface LookHostOptions {
   fetch?: FetchLike;
   /** When optional requests are put to the approver: as the app opens (`load`), or when the person's work first needs one (`later`, as the reference host asks one person). */
   askOptional: 'load' | 'later';
+  /** Told the cost of each evaluation of an expression of the app. */
+  costs?: (cost: ExpressionCost) => void;
 }
 
 /** A request in the words of the permission sheet, as the host words it for a terminal, every line cleaned. */

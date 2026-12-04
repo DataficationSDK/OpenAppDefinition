@@ -47,6 +47,7 @@ export type {
   EnvironmentPatch,
   EvalResult,
   EvalScope,
+  ExpressionCost,
   EventContext,
   FileRefPolicy,
   HostConfig,

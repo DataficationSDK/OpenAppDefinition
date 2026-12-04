@@ -116,7 +116,8 @@ function evalNode(node: Node, scope: Record<string, unknown>, options: EvalOptio
       return cloneData(node.v);
     case 'expr':
       try {
-        return evaluate(node.e, scope, options);
+        const told = options?.onCost;
+        return evaluate(node.e, scope, told === undefined ? options : { ...options, onCost: (cost: number) => told(cost, node.ptr) });
       } catch (err) {
         if (err instanceof ExprEvalError && err.pointer === undefined) err.pointer = node.ptr;
         throw err;

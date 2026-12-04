@@ -1303,6 +1303,8 @@ async function buildInstance(
     items.push({ kind: 'design', name: String(def.uses.design.id), pointer: '/uses/design', status: linked.design === undefined ? 'degraded' : 'satisfied', ...(note === undefined ? {} : { note }) });
   }
   const root = buildTree(linked, [], undefined, undefined);
+  const costs = h.config.costs;
+  if (typeof costs === 'function') for (const n of root.all()) n.costs = costs;
   let mismatch: string | undefined;
   for (const n of root.all()) mismatch ??= reportOrigin(n, h.config.registry, items);
   if (mismatch !== undefined) return { error: mismatch, items };

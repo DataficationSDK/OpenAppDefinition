@@ -44,7 +44,7 @@ export function said(value: unknown, max: number): string {
 }
 
 /** The words the look starts its own lines with, and those of the screen's text: a key that is one of them is quoted. */
-const LINE_WORDS = new Set(['app', 'checks', 'not', 'looking', 'clock', 'diagnostics', 'warnings', 'asked', 'sections', 'keeps', 'screen', 'screens', 'notes', 'problem', 'permission', 'wakes', 'question', 'session', 'and', 'view', 'design', 'error']);
+const LINE_WORDS = new Set(['app', 'checks', 'costs', 'frames', 'not', 'looking', 'clock', 'diagnostics', 'warnings', 'asked', 'sections', 'keeps', 'screen', 'screens', 'notes', 'problem', 'permission', 'wakes', 'question', 'session', 'and', 'view', 'design', 'error']);
 
 /**
  * A word such as a key, an id or a code: as it is when it holds only
@@ -404,6 +404,30 @@ function warningLines(r: LookResult): string[] {
   return list.length === 0 ? [] : ['warnings:', ...list.map((d) => `  ${diagnosticLine(d)}`)];
 }
 
+/** The longest line about an expression's cost, and the longest line about the frames of an animation. */
+export const MAX_COST_LINE = 900;
+
+/** The expressions near or over their budget, each on a line of its own. */
+function costLines(r: LookResult): string[] {
+  const list = Array.isArray(r.costs) ? r.costs : [];
+  return list.length === 0 ? [] : ['costs:', ...list.map((c) => `  ${one(c, MAX_COST_LINE)}`)];
+}
+
+/** The frames of an animation the look ran after its last screen, in one line, when some had a part that could not be drawn. */
+export function framesLine(f: NonNullable<LookResult['frames']>): string | undefined {
+  if (!(f.failed > 0)) return undefined;
+  const ran = `${f.ran} ${f.ran === 1 ? 'frame' : 'frames'}`;
+  return one(
+    `frames: after the last screen the look let the rule ${token(f.rule, 64)} fall due ${f.ran === 1 ? 'once' : `${f.ran} times`} (every ${token(f.every, 24)}, ${f.ms} ms), and ${f.failed} of the ${ran} had a part that could not be drawn${f.first === undefined ? '' : `; the first: ${f.first}`}`,
+    MAX_COST_LINE,
+  );
+}
+
+function frameLines(r: LookResult): string[] {
+  const line = r.frames === undefined ? undefined : framesLine(r.frames);
+  return line === undefined ? [] : [line];
+}
+
 /** The least room a line of the host's account of a request is built again shorter into, rather than left out. */
 const SHORTEST_ACCOUNT_LINE = 60;
 
@@ -566,7 +590,7 @@ function noteLines(r: LookResult): string[] {
  * words, put under an indentation of its own.
  */
 export function lookLines(r: LookResult): string[] {
-  return [...headLines(r), ...diagnosticLines(r), ...warningLines(r), ...allAskedLines(r), ...sectionLines(r), ...keepsLines(r), ...allScreenLines(r), ...noteLines(r)];
+  return [...headLines(r), ...diagnosticLines(r), ...warningLines(r), ...costLines(r), ...frameLines(r), ...allAskedLines(r), ...sectionLines(r), ...keepsLines(r), ...allScreenLines(r), ...noteLines(r)];
 }
 
 /** The line a screen's tree is given as when only the last screen is printed whole. */
@@ -676,6 +700,12 @@ function normalized(r: LookResult, maxChars: number): { r: LookResult; own: stri
       const x = record(d);
       return { severity: one(x['severity'], 16), code: one(x['code'], 120), pointer: one(x['pointer'], 300), message: one(x['message'], MAX_DIAGNOSTIC_MESSAGE) };
     });
+  }
+  if (Array.isArray(r.costs) && r.costs.length > 0) out.costs = r.costs.slice(0, 11).map((c) => one(c, MAX_COST_LINE));
+  if (r.frames !== null && typeof r.frames === 'object') {
+    const f = r.frames;
+    const count = (n: unknown): number => (typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : 0);
+    out.frames = { rule: cutLine(f.rule, 64), every: cutLine(f.every, 24), ran: count(f.ran), failed: count(f.failed), ms: count(f.ms), ...(f.first === undefined ? {} : { first: one(f.first, 600) }) };
   }
   const askedShare = Math.floor(maxChars / 3);
   let used = 0;
@@ -941,6 +971,21 @@ export function fitResult(result: LookResult, maxChars: number, show: 'all' | 'l
   // The last screen's line and its first problem lines come before the warnings, the diagnostics, the sections and the keeps.
   const ending = endingSize(r.screens, show);
   room -= ending;
+  // What an expression cost and the frames of an animation come before the warnings of the checks: they say what the person would see fail.
+  room -= size(frameLines(r));
+  if (Array.isArray(r.costs) && r.costs.length > 0) {
+    const kept: string[] = [];
+    let n = size(['costs:']);
+    for (const c of r.costs) {
+      const l = size([`  ${c}`]);
+      if (n + l > room) break;
+      n += l;
+      kept.push(c);
+    }
+    count(r.costs.length - kept.length, 'line about costs', 'lines about costs');
+    r.costs = kept;
+    room -= kept.length === 0 ? 0 : n;
+  }
   if (Array.isArray(r.warnings) && r.warnings.length > 0) {
     const kept: NonNullable<LookResult['warnings']> = [];
     let n = size(['warnings:']);
@@ -1000,6 +1045,7 @@ export function fitResult(result: LookResult, maxChars: number, show: 'all' | 'l
     else if (r.notes.length > fixed) r.notes.splice(r.notes.length - fixed - 1, 1);
     else if (Array.isArray(r.diagnostics) && r.diagnostics.length > 0) r.diagnostics.pop();
     else if (Array.isArray(r.warnings) && r.warnings.length > 0) r.warnings.pop();
+    else if (Array.isArray(r.costs) && r.costs.length > 1) r.costs.pop();
     else if (r.asked.length > 1) r.asked.pop();
     else if (r.asked.length === 1 && r.asked[0]!.text !== '') r.asked[0] = { ...r.asked[0]!, text: '' };
     else if (Array.isArray(r.keeps) && r.keeps.length > 0) {
@@ -1018,6 +1064,8 @@ export function fitResult(result: LookResult, maxChars: number, show: 'all' | 'l
     else if (r.person !== undefined && r.person.roles.length > 0) r.person = { ...r.person, rolesBeyond: (r.person.rolesBeyond ?? 0) + r.person.roles.length, roles: [] };
     else if (last !== undefined && last.problems.some((p) => p.length > SHORTEST_PROBLEM)) r.screens[0] = { ...last, problems: last.problems.map((p) => fitLine(p, SHORTEST_PROBLEM)) };
     else if (r.asked.length > 0) r.asked.pop();
+    else if (Array.isArray(r.costs) && r.costs.length > 0) r.costs.pop();
+    else if (r.frames !== undefined && r.frames.first !== undefined && r.frames.first.length > SHORTEST_PROBLEM) r.frames = { ...r.frames, first: fitLine(r.frames.first, SHORTEST_PROBLEM) };
     else if (last !== undefined) r.screens.pop();
     else break;
   }

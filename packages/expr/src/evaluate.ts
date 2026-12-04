@@ -51,11 +51,24 @@ export interface EvalOptions {
    * `effect`.
    */
   texts?: Texts;
+  /**
+   * Told what the evaluation cost, in cost units, once it ends, whether it
+   * gave a value or failed: for tools that show an author how close an
+   * expression comes to its budget. It changes nothing the evaluation does.
+   * When the evaluation gave a value, `cost` is the least budget with which
+   * it gives that value. When it failed with subcode `budget`, `cost` is
+   * more than the budget, and counts only the work done before it stopped.
+   * `evaluateValue` gives, for each expression, its `pointer` in the value.
+   * What it throws is thrown in place of the evaluation's result.
+   */
+  onCost?: (cost: number, pointer?: string) => void;
 }
 
 /** The cost units left to one evaluation, shared with the guards it has a host evaluate. */
 class Meter {
   remaining: number;
+  /** The cost units charged so far. */
+  used = 0;
   exhausted = false;
   /** Code point counts of the long strings seen in this evaluation, so each is counted once. */
   private readonly lengths = new Map<string, number>();
@@ -80,6 +93,7 @@ class Meter {
 
   charge(units: number, pos: number): void {
     this.remaining -= units;
+    this.used += units;
     if (this.remaining < 0) {
       this.exhausted = true;
       fail('budget', 'evaluation exceeded its cost budget', pos);
@@ -621,12 +635,18 @@ export function evaluate(expr: Expr | string, scope: Record<string, unknown>, op
   if (scope === null || typeof scope !== 'object') throw new TypeError('scope must be an object');
   const budget = options?.budget ?? DEFAULT_BUDGET;
   if (typeof budget !== 'number' || !(budget >= 0)) throw new TypeError('budget must be a non-negative number');
-  const evaluator = new Evaluator(scope, new Meter(budget), options?.effects, options?.questions, options?.texts);
+  const meter = new Meter(budget);
+  const evaluator = new Evaluator(scope, meter, options?.effects, options?.questions, options?.texts);
+  const onCost = options?.onCost;
+  let value: unknown;
   try {
-    return evaluator.eval(tree, null);
+    value = evaluator.eval(tree, null);
   } catch (e) {
+    if (onCost !== undefined) onCost(meter.used);
     throw asEvalError(e);
   }
+  if (onCost !== undefined) onCost(meter.used);
+  return value;
 }
 
 /** True for an answer of a provider of texts that has an entry, a locale and a direction. */

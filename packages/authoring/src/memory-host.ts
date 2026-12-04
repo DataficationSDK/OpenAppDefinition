@@ -27,7 +27,7 @@ import type { Linked, Registry } from '@openappdefinition/core';
 import { CORE_CATALOG, OFFLINE_MESSAGE, ProviderError, providersFor, reachesNetwork } from '@openappdefinition/providers';
 import type { FetchLike, InteractionHost, ProviderSet, SampleDocument } from '@openappdefinition/providers';
 import { Host, MemoryStorage, SeededRandom } from '@openappdefinition/runtime';
-import type { ApprovalRequest, Approver, CapabilityProvider, Clock, CodeRunner, Decision, ProviderInstance } from '@openappdefinition/runtime';
+import type { ApprovalRequest, Approver, CapabilityProvider, Clock, CodeRunner, Decision, ExpressionCost, ProviderInstance } from '@openappdefinition/runtime';
 import { LOOK_TIME_ZONE, clean, cleanLine } from './look-clean-text.ts';
 
 /** One person the host serves. */
@@ -68,6 +68,8 @@ export interface MemoryHostOptions {
   env?: { timeZone?: string; locale?: string; hostName?: string; languages?: string[] };
   /** Answers the steps the person would take in the host's own interface. Each is counted in `interactions` first. Default: every one is answered as cancelled. */
   interactions?: InteractionHost;
+  /** Told the cost of each evaluation of an expression of the app (`HostConfig.costs`), for a look that reports how close an expression comes to its budget. */
+  costs?: (cost: ExpressionCost) => void;
 }
 
 /** Requests listed in what was asked, at most. */
@@ -547,6 +549,7 @@ export function memoryHost(source: MemorySource, options: MemoryHostOptions): Me
     surfaces: ['visual'],
     // Optional requests are asked when an act first needs one, as the reference host asks one person, unless the caller wants them all at once.
     askOptional: shared ? 'load' : options.askOptional,
+    ...(options.costs === undefined ? {} : { costs: options.costs }),
   });
   return {
     host,

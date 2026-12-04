@@ -9,7 +9,7 @@ import type { CapabilityContract, Catalog, Part } from '@openappdefinition/core'
 import type { NodeModel } from './compile.ts';
 import type { Slot } from './place.ts';
 import type { StateNode } from './state.ts';
-import type { CapabilityProvider, ProviderInstance } from './types.ts';
+import type { CapabilityProvider, ExpressionCost, ProviderInstance } from './types.ts';
 
 export interface Binding {
   alias: string;
@@ -53,6 +53,8 @@ export class AppNode implements StateNode {
   readonly driven: string[][] = [];
   /** Code modules that cannot run here, with the reason. */
   readonly codeIssues = new Map<string, { code: string; message: string }>();
+  /** Told the cost of each evaluation of this node's expressions, when the host asks (`HostConfig.costs`). */
+  costs: ((cost: ExpressionCost) => void) | undefined = undefined;
 
   constructor(model: NodeModel, path: string[], parent: AppNode | undefined, part: Part | undefined) {
     this.model = model;

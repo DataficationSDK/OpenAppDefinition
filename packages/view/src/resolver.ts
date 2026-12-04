@@ -130,6 +130,24 @@ export type Evaluated = { ok: true; value: Json } | { ok: false; error: { code: 
 
 const MAX_ERROR_TEXT = 300;
 
+/** The kinds of failure of an evaluation (`EVAL_SUBCODES` of the expression language): words that name no value. */
+const EVAL_FAILURES = new Set(['missing', 'type', 'divideByZero', 'budget', 'unknownFunction', 'unknownIdentifier', 'arity', 'effect', 'range']);
+
+/**
+ * Why an expression could not be evaluated, in the presenter's own words for
+ * a diagnostic a painter is shown: the kind of the failure and nothing of
+ * the runtime's message, which may name a value. Empty when the kind is not
+ * known.
+ */
+function failedWhy(r: { ok: boolean; error?: { code: string; message: string } }): string {
+  if (r.ok || r.error === undefined) return '';
+  if (r.error.code === 'expression.syntax') return ' (a syntax error)';
+  if (r.error.code !== 'expression.error') return '';
+  if (r.error.message.startsWith('budget: evaluation exceeded its cost budget')) return ', as it needed more than the budget of cost units one expression may use';
+  const kind = /^([A-Za-z]+): /.exec(r.error.message)?.[1];
+  return kind !== undefined && EVAL_FAILURES.has(kind) ? ` (${kind})` : '';
+}
+
 /** The runtime's error for a failed expression, bounded in length for a diagnostic. */
 export function errorText(r: { ok: boolean; error?: { code: string; message: string } }): string {
   if (r.ok || r.error === undefined) return '';
@@ -428,7 +446,7 @@ class Run {
     };
     if (Object.hasOwn(viewDef, 'title')) {
       const t = this.in.evaluator.value(app, viewDef, 'title', this.scope(ctx, {}));
-      if (!t.ok) this.diag({ code: 'view.expression', message: 'the view title could not be evaluated', pointer: joinPointer('/surfaces/visual/views', entry.view, 'title'), detail: errorText(t) });
+      if (!t.ok) this.diag({ code: 'view.expression', message: `the view title could not be evaluated${failedWhy(t)}`, pointer: joinPointer('/surfaces/visual/views', entry.view, 'title'), detail: errorText(t) });
       else if (typeof t.value === 'string') shown.title = t.value;
       else if (typeof t.value === 'number' || typeof t.value === 'boolean') shown.title = String(t.value);
       // The direction of the title's language, when the definition writes it so that its language is known.
@@ -466,7 +484,7 @@ class Run {
     if (!Object.hasOwn(inst.def, 'when')) return true;
     const r = this.in.evaluator.expression(ctx.app, inst.def, 'when', this.scope(ctx, inst.locals));
     if (!r.ok) {
-      this.at(inst, ctx, 'view.expression', 'the node\'s when could not be evaluated; the node is left out', errorText(r));
+      this.at(inst, ctx, 'view.expression', `the node's when could not be evaluated${failedWhy(r)}; the node is left out`, errorText(r));
       return false;
     }
     if (typeof r.value !== 'boolean') this.at(inst, ctx, 'view.expression', 'the node\'s when is not a boolean; the node is left out');
@@ -669,7 +687,7 @@ class Run {
     for (const name of Object.keys(props)) {
       const r = ev.value(ctx.app, props, name, scope);
       if (r.ok) define(out, name, r.value);
-      else this.at(inst, ctx, 'view.expression', `the prop ${quoted(name)} could not be evaluated; it is left out`, errorText(r));
+      else this.at(inst, ctx, 'view.expression', `the prop ${quoted(name)} could not be evaluated${failedWhy(r)}; it is left out`, errorText(r));
     }
     return out;
   }

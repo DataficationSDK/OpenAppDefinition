@@ -23,6 +23,8 @@ import { MAX_NAMES_LOOKED, MAX_OFFERED, MIN_PART, Places, byName, mapScreen, rea
 import type { ScreenMap, Target } from './look-scope.ts';
 import { MAX_APP_ID, MAX_APP_NAME, MAX_APP_VERSION, MAX_KEEPS, MAX_WARNINGS, MIN_MAX_CHARS, MAX_CLEANED, MAX_PROBLEM, OFFERS, boundedPerson, cutLine, fitLine, fitResult, fitText, fitted, personWords, said, token, unprinted } from './look-fit.ts';
 import { MAX_ASKED, MAX_SENT, declaredRoles, lookHost, unreachableInLook, wording } from './look-host.ts';
+import { CostTally, costWarnings, fastRules } from './look-costs.ts';
+import type { LinkedTree, TimedRule } from './look-costs.ts';
 import type { AskedRequest, LookClock, LookHost } from './look-host.ts';
 import { DEFAULT_MAX_CHARS, DEFAULT_TIMEOUT_MS, MAX_ACTS, MAX_MAX_CHARS, MAX_TIMEOUT_MS, moveProblem, paintPlan, selectProblem } from './look.ts';
 import type { LookOptions, LookResult, LookScreen, LookSource, PaintPlan } from './look.ts';
@@ -1273,7 +1275,16 @@ interface Held {
   refusedFor?: Set<string>;
   /** Set once the look is being taken down: a session that opens after that is ended at once. */
   ended?: boolean;
+  /** What each expression of the app cost while the look ran it, and the app with its parts, to say where an expression is. */
+  costs?: CostTally;
+  tree?: LinkedTree;
 }
+
+/** Frames of an animation a look runs after its last screen, at most, and the most time they may take, in milliseconds. */
+export const MAX_FRAMES = 12;
+export const FRAMES_MS = 250;
+/** Timers one frame lets fall due, at most. */
+const DUE_PER_FRAME = 16;
 
 /** Loads a session; one that arrives after the look ended (its time ran out while it loaded) is ended at once. */
 function loadSession(held: Held, host: LookHost, definition: unknown, options: Parameters<LookHost['host']['load']>[1]): Promise<Awaited<ReturnType<LookHost['host']['load']>>> {
@@ -1331,6 +1342,10 @@ export async function runLook(source: LookSource, options: LookOptions | undefin
         notifyNotes(held, notes);
         clockNotes(held, notes);
         boundNotes(held, notes);
+        if (held.costs !== undefined && held.tree !== undefined) {
+          const costs = costWarnings(held.costs, held.tree);
+          if (costs.length > 0) result.costs = costs;
+        }
       }
     } catch {
       // What the app left in memory goes with the host.
@@ -1511,6 +1526,12 @@ async function quiet(presenter: LocalSession): Promise<void> {
 /** What draws as an error on a screen, and the presenter's diagnostics, each as one line. */
 function issuesOf(surface: ResolvedSurface): string[] {
   return [...screenProblems(surface), ...surface.diagnostics.map((d) => `${token(d.code, 80)}: ${fitted(d.message, 300)}`)];
+}
+
+/** What could not be drawn on a frame of an animation: each prop, `when` or title that could not be evaluated, then what `screenProblems` names. */
+function frameProblems(surface: ResolvedSurface): string[] {
+  const failed = surface.diagnostics.filter((d) => d.code === 'view.expression').map((d) => `${token(d.code, 80)}${d.pointer === undefined ? '' : ` at ${token(d.pointer, 300)}`}: ${fitted(d.message, 300)}`);
+  return [...failed, ...screenProblems(surface)];
 }
 
 /** Takes everything down, waiting at most `ms` for the sessions to end. */
@@ -1819,7 +1840,10 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
   }
   held.definition = src.definition;
   held.people = src.people;
-  const host = lookHost(src, { now: o.now, decline: o.decline, askOptional: o.allowOptional === 'at once' ? 'load' : 'later', ...(hooks.fetch === undefined ? {} : { fetch: hooks.fetch }) });
+  const tally = new CostTally();
+  held.costs = tally;
+  held.tree = src.linked as unknown as LinkedTree;
+  const host = lookHost(src, { now: o.now, decline: o.decline, askOptional: o.allowOptional === 'at once' ? 'load' : 'later', costs: tally.add, ...(hooks.fetch === undefined ? {} : { fetch: hooks.fetch }) });
   held.host = host;
   for (const b of treeBindings(src.linked)) {
     if (unreachableInLook(b.contractId) && !host.providers.scripted.covers(b.alias, b.path)) {
@@ -1959,6 +1983,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
     if (beyond > 0 && !screens.stopped) {
       notes.add(`${beyond === 1 ? '1 more section' : `${beyond} more sections`} offered for the items of a list ${beyond === 1 ? 'was' : 'were'} not visited: of the sections one repeated section offers, a look with no acts visits the first; { "section": ... } in acts goes to another`);
     }
+    await framesAfter(screens, src.linked as unknown as LinkedTree, result);
     return;
   }
   if (o.acts.length > MAX_ACTS) notes.add(beyondActsWords(o.acts.length));
@@ -1977,6 +2002,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
       screens.shoot(after, problems);
       if (failed === true) break;
     }
+    await framesAfter(screens, src.linked as unknown as LinkedTree, result);
   } finally {
     if (screens.skipped > 0) {
       notes.add(
@@ -2010,6 +2036,18 @@ function notTriedWords(n: number): string {
 /** The note for acts beyond the most a look does. */
 export function beyondActsWords(given: number): string {
   return `a look does at most ${MAX_ACTS} acts, so the last ${given - MAX_ACTS} of the ${given} acts given were not tried`;
+}
+
+/**
+ * For an app with a rule on a timer of under a second, runs a few frames of
+ * it after the last screen (`Screens.frames`) and puts what they showed in
+ * the result. Nothing is printed of the screens these frames lead to.
+ */
+async function framesAfter(screens: Screens, tree: LinkedTree, result: LookResult): Promise<void> {
+  if (screens.stopped) return;
+  const rule = fastRules(tree)[0];
+  if (rule === undefined) return;
+  result.frames = await screens.frames(rule);
 }
 
 /** The screens of one look, and the acts that lead from one to the next. */
@@ -2065,6 +2103,41 @@ class Screens {
     if (this.presenter.current().questions.some((q) => q.kind === 'event')) return;
     const r = await this.deadline.within(this.presenter.settled(), this.share);
     if (!r.done) this.notes.add(`the app had not come to rest ${this.share} ms after ${after}; the screen shows it as it was then`);
+  }
+
+  /**
+   * Lets what falls due on the look's clock come, one moment after another,
+   * with the person at the screen, as an animation's timer would on a page:
+   * at most `MAX_FRAMES` times, for at most `FRAMES_MS` milliseconds and at
+   * most as far as `MAX_FRAMES` intervals of `rule`. After each, once the
+   * app has come to rest, the screen is read for a part that could not be
+   * drawn: a prop, a `when` or a title that could not be evaluated, a node
+   * that shows an error or stands in for a control it could not draw.
+   */
+  async frames(rule: TimedRule): Promise<NonNullable<LookResult['frames']>> {
+    const clock = this.people.clock;
+    const started = Date.now();
+    const furthest = clock.time + rule.ms * (MAX_FRAMES + 1);
+    let ran = 0;
+    let failed = 0;
+    let first: string | undefined;
+    while (ran < MAX_FRAMES && !this.stopped && !this.presenter.current().ended) {
+      const left = FRAMES_MS - (Date.now() - started);
+      const next = clock.nextThing();
+      if (left <= 0 || next === undefined || next > furthest) break;
+      clock.moveTo(Math.max(clock.time, next));
+      clock.fireDue(DUE_PER_FRAME);
+      const r = await this.deadline.within(this.presenter.settled(), left);
+      if (!r.done) break;
+      ran++;
+      const problems = frameProblems(this.presenter.current());
+      if (problems.length > 0) {
+        failed++;
+        first ??= problems[0];
+      }
+    }
+    const name = rule.part.length === 0 ? rule.name : `${rule.part.join('.')}.${rule.name}`;
+    return { rule: name, every: rule.every, ran, failed, ms: Date.now() - started, ...(first === undefined ? {} : { first }) };
   }
 
   /**

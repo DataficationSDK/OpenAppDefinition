@@ -75,6 +75,8 @@ export interface AppAt {
   chat: string;
   mark: string;
   run: number;
+  /** When the app was started, not in place, as its record says (an ISO time): with `run`, which start serves. */
+  started: string;
   version: string;
   /** Whether it runs the draft as it is on disk now: false while a newer version is held back. */
   current: boolean;
@@ -715,13 +717,13 @@ export class DraftRuns {
       const run = this.runs.get(name);
       const r = run?.record;
       if (run === undefined || r === undefined || run.running.serving === false) return undefined;
-      return { here: true, browser: r.browser, chat: r.chat, mark: r.mark, run: r.run, version: r.version, current: sameDigests(run.ran, await this.owners.digests(name)) };
+      return { here: true, browser: r.browser, chat: r.chat, mark: r.mark, run: r.run, started: r.started, version: r.version, current: sameDigests(run.ran, await this.owners.digests(name)) };
     }
     if (draftNameProblem(name) !== undefined || !(await this.drafts.check(name)).ok) return undefined;
     // A poll is answered with what the record says now; any other call first waits a bounded time for the other process to look at the files.
     const r = poll ? await this.owners.live(name) : await this.owners.caughtUp(name);
     if (r === undefined) return undefined;
-    return { here: false, browser: r.browser, chat: r.chat, mark: r.mark, run: r.run, version: r.version, current: sameDigests(r.runs, await this.owners.digests(name)) };
+    return { here: false, browser: r.browser, chat: r.chat, mark: r.mark, run: r.run, started: r.started, version: r.version, current: sameDigests(r.runs, await this.owners.digests(name)) };
   }
 
   /** Waits, for at most `BETWEEN_VERSIONS_MS`, while the draft's app here is between two versions: a start in place is under way and what runs does not serve or has no record. */

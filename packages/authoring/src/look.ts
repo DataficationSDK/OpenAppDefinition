@@ -20,6 +20,8 @@ import { clean, fileName } from './look-clean.ts';
 import { fitResult, lookLines } from './look-fit.ts';
 import { DEFAULT_SIZES, limitWords, sizeBounds, sizeWords } from './sizes.ts';
 import { beyondActsWords, lookLimits } from './look-run.ts';
+
+export { FRAMES_MS, MAX_FRAMES } from './look-run.ts';
 import { lookInThread } from './look-thread.ts';
 
 export interface LookSource {
@@ -245,6 +247,20 @@ export interface LookResult {
   actsNotTried?: number;
   /** Things the reader should know: a service the sample document does not answer for, text that was cut, the limit that ended the look. */
   notes: string[];
+  /**
+   * The expressions that used more than 80 percent of the cost budget one expression may use (100000 units) while the look ran
+   * the app, or ran out of it: one line each, the costliest first, that says where the expression is (its pointer in the
+   * definition, and the label of the part it draws where it has one), what it cost and what to do. At most 10, then a line that
+   * counts the rest. Absent when there are none.
+   */
+  costs?: string[];
+  /**
+   * For an app with a rule on a timer of under a second (an animation): the frames the look ran after its last screen, by
+   * letting that rule fall due on the look's clock with the person at the screen, at most `MAX_FRAMES` of them and for at most
+   * `FRAMES_MS` milliseconds; how many of them had a part that could not be drawn, and the first such problem. The screens
+   * printed are those before these frames. Absent when the app has no such rule or the look stopped before.
+   */
+  frames?: { rule: string; every: string; ran: number; failed: number; ms: number; first?: string };
 }
 
 /** Acts done in one look, at most. */

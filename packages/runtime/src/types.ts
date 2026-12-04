@@ -344,6 +344,22 @@ export interface ConfigContext {
   field: string;
 }
 
+/**
+ * What one evaluation of an expression of a definition cost, as
+ * `HostConfig.costs` is told it: the expression's source (without the
+ * leading `=` of a dynamic value), whether it is an expression of a dynamic
+ * value, the part it belongs to (empty for the app itself), and its cost in
+ * cost units. When the evaluation gave a value, `cost` is the least budget
+ * with which it gives that value; when it ran out of its budget of 100000,
+ * `cost` is more than that.
+ */
+export interface ExpressionCost {
+  source: string;
+  dynamic: boolean;
+  part: readonly string[];
+  cost: number;
+}
+
 export interface HostConfig {
   registry: Registry;
   providers?: CapabilityProvider[];
@@ -457,6 +473,17 @@ export interface HostConfig {
    * agents acting for them or given access by them, together. Default 256.
    */
   maxQueuedPerPerson?: number;
+  /**
+   * Told the cost of each evaluation of an expression of a definition that
+   * the runtime does with the budget of 100000: derived state, steps,
+   * guards, `with`, initial values and every value a session evaluates
+   * (`App.tryEvaluate`), but not the selectors of a path. For tools that
+   * show an author how close an expression comes to its budget; it changes
+   * nothing an app does, and a host that serves people leaves it out. It is
+   * called while the evaluation's caller waits, so it must be quick, and
+   * what it throws is dropped.
+   */
+  costs?: (cost: ExpressionCost) => void;
   /**
    * As `maxQueuedPerSession`, for the whole instance. The owner's work is
    * held only to the per-session and per-person bounds, so members never

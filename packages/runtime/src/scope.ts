@@ -124,20 +124,49 @@ export function textsOf(node: AppNode, scope: Record<string, unknown>): Texts | 
   return textsFor(node.model.definition, scope['env']);
 }
 
-function options(node: AppNode, scope: Record<string, unknown>, use: EvalUse): { effects?: RandomSource; questions?: Questions; texts?: Texts } {
-  const o: { effects?: RandomSource; questions?: Questions; texts?: Texts } = {};
+type Options = { effects?: RandomSource; questions?: Questions; texts?: Texts; onCost?: (cost: number, pointer?: string) => void };
+
+/** `what` is an always-expression's source, or the dynamic value whose expressions are evaluated: what a host that asks is told the cost of. */
+function options(node: AppNode, scope: Record<string, unknown>, use: EvalUse, what: { source: string } | { value: unknown }): Options {
+  const o: Options = {};
   if (use.effects !== undefined) o.effects = use.effects;
   if (use.questions !== undefined) o.questions = use.questions;
   const texts = textsOf(node, scope);
   if (texts !== undefined) o.texts = texts;
+  const costs = node.costs;
+  if (costs !== undefined) {
+    o.onCost = (cost, pointer) => {
+      const source = 'source' in what ? what.source : sourceAt(what.value, pointer ?? '');
+      if (source === undefined) return;
+      try {
+        costs({ source, dynamic: !('source' in what), part: node.path, cost });
+      } catch {
+        // What the host does with a cost changes nothing for the evaluation.
+      }
+    };
+  }
   return o;
+}
+
+/** The source of the expression at `pointer` in a dynamic value, without its `=`, or undefined. */
+function sourceAt(value: unknown, pointer: string): string | undefined {
+  let at = value;
+  if (pointer !== '') {
+    for (const raw of pointer.slice(1).split('/')) {
+      const key = raw.replace(/~1/g, '/').replace(/~0/g, '~');
+      if (Array.isArray(at)) at = at[Number(key)];
+      else if (at !== null && typeof at === 'object' && Object.hasOwn(at, key)) at = (at as Record<string, unknown>)[key];
+      else return undefined;
+    }
+  }
+  return typeof at === 'string' && at.startsWith('=') ? at.slice(1) : undefined;
 }
 
 /** Evaluates an always-expression. Throws `RuntimeError` (`expression.error` or `expression.syntax`). */
 export function evalExpr(node: AppNode, source: string, scope: Record<string, unknown>, use: EvalUse = {}): unknown {
   try {
     const expr = node.model.compiler.expr(source);
-    return evaluate(expr, scope, options(node, scope, use));
+    return evaluate(expr, scope, options(node, scope, use, { source }));
   } catch (e) {
     const err = toAppError(e, 'expression.error');
     throw new RuntimeError(err.code, err.message);
@@ -149,7 +178,7 @@ export function evalValue(node: AppNode, value: unknown, scope: Record<string, u
   if (value === undefined) return null;
   try {
     const compiled = node.model.compiler.value(value);
-    return evaluateValue(compiled, scope, options(node, scope, use));
+    return evaluateValue(compiled, scope, options(node, scope, use, { value }));
   } catch (e) {
     const err = toAppError(e, 'expression.error');
     throw new RuntimeError(err.code, err.message);

@@ -45,6 +45,7 @@ import { entryKind } from './drafts-files.ts';
 import { loopbackPort } from './server-owner.ts';
 import { STOPPING_WORDS } from './server-runs.ts';
 import type { AppAt, DraftRuns } from './server-runs.ts';
+import type { RunningProblems } from './app-road-problems.ts';
 
 /** Why a call of the road was refused. `message` is shown to a person in the page: plain words, no server, port, process or thread. */
 export interface RoadRefusal {
@@ -460,6 +461,8 @@ class Link {
   private readonly stepWaiters = new Set<() => void>();
   /** Told at each change (`changes`). */
   readonly changeWaiters = new Set<() => void>();
+  /** Given the text of each whole tree the link takes, with the start of the app it came from. */
+  onTree: ((tree: string, run: number) => void) | undefined = undefined;
   private nextId = 1;
   private req: ReturnType<typeof request> | undefined;
   private readonly waitMs: number;
@@ -590,6 +593,13 @@ class Link {
         }
       }
       if (revision === undefined) return;
+      if (!cut && this.onTree !== undefined) {
+        try {
+          this.onTree(text, this.run);
+        } catch {
+          // What is counted of a tree changes nothing for the page.
+        }
+      }
       // A tree too long to return is kept as its revision alone.
       const tree = text.slice(TREE_PREFIX.length, -1);
       this.tree = { revision, text: cut || tree.length > MAX_TREE_CHARS ? undefined : tree };
@@ -724,6 +734,8 @@ export interface AppRoadOptions {
   drafts: Drafts;
   /** The longest a call waits for its result, a start included. Default `CALL_WAIT_MS`; for a test that shows the bound. */
   callWaitMs?: number;
+  /** Counts what could not be evaluated on each screen a draft's app sends the chat, for the next result of a tool about it. */
+  problems?: RunningProblems;
 }
 
 /** Waits for `p` at most `ms`; undefined when the time ran out first. */
@@ -866,6 +878,11 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
       for (;;) {
         const link = new Link(at.chat, waitMs, ++links);
         link.place = place;
+        const problems = options.problems;
+        // The start a screen comes from: the moment the record gives with the number the link's stream gives.
+        const since = at.started;
+        const version = at.version;
+        if (problems !== undefined) link.onTree = (tree, run) => problems.seen(name, { started: since, run, version }, tree);
         const opened = await link.open(at.mark, streamPath(kept?.place, kept?.chosen));
         if (opened === 'ok') {
           if (closed) {

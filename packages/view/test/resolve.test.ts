@@ -118,6 +118,25 @@ test('an expression error in one prop is contained: the prop is left out so its 
   assert.ok((detail?.detail ?? '').length < 500);
 });
 
+test('a prop and a when that could not be evaluated say the kind of the failure, a cost budget run out in words, and no value', async () => {
+  const d = viewDef(
+    {
+      control: 'core:stack',
+      children: [
+        { control: 'core:stat', id: 's', props: { label: 'Total', value: '=size(range(state.n))', trend: '=state.trends[3]' } },
+        { control: 'core:text', id: 'w', when: 'state.secret / 0 > 1', props: { value: 'never' } },
+      ],
+    },
+    { state: { n: { type: 'integer', initial: 60000 }, trends: { type: 'any[]', initial: [] }, secret: { type: 'integer', initial: 4242 } } },
+  );
+  const { session } = await open(d);
+  const messages = session.current().diagnostics.filter((x) => x.code === 'view.expression').map((x) => x.message);
+  assert.ok(messages.includes('the prop "value" could not be evaluated, as it needed more than the budget of cost units one expression may use; it is left out'), messages.join('\n'));
+  assert.ok(messages.includes('the prop "trend" could not be evaluated (missing); it is left out'), messages.join('\n'));
+  assert.ok(messages.includes("the node's when could not be evaluated (divideByZero); the node is left out"), messages.join('\n'));
+  assert.ok(messages.every((m) => !m.includes('4242') && !m.includes('60000')));
+});
+
 test('diagnostics a painter receives never carry a value of the app\'s state; the host still sees the runtime\'s message', async () => {
   const d = viewDef(
     {
