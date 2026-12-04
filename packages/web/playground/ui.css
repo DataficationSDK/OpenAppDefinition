@@ -262,8 +262,9 @@
 .oadpg-invite-line { margin: 0; color: var(--pg-muted); font-size: 13px; }
 .oadpg-invite-line:empty { display: none; }
 .oadpg-invite-note { margin: 4px 0 0; padding-top: 12px; border-top: 1px solid var(--pg-hair); color: var(--pg-muted); font-size: 12.5px; line-height: 1.5; }
-.oadpg-btn--accent { border-color: var(--pg-accent); background: var(--pg-accent); color: var(--pg-on-accent); }
-.oadpg-btn--accent:hover:not(:disabled) { border-color: var(--pg-accent); background: color-mix(in srgb, var(--pg-accent) 88%, var(--pg-text)); }
+/* Named under the frame, so that its words keep the color made for the accent: the frame's reset gives every button the color of the text around it. */
+.oadpg .oadpg-btn--accent { border-color: var(--pg-accent); background: var(--pg-accent); color: var(--pg-on-accent); }
+.oadpg .oadpg-btn--accent:hover:not(:disabled) { border-color: var(--pg-accent); background: color-mix(in srgb, var(--pg-accent) 88%, var(--pg-text)); }
 /* The file input covers its label, so that a press anywhere on it, or the keyboard on the input itself, opens the choice of a file. */
 .oadpg-file { position: relative; cursor: pointer; }
 .oadpg-file-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 0; }

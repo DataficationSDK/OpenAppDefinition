@@ -687,8 +687,17 @@ function suggested(): { s: Suggestion; applied: Applied } | undefined {
 /** The text a change made for the visitor left in the editor, while it is there. */
 let changedText: string | undefined;
 
+/** The card while a sample is on its way: its name only, so that nothing of the sample before it can be read or pressed. */
+function waitingCard(title: string): void {
+  suggest.hidden = true;
+  card.hidden = false;
+  card.setAttribute('aria-busy', 'true');
+  card.replaceChildren(h('p', { class: 'oadpg-eyebrow' }, title));
+}
+
 /** Draws the card beside the app, and the line over the file that offers the change. */
 function drawCard(): void {
+  card.removeAttribute('aria-busy');
   const x = state.sample;
   const offer = suggested();
   const asCame = editor.text() === original;
@@ -1020,6 +1029,8 @@ async function choose(name: string, push: boolean): Promise<void> {
   applyView();
   showSample(listed, own ? 'Your own document' : (listed?.title ?? name));
   if (own) return chooseOwn();
+  // The card's words and the change it offers are drawn from the sample's text, which is still on its way.
+  waitingCard(listed?.title ?? name);
   ownStage(false);
   const mine = ++generation;
   leaveStart();

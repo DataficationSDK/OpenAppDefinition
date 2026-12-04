@@ -103,6 +103,8 @@ test('the full list is a dialog: the focus goes in, Tab stays inside, Escape clo
   await b.press('Orrery', ui('.oadpg-library [data-sample=orrery]'));
   await b.waitFor('Orrery', `${ui('.oadpg-current-name')}.textContent === 'Orrery'`);
   assert.equal(((await b.value(FOCUSED)) as { cls: string }).cls, 'oadpg-all');
+  // The card waits for the sample's text: until then it says only which sample is coming.
+  await b.waitFor('the card of Orrery', `!${ui('.oadpg-card')}.hasAttribute('aria-busy') && !!${ui('.oadpg-card-title')}`);
   assert.equal(await b.value(`${ui('.oadpg-card-title')}.textContent`), SAMPLE_WORDS['orrery']?.tile);
 });
 
@@ -210,6 +212,22 @@ const CONTRAST = `((a, b) => {
   const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
   return (x + 0.05) / (y + 0.05);
 })`;
+
+test('the words on an accent button can be read against it, in light and in dark', { skip: SKIP }, async () => {
+  const b = browser as Browser;
+  try {
+    for (const scheme of ['light', 'dark'] as const) {
+      await b.colorScheme(scheme);
+      await b.open(`${server?.base}playground.html?example=trip-savings`);
+      await ready(b);
+      const found = (await b.value(`(() => { const c = ${CONTRAST}; return [...window.__pg.ui().querySelectorAll('.oadpg-btn--accent')].filter((e) => e.getClientRects().length).map((e) => { const s = getComputedStyle(e); return { label: e.textContent.trim(), words: c(s.color, s.backgroundColor) }; }); })()`)) as { label: string; words: number }[];
+      assert.ok(found.length >= 1, `${scheme}: an accent button is in sight`);
+      for (const f of found) assert.ok(f.words >= 4.5, `${scheme}, ${f.label}: its words ${f.words.toFixed(2)} to 1`);
+    }
+  } finally {
+    await b.colorScheme('light');
+  }
+});
 
 test('in dark mode the chosen option of each segmented control stands apart from the others, and its words can be read', { skip: SKIP }, async () => {
   const b = browser as Browser;
