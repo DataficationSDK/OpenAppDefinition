@@ -115,6 +115,62 @@ test('the editor’s colours meet the contrast of normal text on its ground, in 
   assert.match(css, /--pg-c-name: var\(--oad-color-info\); --pg-c-string: var\(--oad-color-success\); --pg-c-number: var\(--oad-color-warning\); --pg-c-literal: var\(--oad-color-category5\);/);
 });
 
+/** Two colors mixed as CSS mixes them in sRGB: `share` (0 to 1) of the first. */
+function mixed(a: string, share: number, b: string): string {
+  const rgb = (c: string): number[] => [1, 3, 5].map((i) => Number.parseInt(c.slice(i, i + 2), 16));
+  const x = rgb(a);
+  const y = rgb(b);
+  return `#${x.map((v, i) => Math.round(v * share + (y[i] as number) * (1 - share)).toString(16).padStart(2, '0')).join('')}`;
+}
+
+test('every color of the editor reads at 4.5 to 1 on a marked line and on the words a change wrote, in light and dark', () => {
+  const ui = readFileSync(join(repo, 'packages/web/playground/ui.css'), 'utf8');
+  const base = readFileSync(join(repo, 'packages/web/playground/base.css'), 'utf8');
+  const share = (css: string, pattern: RegExp): number => {
+    const m = pattern.exec(css);
+    assert.ok(m !== null, String(pattern));
+    return Number(m[1]) / 100;
+  };
+  // The grounds, as base.css derives them for the frame's own look.
+  const marker = share(base, /--pg-marker: var\(--oadpg-marker, color-mix\(in srgb, var\(--oad-color-warning\) (\d+)%, var\(--pg-panel\)\)\)/);
+  const strong = { light: share(base, /--pg-marker-strong: var\(--oadpg-marker-strong, color-mix\(in srgb, var\(--pg-marker-edge\) (\d+)%, var\(--pg-marker\)\)\);/), dark: share(base, /\[data-mode="dark"\] \{[^}]*--pg-marker-strong: var\(--oadpg-marker-strong, color-mix\(in srgb, var\(--pg-marker-edge\) (\d+)%, var\(--pg-marker\)\)\)/) };
+  const dangerTint = share(base, /--pg-danger-tint: color-mix\(in srgb, var\(--oad-color-danger\) (\d+)%, var\(--pg-panel\)\)/);
+  const warningTint = share(base, /--pg-warning-tint: color-mix\(in srgb, var\(--oad-color-warning\) (\d+)%, var\(--pg-panel\)\)/);
+  // How much of each color a marked line and a marked word keep, the rest being the text's own color.
+  const onLine = share(ui, /\.oadpg-line--marked \{ --pg-c-name: color-mix\(in srgb, var\(--oad-color-info\) (\d+)%, var\(--pg-text\)\);/);
+  const onWord = share(ui, /\.oadpg-w \{[^}]*--pg-c-name: color-mix\(in srgb, var\(--oad-color-info\) (\d+)%, var\(--pg-text\)\);/);
+  for (const [cls, keep] of [['.oadpg-line--marked', onLine], ['.oadpg-w', onWord]] as const) {
+    const rule = new RegExp(`\\${cls} \\{([^}]*)\\}`).exec(ui)?.[1] ?? '';
+    for (const [name, token] of [['name', '--oad-color-info'], ['string', '--oad-color-success'], ['number', '--oad-color-warning'], ['literal', '--oad-color-category5'], ['punct', '--pg-muted'], ['other', '--pg-danger']]) {
+      assert.ok(rule.includes(`--pg-c-${name}: color-mix(in srgb, var(${token}) ${Math.round(keep * 100)}%, var(--pg-text));`), `${cls} mixes the color of ${name} as the others`);
+    }
+  }
+  const figures: string[] = [];
+  for (const mode of ['light', 'dark'] as const) {
+    const color = resolveTokens(DEFAULT_DESIGN, mode === 'dark' ? 'dark' : undefined).tokens.color as Record<string, string>;
+    const panel = color['surface'] as string;
+    const text = color['text'] as string;
+    const line = mixed(color['warning'] as string, marker, panel);
+    const grounds: [string, string, number][] = [
+      ['the line a change rewrote', line, onLine],
+      ['a line with an error', mixed(color['danger'] as string, dangerTint, panel), onLine],
+      ['a line with a warning', mixed(color['warning'] as string, warningTint, panel), onLine],
+      ['the words a change wrote', mixed(color['warning'] as string, strong[mode], line), onWord],
+    ];
+    for (const [where, ground, keep] of grounds) {
+      let least = Infinity;
+      for (const token of ['info', 'success', 'warning', 'category5', 'textMuted', 'danger', 'text']) {
+        const shown = token === 'text' ? text : mixed(color[token] as string, keep, text);
+        const ratio = contrastRatio(shown, ground);
+        least = Math.min(least, ratio);
+        assert.ok(ratio >= 4.5, `${token} on ${where} in ${mode}: ${ratio.toFixed(2)}`);
+      }
+      figures.push(`${mode}, ${where} (${ground}): at least ${least.toFixed(2)}`);
+    }
+  }
+  console.log(figures.join('; '));
+});
+
 test('every example of the repository with a visual surface is a sample, with words of its own', () => {
   const visual = examples.filter((name) => (JSON.parse(readFileSync(join(repo, 'examples', name, `${name}.oad.json`), 'utf8')) as { surfaces?: { visual?: unknown } }).surfaces?.visual !== undefined).sort();
   assert.deepEqual([...SAMPLE_ORDER].sort(), visual);

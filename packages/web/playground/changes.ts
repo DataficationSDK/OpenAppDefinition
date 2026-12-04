@@ -87,6 +87,14 @@ export interface TextLine {
   text: string;
 }
 
+/** Columns of one line of a text that a change wrote: `from` up to, not including, `to`, counted from 0 in UTF-16 code units. */
+export interface Rewritten {
+  /** The line, from 1. */
+  line: number;
+  from: number;
+  to: number;
+}
+
 /** What a change does to a text: the text after it, the lines it rewrites in the text before, and the lines it rewrote or added in the text after. */
 export interface Applied {
   text: string;
@@ -98,6 +106,103 @@ export interface Applied {
   changed: number[];
   /** The lines it added, numbered as they are in the text after. */
   fresh: number[];
+  /** The lines of the text after that it rewrote or added, with their text as it is there. */
+  after: TextLine[];
+  /**
+   * For each line of the text after, the columns the change wrote: for a
+   * value written anew, the words of the new value that the old value did
+   * not have, compared word by word (the whole new value where the two have
+   * little in common); for a member added, the member and its comma.
+   */
+  words: Rewritten[];
+}
+
+/** The words of a value's text: runs of letters and digits, runs of white space, and each other character on its own. */
+function wordsOf(text: string): string[] {
+  return text.match(/[\p{L}\p{M}\p{N}_]+|\s+|[^\p{L}\p{M}\p{N}_\s]/gu) ?? [];
+}
+
+/** Below this share of the shorter value's characters (white space aside) found in both, the whole new value counts as written anew. */
+const IN_COMMON = 0.4;
+/** Two values with more pairs of words than this are not compared word by word: the whole new value is marked. */
+const MOST_PAIRS = 250_000;
+
+/**
+ * The spans of `now` (offsets from 0, `to` not included) holding the words
+ * that `was` did not have, by the longest run of words the two share, read
+ * from the start; the whole of `now` where the two have little in common.
+ * White space is not compared: a space is marked where the words on both
+ * sides of it are.
+ */
+export function wordsAdded(was: string, now: string): [number, number][] {
+  if (now.length === 0) return [];
+  const a = wordsOf(was).filter((w) => !/^\s/.test(w));
+  const all = wordsOf(now);
+  const b = all.filter((w) => !/^\s/.test(w));
+  if (a.length * b.length > MOST_PAIRS) return [[0, now.length]];
+  // How many words the two share from each pair of places on: the longest common run of words, as a table.
+  const width = b.length + 1;
+  const table = new Uint32Array((a.length + 1) * width);
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      table[i * width + j] = a[i] === b[j] ? (table[(i + 1) * width + j + 1] as number) + 1 : Math.max(table[(i + 1) * width + j] as number, table[i * width + j + 1] as number);
+    }
+  }
+  const kept = new Array<boolean>(b.length).fill(false);
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j] && table[i * width + j] === (table[(i + 1) * width + j + 1] as number) + 1) {
+      kept[j] = true;
+      i++;
+      j++;
+    } else if ((table[(i + 1) * width + j] as number) >= (table[i * width + j + 1] as number)) i++;
+    else j++;
+  }
+  const solid = (w: string): number => w.replace(/\s/g, '').length;
+  const shorter = Math.min(solid(was), solid(now));
+  const shared = b.reduce((n, w, k) => n + (kept[k] === true ? solid(w) : 0), 0);
+  if (shared < shorter * IN_COMMON || shared === 0) return [[0, now.length]];
+  // Each word of the new value, white space included, marked or not; white space as the words on both sides of it.
+  const marks: boolean[] = [];
+  let k = 0;
+  for (const w of all) {
+    if (/^\s/.test(w)) marks.push(false);
+    else marks.push(kept[k++] !== true);
+  }
+  for (let m = 1; m < all.length - 1; m++) if (/^\s/.test(all[m] as string)) marks[m] = marks[m - 1] === true && marks[m + 1] === true;
+  const out: [number, number][] = [];
+  let at = 0;
+  all.forEach((w, m) => {
+    if (marks[m] === true) {
+      const last = out[out.length - 1];
+      if (last !== undefined && last[1] === at) last[1] = at + w.length;
+      else out.push([at, at + w.length]);
+    }
+    at += w.length;
+  });
+  return out;
+}
+
+function space(c: string | undefined): boolean {
+  return c === ' ' || c === '\n' || c === '\r' || c === '\t';
+}
+
+/** Spans of a text (offsets from 0) as the columns of each line they cross. */
+function byLine(starts: readonly number[], text: string, spans: readonly [number, number][]): Rewritten[] {
+  const out: Rewritten[] = [];
+  for (const [from, to] of spans) {
+    let at = from;
+    while (at < to) {
+      const { line, column } = placeOf(starts, at);
+      const end = text.indexOf('\n', at);
+      const stop = end < 0 || end >= to ? to : end;
+      if (stop > at) out.push({ line: line + 1, from: column, to: column + (stop - at) });
+      at = stop === end ? stop + 1 : stop;
+    }
+  }
+  out.sort((x, y) => x.line - y.line || x.from - y.from);
+  return out;
 }
 
 function lastToken(pointer: string): { parent: string; key: string } {
@@ -175,13 +280,38 @@ export function applySuggestion(text: string, s: Suggestion): Applied {
       changed.add((lines[0] as number) - 1);
     } else for (const l of lines) changed.add(l);
   });
+  // What each edit wrote, in the text after: the words of a value it wrote anew, or a member it added with its comma.
+  const spans: [number, number][] = [];
+  s.edits.forEach((e, i) => {
+    const span = reading.spans.get(e.at);
+    const first = firstPlaces[i];
+    if (span === undefined || first === undefined) return;
+    if (first.from < first.to) {
+      for (const [a, b] of wordsAdded(text.slice(first.from, first.to), out.slice(span.start, span.end))) spans.push([span.start + a, span.start + b]);
+      return;
+    }
+    const name = span.name ?? span.start;
+    let comma = name - 1;
+    while (comma >= 0 && space(out[comma])) comma--;
+    if (out[comma] !== ',') {
+      spans.push([name, span.end]);
+      return;
+    }
+    if (out.slice(comma, name).includes('\n')) spans.push([comma, comma + 1], [name, span.end]);
+    else spans.push([comma, span.end]);
+  });
   const allLines = text.split('\n');
+  const outLines = out.split('\n');
+  const changedLines = [...changed].filter((l) => !fresh.has(l)).sort((a, b) => a - b);
+  const freshLines = [...fresh].sort((a, b) => a - b);
   return {
     text: out,
     before: before.map((line) => ({ line, text: allLines[line - 1] ?? '' })),
     added: firstPlaces.filter((p) => p.addsLine).length,
-    changed: [...changed].filter((l) => !fresh.has(l)).sort((a, b) => a - b),
-    fresh: [...fresh].sort((a, b) => a - b),
+    changed: changedLines,
+    fresh: freshLines,
+    after: [...changedLines, ...freshLines].sort((a, b) => a - b).map((line) => ({ line, text: outLines[line - 1] ?? '' })),
+    words: byLine(starts, out, spans),
   };
 }
 
@@ -197,6 +327,12 @@ export function beforeWords(a: Applied): string {
   const head = lines.length === 1 ? `Line ${listed(lines)} of the file, as it is now` : `Lines ${listed(lines)} of the file, as they are now`;
   if (a.added === 0) return head;
   return `${head}; ${a.added === 1 ? 'a line is added after it' : `${a.added} lines are added`}`;
+}
+
+/** The heading of the lines a change rewrote, as the card shows them once it is made: "Line 319 of the file after the change, the words it wrote marked". */
+export function madeWords(a: Applied): string {
+  const lines = a.after.map((l) => l.line);
+  return lines.length === 1 ? `Line ${listed(lines)} of the file after the change, the words it wrote marked` : `Lines ${listed(lines)} of the file after the change, the words it wrote marked`;
 }
 
 /** What changed, said after the change: "Line 187 changed and line 188 is new". */

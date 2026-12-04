@@ -42,6 +42,8 @@
   /* The highlighter: the lines a change made for the visitor rewrote, and the ring round what it changed in the app. */
   --pg-marker: var(--oadpg-marker, color-mix(in srgb, var(--oad-color-warning) 18%, var(--pg-panel)));
   --pg-marker-edge: var(--oadpg-marker-edge, var(--oad-color-warning));
+  /* The stronger mark: the words a change rewrote, inside a marked line. */
+  --pg-marker-strong: var(--oadpg-marker-strong, color-mix(in srgb, var(--pg-marker-edge) 30%, var(--pg-marker)));
   --pg-r-s: var(--oadpg-radius-small, calc(var(--oad-radius-small, 6) * 1px));
   --pg-r-m: var(--oadpg-radius-medium, calc(var(--oad-radius-medium, 8) * 1px));
   --pg-r-l: var(--oadpg-radius-large, calc(var(--oad-radius-large, 20) * 1px));
@@ -65,7 +67,7 @@
   color-scheme: light;
   text-align: start;
 }
-.oadpg[data-mode="dark"] { color-scheme: dark; --pg-shadow: 0 1px 2px #0006, 0 10px 30px #0007; --pg-device-shadow: 0 1px 2px #0008, 0 18px 48px -12px #000a; }
+.oadpg[data-mode="dark"] { color-scheme: dark; --pg-marker-strong: var(--oadpg-marker-strong, color-mix(in srgb, var(--pg-marker-edge) 20%, var(--pg-marker))); --pg-shadow: 0 1px 2px #0006, 0 10px 30px #0007; --pg-device-shadow: 0 1px 2px #0008, 0 18px 48px -12px #000a; }
 
 /* Buttons and focus, the same everywhere in the playground. */
 .oadpg button, .oadpg a { font: inherit; color: inherit; }

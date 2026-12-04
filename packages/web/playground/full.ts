@@ -50,7 +50,7 @@ import type { LineMark } from './editor.ts';
 import { lineStarts, outlineOf, placeOf, readJson, spanOf } from './json.ts';
 import type { Span } from './json.ts';
 import { DEFAULT_PEOPLE, FIRST_SAMPLE, OWN, RUNS_ON, RUNS_ON_OWN, SAMPLE_GROUPS, SAMPLE_ROW, offeredSamples } from './samples.ts';
-import { SUGGESTIONS, afterWords, applySuggestion, beforeWords } from './changes.ts';
+import { SUGGESTIONS, afterWords, applySuggestion, beforeWords, madeWords } from './changes.ts';
 import type { Applied, Suggestion } from './changes.ts';
 import { SAMPLES, SAMPLE_NAME, applyRootMode, baseStyles, e, fullHost, heldWords, here, onPageMode, pageMode as modeOfPage, windowDocument, windowStyles } from './common.ts';
 import { MAX_FILE, MAX_TEXT, counted, findingsText, hasVisual, notADefinition } from './reading.ts';
@@ -720,12 +720,18 @@ function drawCard(): void {
     return;
   }
   const { s, applied } = offer;
-  const lines = h('div', { class: 'oadpg-lines', attrs: { role: 'group', 'aria-label': beforeWords(applied) } },
-    h('span', { class: 'oadpg-lines-head', attrs: { 'aria-hidden': 'true' } }, beforeWords(applied)),
-    applied.before.map((l) => h('code', null, h('span', { class: 'oadpg-lines-number' }, String(l.line)), h('span', { class: 'oadpg-lines-text' }, l.text.trim()))),
-  );
   const made = !asCame && changedText !== undefined && editor.text() === changedText;
-  card.replaceChildren(
+  // As the file came: the lines the change rewrites, as they are. With the change made: the lines as it left them, the words it wrote marked. With changes of the visitor's own: no lines, since neither would be true.
+  const lines = asCame
+    ? h('div', { class: 'oadpg-lines', attrs: { role: 'group', 'aria-label': beforeWords(applied) } },
+      h('span', { class: 'oadpg-lines-head', attrs: { 'aria-hidden': 'true' } }, beforeWords(applied)),
+      applied.before.map((l) => h('code', null, h('span', { class: 'oadpg-lines-number' }, String(l.line)), h('span', { class: 'oadpg-lines-text' }, l.text.trim()))))
+    : made
+      ? h('div', { class: 'oadpg-lines', attrs: { role: 'group', 'aria-label': madeWords(applied), 'data-lines': 'made' } },
+        h('span', { class: 'oadpg-lines-head', attrs: { 'aria-hidden': 'true' } }, madeWords(applied)),
+        applied.after.map((l) => h('code', null, h('span', { class: 'oadpg-lines-number' }, String(l.line)), h('span', { class: 'oadpg-lines-text' }, ...markedText(l.text, applied.words.filter((w) => w.line === l.line))))))
+      : null;
+  card.replaceChildren(...([
     h('p', { class: 'oadpg-eyebrow' }, 'Try a change'),
     h('h2', { class: 'oadpg-card-title', attrs: { id: 'oadpg-card-title' } }, s.title),
     h('p', { class: 'oadpg-card-text' }, s.why),
@@ -737,7 +743,24 @@ function drawCard(): void {
       showFileButton(),
     ),
     h('p', { class: 'oadpg-card-note' }, asCame ? 'Nothing inside the app can do this: it changes what the app is, not what is in it.' : made ? 'The change is made: the file shows it, marked.' : 'The file has changes of your own.'),
-  );
+  ] as (HTMLElement | null)[]).filter((n): n is HTMLElement => n !== null));
+}
+
+/** A line of the file as the card shows it, its indentation taken off, with the columns a change wrote marked. */
+function markedText(text: string, words: readonly { from: number; to: number }[]): (string | HTMLElement)[] {
+  const indent = text.length - text.trimStart().length;
+  const shown = text.trim();
+  const out: (string | HTMLElement)[] = [];
+  let at = 0;
+  for (const w of words) {
+    const from = Math.max(at, Math.min(shown.length, w.from - indent));
+    const to = Math.max(from, Math.min(shown.length, w.to - indent));
+    if (from > at) out.push(shown.slice(at, from));
+    if (to > from) out.push(h('mark', null, shown.slice(from, to)));
+    at = to;
+  }
+  if (at < shown.length) out.push(shown.slice(at));
+  return out;
 }
 
 /** Rings drawn round the parts of the app a change shows in, for a moment. */
@@ -798,8 +821,12 @@ async function changeForMe(): Promise<void> {
   editor.replaceAll(applied.text);
   if (pause !== undefined) clearTimeout(pause);
   const marked = [...applied.changed, ...applied.fresh].sort((a, b) => a - b);
-  editor.setChanged(marked.map((l) => l - 1));
-  editor.goTo(lineStarts(applied.text)[(marked[0] ?? 1) - 1] ?? 0);
+  editor.setChanged(marked.map((l) => l - 1), applied.words.map((w) => ({ line: w.line - 1, from: w.from, to: w.to })));
+  // The view opens at the first words the change wrote, in the middle of their line.
+  const starts = lineStarts(applied.text);
+  const firstWords = applied.words[0];
+  const goal = firstWords === undefined ? (starts[(marked[0] ?? 1) - 1] ?? 0) : (starts[firstWords.line - 1] ?? 0) + firstWords.from;
+  editor.goTo(goal);
   status.setAttribute('data-state', 'checking');
   status.textContent = 'Checking…';
   happened.hidden = true;
@@ -811,7 +838,7 @@ async function changeForMe(): Promise<void> {
   happenedText.textContent = `${afterWords(applied)}. ${passed ? `The check passed and the app started again: ${s.done}` : 'The check did not pass: what it found is listed under the file.'} The file is yours now: edit any line, pause, and the app follows.`;
   happened.hidden = false;
   // The note takes its place over the file, so the changed lines are put in view again in what is left of it.
-  editor.goTo(lineStarts(applied.text)[(marked[0] ?? 1) - 1] ?? 0);
+  editor.goTo(goal);
   happened.focus({ preventScroll: true });
   const rings = ringChange(s);
   root.setAttribute('data-rings', String(rings));

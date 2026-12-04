@@ -109,6 +109,7 @@
 .oadpg-lines > code { display: grid; grid-template-columns: 3.6ch minmax(0, 1fr); column-gap: 1ch; font-family: inherit; }
 .oadpg-lines-number { color: var(--pg-muted); text-align: end; }
 .oadpg-lines-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.oadpg-lines-text > mark { border-radius: 2px; background: var(--pg-marker-strong); color: inherit; }
 .oadpg-card-actions { display: grid; gap: 8px; margin-top: 8px; }
 .oadpg-card-actions > .oadpg-btn { width: 100%; min-height: 40px; font-size: 13.5px; font-weight: 600; }
 .oadpg-card-note { margin: 4px 0 0; color: var(--pg-muted); font-size: 12.5px; line-height: 1.45; }
@@ -203,10 +204,17 @@
 .oadpg-gutter-inner { position: absolute; inset-inline: 0; top: 0; padding-inline-end: 12px; }
 .oadpg-num { display: block; height: 20px; font-variant-numeric: tabular-nums; }
 .oadpg-code { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-.oadpg-layer, .oadpg-input { margin: 0; font: inherit; line-height: 20px; letter-spacing: 0; tab-size: 2; white-space: pre; word-spacing: 0; font-variant-ligatures: none; }
+/* The text area, the colors drawn under it and the hidden copy its lines are measured in break lines by the same rules. */
+.oadpg-layer, .oadpg-input, .oadpg-measure { margin: 0; font: inherit; line-height: 20px; letter-spacing: 0; tab-size: 2; white-space: pre; word-spacing: 0; font-variant-ligatures: none; overflow-wrap: normal; word-break: normal; line-break: auto; hyphens: manual; text-transform: none; text-indent: 0; }
+.oadpg-editor[data-wrap] :is(.oadpg-layer, .oadpg-input, .oadpg-measure) { white-space: pre-wrap; overflow-wrap: break-word; }
+.oadpg-editor[data-wrap] :is(.oadpg-layer, .oadpg-measure) { width: calc(100% - var(--pg-scrollbar, 0px)); }
 .oadpg-layer { position: absolute; top: 0; left: 0; padding: 0 14px; color: var(--pg-text); pointer-events: none; will-change: transform; }
+.oadpg-measure { position: absolute; top: 0; left: 0; padding: 0 14px; visibility: hidden; pointer-events: none; contain: layout style paint; }
+.oadpg-measure-chars { white-space: pre; }
 .oadpg-line { display: block; height: 20px; }
-.oadpg-input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 12px 14px 40px; border: 0; border-radius: 0; resize: none; outline: none; overflow: auto; background: transparent; color: transparent; -webkit-text-fill-color: transparent; caret-color: var(--pg-text); overflow-wrap: normal; scrollbar-color: color-mix(in srgb, var(--pg-muted) 45%, transparent) transparent; }
+.oadpg-input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 12px 14px 40px; border: 0; border-radius: 0; resize: none; outline: none; overflow: auto; background: transparent; color: transparent; -webkit-text-fill-color: transparent; caret-color: var(--pg-text); scrollbar-color: color-mix(in srgb, var(--pg-muted) 45%, transparent) transparent; }
+.oadpg-editor[data-wrap] .oadpg-input { overflow-x: hidden; }
+.oadpg-input.oadpg-probe { inset: 0 0 auto 0; height: 1px; visibility: hidden; pointer-events: none; }
 .oadpg-input::selection { background: color-mix(in srgb, var(--pg-accent) 26%, transparent); -webkit-text-fill-color: transparent; }
 .oadpg-input:focus-visible { outline: none; }
 .oadpg-editor:has(.oadpg-input:focus-visible) { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--pg-focus) 55%, transparent); }
@@ -222,9 +230,12 @@
 .oadpg-t-string { color: var(--pg-c-string); }
 .oadpg-t-number { color: var(--pg-c-number); }
 .oadpg-t-literal { color: var(--pg-c-literal); }
-.oadpg-t-punct { color: var(--pg-muted); }
-.oadpg-t-other { color: var(--pg-danger); text-decoration: underline wavy color-mix(in srgb, var(--pg-danger) 60%, transparent); text-underline-offset: 3px; }
-.oadpg { --pg-c-name: var(--oad-color-info); --pg-c-string: var(--oad-color-success); --pg-c-number: var(--oad-color-warning); --pg-c-literal: var(--oad-color-category5); }
+.oadpg-t-punct { color: var(--pg-c-punct); }
+.oadpg-t-other { color: var(--pg-c-other); text-decoration: underline wavy color-mix(in srgb, var(--pg-danger) 60%, transparent); text-underline-offset: 3px; }
+.oadpg { --pg-c-name: var(--oad-color-info); --pg-c-string: var(--oad-color-success); --pg-c-number: var(--oad-color-warning); --pg-c-literal: var(--oad-color-category5); --pg-c-punct: var(--pg-muted); --pg-c-other: var(--pg-danger); }
+/* On a marked line, and more on the words a change rewrote, each color takes some of the text's own, so that it reads on the mark. */
+.oadpg-line--marked { --pg-c-name: color-mix(in srgb, var(--oad-color-info) 60%, var(--pg-text)); --pg-c-string: color-mix(in srgb, var(--oad-color-success) 60%, var(--pg-text)); --pg-c-number: color-mix(in srgb, var(--oad-color-warning) 60%, var(--pg-text)); --pg-c-literal: color-mix(in srgb, var(--oad-color-category5) 60%, var(--pg-text)); --pg-c-punct: color-mix(in srgb, var(--pg-muted) 60%, var(--pg-text)); --pg-c-other: color-mix(in srgb, var(--pg-danger) 60%, var(--pg-text)); }
+.oadpg-w { border-radius: 2px; background: var(--pg-marker-strong); --pg-c-name: color-mix(in srgb, var(--oad-color-info) 30%, var(--pg-text)); --pg-c-string: color-mix(in srgb, var(--oad-color-success) 30%, var(--pg-text)); --pg-c-number: color-mix(in srgb, var(--oad-color-warning) 30%, var(--pg-text)); --pg-c-literal: color-mix(in srgb, var(--oad-color-category5) 30%, var(--pg-text)); --pg-c-punct: color-mix(in srgb, var(--pg-muted) 30%, var(--pg-text)); --pg-c-other: color-mix(in srgb, var(--pg-danger) 30%, var(--pg-text)); }
 
 /* What the check found, under the document. */
 .oadpg-check { flex: none; border-top: 1px solid var(--pg-hair); background: var(--pg-panel); display: flex; flex-direction: column; max-height: 42%; min-height: 0; }

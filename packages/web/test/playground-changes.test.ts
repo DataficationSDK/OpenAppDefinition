@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { check } from '@openappdefinition/core';
-import { SUGGESTIONS, afterWords, applySuggestion, beforeWords } from '../playground/changes.ts';
+import { SUGGESTIONS, afterWords, applySuggestion, beforeWords, madeWords, wordsAdded } from '../playground/changes.ts';
 import type { Suggestion } from '../playground/changes.ts';
 import { SAMPLE_ROW } from '../playground/samples.ts';
 import { registry, repo } from './helpers.ts';
@@ -93,6 +93,36 @@ test('the card and the note say which lines, computed from the text', () => {
   const a = applySuggestion(anew, SUGGESTIONS['trip-savings'] as Suggestion);
   assert.deepEqual(a.changed.length, 2);
   assert.deepEqual(JSON.parse(a.text), JSON.parse(applySuggestion(own('trip-savings'), SUGGESTIONS['trip-savings'] as Suggestion).text));
+});
+
+test('each change says which words it wrote on each line: the words a value did not have, or the member it added', () => {
+  const written = Object.fromEntries(SAMPLE_ROW.map((name) => {
+    const a = applySuggestion(own(name), SUGGESTIONS[name] as Suggestion);
+    const lines = a.text.split('\n');
+    // Every line with words marked is a line the change rewrote or added, and the card shows those lines as the change left them.
+    for (const w of a.words) assert.ok(a.changed.includes(w.line) || a.fresh.includes(w.line), `${name}: line ${w.line}`);
+    assert.deepEqual(a.after.map((l) => l.line), [...a.changed, ...a.fresh].sort((x, y) => x - y));
+    for (const l of a.after) assert.equal(l.text, lines[l.line - 1]);
+    return [name, [madeWords(a), ...a.words.map((w) => `${w.line}: ${(lines[w.line - 1] ?? '').slice(w.from, w.to)}`)]];
+  }));
+  assert.deepEqual(written, {
+    'trip-savings': ['Line 319 of the file after the change, the words it wrote marked', '319: Weeks', '319: round(', '319: / 7)'],
+    'book-club': ['Lines 8, 40 and 118 of the file after the change, the words it wrote marked', '8: and the one being read', "40: + size(state.books.filter(b, b.stage == 'reading'))", '118: reached the number of', '118: , counting any being read now'],
+    'support-dashboard': ['Lines 406 and 515 of the file after the change, the words it wrote marked', '406: danger', '515: danger'],
+    'table-for-two': ['Lines 187 and 188 of the file after the change, the words it wrote marked', '187: ,', '188: "size": "medium"'],
+  });
+});
+
+test('words are compared word by word, white space aside, and a value with little in common with the old one is marked whole', () => {
+  const marked = (was: string, now: string): string[] => wordsAdded(was, now).map(([a, b]) => now.slice(a, b));
+  assert.deepEqual(marked('"Days to go"', '"Weeks to go"'), ['Weeks']);
+  assert.deepEqual(marked('"=default(x, 0)"', '"=round(default(x, 0) / 7)"'), ['round(', '/ 7)']);
+  assert.deepEqual(marked('"a b c"', '"a x y c"'), ['x y'], 'a space between two new words is marked with them');
+  assert.deepEqual(marked('"large"', '"medium"'), ['"medium"'], 'little in common: the whole value');
+  assert.deepEqual(marked('1', '2'), ['2']);
+  assert.deepEqual(marked('"same"', '"same"'), []);
+  const long = Array.from({ length: 600 }, (_, i) => `w${i}`).join(' ');
+  assert.deepEqual(wordsAdded(long, `${long} more`), [[0, long.length + 5]], 'values too long to compare word by word are marked whole');
 });
 
 test('a member written inline is added inline, and a text that does not hold what a change edits is refused', () => {
