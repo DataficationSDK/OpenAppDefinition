@@ -27,6 +27,15 @@ export interface ScreenData {
   address?: string;
   /** The name of this app for the tools the page calls, when the result's `_meta` does not carry it. */
   handle?: string;
+  /**
+   * Present when the app names, under `uses.design`, a design system other
+   * than the format's own: whether the app as the host runs it finds it (in
+   * the app's own `included`, in a file directly in the draft's folder, or in
+   * the `catalogs` folder beside the drafts), so that the Download of the
+   * app's page in the browser puts it in the file. Left out for any other
+   * app, and by older tools.
+   */
+  designFound?: boolean;
 }
 
 /**

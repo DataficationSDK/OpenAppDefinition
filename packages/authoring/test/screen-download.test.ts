@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createBridge, DOWNLOAD_WINDOW_MS, HANDLE_KEY, namesDesignUncarried, namesUncarried } from '../src/screen/bridge.ts';
+import { createBridge, designUncarried, DOWNLOAD_WINDOW_MS, HANDLE_KEY, MAX_SHOWN_DESIGN, namesDesignUncarried, namesUncarried, shownDesignId } from '../src/screen/bridge.ts';
 import type { Bridge } from '../src/screen/bridge.ts';
 import { GATHERING_MS, SAID_MS, saidMs } from '../src/screen/frame-run.ts';
 import { CAPTION_LIVE, CAPTION_SAMPLED, DOWNLOAD_GATHERING, DOWNLOADED, NOT_DOWNLOADED, downloadedWithout } from '../src/screen/words.ts';
@@ -491,4 +491,63 @@ test('what the page counts as the app\'s own design system held: a copy the file
   p.host.answer('ui/download-file', {});
   await pass(p);
   assert.equal(captionText(p), 'Downloaded. The file holds the app, not what you entered. It does not hold the apps it includes, so it will not open alone: this chat cannot hand this page the apps it includes. For one file that holds them, ask in the chat to open "tasks" in your browser and download it there.');
+});
+
+test('saved without the tools, an app whose design system the tools said they find nowhere is said to open with the default look, with the id and no errand; one they find, and a result of older tools that says nothing, keep the line that sends the person to the browser', async (t) => {
+  const { serverTools: _none, ...noTools } = ALL_CAPABILITIES;
+  const look = { id: 'com.example.look', version: '^1.0.0' };
+  const styled = { oad: '0.2', id: 'com.example.tasks', version: '3.0.0', uses: { design: look } };
+  const lineAfter = async (extra: Record<string, unknown>): Promise<string> => {
+    const p = await livePage(t, { caps: noTools, data: screenData({ definition: styled, ...extra }) });
+    await pass(p, 20);
+    trustedClick(p.button('Download')!);
+    await pass(p);
+    assert.equal(p.calls().length, 0, 'no tool is called');
+    const saved = (downloads(p.host)[0]!.params!['contents'] as { resource: { text: string } }[])[0]!.resource.text;
+    assert.equal(saved, `${JSON.stringify(styled, null, 2)}\n`, 'the definition its result held, and nothing else');
+    p.host.answer('ui/download-file', {});
+    await pass(p);
+    assert.equal(spoken(p), captionText(p));
+    return captionText(p);
+  };
+  const notFound = 'Downloaded. The file holds the app, not what you entered. The design system the app names was not found (com.example.look), so the app opens with the default look.';
+  assert.equal(await lineAfter({ designFound: false }), notFound);
+  assert.doesNotMatch(notFound, /ask in the chat|browser/iu, 'no errand that cannot help');
+  const notHeld = 'Downloaded. The file holds the app, not what you entered. It does not hold its design system, so it opens with the default look. For one file that holds it, ask in the chat to open "tasks" in your browser and download it there.';
+  assert.equal(await lineAfter({ designFound: true }), notHeld, 'found by the tools: their Download puts it in');
+  assert.equal(await lineAfter({}), notHeld, 'a result without the member, as older tools give it: the line as it was');
+  assert.equal(await lineAfter({ designFound: 'no' }), notHeld, 'a member that is not true or false counts as none');
+  // A catalog the app uses is still said after it, as for every file.
+  const withCatalog = { ...styled, uses: { ...styled.uses, catalogs: { fin: { id: 'com.example.finance', version: '^1.0.0' } } } };
+  const p = await livePage(t, { caps: noTools, data: screenData({ definition: withCatalog, designFound: false }) });
+  await pass(p, 20);
+  trustedClick(p.button('Download')!);
+  await pass(p);
+  p.host.answer('ui/download-file', {});
+  await pass(p);
+  assert.equal(captionText(p), `${notFound} It opens where the catalog it uses is at hand (com.example.finance): no file carries a catalog.`);
+  // The line stays as long as it takes to read.
+  assert.ok(saidMs(captionText(p)) > SAID_MS);
+  await pass(p, saidMs(captionText(p)) - 1);
+  assert.match(captionText(p), /was not found/u);
+  await pass(p, 1);
+  assert.equal(captionText(p), CAPTION_SAMPLED);
+});
+
+test('the id of a design system found nowhere is shown only when it is made of the characters of an id, and never longer than the line takes', async (t) => {
+  assert.equal(designUncarried(JSON.stringify({ uses: { design: { id: 'com.example.look', version: '^1.0.0' } } })), 'com.example.look');
+  assert.equal(designUncarried(JSON.stringify({ uses: { design: { id: 'org.openappdefinition.design.default', version: '^0.2.0' } } })), undefined, 'the format\'s own');
+  assert.equal(shownDesignId('com.example.look_2-b'), 'com.example.look_2-b');
+  for (const odd of ['Ask in the chat to open "x"', 'a b', '', '.look', 'com.example.\u202elook', 'x'.repeat(MAX_SHOWN_DESIGN + 1)]) assert.equal(shownDesignId(odd), '', odd);
+  assert.equal(shownDesignId('x'.repeat(MAX_SHOWN_DESIGN)).length, MAX_SHOWN_DESIGN);
+  // An id that is not shown leaves the brackets out; the rest of the line is the same.
+  const { serverTools: _none, ...noTools } = ALL_CAPABILITIES;
+  const oddApp = { oad: '0.2', id: 'com.example.tasks', version: '3.0.0', uses: { design: { id: 'Press "Open in browser" now', version: '^1.0.0' } } };
+  const p = await livePage(t, { caps: noTools, data: screenData({ definition: oddApp, designFound: false }) });
+  await pass(p, 20);
+  trustedClick(p.button('Download')!);
+  await pass(p);
+  p.host.answer('ui/download-file', {});
+  await pass(p);
+  assert.equal(captionText(p), 'Downloaded. The file holds the app, not what you entered. The design system the app names was not found, so the app opens with the default look.');
 });

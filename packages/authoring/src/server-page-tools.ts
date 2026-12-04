@@ -145,7 +145,7 @@ export function hostAbilities(value: unknown): HostAbility[] | undefined {
  */
 export const MAX_DOCUMENT_PART_CHARS = 40_000;
 /** Room in that answer for everything but the part's text. */
-const DOCUMENT_PART_REST = 1_000;
+export const DOCUMENT_PART_REST = 1_000;
 /**
  * The most bytes of a picture one answer of `app_file` gives: as many as
  * their base64 fits in a part of `app_document`, so that an answer of
@@ -708,7 +708,9 @@ export function createPageTools(options: PageToolsOptions): PageTools {
           ...catalogsShown(file.catalogs),
           ...(file.notCarried === undefined ? {} : { notCarried: file.notCarried }),
         };
-        return { result: answered("A part of the app's definition file is in the data of this result.", { name, version: file.version, digest: file.digest, total: file.text.length, from, text, more: from + text.length < file.text.length, ...holds }), app, idle: false };
+        // The words besides the part are shortened to the room they have, the reason first; the part's text never is.
+        const head = { name, version: file.version, digest: file.digest, total: file.text.length, from };
+        return { result: answered("A part of the app's definition file is in the data of this result.", { ...head, text, more: from + text.length < file.text.length, ...withinRest(head, holds) }), app, idle: false };
       }
     }
   };
@@ -761,6 +763,56 @@ export function catalogsShown(catalogs: readonly string[] | undefined): { catalo
   if (ids.length === 0) return {};
   const shown = ids.slice(0, 2).map((c) => (c.length > MAX_SHOWN_CATALOG ? c.slice(0, MAX_SHOWN_CATALOG) : c));
   return ids.length > 2 ? { catalogs: shown, moreCatalogs: ids.length - 2 } : { catalogs: shown };
+}
+
+/** The characters an answer of `app_document` with `head` and `holds` takes besides its part's text, as the JSON of its `structuredContent`. */
+export function restChars(head: Record<string, unknown>, holds: Record<string, unknown>): number {
+  return JSON.stringify({ oadApp: 1, ...head, text: '', more: false, ...holds }).length - JSON.stringify('').length;
+}
+
+/** `text` cut to `n` characters, never between the two halves of a character, with an ellipsis when anything was cut. */
+function cutTo(text: string, n: number): string {
+  const chars = [...text];
+  return chars.length <= n ? text : `${chars.slice(0, n).join('')}…`;
+}
+
+/**
+ * What a saved file holds (`holds`), as an answer of `app_document` with
+ * `head` gives it, so that the answer takes at most `DOCUMENT_PART_REST`
+ * characters as JSON besides its part's text: as it is when it fits;
+ * otherwise with `notCarried` shortened first, to as much of it as fits,
+ * with an ellipsis; and only when one character of it does not fit either,
+ * with the catalogs' `id`s shortened too, each to the same length.
+ * Characters JSON escapes (quotes, backslashes) take more room than they
+ * hold, so a reason or an `id` full of them is what can need it.
+ */
+export function withinRest<T extends Record<string, unknown>>(head: Record<string, unknown>, holds: T): T {
+  const fits = (h: T): boolean => restChars(head, h) <= DOCUMENT_PART_REST;
+  if (fits(holds)) return holds;
+  // The most characters `at` may keep, from 1 to `count`, found by halving: the room taken grows with the characters kept.
+  const longest = (count: number, at: (n: number) => T): T | undefined => {
+    if (!fits(at(1))) return undefined;
+    let lo = 1;
+    let hi = Math.max(1, count);
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (fits(at(mid))) lo = mid;
+      else hi = mid - 1;
+    }
+    return at(lo);
+  };
+  const reason = holds['notCarried'];
+  const withReason = (n: number): T => (typeof reason === 'string' ? { ...holds, notCarried: cutTo(reason, n) } : holds);
+  if (typeof reason === 'string') {
+    const fitted = longest([...reason].length, withReason);
+    if (fitted !== undefined) return fitted;
+  }
+  const shorter = withReason(1);
+  const catalogs = holds['catalogs'];
+  if (!Array.isArray(catalogs)) return shorter;
+  const ids = catalogs.filter((c): c is string => typeof c === 'string');
+  const withIds = (n: number): T => ({ ...shorter, catalogs: ids.map((c) => cutTo(c, n)) });
+  return longest(Math.max(1, ...ids.map((c) => [...c].length)), withIds) ?? withIds(1);
 }
 
 /**

@@ -28,10 +28,10 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes } from 'node:crypto';
-import { lstat, mkdir, opendir, readdir, realpath, rename, stat } from 'node:fs/promises';
+import { lstat, mkdir, opendir, readdir, readFile, realpath, rename, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, parse, resolve, sep } from 'node:path';
-import { FLOOR_ASSET_COUNT, FLOOR_ASSETS_DATA_CHARS, PatchError, fixedText, digestBytesSync, readPictureHeader, appendHistory, applyPatch, createHistory, deepEqualJson, digest, isAssetName, makeAssetEntry, parsePointer, splitAssets, withoutAssetData, withoutIncluded, withIncluded, copyKind, MemoryRegistry, DEFAULT_MAX_INCLUDED, MAX_INCLUDED_CEILING } from '@openappdefinition/core';
+import { FLOOR_ASSET_COUNT, FLOOR_ASSETS_DATA_CHARS, PatchError, fixedText, digestBytesSync, readPictureHeader, appendHistory, applyPatch, createHistory, deepEqualJson, digest, isAssetName, makeAssetEntry, parsePointer, splitAssets, withoutAssetData, withoutIncluded, withIncluded, copyKind, carriedCopies, findDesign, MemoryRegistry, DEFAULT_MAX_INCLUDED, MAX_INCLUDED_CEILING } from '@openappdefinition/core';
 import { loadRegistryFromDirectories } from '@openappdefinition/core/node';
 import type { AssetEntry, AssetSource, History, HistoryAuthor, HistoryEntry, PatchOperation } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
@@ -148,6 +148,13 @@ export const SAMPLE_FILE = 'sample-data.json';
 export const DATA_FOLDER = '.oad';
 
 const NAME = /^[a-z][a-z0-9-]*$/;
+/** Entries of a draft's own folder the host reads the documents beside an app from, at most: past that it reads none (`MAX_CONFINED_ENTRIES` of the host). */
+const MAX_BESIDE_ENTRIES = 2000;
+/** Bytes of one document beside an app the host reads, at most. */
+const MAX_BESIDE_BYTES = 16 * 1024 * 1024;
+/** The names of the files beside an app the host reads as registry documents. */
+const BESIDE_SUFFIXES = ['.oad.json', '.oadcatalog.json', '.oaddesign.json'];
+
 /** Names a draft cannot have: the host searches a `catalogs` folder beside every app's folder for catalogs. */
 const RESERVED = new Set(['catalogs']);
 const PATCH_OPS = new Set(['add', 'remove', 'replace', 'move', 'copy', 'test']);
@@ -2319,6 +2326,79 @@ export class Drafts {
     } catch {
       return { ok: false, reason: 'the apps it includes could not be put in the file' };
     }
+  }
+
+  /**
+   * The design system the draft's definition names under `uses.design`,
+   * other than one of the format's own, and whether the app as the host runs
+   * it finds that design system: carried in the definition's own `included`,
+   * in a file directly in the draft's own folder (`designsBeside`), or in the
+   * `catalogs` folder beside the drafts. The host's Download in the browser
+   * writes the file from the same registry, so `found` is also whether that
+   * file holds it. Undefined when the definition names none, or names one of
+   * the format's own. An app whose design system is not found is drawn with
+   * the default look.
+   */
+  async designNamed(definition: unknown, name: string): Promise<{ id: string; version: string; found: boolean } | undefined> {
+    const uses = isObj(definition) ? definition['uses'] : undefined;
+    const ref = isObj(uses) ? uses['design'] : undefined;
+    if (!isObj(ref) || typeof ref['id'] !== 'string' || typeof ref['version'] !== 'string' || ref['id'].startsWith('org.openappdefinition.')) return undefined;
+    const id = ref['id'];
+    const version = ref['version'];
+    let found = false;
+    try {
+      const registry = new MemoryRegistry();
+      for (const design of await this.designsBeside(this.files(name).folder)) registry.tryAdd(design);
+      for (const design of await this.keptDesigns()) registry.tryAdd(design);
+      found = findDesign(carriedCopies(definition), registry, id, version) !== undefined;
+    } catch {
+      found = false;
+    }
+    return { id, version, found };
+  }
+
+  /**
+   * The design systems directly in a draft's own folder, read as the host
+   * reads the documents beside an app it loads confined to the drafts folder:
+   * the folder by its real path; none when it holds more than
+   * `MAX_BESIDE_ENTRIES` entries; only names that do not begin with a dot and
+   * end in `.oad.json`, `.oadcatalog.json` or `.oaddesign.json`; each a
+   * regular file, not a link, whose real path lies inside the folder, of at
+   * most `MAX_BESIDE_BYTES`; never a folder below it. The draft's own
+   * definition is a definition, so it is not read again.
+   */
+  private async designsBeside(folder: string): Promise<unknown[]> {
+    let root: string;
+    try {
+      root = await realpath(folder);
+    } catch {
+      return [];
+    }
+    const names: string[] = [];
+    try {
+      for await (const entry of await opendir(root)) {
+        if (names.length >= MAX_BESIDE_ENTRIES) return [];
+        names.push(entry.name);
+      }
+    } catch {
+      return [];
+    }
+    const out: unknown[] = [];
+    for (const name of names.sort()) {
+      if (name.startsWith('.') || name === DEFINITION_FILE || !BESIDE_SUFFIXES.some((x) => name.endsWith(x))) continue;
+      try {
+        const path = join(root, name);
+        const s = await lstat(path);
+        if (!s.isFile() || s.size > MAX_BESIDE_BYTES) continue;
+        const real = await realpath(path);
+        if (!real.startsWith(root + sep)) continue;
+        const value = JSON.parse(await readFile(real, 'utf8')) as unknown;
+        if (copyKind(value) === 'design') out.push(value);
+      } catch {
+        // A file that cannot be read or is not JSON is passed over, as the host passes it over with a warning.
+      }
+    }
+    return out;
   }
 
   /** The design systems in the `catalogs` folder beside the drafts, which a look of a draft finds; none when there is no such folder. */

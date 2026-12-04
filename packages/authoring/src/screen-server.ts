@@ -138,6 +138,8 @@ export interface ScreenContentInput {
   maxIncluded?: number;
   version?: string;
   address?: string;
+  /** For an app that names a design system other than the format's own: whether the app as the host runs it finds it. */
+  designFound?: boolean;
 }
 
 /** Included definitions the screen's data holds, at most, at the default setting `maxIncluded`: as many as an app may include. */
@@ -193,6 +195,10 @@ export function screenContent(input: ScreenContentInput): ScreenData {
   if (input.address !== undefined) {
     if (typeof input.address !== 'string') throw new TypeError('the address is not text');
     out.address = input.address;
+  }
+  if (input.designFound !== undefined) {
+    if (typeof input.designFound !== 'boolean') throw new TypeError('whether the design system was found is not true or false');
+    out.designFound = input.designFound;
   }
   return out;
 }

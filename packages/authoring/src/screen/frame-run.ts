@@ -23,7 +23,7 @@ import { createChrome } from './frame.ts';
 import type { Chrome } from './frame.ts';
 import { capFor, heightReporter } from './frame-height.ts';
 import type { HeightReporter, ScreenClock } from './frame-height.ts';
-import { createLines } from './frame-lines.ts';
+import { createLines, MAX_SHOWN_MS, SHOWN_MS_PER_CHAR, shownMs } from './frame-lines.ts';
 import type { Lines } from './frame-lines.ts';
 import { startLive } from './live.ts';
 import type { LiveApp, LiveOptions } from './live.ts';
@@ -66,18 +66,18 @@ function isPlain(v: unknown): v is Record<string, unknown> {
 
 /** The shortest time the strip says whether the app's file was saved, before its caption comes back. */
 export const SAID_MS = 5000;
-/** How much longer the strip holds such a line for each of its characters, in milliseconds. */
-export const SAID_MS_PER_CHAR = 70;
-/** The longest time the strip holds such a line. */
-export const MAX_SAID_MS = 20_000;
+/** How much longer the strip holds such a line for each of its characters, in milliseconds: the rule of the lines above it. */
+export const SAID_MS_PER_CHAR = SHOWN_MS_PER_CHAR;
+/** The longest time the strip holds such a line: that of the lines above it. */
+export const MAX_SAID_MS = MAX_SHOWN_MS;
 
 /**
- * How long the strip holds `line`: as long as it takes to read, at
- * `SAID_MS_PER_CHAR` for each character, never less than `SAID_MS` and
- * never more than `MAX_SAID_MS`.
+ * How long the strip holds `line`: as long as it takes to read, by the rule
+ * that times the lines above it (`shownMs`), at `SAID_MS_PER_CHAR` for each
+ * character, never less than `SAID_MS` and never more than `MAX_SAID_MS`.
  */
 export function saidMs(line: string): number {
-  return Math.min(MAX_SAID_MS, Math.max(SAID_MS, [...line].length * SAID_MS_PER_CHAR));
+  return shownMs(line, SAID_MS);
 }
 /** How long a save may take before the Download button says that the file is being put together, in milliseconds. */
 export const GATHERING_MS = 400;

@@ -51,7 +51,7 @@ import type { PageCall } from './server-page-tools.ts';
 import { DraftRuns, MAX_START_CHECK_MS, slowWords, stoppedWords } from './server-runs.ts';
 import type { Replaced } from './server-runs.ts';
 import { INSTRUCTIONS, MAX_RESULT_CHARS, SERVER_DESCRIPTION, SERVER_TITLE, SERVER_WEBSITE, shownDescriptions, toolDescriptions, titled, askedLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
-import { CHANGED_SENTENCE, CREATED_OPEN_SENTENCE, ELSEWHERE_SENTENCE, IMPORTED_SENTENCE, OPENED_SENTENCE, SCREEN_SENTENCE, closedWords, notShownSentence } from './server-text.ts';
+import { CHANGED_SENTENCE, CREATED_OPEN_SENTENCE, ELSEWHERE_SENTENCE, IMPORTED_SENTENCE, OPENED_SENTENCE, SCREEN_SENTENCE, closedWords, designNotFoundLines, designNotFoundSentence, notShownSentence } from './server-text.ts';
 import { SCREEN_SERVER_CAPABILITIES } from './screen-server.ts';
 import { serverIcons } from './server-icon.ts';
 import { lookLimits } from './look-run.ts';
@@ -402,6 +402,44 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     ]);
   };
 
+  /** The design system the draft's app names under `uses.design`, as its definition gives it; undefined for none, or when the draft cannot be read. */
+  const designRef = async (name: string): Promise<{ id: string; version: string } | undefined> => {
+    try {
+      const read = await drafts.readDraft(name);
+      if (!read.ok) return undefined;
+      const uses = read.definition['uses'];
+      const ref = typeof uses === 'object' && uses !== null && !Array.isArray(uses) ? (uses as Record<string, unknown>)['design'] : undefined;
+      if (typeof ref !== 'object' || ref === null) return undefined;
+      const { id, version } = ref as Record<string, unknown>;
+      return typeof id === 'string' && typeof version === 'string' ? { id, version } : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  /** The design system the draft's app names, when the app as the host runs it does not find it; undefined otherwise, and when the draft cannot be read. */
+  const designNotFound = async (name: string): Promise<{ id: string; version: string } | undefined> => {
+    try {
+      const read = await drafts.readDraft(name);
+      if (!read.ok) return undefined;
+      const design = await drafts.designNamed(read.definition, name);
+      return design !== undefined && !design.found ? design : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  /**
+   * The lines of a result that created or changed a draft whose look warned that the design system the app names
+   * was not found, the look being what the app is drawn by; none otherwise. The id and version are the definition's.
+   */
+  const designLines = async (name: string, look: LookResult | undefined): Promise<string[]> => {
+    const warned = (look?.warnings ?? []).some((d) => d.code === 'uses.designNotFound' && d.pointer === '/uses/design');
+    if (!warned) return [];
+    const ref = await designRef(name);
+    return ref === undefined ? [] : designNotFoundLines(ref.id, ref.version);
+  };
+
   const createApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {
     const named = nameOf('create_app', args);
     if (!named.ok) return named.result;
@@ -421,12 +459,13 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
         return fromRefusal(created);
       }
       const look = created.look;
+      const design = await designLines(name, look);
       const head = fromFile === undefined ? `Created "${name}": ${created.app.name}, version ${created.app.version}.` : `Created "${name}" from the file: ${created.app.name}, version ${created.app.version}. ${IMPORTED_SENTENCE}`;
       const rest = (shown: boolean): string[] => {
         const lines = [...(created.carried ?? []), ...(created.languages ?? []), ...withoutPictureLine(created.withoutPicture, 'imported'), ...locatedLines(fromFile?.located), '', ...askedLines(look, shown), ''];
         const first = look.screens[0];
         if (first !== undefined) lines.push('First screen:', ...indented(first.text));
-        const tail = [...warningLines(look), ...problemLines(look), ...noteLines(look)];
+        const tail = [...warningLines(look), ...design, ...problemLines(look), ...noteLines(look)];
         if (tail.length > 0) lines.push('', ...tail);
         return lines;
       };
@@ -571,7 +610,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (changed.leftBehind !== undefined) lines.push('', ...changed.leftBehind);
     if (changed.carried !== undefined) lines.push('', changed.carried);
     const body = (shown: boolean): string[] => (changed.definitionChanged ? [...lines, '', ...toldLines(changed.told, changed.toldUnknown, shown)] : lines);
-    return changedResult(name, replaced, changed.version, body, [...warningLines(changed.look), ...problemLines(changed.look)]);
+    return changedResult(name, replaced, changed.version, body, [...warningLines(changed.look), ...(await designLines(name, changed.look)), ...problemLines(changed.look)]);
   };
 
   const addAsset = async (args: Record<string, unknown>): Promise<CallToolResult> => {
@@ -640,7 +679,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       if (undone.languages !== undefined) lines.push(...undone.languages);
       if (undone.explanation !== undefined) lines.push('', 'The change in plain words:', undone.explanation);
       const body = (shown: boolean): string[] => [...lines, '', ...toldLines(undone.told, undone.toldUnknown, shown)];
-      return changedResult(name, replaced, undone.version, body, [...warningLines(undone.look), ...problemLines(undone.look)]);
+      return changedResult(name, replaced, undone.version, body, [...warningLines(undone.look), ...(await designLines(name, undone.look)), ...problemLines(undone.look)]);
     });
   };
 
@@ -711,6 +750,8 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const lines = [`"${name}" ${opened.started ? 'was started and runs' : 'runs'} at ${opened.url}`];
       if (!showsApps()) lines.push(`Give the person this address to open in their browser. ${opened.elsewhere === true ? ELSEWHERE_SENTENCE : 'It works while this server runs; after the server starts again, open_app gives a new one.'}`);
       if (opened.note !== undefined) lines.push(opened.note);
+      const missing = await designNotFound(name);
+      if (missing !== undefined) lines.push(designNotFoundSentence(missing.id, missing.version));
       if (opened.stopped.length > 0) lines.push(stoppedLine(opened.stopped));
       const shadow = await drafts.shadowOf(name);
       if (shadow !== undefined) lines.push(shadow);

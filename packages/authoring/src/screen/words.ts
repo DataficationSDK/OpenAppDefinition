@@ -26,15 +26,17 @@ export const DOWNLOADED = 'Downloaded. The file holds the app, not what you ente
  * in it answers, says so and why instead, since it will not open alone.
  * One saved without the tools whose app names a design system of its own
  * that the file does not hold says so after what the file holds
- * (`designNotHeldWords`), before the catalog sentence.
- * `name` is the app's name, for what to do instead.
+ * (`designNotHeldWords`), before the catalog sentence; when the tools said
+ * that they find that design system nowhere, it says that instead
+ * (`designNotFoundWords`), and sends the person nowhere, since no Download
+ * can put it in the file. `name` is the app's name, for what to do instead.
  */
-export function downloadedWords(holds: { included: number; designs?: number; catalogs?: readonly string[]; notCarried?: string; notHanded?: true; designNotHeld?: true }, name: unknown = ''): string {
+export function downloadedWords(holds: { included: number; designs?: number; catalogs?: readonly string[]; notCarried?: string; notHanded?: true; designNotHeld?: true; designNotFound?: string }, name: unknown = ''): string {
   if (holds.notCarried !== undefined) return `${DOWNLOADED} It does not hold the apps it includes, so it will not open alone: ${quotedReason(holds.notCarried)}.`;
   // Saved from the result's own data, in a chat that does not pass the page's calls to the tools: the page on this computer writes the one file.
   if (holds.notHanded === true) return `${DOWNLOADED} It does not hold the apps it includes, so it will not open alone: this chat cannot hand this page the apps it includes. For one file that holds them, ask in the chat to open ${quoted(name, MAX_NAME)} in your browser and download it there.`;
   const held = `Downloaded. The file holds ${fileHolds(holds.included, holds.designs ?? 0)}, not what you entered.`;
-  const line = holds.designNotHeld === true ? `${held} ${designNotHeldWords(name)}` : held;
+  const line = holds.designNotFound !== undefined ? `${held} ${designNotFoundWords(holds.designNotFound)}` : holds.designNotHeld === true ? `${held} ${designNotHeldWords(name)}` : held;
   const catalogs = catalogWords(holds.catalogs);
   return catalogs === '' ? line : `${line} ${catalogs}`;
 }
@@ -46,6 +48,17 @@ export function downloadedWords(holds: { included: number; designs?: number; cat
  */
 export function designNotHeldWords(name: unknown): string {
   return `It does not hold its design system, so it opens with the default look. For one file that holds it, ask in the chat to open ${quoted(name, MAX_NAME)} in your browser and download it there.`;
+}
+
+/**
+ * Said after what the file holds when the page wrote the file from the
+ * result's own data and the tools said that they find the design system
+ * the app names nowhere: its id in brackets, as the catalog sentence shows
+ * a catalog's, when it is given.
+ */
+export function designNotFoundWords(id: string): string {
+  const shown = cleanText(id, 120);
+  return `The design system the app names was not found${shown === '' ? '' : ` (${shown})`}, so the app opens with the default look.`;
 }
 
 /** A reason the tools gave, as one line without a closing period of its own. */

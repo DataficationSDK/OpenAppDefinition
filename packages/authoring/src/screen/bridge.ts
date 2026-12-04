@@ -471,6 +471,8 @@ interface SavedDocument {
   catalogs?: string[];
   /** Why the file does not carry the apps the app includes, as the tools said it. */
   notCarried?: string;
+  /** For a definition a result held whose app names a design system other than the format's own: whether the tools said the app as it runs finds it. */
+  designFound?: boolean;
 }
 
 /** What a saved file holds besides the app, for the line after Download. */
@@ -490,9 +492,49 @@ export interface SavedHolds {
   notHanded?: true;
   /**
    * True when the page saved the definition its result held, without the tools, and the app names a design system of its
-   * own (`uses.design`, not one of the format's own) that no copy in the file answers: the file opens in the default look.
+   * own (`uses.design`, not one of the format's own) that no copy in the file answers, and the result did not say that
+   * the tools find it nowhere: the file opens in the default look, and the Download of the app's page in the browser can put it in.
    */
   designNotHeld?: true;
+  /**
+   * Set in the place of `designNotHeld` when the result said that the tools find that design system nowhere: no
+   * Download can put it in the file. The design system's id, as the line shows it, or empty when it is not shown.
+   */
+  designNotFound?: string;
+}
+
+/** The longest id of a design system the line after Download shows. */
+export const MAX_SHOWN_DESIGN = 120;
+
+/**
+ * The id of the design system a definition's text names under the app's own `uses.design`, other than the format's
+ * own, when no copy in the text answers it, by the lookup core does among the copies of a file; undefined when it
+ * names none, one of the format's own, or one a copy answers.
+ */
+export function designUncarried(text: string): string | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch {
+    return undefined;
+  }
+  if (!isPlain(value)) return undefined;
+  const uses = value['uses'];
+  const ref = isPlain(uses) ? uses['design'] : undefined;
+  if (!isPlain(ref) || typeof ref['id'] !== 'string' || typeof ref['version'] !== 'string' || ref['id'].startsWith('org.openappdefinition.')) return undefined;
+  try {
+    return carriedCopies(value).design(ref['id'], ref['version']) === undefined ? ref['id'] : undefined;
+  } catch {
+    return ref['id'];
+  }
+}
+
+/**
+ * An id as the line after Download shows it: only one made of letters, digits, dots, hyphens and underscores, of at
+ * most `MAX_SHOWN_DESIGN` characters, so that no id can read as words of the page; empty for any other.
+ */
+export function shownDesignId(id: string): string {
+  return id.length <= MAX_SHOWN_DESIGN && /^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(id) ? id : '';
 }
 
 /**
@@ -500,21 +542,7 @@ export interface SavedHolds {
  * that no copy in the text answers, by the lookup core does among the copies of a file.
  */
 export function namesDesignUncarried(text: string): boolean {
-  let value: unknown;
-  try {
-    value = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
-  } catch {
-    return false;
-  }
-  if (!isPlain(value)) return false;
-  const uses = value['uses'];
-  const ref = isPlain(uses) ? uses['design'] : undefined;
-  if (!isPlain(ref) || typeof ref['id'] !== 'string' || typeof ref['version'] !== 'string' || ref['id'].startsWith('org.openappdefinition.')) return false;
-  try {
-    return carriedCopies(value).design(ref['id'], ref['version']) === undefined;
-  } catch {
-    return true;
-  }
+  return designUncarried(text) !== undefined;
 }
 
 /**
@@ -569,6 +597,17 @@ export function holdsOfText(text: string): { included: number; designs: number; 
     designs: entries.filter((c) => copyKind(c) === 'design').length,
     catalogs: catalogsUsed(value),
   };
+}
+
+/**
+ * What the line after Download says of the design system of a definition the page saved from its result: nothing
+ * when the file carries it or the app names none of its own; that the tools find it nowhere when the result said so;
+ * otherwise that the file does not hold it.
+ */
+function designHolds(doc: SavedDocument): { designNotHeld?: true; designNotFound?: string } {
+  const id = designUncarried(doc.text);
+  if (id === undefined) return {};
+  return doc.designFound === false ? { designNotFound: shownDesignId(id) } : { designNotHeld: true };
 }
 
 /** The longest reason the page takes for a file that does not carry the apps it includes. */
@@ -949,7 +988,10 @@ export function createBridge(options: BridgeOptions): Bridge {
     } catch {
       return undefined;
     }
-    return text.length <= MAX_DOCUMENT_CHARS ? { name, text } : undefined;
+    if (text.length > MAX_DOCUMENT_CHARS) return undefined;
+    // Older tools say nothing of the design system; the line after Download is then as it was.
+    const found = sc['designFound'];
+    return { name, text, ...(typeof found === 'boolean' ? { designFound: found } : {}) };
   }
 
   /**
@@ -1269,7 +1311,7 @@ export function createBridge(options: BridgeOptions): Bridge {
           ...(doc.notCarried === undefined ? {} : { notCarried: doc.notCarried }),
           ...(!viaTools && namesUncarried(doc.text) ? { notHanded: true as const } : {}),
           // The result's data holds no design system beside the definition: one the app names is in the file only when the file itself carries it.
-          ...(!viaTools && namesDesignUncarried(doc.text) ? { designNotHeld: true as const } : {}),
+          ...(viaTools ? {} : designHolds(doc)),
         };
         try {
           gathered?.();

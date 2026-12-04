@@ -16,7 +16,8 @@ import { MAX_DOCUMENT_BYTES, openDrafts } from '../src/drafts.ts';
 import { PageHandles } from '../src/page-handle.ts';
 import { MAX_SCREEN_CONTENT_CHARS } from '../src/server-screen.ts';
 import { CALLS_FILE } from '../src/server-journal.ts';
-import { HOST_ABILITIES, MAX_DOCUMENT_PART_CHARS, MAX_PAGE_CALLS, createPageTools } from '../src/server-page-tools.ts';
+import { DOCUMENT_PART_REST, HOST_ABILITIES, MAX_DOCUMENT_PART_CHARS, MAX_PAGE_CALLS, MAX_SHOWN_CATALOG, catalogsShown, createPageTools, documentPart, restChars, withinRest } from '../src/server-page-tools.ts';
+import type { DocumentFile } from '../src/server-page-tools.ts';
 import type { ScreenBuilder } from '../src/server-screen.ts';
 import { AGENT, tempRoot } from './drafts-fixtures.ts';
 import { DRAWS_SCREENS, connectedWith } from './server-helpers.ts';
@@ -82,6 +83,59 @@ test('the file comes exactly as stored, in parts that are each well within what 
   // `from` is 0 when it is left out, and a place past the end is refused.
   assert.equal((await s.tools.call('app_document', { key: s.key, handle: s.handle })).result.structuredContent!['from'], 0);
   assert.equal((await s.tools.call('app_document', { key: s.key, handle: s.handle, from: text.length + 1 })).result.isError, true);
+});
+
+test('the words beside a part keep to their room: a reason full of quotes with two catalog ids of 160 characters is shortened, the reason first and with an ellipsis, and the part\'s text never is', async (t) => {
+  const s = await standIn(t);
+  // A file whose first part fills its budget to the character: 32768 characters, the most a part holds, of which 6230 are quotes that JSON escapes.
+  const text = `${'"'.repeat(6230)}${'a'.repeat(120_000)}\n`;
+  const answer = async (file: Partial<DocumentFile>): Promise<Record<string, unknown>> => {
+    const tools = createPageTools({ road: { view: async () => ({ ok: true, state: 'asleep' }), states: () => 0, close: async () => {} } as unknown as AppRoad, handles: new PageHandles(s.drafts), documents: async () => ({ ok: true, text, digest: sha(text), version: '1.0.0', ...file }) as DocumentFile });
+    const r = await tools.call('app_document', { key: s.key, handle: s.handle, from: 0 });
+    assert.notEqual(r.result.isError, true);
+    return r.result.structuredContent!;
+  };
+  const fullText = documentPart(text, 0, MAX_DOCUMENT_PART_CHARS - DOCUMENT_PART_REST);
+  const head = { name: 'todo.oad.json', version: '1.0.0', digest: sha(text), total: text.length, from: 0 };
+  const twoIds = ['com.example.' + 'c'.repeat(200), 'com.example.' + 'd'.repeat(200), 'com.example.more'];
+  // The corner: a reason of the longest the tools give (300 characters), every one a quote, and two catalog ids cut at 160.
+  const quotes = '"'.repeat(300);
+  const asGiven = { ...catalogsShown(twoIds), notCarried: quotes };
+  assert.equal(JSON.stringify(fullText).length, MAX_DOCUMENT_PART_CHARS - DOCUMENT_PART_REST);
+  assert.ok(restChars(head, asGiven) > DOCUMENT_PART_REST, `as given, the words take ${restChars(head, asGiven)} characters besides the text`);
+  const unfitted = JSON.stringify({ oadApp: 1, ...head, text: fullText, more: true, ...asGiven }).length;
+  assert.ok(unfitted > MAX_DOCUMENT_PART_CHARS, `as given, the answer would take ${unfitted} characters`);
+  const corner = await answer({ notCarried: quotes, catalogs: twoIds });
+  assert.ok(JSON.stringify(corner).length <= MAX_DOCUMENT_PART_CHARS, `the answer takes ${JSON.stringify(corner).length} characters`);
+  assert.equal(corner['text'], fullText, 'the part\'s text is as long as it would be without the words');
+  assert.deepEqual(corner['catalogs'], catalogsShown(twoIds).catalogs, 'the catalogs are left as they are while the reason gives room');
+  assert.equal(corner['moreCatalogs'], 1);
+  const reason = corner['notCarried'] as string;
+  assert.ok(reason.endsWith('…') && quotes.startsWith(reason.slice(0, -1)) && reason.length > 100, reason);
+  // The room is counted with the longer of the two values of `more`, so an answer whose part has more after it takes a character less.
+  assert.equal(JSON.stringify(corner).length - JSON.stringify(corner['text']).length, restChars(head, withinRest(head, asGiven)) - 1);
+  assert.ok(restChars(head, withinRest(head, asGiven)) <= DOCUMENT_PART_REST);
+  assert.ok(restChars(head, { ...asGiven, notCarried: `${reason.slice(0, -1)}"…` }) > DOCUMENT_PART_REST, 'as much of the reason as fits');
+
+  // Ids full of quotes and a version of 40 quotes, the longest the tools give: the reason gives the room, and the answer still fits.
+  const quotedIds = ['"'.repeat(MAX_SHOWN_CATALOG + 40), '\\'.repeat(MAX_SHOWN_CATALOG + 40)];
+  const worst = await answer({ notCarried: quotes, catalogs: quotedIds, version: '"'.repeat(40) });
+  assert.ok(JSON.stringify(worst).length <= MAX_DOCUMENT_PART_CHARS, `the answer takes ${JSON.stringify(worst).length} characters`);
+  assert.equal(worst['text'], fullText);
+  assert.ok((worst['notCarried'] as string).endsWith('…'));
+  assert.deepEqual(worst['catalogs'], catalogsShown(quotedIds).catalogs);
+  // Only when one character of the reason leaves no room are the ids shortened too, each to the same length.
+  const wide = { ...head, version: '"'.repeat(200) };
+  const both = withinRest(wide, { catalogs: catalogsShown(quotedIds).catalogs!, notCarried: quotes });
+  assert.ok(restChars(wide, both) <= DOCUMENT_PART_REST, `${restChars(wide, both)} characters`);
+  assert.equal(both.notCarried, '"…');
+  assert.ok(both.catalogs.every((c) => c.endsWith('…') && c.length > 10 && c.length < MAX_SHOWN_CATALOG), both.catalogs.join(' | '));
+
+  // An ordinary reason fits as the tools gave it, and nothing is cut.
+  const plain = 'the apps it includes could not be put in the file';
+  const ordinary = await answer({ notCarried: plain, catalogs: twoIds });
+  assert.equal(ordinary['notCarried'], plain);
+  assert.deepEqual(ordinary['catalogs'], catalogsShown(twoIds).catalogs);
 });
 
 test('a file changed between two parts gives the next part with its new digest, version and length, so the page can tell; nothing is written and nothing is started', async (t) => {

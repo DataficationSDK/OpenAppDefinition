@@ -363,6 +363,25 @@ export function warningLines(result: LookResult): string[] {
   return lines;
 }
 
+/** A design system as a result names it to the model: its id and the version range the app gives, each cleaned and cut. */
+function designWords(id: string, version: string): string {
+  return `${terminalText(id, 120)} ${terminalText(version, 40)}`;
+}
+
+/**
+ * What a result that created or changed an app says when the app names a
+ * design system these tools find nowhere: which one, that the app is shown
+ * with the default look, and the two ways to give it its own.
+ */
+export function designNotFoundLines(id: string, version: string): string[] {
+  return [`The app names the design system ${designWords(id, version)} under uses.design, and these tools find it nowhere, so the app is shown with the default look. To give it its own look, carry that design system in the app's included list, or name in uses.design one that exists.`];
+}
+
+/** What `open_app` says of an app that names a design system these tools find nowhere. */
+export function designNotFoundSentence(id: string, version: string): string {
+  return `It names the design system ${designWords(id, version)}, which these tools find nowhere, so it is shown with the default look.`;
+}
+
 export function noteLines(result: LookResult): string[] {
   if (result.notes.length === 0) return [];
   return ['Notes:', ...result.notes.slice(0, 20).map((n) => `- ${terminalText(n, 800)}`)];

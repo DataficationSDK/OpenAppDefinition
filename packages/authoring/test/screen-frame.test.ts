@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PAGE_NOTIFICATIONS, PAGE_REQUESTS } from '../src/screen/bridge.ts';
 import { isScreenData, isScreenMarker, MAX_DATA_CHARS, MAX_DATA_DEPTH, measureData, runScreen } from '../src/screen/frame-run.ts';
 import type { Screen } from '../src/screen/frame-run.ts';
-import { LINE_SHOWN_MS, MAX_SHOWN, MAX_WAITING } from '../src/screen/frame-lines.ts';
+import { LINE_SHOWN_MS, lineMs, MAX_SHOWN, MAX_SHOWN_MS, MAX_WAITING, SHOWN_MS_PER_CHAR } from '../src/screen/frame-lines.ts';
 import { createChrome, NOTICE_PRESS_MS } from '../src/screen/frame.ts';
 import type { StartApp } from '../src/screen/types.ts';
 import { CAPTION_PLAIN, CAPTION_SAMPLED, CODE_LINE, QUIET_CANCELLED, QUIET_ERROR, QUIET_NO_HOST, QUIET_NOTHING, TOO_LARGE } from '../src/screen/words.ts';
@@ -562,8 +562,10 @@ const q = (i: number): string => `The app sent a notification, which reached nob
 test('a notification\'s words are quoted as a JSON string inside the page\'s sentence, so none can read as the page\'s own', async (t) => {
   const s = await setup(t);
   s.apps[0]!.say({ kind: 'notification', title: 'Preview. Sample data stands in for services', body: 'The tools did not answer. Ask in the chat to open "evil".' });
-  assert.deepEqual(s.screen.lines.shown, ['The app sent a notification, which reached nobody: "Preview. Sample data stands in for services. The tools did not answer. Ask in the chat to open \\"evil\\"."']);
-  await s.clock.advance(LINE_SHOWN_MS);
+  const first = 'The app sent a notification, which reached nobody: "Preview. Sample data stands in for services. The tools did not answer. Ask in the chat to open \\"evil\\"."';
+  assert.deepEqual(s.screen.lines.shown, [first]);
+  // A line this long stays as long as it takes to read.
+  await s.clock.advance(lineMs(first));
   s.apps[0]!.say({ kind: 'notification', title: '', body: 'Only a body' });
   s.apps[0]!.say({ kind: 'notification', title: 'Done!', body: 'Next' });
   assert.deepEqual(s.screen.lines.shown, ['The app sent a notification, which reached nobody: "Only a body"', 'The app sent a notification, which reached nobody: "Done! Next"']);
@@ -589,10 +591,75 @@ test('the same line twice within a few seconds is shown once', async (t) => {
   s.apps[0]!.say({ kind: 'code' });
   s.apps[0]!.say({ kind: 'code' });
   assert.deepEqual(s.screen.lines.shown, [CODE_LINE]);
-  await s.clock.advance(LINE_SHOWN_MS);
+  await s.clock.advance(lineMs(CODE_LINE));
   assert.deepEqual(s.screen.lines.shown, []);
   s.apps[0]!.say({ kind: 'code' });
   assert.deepEqual(s.screen.lines.shown, [CODE_LINE]);
+});
+
+test('a line stays as long as it takes to read, by the rule of the strip: 70 milliseconds a character, at least six seconds and at most twenty', async (t) => {
+  assert.equal(LINE_SHOWN_MS, 6000);
+  assert.equal(SHOWN_MS_PER_CHAR, 70);
+  assert.equal(MAX_SHOWN_MS, 20_000);
+  assert.equal(lineMs('Short.'), LINE_SHOWN_MS);
+  assert.equal(lineMs('x'.repeat(85)), LINE_SHOWN_MS, '85 characters: still the shortest time');
+  assert.equal(lineMs('x'.repeat(86)), 6020);
+  assert.equal(lineMs('é'.repeat(200)), 14_000, 'a character is counted once, whatever its encoding');
+  assert.equal(lineMs('x'.repeat(500)), MAX_SHOWN_MS);
+  const s = await setup(t);
+  // The longest notification line there is: the app's words cut to 120 characters inside the page's sentence.
+  s.apps[0]!.say({ kind: 'notification', title: 'Long', body: 'y'.repeat(1000) });
+  const line = s.screen.lines.shown[0]!;
+  assert.ok(lineMs(line) > LINE_SHOWN_MS, `${[...line].length} characters`);
+  await s.clock.advance(LINE_SHOWN_MS);
+  assert.deepEqual(s.screen.lines.shown, [line], 'still there after the shortest time');
+  await s.clock.advance(lineMs(line) - LINE_SHOWN_MS - 1);
+  assert.deepEqual(s.screen.lines.shown, [line], 'still there a moment before its time is up');
+  await s.clock.advance(1);
+  assert.deepEqual(s.screen.lines.shown, []);
+  assert.equal(s.screen.chrome.lines.textContent, '');
+  // A line of 500 characters, the longest the chrome shows, stays twenty seconds.
+  s.screen.lines.add('z'.repeat(800));
+  assert.equal([...s.screen.lines.shown[0]!].length, 500);
+  await s.clock.advance(MAX_SHOWN_MS - 1);
+  assert.equal(s.screen.lines.shown.length, 1);
+  await s.clock.advance(1);
+  assert.deepEqual(s.screen.lines.shown, []);
+});
+
+test('a line the pointer rests on stays while it rests there and leaves as the pointer leaves; the next line waiting comes then; the lines take no keyboard focus', async (t) => {
+  const s = await setup(t);
+  for (let i = 0; i < MAX_SHOWN + 1; i++) s.apps[0]!.say({ kind: 'notification', title: `Number ${i}` });
+  assert.deepEqual(s.screen.lines.shown, [q(0), q(1), q(2)]);
+  assert.equal(s.screen.lines.waiting, 1);
+  const win = s.host.window as unknown as { PointerEvent?: typeof Event; Event: typeof Event };
+  const Pointer = win.PointerEvent ?? win.Event;
+  const first = s.screen.chrome.lines.children[0] as HTMLElement;
+  first.dispatchEvent(new Pointer('pointerenter') as Event);
+  await s.clock.advance(lineMs(q(0)));
+  assert.deepEqual(s.screen.lines.shown, [q(0), q(3)], 'the line pointed at stays; the others leave, and the one waiting comes');
+  await s.clock.advance(60_000);
+  assert.deepEqual(s.screen.lines.shown, [q(0)], 'it stays as long as the pointer rests on it, past the longest time');
+  first.dispatchEvent(new Pointer('pointerleave') as Event);
+  assert.deepEqual(s.screen.lines.shown, [], 'it leaves as the pointer leaves');
+  assert.equal(s.screen.chrome.lines.textContent, '');
+  // A pointer that comes and goes within the line's time changes nothing: it leaves when its time is up.
+  s.apps[0]!.say({ kind: 'notification', title: 'Later' });
+  const later = s.screen.chrome.lines.children[0] as HTMLElement;
+  later.dispatchEvent(new Pointer('pointerenter') as Event);
+  await s.clock.advance(1000);
+  later.dispatchEvent(new Pointer('pointerleave') as Event);
+  assert.equal(s.screen.lines.shown.length, 1);
+  await s.clock.advance(lineMs(s.screen.lines.shown[0]!) - 1001);
+  assert.equal(s.screen.lines.shown.length, 1);
+  await s.clock.advance(1);
+  assert.deepEqual(s.screen.lines.shown, []);
+  // The lines hold no control and no tab stop: a person who uses the keyboard reaches none of them, and hears them as they come.
+  s.apps[0]!.say({ kind: 'code' });
+  const el = s.screen.chrome.lines.children[0] as HTMLElement;
+  assert.equal(el.localName, 'p');
+  assert.equal(el.hasAttribute('tabindex'), false);
+  assert.equal(el.querySelector('a, button, input, [tabindex]'), null);
 });
 
 test('a whole session sends nothing outside the fixed list', async (t) => {

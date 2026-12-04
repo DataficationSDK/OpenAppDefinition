@@ -5,13 +5,19 @@
  * carries. When the tools write the file, a design system they find is
  * carried and said, and one found nowhere is neither carried nor said. When
  * the page writes the file from the result's own data, the line says when
- * the file does not hold the app's design system. Each line stays in the
+ * the file does not hold the app's design system, and for one the tools
+ * find nowhere, that it was not found, with no errand that cannot help.
+ * A design system in a file directly in the draft's own folder is found
+ * where the app runs, so the line sends the person to the browser, whose
+ * Download holds it; the file the tools write for the frame does not.
+ * Each line stays in the
  * strip as long as it takes to read, measured in the frame, also while
  * another frame of the conversation says its own. Through a real process of
  * the tools. Runs only when OAD_CHROME holds the path of a Chrome binary.
  * With OAD_PICTURES set to a folder, the strip with the line about the
  * design system is kept there as pictures, light and dark, at the width the
- * chat gives the frame and at 390.
+ * chat gives the frame and at 390, for one the tools find and for one found
+ * nowhere.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -105,18 +111,26 @@ test('Download of an app with a design system of its own: carried and said by th
     styled: styledAs(link('com.example.styled'), { id: 'com.example.gridsketch.colours', version: '^1.0.0' }),
     lost: styledAs(link('com.example.lost'), { id: 'com.example.lost-look', version: '^1.0.0' }),
     kept: { ...styledAs(link('com.example.kept'), { id: 'com.example.gridsketch.colours', version: '^1.0.0' }), included: [design] },
+    beside: styledAs(link('com.example.beside'), { id: 'com.example.beside-look', version: '^1.0.0' }),
   };
   for (const [name, app] of Object.entries(apps)) put(drafts, name, app);
+  // The person keeps this one's design system in a file beside its definition, where the host reads it.
+  writeFileSync(join(drafts, 'beside', 'look.oaddesign.json'), `${JSON.stringify({ ...design, id: 'com.example.beside-look' }, null, 2)}\n`);
   const served = await startServer('carried-design', drafts);
   const notHeld = (name: string): string => `Downloaded. The file holds the app, not what you entered. It does not hold its design system, so it opens with the default look. For one file that holds it, ask in the chat to open "${name}" in your browser and download it there.`;
   const byTools: Record<string, string> = {
     styled: 'Downloaded. The file holds the app and its design system, not what you entered.',
     lost: DOWNLOADED,
+    // The tools' file for the frame does not carry a design system kept beside the draft's definition.
+    beside: DOWNLOADED,
   };
   const fromResult: Record<string, string> = {
     styled: notHeld('styled'),
-    lost: notHeld('lost'),
+    // The tools said they find this one nowhere: no Download can put it in the file, so the line sends the person nowhere.
+    lost: 'Downloaded. The file holds the app, not what you entered. The design system the app names was not found (com.example.lost-look), so the app opens with the default look.',
     kept: 'Downloaded. The file holds the app and its design system, not what you entered.',
+    // Found where the app runs: the browser's Download holds it, so the advice helps.
+    beside: notHeld('beside'),
   };
   // The tools' file: what core's writer gives for the draft with the design systems of the catalogs folder.
   const registry = new MemoryRegistry();
@@ -168,6 +182,7 @@ test('Download of an app with a design system of its own: carried and said by th
     }
     for (const [name, line] of Object.entries(fromResult)) {
       const opened = await served.call('open_app', { name });
+      assert.equal(opened.structuredContent?.['designFound'], name === 'lost' ? false : true, `${name}: whether the tools find its design system`);
       const f = await page.draw({ tool: 'open_app', args: { name }, result: opened }, { capabilities: noTools });
       await page.onTop(`document.querySelectorAll('iframe')[${f.index}].scrollIntoView({ block: 'start' })`);
       await f.waitText(DOWNLOAD_BUTTON, 40_000);
@@ -175,6 +190,12 @@ test('Download of an app with a design system of its own: carried and said by th
       t.diagnostic(`from the result alone, ${name}: the frame ${shown.includes(BEYOND_LINE) ? 'shows the line for an app beyond the built-in documents' : 'draws the app'}`);
       // The result's data holds no design system beside the definition: the page draws the app only when its own file carries it.
       assert.equal(shown.includes(BEYOND_LINE), name !== 'kept', `${name}: ${shown.slice(0, 300)}`);
+      if (name === 'beside') {
+        // Following the advice: the Download of the app's page in the browser gives a file that holds the design system.
+        const address = (opened.structuredContent?.['address'] as string | undefined) ?? '';
+        const browserFile = JSON.parse(await (await fetch(`${address}download`)).text()) as App;
+        assert.deepEqual((browserFile['included'] as App[]).map((d) => d['id']), ['com.example.beside-look']);
+      }
       await watch(f);
       const file = await download(f, line, () => page.settle());
       const held = await heldFor(f, line);
@@ -234,6 +255,8 @@ test('pictures of the strip with the line about the design system, light and dar
   t.after(endAll);
   copyFileSync(join(EXAMPLES, DESIGN_FILE), join(drafts, 'catalogs', DESIGN_FILE));
   put(drafts, 'styled', styledAs(link('com.example.styled'), { id: 'com.example.gridsketch.colours', version: '^1.0.0' }));
+  put(drafts, 'lost', styledAs(link('com.example.lost'), { id: 'com.example.lost-look', version: '^1.0.0' }));
+  const lostLine = 'Downloaded. The file holds the app, not what you entered. The design system the app names was not found (com.example.lost-look), so the app opens with the default look.';
   const served = await startServer('strip-pictures', drafts);
   const longLine = 'Downloaded. The file holds the app, not what you entered. It does not hold its design system, so it opens with the default look. For one file that holds it, ask in the chat to open "styled" in your browser and download it there.';
   const { serverTools: _none, ...noTools } = HOST_CAPABILITIES;
@@ -241,22 +264,25 @@ test('pictures of the strip with the line about the design system, light and dar
     const page = await chat.conversation(served);
     if (PICTURES !== undefined) {
       mkdirSync(PICTURES, { recursive: true });
-      const pictures = async (conv: typeof page, mode: string): Promise<void> => {
-        const opened = await served.call('open_app', { name: 'styled' });
-        const f = await conv.draw({ tool: 'open_app', args: { name: 'styled' }, result: opened }, { capabilities: noTools });
+      const pictures = async (conv: typeof page, mode: string, name: string, line: string, prefix: string): Promise<void> => {
+        const opened = await served.call('open_app', { name });
+        const f = await conv.draw({ tool: 'open_app', args: { name }, result: opened }, { capabilities: noTools });
         await conv.onTop(`document.querySelectorAll('iframe')[${f.index}].scrollIntoView({ block: 'start' })`);
         await f.waitText(DOWNLOAD_BUTTON, 40_000);
-        await download(f, longLine, () => conv.settle());
+        await download(f, line, () => conv.settle());
         await conv.settle();
-        writeFileSync(join(PICTURES, `design-not-held-${mode}-735.png`), await chat.screenshot());
+        writeFileSync(join(PICTURES, `${prefix}-${mode}-735.png`), await chat.screenshot());
         await conv.onTop(`(() => { const f = document.querySelectorAll('iframe')[${f.index}]; f.style.width = '390px'; })()`);
         await conv.settle();
-        await download(f, longLine, () => conv.settle());
+        await download(f, line, () => conv.settle());
         await conv.settle();
-        writeFileSync(join(PICTURES, `design-not-held-${mode}-390.png`), await chat.screenshot());
+        writeFileSync(join(PICTURES, `${prefix}-${mode}-390.png`), await chat.screenshot());
       };
-      await pictures(page, 'light');
-      await pictures(await chat.conversation(served, { context: { theme: 'dark' } }), 'dark');
+      await pictures(page, 'light', 'styled', longLine, 'design-not-held');
+      const dark = await chat.conversation(served, { context: { theme: 'dark' } });
+      await pictures(dark, 'dark', 'styled', longLine, 'design-not-held');
+      await pictures(await chat.conversation(served), 'light', 'lost', lostLine, 'design-not-found');
+      await pictures(await chat.conversation(served, { context: { theme: 'dark' } }), 'dark', 'lost', lostLine, 'design-not-found');
     }
     assert.deepEqual(page.errors(), []);
   });

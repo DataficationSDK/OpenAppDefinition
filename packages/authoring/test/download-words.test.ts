@@ -14,8 +14,9 @@ import { fileURLToPath } from 'node:url';
 import { catalogWords, downloadWords } from '@openappdefinition/web';
 import { catalogsShown, MAX_SHOWN_CATALOG } from '../src/server-page-tools.ts';
 import { catalogsOfAnswer, holdsOfText } from '../src/screen/bridge.ts';
-import { MAX_SAID_MS, SAID_MS, saidMs } from '../src/screen/frame-run.ts';
-import { DOWNLOADED, NOT_DOWNLOADED, designNotHeldWords, downloadedWithout, downloadedWords } from '../src/screen/words.ts';
+import { MAX_SAID_MS, SAID_MS, SAID_MS_PER_CHAR, saidMs } from '../src/screen/frame-run.ts';
+import { lineMs, MAX_SHOWN_MS, SHOWN_MS_PER_CHAR, shownMs } from '../src/screen/frame-lines.ts';
+import { DOWNLOADED, NOT_DOWNLOADED, designNotFoundWords, designNotHeldWords, downloadedWithout, downloadedWords } from '../src/screen/words.ts';
 import { tempDrafts } from './drafts-fixtures.ts';
 import { link } from './drafts-parts-fixtures.ts';
 
@@ -227,4 +228,32 @@ test('a file saved without the tools whose app names a design system the file do
   assert.equal(downloadedWords({ included: 0, catalogs: ['com.example.finance'], notHanded: true, designNotHeld: true }, 'trip'), notHanded);
   // Without the mark, nothing is added.
   assert.equal(downloadedWords({ included: 0 }, 'trip'), DOWNLOADED);
+});
+
+test('the strip and the lines above it are timed by one rule, each with its own shortest time', () => {
+  assert.equal(SAID_MS_PER_CHAR, SHOWN_MS_PER_CHAR);
+  assert.equal(MAX_SAID_MS, MAX_SHOWN_MS);
+  for (const n of [0, 1, 71, 72, 85, 86, 100, 285, 286, 1000]) {
+    const text = 'x'.repeat(n);
+    assert.equal(saidMs(text), shownMs(text, SAID_MS), `${n} characters in the strip`);
+    assert.equal(lineMs(text), shownMs(text, 6000), `${n} characters above it`);
+  }
+  // Between the two shortest times a line above the strip stays longer than the same words in the strip.
+  assert.equal(saidMs('x'.repeat(80)), 5600);
+  assert.equal(lineMs('x'.repeat(80)), 6000);
+  assert.equal(saidMs('x'.repeat(286)), MAX_SAID_MS);
+  assert.equal(lineMs('x'.repeat(286)), MAX_SHOWN_MS);
+});
+
+test('the words for a design system found nowhere: its id in brackets as the catalog sentence shows one, the default look, and nothing to do that cannot help', () => {
+  assert.equal(designNotFoundWords('com.example.look'), 'The design system the app names was not found (com.example.look), so the app opens with the default look.');
+  assert.equal(designNotFoundWords(''), 'The design system the app names was not found, so the app opens with the default look.');
+  const line = downloadedWords({ included: 0, designNotFound: 'com.example.look' }, 'tasks');
+  assert.equal(line, 'Downloaded. The file holds the app, not what you entered. The design system the app names was not found (com.example.look), so the app opens with the default look.');
+  assert.doesNotMatch(line, /ask in the chat|browser|download it there/iu);
+  assert.equal(saidMs(line), [...line].length * 70);
+  // It takes the place of the line for a design system the file does not hold, and the catalog sentence still follows.
+  assert.equal(downloadedWords({ included: 0, designNotHeld: true, designNotFound: 'com.example.look', catalogs: ['com.example.finance'] }, 'tasks'), `${line} It opens where the catalog it uses is at hand (com.example.finance): no file carries a catalog.`);
+  // A file that will not open alone keeps that line, word for word.
+  assert.match(downloadedWords({ included: 0, notHanded: true, designNotFound: 'com.example.look' }, 'tasks'), /will not open alone: this chat cannot hand this page the apps it includes/u);
 });
