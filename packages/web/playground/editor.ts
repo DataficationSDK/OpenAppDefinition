@@ -61,6 +61,8 @@ export class Editor {
   private lines: string[] = [''];
   private starts: number[] = [0];
   private marks: LineMark[] = [];
+  /** Lines (from 0) a change made for the visitor rewrote, marked with the highlighter until the text is set again. */
+  private changedLines = new Set<number>();
   private frame = 0;
   private escaped = false;
   private readonly spent: number[] = [];
@@ -86,7 +88,7 @@ export class Editor {
     this.gutterInner = h('div', { class: 'oadpg-gutter-inner' });
     this.gutter = h('div', { class: 'oadpg-gutter', attrs: { 'aria-hidden': 'true' } }, this.gutterInner);
     this.element = h('div', { class: 'oadpg-editor' }, this.gutter, h('div', { class: 'oadpg-code' }, this.marksLayer, this.layer, this.textarea));
-    this.textarea.addEventListener('input', () => this.changed());
+    this.textarea.addEventListener('input', () => this.edited());
     this.textarea.addEventListener('scroll', () => this.schedule());
     this.textarea.addEventListener('keydown', (ev) => this.key(ev));
     const Observer = (e.document.defaultView as (Window & typeof globalThis) | null)?.ResizeObserver;
@@ -105,6 +107,7 @@ export class Editor {
     this.textarea.scrollTop = 0;
     this.textarea.scrollLeft = 0;
     this.marks = [];
+    this.changedLines = new Set();
     this.reread();
     this.render();
   }
@@ -119,6 +122,17 @@ export class Editor {
     ta.scrollTop = 0;
   }
 
+  /** Marks these lines (from 0) with the highlighter, as lines a change made for the visitor rewrote; an empty list takes the marks away. */
+  setChanged(lines: readonly number[]): void {
+    this.changedLines = new Set(lines);
+    this.render();
+  }
+
+  /** The lines (from 0) marked as changed. */
+  changed(): number[] {
+    return [...this.changedLines].sort((a, b) => a - b);
+  }
+
   /** Shows these lines marked. */
   setMarks(marks: LineMark[]): void {
     this.marks = marks;
@@ -130,7 +144,8 @@ export class Editor {
     const ta = this.textarea;
     const at = Math.max(0, Math.min(offset, ta.value.length));
     const to = Math.max(at, Math.min(end, ta.value.length));
-    ta.focus();
+    // The editor scrolls itself to the line; the page around it stays where it is.
+    ta.focus({ preventScroll: true });
     ta.setSelectionRange(at, to);
     const { line, column } = placeOf(this.starts, at);
     ta.scrollTop = Math.max(0, PAD_TOP + line * LINE_HEIGHT - ta.clientHeight / 2 + LINE_HEIGHT / 2);
@@ -165,7 +180,7 @@ export class Editor {
    * next frame, so that the input handler never makes the browser lay out
    * the text area before it would anyway.
    */
-  private changed(): void {
+  private edited(): void {
     const t0 = performance.now();
     this.reread();
     this.spent.push(performance.now() - t0);
@@ -229,13 +244,19 @@ export class Editor {
       const tokens = lineTokens(line.length > 4000 ? line.slice(0, 4000) : line);
       const spans = tokens.map((t) => (CLASS[t.kind] === null ? t.text : h('span', { class: CLASS[t.kind] as string }, t.text)));
       code.push(h('span', { class: 'oadpg-line' }, ...spans, '\n'));
-      numbers.push(h('span', { class: 'oadpg-num' }, String(i + 1)));
+      numbers.push(h('span', { class: this.changedLines.has(i) ? ['oadpg-num', 'oadpg-num--changed'] : 'oadpg-num' }, String(i + 1)));
     }
     this.layer.replaceChildren(...code);
     this.layer.style.transform = shift;
     this.gutterInner.replaceChildren(...numbers);
     this.gutterInner.style.transform = `translateY(${PAD_TOP + first * LINE_HEIGHT - top}px)`;
     const bands: Node[] = [];
+    for (const line of this.changedLines) {
+      if (line < first || line >= last) continue;
+      const band = h('span', { class: ['oadpg-band', 'oadpg-band--changed'] });
+      band.style.transform = `translateY(${PAD_TOP + line * LINE_HEIGHT - top}px)`;
+      bands.push(band);
+    }
     for (const m of this.marks) {
       if (m.line < first || m.line >= last) continue;
       const band = h('span', { class: ['oadpg-band', `oadpg-band--${m.tone}`] });
@@ -261,7 +282,7 @@ export class Editor {
     const ta = this.textarea;
     const start = ta.selectionStart;
     ta.setRangeText(text, start, ta.selectionEnd, 'end');
-    this.changed();
+    this.edited();
     return true;
   }
 

@@ -34,7 +34,10 @@ import type { SamplePerson } from './samples.ts';
 
 /** What the build writes for one sample: `examples/<name>.json`. */
 interface SampleFile {
-  definition: unknown;
+  /** The definition's own text, as its file in the repository has it. */
+  text?: string;
+  /** The definition itself, for a sample that has no text (a document of the visitor's own has neither). */
+  definition?: unknown;
   sample: Record<string, Record<string, unknown>>;
   /** Files of `examples/documents/` this sample's registry needs. */
   documents: string[];
@@ -43,6 +46,8 @@ interface SampleFile {
 /** A sample as the page uses it: its definition, its sample data and the registry its definition is checked against. */
 export interface Sample {
   name: string;
+  /** The definition's own text, as its file has it; empty for a document of the visitor's own. */
+  text: string;
   definition: unknown;
   sample: Record<string, Record<string, unknown>>;
   registry: MemoryRegistry;
@@ -88,7 +93,8 @@ export async function loadSample(name: string, early?: Promise<unknown>): Promis
     }),
   );
   for (const d of docs) registry.tryAdd(d);
-  return { name, definition: file.definition, sample: file.sample ?? {}, registry, documents: docs };
+  const text = typeof file.text === 'string' ? file.text : '';
+  return { name, text, definition: text === '' ? (file.definition ?? null) : JSON.parse(text), sample: file.sample ?? {}, registry, documents: docs };
 }
 
 /**

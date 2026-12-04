@@ -79,21 +79,21 @@ async function running(b: Browser): Promise<void> {
   await b.waitFor('the app', "window.__pg.state() === 'ready'", 20_000);
 }
 
-test('the entry is first in the list; choosing it shows an empty editor and the invitation, and the address says own and nothing more', { skip: SKIP }, async () => {
+test('Paste your own is in the row over the app; choosing it shows an empty editor and the invitation, and the address says own and nothing more', { skip: SKIP }, async () => {
   const b = browser as Browser;
   b.problems.length = 0;
   b.reports.length = 0;
   await b.size(1440, 900);
   await b.open(`${server?.origin}/site/?example=component-gallery`);
   await running(b);
-  const first = (await b.value(`(() => { const rail = window.__pg.ui().querySelector('.oadpg > .oadpg-rail'); const a = rail.querySelector('a'); return [a.dataset.sample, a.querySelector('.oadpg-sample-name').textContent, a.compareDocumentPosition(rail.querySelector('.oadpg-samples')) & Node.DOCUMENT_POSITION_FOLLOWING ? 'above the samples' : 'not above']; })()`)) as string[];
-  assert.deepEqual(first, ['own', 'Your own document', 'above the samples'], 'the entry for a document of one’s own heads the list, above the samples');
-  await b.press('Your own document', "window.__pg.ui().querySelector('.oadpg-rail [data-sample=own]')");
+  const place = (await b.value(`(() => { const ui = window.__pg.ui(); const b = ui.querySelector('.oadpg-own-button'); return [b.textContent, !!b.closest('.oadpg-picker'), b.getAttribute('aria-pressed')]; })()`)) as string[];
+  assert.deepEqual(place, ['Paste your own', true, 'false'], 'the way in for a document of one’s own is in the row over the app, one press away');
+  await b.press('Paste your own', "window.__pg.ui().querySelector('.oadpg-own-button')");
   await b.waitFor('the invitation', "window.__pg.state() === 'invite'", 20_000);
   assert.equal(await b.value('location.search'), '?example=own');
   assert.equal(await b.value('window.__pg.editor().value'), '', 'the editor is empty');
   const invite = (await b.value(`(() => { const ui = window.__pg.ui(); const i = ui.querySelector('.oadpg-invite'); const f = ui.querySelector('.oadpg-file-input'); const label = f.closest('label'); return { shown: window.__pg.visible(i), frames: window.__pg.visible(ui.querySelector('.oadpg-frames')), name: i.getAttribute('aria-labelledby') && ui.getElementById(i.getAttribute('aria-labelledby')).textContent, file: f.type, fileName: label.textContent.trim(), reachable: f.tabIndex >= 0 && !f.disabled, undo: window.__pg.visible(ui.querySelector('[aria-label="Undo to the sample"]')) }; })()`)) as Record<string, unknown>;
-  assert.deepEqual(invite, { shown: true, frames: false, name: 'Run a document of your own', file: 'file', fileName: 'Choose a file', reachable: true, undo: false });
+  assert.deepEqual(invite, { shown: true, frames: false, name: 'Run a document your assistant wrote', file: 'file', fileName: 'Choose a file', reachable: true, undo: false });
   assert.match(await checked(b, 'empty'), /Waiting for a document/);
   await b.value('history.back()');
   await b.waitFor('the gallery again', "/Component gallery/.test(window.__pg.ui().querySelector('.oadpg-current-name').textContent) && window.__pg.state() === 'ready'", 30_000);
@@ -126,9 +126,9 @@ test('pasted, failing, its findings copied as text, corrected and running, kept 
   assert.match(String(await b.value('window.__pg.appText()')), /Hello from my own document/);
   assert.equal(await b.value('window.__pg.visible(window.__pg.ui().querySelector(".oadpg-invite"))'), false, 'the app stands where the invitation was');
   // Leave for a sample and come back: the document is still there and runs again.
-  await b.press('Trip savings', "window.__pg.ui().querySelector('.oadpg-rail [data-sample=trip-savings]')");
+  await b.press('Trip savings', "window.__pg.ui().querySelector('.oadpg-row [data-sample=trip-savings]')");
   await running(b);
-  await b.press('Your own document', "window.__pg.ui().querySelector('.oadpg-rail [data-sample=own]')");
+  await b.press('Paste your own', "window.__pg.ui().querySelector('.oadpg-own-button')");
   await b.waitFor('the document again', "window.__pg.state() === 'ready'", 20_000);
   assert.equal(await b.value('window.__pg.editor().value'), GOOD);
   assert.match(String(await b.value('window.__pg.appText()')), /Hello from my own document/);
@@ -197,7 +197,7 @@ test('hostile documents reach nothing outside the app’s window and keep the pa
   const seen = (await b.value(`(() => { const r = window.__pg.appRoot(); const d = window.__pg.frames()[0].contentDocument; return { text: r.textContent.includes('<script>'), elements: r.querySelectorAll('img[onerror], script, a[href^="javascript"]').length + d.querySelectorAll('img, script:not([src]), a[href^="javascript"]').length, pwned: window.__pwned === undefined ? 'no' : 'yes', bar: window.__pg.ui().querySelector('.oadpg-current-name').textContent }; })()`)) as Record<string, unknown>;
   assert.deepEqual(seen, { text: true, elements: 0, pwned: 'no', bar: 'Your own document' });
   // Code that never ends: the code worker's time limit ends it; the app and the page go on.
-  const game = (JSON.parse(readFileSync(join(dir, 'examples/word-game.json'), 'utf8')) as { definition: { code: { findWords: { source: string } } } }).definition;
+  const game = JSON.parse((JSON.parse(readFileSync(join(dir, 'examples/word-game.json'), 'utf8')) as { text: string }).text) as { code: { findWords: { source: string } } };
   game.code.findWords.source = 'export default function () { for (;;) {} }';
   await paste(b, JSON.stringify(game, null, 2));
   await checked(b, /passes|warnings/);

@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { Browser, CHROME, SKIP, buildInto, elsewhere, serve, until } from './playground-browser.ts';
 import type { Served } from './playground-browser.ts';
 import { pkg } from './helpers.ts';
-import { SAMPLE_ORDER } from '../playground/samples.ts';
+import { SAMPLE_GROUPS, SAMPLE_ORDER, SAMPLE_ROW, SAMPLE_WORDS } from '../playground/samples.ts';
 
 let dir = '';
 let server: Served | undefined;
@@ -35,22 +35,31 @@ after(async () => {
   if (dir !== '') rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
-test('the list holds every sample, the most telling first, each with its name and a line', { skip: SKIP }, async () => {
+test('the row offers four samples and the full list every sample offered, in groups, with the count computed; the component gallery is in neither', { skip: SKIP }, async () => {
   const b = browser as Browser;
   await b.open(`${server?.base}playground.html`);
-  const listed = (await b.value("[...window.__pg.ui().querySelectorAll('.oadpg > .oadpg-rail .oadpg-sample')].map((a) => ({ name: a.dataset.sample, title: a.querySelector('.oadpg-sample-name').textContent, line: a.querySelector('.oadpg-sample-line').textContent, href: a.getAttribute('href') }))")) as { name: string; title: string; line: string; href: string }[];
-  assert.deepEqual(listed.map((x) => x.name), [...SAMPLE_ORDER]);
-  assert.equal(listed[0]?.title, 'Component gallery');
+  const row = (await b.value("[...window.__pg.ui().querySelectorAll('.oadpg-row > a')].map((a) => ({ name: a.dataset.sample, title: a.textContent, href: a.getAttribute('href') }))")) as { name: string; title: string; href: string }[];
+  assert.deepEqual(row.map((x) => x.name), [...SAMPLE_ROW]);
+  assert.deepEqual(row.map((x) => x.title), ['Trip savings', 'Book club', 'Support dashboard', 'Table for two']);
+  const offered = SAMPLE_ORDER.filter((name) => SAMPLE_WORDS[name]?.offered !== false);
+  assert.equal(offered.length, SAMPLE_ORDER.length - 1);
+  assert.equal(await b.value("window.__pg.ui().querySelector('.oadpg-all').textContent"), `All ${offered.length} examples`);
+  const listed = (await b.value("[...window.__pg.ui().querySelectorAll('.oadpg-library .oadpg-tile')].map((a) => ({ name: a.dataset.sample, group: a.closest('ul').previousElementSibling.textContent, title: a.querySelector('strong').textContent, line: a.querySelector('.oadpg-tile-words > span').textContent, asks: a.querySelector('em') ? a.querySelector('em').textContent : '', href: a.getAttribute('href') }))")) as { name: string; group: string; title: string; line: string; asks: string; href: string }[];
+  assert.deepEqual(listed.map((x) => x.name), offered, 'every sample offered, in the order of the list');
+  assert.ok(!listed.some((x) => x.name === 'component-gallery'), 'the component gallery has a page of its own and is not listed');
+  assert.deepEqual([...new Set(listed.map((x) => x.group))], SAMPLE_GROUPS.map((g) => g.heading));
+  for (const x of listed) assert.equal(x.group, SAMPLE_GROUPS.find((g) => g.group === SAMPLE_WORDS[x.name]?.group)?.heading, `${x.name} is in its group`);
   // A sample whose name points at its own table of texts is listed by the name its default language gives it.
   assert.equal(listed.find((x) => x.name === 'front-desk')?.title, 'Front desk');
-  for (const x of listed) assert.ok(!x.title.trim().startsWith('='), `${x.name} is listed by a name a person reads`);
   for (const x of listed) {
+    assert.ok(!x.title.trim().startsWith('='), `${x.name} is listed by a name a person reads`);
     assert.ok(x.line.length > 30 && x.line.length < 140, `${x.name} has one line`);
     assert.match(x.href, new RegExp(`\\?example=${x.name}$`), 'each is a link to its own address, to share');
+    assert.equal(x.asks, SAMPLE_WORDS[x.name]?.asks ?? '', `${x.name} says whether it asks first`);
   }
-  // With no sample named, the first one runs.
+  // With no sample named and nothing remembered, Trip savings runs.
   await b.waitFor('the first sample', "window.__pg.state() === 'ready'", 30_000);
-  assert.match(String(await b.value("window.__pg.ui().querySelector('.oadpg-current-name').textContent")), /Component gallery/);
+  assert.equal(await b.value("window.__pg.ui().querySelector('.oadpg-current-name').textContent"), 'Trip savings');
 });
 
 for (const name of SAMPLE_ORDER) {
@@ -61,6 +70,8 @@ for (const name of SAMPLE_ORDER) {
     // In a page with no policy of its own, so that a request the playground made would be sent and seen.
     await b.open(`${server?.origin}/open/?example=${name}${together}`);
     await b.waitFor('the app or its sheet', "window.__pg.state() === 'ready' || window.__pg.state() === 'failed' || !!window.__pg.dialog()", 30_000);
+    // A sample that opens on a permission question says so on its tile.
+    assert.equal(await b.value('!!window.__pg.dialog()'), SAMPLE_WORDS[name]?.asks !== undefined, 'it asks first exactly when its tile says so');
     await b.approve();
     await b.waitFor('the app to run', "window.__pg.state() === 'ready'", 30_000);
     const windows = together === '' ? 1 : 2;
@@ -116,7 +127,8 @@ test('a changed document that asks for a web service is refused inside the app, 
   const b = browser as Browser;
   const s = server as Served;
   b.requests.length = 0;
-  await b.open(`${s.origin}/open/?example=component-gallery`);
+  // The gallery, opened by its address with its file open (`file=1`).
+  await b.open(`${s.origin}/open/?example=component-gallery&file=1`);
   await b.waitFor('the gallery', "window.__pg.state() === 'ready'", 30_000);
   // An app that reads today's exchange rate from a web service when it opens.
   const converter = readFileSync(join(pkg, '../authoring/test/look-apps/converter/app.oad.json'), 'utf8');

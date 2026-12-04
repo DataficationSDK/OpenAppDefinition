@@ -101,12 +101,12 @@ test('a hostile page’s styles do not bend the playground', { skip: SKIP }, asy
     const pick = (sel, size = true) => { const el = ui.querySelector(sel); const s = getComputedStyle(el); const r = el.getBoundingClientRect(); return [s.fontFamily, s.fontSize, s.fontStyle, s.fontWeight, s.color, s.backgroundColor, s.padding, s.margin, s.borderTopStyle, s.letterSpacing, s.textTransform, s.boxSizing, s.display, size ? Math.round(r.width) + 'x' + Math.round(r.height) : ''].join(' | '); };
     const root = window.__pg.host().getBoundingClientRect();
     const pg = window.__pg.pg().getBoundingClientRect();
-    return { bar: pick('.oadpg-bar', false) + Math.round(ui.querySelector('.oadpg-bar').getBoundingClientRect().height), name: pick('.oadpg-current-name', false), seg: pick('.oadpg-seg > button'), tab: pick('.oadpg-tab[aria-selected="true"]'), chip: pick('.oadpg-chip'), undo: pick('.oadpg-doc-actions > button'), editor: pick('.oadpg-input', false), status: pick('.oadpg-status', false), frame: pick('.oadpg-device > iframe', false), fills: Math.round(pg.width) === Math.round(root.width) && Math.round(pg.height) === Math.round(root.height) };
+    return { strip: pick('.oadpg-strip', false) + Math.round(ui.querySelector('.oadpg-strip').getBoundingClientRect().height), name: pick('.oadpg-current-name', false), choice: pick('.oadpg-choice'), own: pick('.oadpg-own-button'), seg: pick('.oadpg-seg > button'), tab: pick('.oadpg-tab[aria-selected="true"]'), chip: pick('.oadpg-chip'), undo: pick('.oadpg-doc-actions > button'), editor: pick('.oadpg-input', false), status: pick('.oadpg-status', false), frame: pick('.oadpg-device > iframe', false), fills: Math.round(pg.width) === Math.round(root.width) && Math.round(pg.height) === Math.round(root.height) };
   })()`;
-  await b.open(`${server?.origin}/site/?example=component-gallery`);
+  await b.open(`${server?.origin}/site/?example=component-gallery&file=1`);
   await ready(b);
   const plain = (await b.value(look)) as Record<string, unknown>;
-  await b.open(`${server?.origin}/site/hostile/?example=component-gallery`);
+  await b.open(`${server?.origin}/site/hostile/?example=component-gallery&file=1`);
   await ready(b);
   const bent = (await b.value(look)) as Record<string, unknown>;
   // The root element is the page's to size and frame; what is inside it is the playground's.
@@ -160,10 +160,9 @@ test('?example= chooses the sample and is kept in step, so a link can be shared 
   await ready(b);
   assert.match(String(await b.value("window.__pg.ui().querySelector('.oadpg-current-name').textContent")), /Trip savings/);
   await b.value('window.__stillHere = true');
-  await b.press('the samples button', "window.__pg.uiButton('Samples')");
-  await b.press('Component gallery', `[...window.__pg.ui().querySelectorAll('.oadpg-drawer .oadpg-sample')].find((a) => a.dataset.sample === 'component-gallery')`);
-  await b.waitFor('the gallery', "window.__pg.state() === 'ready' && /Component gallery/.test(window.__pg.ui().querySelector('.oadpg-current-name').textContent)", 30_000);
-  assert.equal(await b.value('location.search'), '?example=component-gallery&keep=yes');
+  await b.press('Book club', "window.__pg.ui().querySelector('.oadpg-row [data-sample=book-club]')");
+  await b.waitFor('Book club', "window.__pg.state() === 'ready' && /Book club/.test(window.__pg.ui().querySelector('.oadpg-current-name').textContent)", 30_000);
+  assert.equal(await b.value('location.search'), '?example=book-club&keep=yes');
   assert.equal(await b.value('window.__stillHere'), true, 'the page was not reloaded');
   await b.value('history.back()');
   await b.waitFor('trip savings again', "/Trip savings/.test(window.__pg.ui().querySelector('.oadpg-current-name').textContent)", 10_000);

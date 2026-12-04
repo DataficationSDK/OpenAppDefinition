@@ -65,7 +65,7 @@ test('the bounds: a definition as large as every host accepts, written with inde
   assert.equal(MAX_TEXT, 7_864_320);
   assert.equal(MAX_FILE, MAX_TEXT + FLOOR_ASSETS_DATA_CHARS + 64 * 32);
   assert.equal(MAX_FILE, 10_487_808);
-  // Every sample, written with indentation as the playground writes it, is within the allowance for indentation.
+  // Every sample, written anew with two spaces as a file of one's own may be, is within the allowance for indentation.
   for (const name of SAMPLE_ORDER) {
     const definition = read(`examples/${name}/${name}.oad.json`) as { assets?: Record<string, { data?: string }> };
     for (const entry of Object.values(definition.assets ?? {})) delete entry.data;

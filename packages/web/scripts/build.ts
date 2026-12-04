@@ -155,13 +155,15 @@ function documentFile(d: RegistryDocument): string {
 
 interface Written {
   name: string;
-  meta: { name?: unknown; icon?: unknown };
+  meta: { name?: unknown; icon?: unknown; description?: unknown };
 }
 
 /**
  * The examples that declare a visual surface, written for the playground:
- * examples/<name>.json holds the definition, its sample data and the files
- * of the registry documents it needs, each written once to
+ * examples/<name>.json holds the definition's own text (its file as the
+ * repository has it, byte for byte, so that the playground shows the lines a
+ * reader was shown elsewhere), its sample data and the files of the registry
+ * documents it needs, each written once to
  * examples/documents/, so that a visitor who tries several samples fetches
  * the core catalog and the default design only once. A definition keeps the
  * pictures it carries (`data` in its `assets`), as its file in the
@@ -181,7 +183,8 @@ function writeExamples(): Written[] {
     if (!e.isDirectory()) continue;
     const file = join(base, e.name, `${e.name}.oad.json`);
     if (!existsSync(file)) continue;
-    const definition = readJson(file) as { surfaces?: { visual?: unknown }; meta?: { name?: unknown; icon?: unknown } };
+    const text = readFileSync(file, 'utf8');
+    const definition = JSON.parse(text) as { surfaces?: { visual?: unknown }; meta?: { name?: unknown; icon?: unknown; description?: unknown } };
     if (definition.surfaces?.visual === undefined) continue;
     const samplePath = join(base, e.name, 'sample-data.json');
     const sample = existsSync(samplePath) ? readJson(samplePath) : {};
@@ -192,20 +195,23 @@ function writeExamples(): Written[] {
       shared.add(f);
       writeFileSync(join(out, 'documents', f), JSON.stringify(d.doc));
     }
-    writeFileSync(join(out, `${e.name}.json`), JSON.stringify({ definition, sample, documents: docs.map(documentFile) }));
-    // A name that points at the app's own table of texts is listed as a reader of its default language reads it.
+    writeFileSync(join(out, `${e.name}.json`), JSON.stringify({ text, sample, documents: docs.map(documentFile) }));
+    // A name or a description that points at the app's own table of texts is listed as a reader of its default language reads it.
     const meta = definition.meta ?? {};
-    written.push({ name: e.name, meta: typeof meta.name === 'string' ? { ...meta, name: fixedText(definition as unknown as Definition, meta.name, null) } : meta });
+    const fixed = (v: unknown): unknown => (typeof v === 'string' ? fixedText(definition as unknown as Definition, v, null) : v);
+    written.push({ name: e.name, meta: { ...meta, name: fixed(meta.name), description: fixed(meta.description) } });
   }
   return written.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
- * The samples the playground lists, in the order `playground/samples.ts`
- * gives, each with the name and icon its definition gives and the line the
- * playground says about it. Every example of the repository with a visual
- * surface is listed; one without a line fails the build, so a new example
- * is never left out by accident.
+ * The samples the playground holds, in the order `playground/samples.ts`
+ * gives, each with the name, icon and description its definition gives and
+ * the words the playground says about it. Every example of the repository
+ * with a visual surface is listed, a sample the playground does not offer
+ * among them (`offered: false`), so that an address naming it still opens
+ * it; one without words fails the build, so a new example is never left out
+ * by accident.
  */
 function sampleList(written: Written[]): SampleEntry[] {
   const repoExamples = written.filter((w) => existsSync(join(repo, 'examples', w.name)));
@@ -218,7 +224,10 @@ function sampleList(written: Written[]): SampleEntry[] {
     const words = SAMPLE_WORDS[name];
     if (w === undefined || words === undefined) throw new Error(`playground/samples.ts lists ${name}, which is not an example with a visual surface`);
     const title = typeof w.meta.name === 'string' && w.meta.name.trim() !== '' ? w.meta.name.trim() : name;
-    out.push({ name, title, icon: typeof w.meta.icon === 'string' ? w.meta.icon : null, ...words });
+    const about = typeof w.meta.description === 'string' && w.meta.description.trim() !== '' ? w.meta.description.trim() : null;
+    // The first four members keep this order: a page that embeds the playground may read the list from the built module.
+    const { line, ...rest } = words;
+    out.push({ name, title, icon: typeof w.meta.icon === 'string' ? w.meta.icon : null, line, about, ...rest });
   }
   return out;
 }

@@ -40,8 +40,14 @@ async function sheetOf(b: Browser, name: string): Promise<void> {
   await b.waitFor(`the sheet of ${name}`, `${SHEET} === ${JSON.stringify(`Open “${name}”`)}`, 30_000);
 }
 
+/** Chooses a sample as a person does: from the row over the app, or else from the full list. */
 async function pick(b: Browser, sample: string): Promise<void> {
-  await b.press(sample, `window.__pg.ui().querySelector('.oadpg-rail [data-sample=${sample}]')`);
+  if (await b.value(`!!window.__pg.ui().querySelector('.oadpg-row [data-sample=${sample}]')`)) {
+    await b.press(sample, `window.__pg.ui().querySelector('.oadpg-row [data-sample=${sample}]')`);
+    return;
+  }
+  await b.press('All examples', "window.__pg.ui().querySelector('.oadpg-all')");
+  await b.press(sample, `window.__pg.ui().querySelector('.oadpg-library [data-sample=${sample}]')`);
 }
 
 /** Marks the sheet now open, so that a sheet asked afresh is told apart from it. */
@@ -72,7 +78,7 @@ test('the owner’s steps: a sample still asking is left for another, and its sh
 
 test('Start again, a change that passes, and a second person each end a start still asking, and ask afresh', { skip: SKIP }, async () => {
   const b = browser as Browser;
-  await b.open(`${server?.origin}/?example=purchase-approval`);
+  await b.open(`${server?.origin}/?example=purchase-approval&file=1`);
   await sheetOf(b, 'Purchase approvals');
   // Start again.
   assert.equal(await b.value(MARK), true);
@@ -104,18 +110,18 @@ test('ten samples chosen in a second end with the last one alone, running', { sk
   b.problems.length = 0;
   await b.open(`${server?.origin}/?example=purchase-approval`);
   await sheetOf(b, 'Purchase approvals');
-  const order = ['trip-savings', 'component-gallery', 'purchase-approval', 'support-dashboard', 'trip-savings', 'word-game', 'purchase-approval', 'site-inspection', 'trip-savings', 'component-gallery'];
+  const order = ['trip-savings', 'book-club', 'purchase-approval', 'support-dashboard', 'trip-savings', 'word-game', 'purchase-approval', 'site-inspection', 'trip-savings', 'book-club'];
   for (const name of order) {
-    await b.value(`window.__pg.ui().querySelector('.oadpg-rail [data-sample=${name}]').click()`);
+    await b.value(`window.__pg.ui().querySelector('.oadpg-row [data-sample=${name}], .oadpg-library [data-sample=${name}]').click()`);
     await new Promise((r) => setTimeout(r, 90));
   }
-  await b.waitFor('the gallery', "window.__pg.state() === 'ready' && /Component gallery/.test(window.__pg.ui().querySelector('.oadpg-current-name').textContent)", 30_000);
+  await b.waitFor('Book club', "window.__pg.state() === 'ready' && /Book club/.test(window.__pg.ui().querySelector('.oadpg-current-name').textContent)", 30_000);
   await new Promise((r) => setTimeout(r, 1500));
   assert.equal(await b.value(SHEET), null, 'no sheet of another sample is on the screen');
   assert.equal(await b.value(LIVE), 1, 'exactly one app is alive');
   assert.equal(await b.value(SHELLS), 1, 'one shell is drawn');
-  assert.match(String(await b.value('window.__pg.appText()')), /Every built-in control/);
-  assert.equal(await b.value('location.search'), '?example=component-gallery');
+  assert.match(String(await b.value('window.__pg.appText()')), /Reading now/);
+  assert.equal(await b.value('location.search'), '?example=book-club');
   assert.deepEqual(b.problems, []);
 });
 

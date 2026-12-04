@@ -29,7 +29,8 @@ after(async () => {
 });
 
 async function open(b: Browser, example: string): Promise<void> {
-  await b.open(`${server?.base}playground.html?example=${example}`);
+  // With its file open, where the editing happens.
+  await b.open(`${server?.base}playground.html?example=${example}&file=1`);
   await b.waitFor('the app to run', "window.__pg.state() === 'ready' || !!window.__pg.dialog()", 30_000);
   await b.approve();
   await b.waitFor('the app to run', "window.__pg.state() === 'ready'", 30_000);
@@ -104,7 +105,7 @@ test('a change that does not pass keeps the app and lists the finding with its l
   assert.equal(await caretLine(b), findings[0]?.line);
   assert.equal(await b.value("window.__pg.ui().activeElement === window.__pg.editor()"), true, 'the editor has the focus, on that line');
   // A warning is listed apart from the error: a design system that is not there, for which the host's own stands in.
-  await select(b, '"org.openappdefinition.design.default",\n      "version": "^0.2.0"', '^0.2.0');
+  await select(b, '"org.openappdefinition.design.default", "version": "^0.2.0"', '^0.2.0');
   await b.type('^9.0.0');
   await b.waitFor('two kinds of finding', "window.__pg.findings().length === 2", 20_000);
   assert.deepEqual(await b.value("[...window.__pg.ui().querySelectorAll('.oadpg-findings-head')].map((x) => x.textContent)"), ['1 Error', '1 Warning']);

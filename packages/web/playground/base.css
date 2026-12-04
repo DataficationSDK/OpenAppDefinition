@@ -5,6 +5,12 @@
  * come from the host's design (the default design system's tokens, set on
  * .oadpg as --oad-* properties for the current colour mode); the rest is
  * derived from them here.
+ *
+ * The page may give the playground's own frame a look of its own (never the
+ * app's, which keeps its design): custom properties set on the
+ * <oad-playground> element reach in, and each stands in for one value here.
+ * Without them the frame looks as the host's design draws it. See the
+ * package's README for the list.
  */
 :host { all: initial; display: block; position: relative; box-sizing: border-box; height: 100%; min-height: 0; min-width: 0; overflow: hidden; contain: content; container-type: inline-size; }
 *, *::before, *::after { box-sizing: border-box; }
@@ -13,29 +19,32 @@
 .oadpg {
   /* Nothing the page sets on the root element reaches inside by inheritance. */
   all: initial;
-  --pg-family: "OADPG Inter", var(--oad-type-body-family, system-ui), system-ui, -apple-system, "Segoe UI", sans-serif;
-  --pg-display: "OADPG Space Grotesk", var(--pg-family);
-  --pg-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
-  --pg-ground: var(--oad-color-surface-sunken);
-  --pg-panel: var(--oad-color-surface);
-  --pg-text: var(--oad-color-text);
-  --pg-muted: var(--oad-color-text-muted);
-  --pg-hair: var(--oad-color-border);
-  --pg-control: color-mix(in srgb, var(--oad-color-outline) 55%, var(--oad-color-border));
-  --pg-accent: var(--oad-color-accent);
-  --pg-on-accent: var(--oad-color-on-accent);
-  --pg-tint: color-mix(in srgb, var(--oad-color-accent) 11%, var(--oad-color-surface));
-  --pg-on-tint: color-mix(in srgb, var(--oad-color-accent) 72%, var(--oad-color-text));
-  --pg-hover: color-mix(in srgb, var(--oad-color-text) 6%, transparent);
-  --pg-focus: var(--oad-color-focus);
+  --pg-family: var(--oadpg-font, "OADPG Inter", var(--oad-type-body-family, system-ui), system-ui, -apple-system, "Segoe UI", sans-serif);
+  --pg-display: var(--oadpg-font-display, "OADPG Space Grotesk", var(--pg-family));
+  --pg-mono: var(--oadpg-font-mono, ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace);
+  --pg-ground: var(--oadpg-ground, var(--oad-color-surface-sunken));
+  --pg-panel: var(--oadpg-panel, var(--oad-color-surface));
+  --pg-text: var(--oadpg-text, var(--oad-color-text));
+  --pg-muted: var(--oadpg-muted, var(--oad-color-text-muted));
+  --pg-hair: var(--oadpg-line, var(--oad-color-border));
+  --pg-control: var(--oadpg-line-strong, color-mix(in srgb, var(--oad-color-outline) 55%, var(--oad-color-border)));
+  --pg-accent: var(--oadpg-accent, var(--oad-color-accent));
+  --pg-on-accent: var(--oadpg-on-accent, var(--oad-color-on-accent));
+  --pg-tint: var(--oadpg-accent-tint, color-mix(in srgb, var(--pg-accent) 11%, var(--pg-panel)));
+  --pg-on-tint: var(--oadpg-on-accent-tint, color-mix(in srgb, var(--pg-accent) 72%, var(--pg-text)));
+  --pg-hover: color-mix(in srgb, var(--pg-text) 6%, transparent);
+  --pg-focus: var(--oadpg-focus, var(--oad-color-focus));
   --pg-danger: var(--oad-color-danger);
   --pg-warning: var(--oad-color-warning);
   --pg-success: var(--oad-color-success);
-  --pg-danger-tint: color-mix(in srgb, var(--oad-color-danger) 10%, var(--oad-color-surface));
-  --pg-warning-tint: color-mix(in srgb, var(--oad-color-warning) 12%, var(--oad-color-surface));
-  --pg-r-s: calc(var(--oad-radius-small, 6) * 1px);
-  --pg-r-m: calc(var(--oad-radius-medium, 8) * 1px);
-  --pg-r-l: calc(var(--oad-radius-large, 20) * 1px);
+  --pg-danger-tint: color-mix(in srgb, var(--oad-color-danger) 10%, var(--pg-panel));
+  --pg-warning-tint: color-mix(in srgb, var(--oad-color-warning) 12%, var(--pg-panel));
+  /* The highlighter: the lines a change made for the visitor rewrote, and the ring round what it changed in the app. */
+  --pg-marker: var(--oadpg-marker, color-mix(in srgb, var(--oad-color-warning) 18%, var(--pg-panel)));
+  --pg-marker-edge: var(--oadpg-marker-edge, var(--oad-color-warning));
+  --pg-r-s: var(--oadpg-radius-small, calc(var(--oad-radius-small, 6) * 1px));
+  --pg-r-m: var(--oadpg-radius-medium, calc(var(--oad-radius-medium, 8) * 1px));
+  --pg-r-l: var(--oadpg-radius-large, calc(var(--oad-radius-large, 20) * 1px));
   --pg-shadow: 0 1px 2px color-mix(in srgb, #000 8%, transparent), 0 8px 28px color-mix(in srgb, #000 9%, transparent);
   --pg-device-shadow: 0 1px 2px color-mix(in srgb, #000 10%, transparent), 0 18px 48px -12px color-mix(in srgb, #000 22%, transparent);
   --pg-rail: 272px;

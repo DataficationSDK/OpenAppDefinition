@@ -42,7 +42,7 @@ after(async () => {
 
 /** Opens the sample in the tab the browser drives now and presses Save as a person does. */
 async function save(b: Browser): Promise<void> {
-  await b.open(`${server?.origin}/site/?example=table-for-two`);
+  await b.open(`${server?.origin}/site/?example=table-for-two&file=1`);
   await b.waitFor('the sample', "window.__pg.state() === 'ready' || !!window.__pg.dialog()", 30_000);
   await b.press('Save', "window.__pg.uiButton('Save the document as a file')");
 }
@@ -87,9 +87,10 @@ function packed(name: string): string {
   }
 }
 
-/** Chooses a sample from the list, as a person does, and presses Save once it is shown. */
+/** Chooses a sample from the row over the app, or else from the full list, as a person does, and presses Save once it is shown (the file is open). */
 async function chooseAndSave(b: Browser, name: string): Promise<void> {
-  await b.press(name, `window.__pg.ui().querySelector('.oadpg-rail [data-sample=${name}]')`);
+  if (!(await b.value(`!!window.__pg.ui().querySelector('.oadpg-row [data-sample=${name}]')`))) await b.press('All examples', "window.__pg.ui().querySelector('.oadpg-all')");
+  await b.press(name, `window.__pg.ui().querySelector('.oadpg-row [data-sample=${name}], .oadpg-library [data-sample=${name}]')`);
   await b.waitFor('the sample', `new URL(location.href).searchParams.get('example') === '${name}' && (window.__pg.state() === 'ready' || !!window.__pg.dialog())`, 30_000);
   await b.press('Save', "window.__pg.uiButton('Save the document as a file')");
 }
@@ -119,7 +120,7 @@ test('Save puts the file in the browser\'s own download folder, from the first t
 
 test('Book club, chosen from the list and saved, carries Goal: the bytes oad pack writes, the words say so, and the editor keeps its text', { skip: SKIP, timeout: 120_000 }, async () => {
   const b = browser as Browser;
-  await b.open(`${server?.origin}/site/?example=table-for-two`);
+  await b.open(`${server?.origin}/site/?example=table-for-two&file=1`);
   await b.waitFor('the page', "window.__pg.state() === 'ready' || !!window.__pg.dialog()", 30_000);
   await chooseAndSave(b, 'book-club');
   assert.equal(await said(b), 'Saved. The file holds the app and the app it includes.');
@@ -168,7 +169,7 @@ test('the saved Book club, opened again as a file of one’s own, runs on its ow
 
 test('Book club edited to name an app nobody has is saved as it stands, and the words say it will not open alone', { skip: SKIP, timeout: 120_000 }, async () => {
   const b = browser as Browser;
-  await b.open(`${server?.origin}/site/?example=book-club`);
+  await b.open(`${server?.origin}/site/?example=book-club&file=1`);
   await b.waitFor('the sample', "window.__pg.state() === 'ready' || !!window.__pg.dialog()", 30_000);
   const edited = String(await b.value('window.__pg.editor().value')).replace('"id": "com.example.goal"', '"id": "com.example.goalx"');
   await b.value(`(() => { const t = window.__pg.editor(); t.focus(); t.select(); return document.execCommand('insertText', false, ${JSON.stringify(edited)}); })()`);

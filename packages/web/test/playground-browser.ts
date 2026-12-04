@@ -36,6 +36,7 @@ const TYPES: Record<string, string> = {
   '.json': 'application/json',
   '.wasm': 'application/wasm',
   '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml',
   '.txt': 'text/plain; charset=utf-8',
 };
 
@@ -281,11 +282,12 @@ export class Browser {
     await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
   }
 
-  /** Approves the permission sheet in each window, the way a person would, after its activation delay. */
+  /** Approves the permission sheet in each window, the way a person would: the approving button brought into view first where the window is too short to show all of the sheet, then pressed after its activation delay. */
   async approve(windows = 1): Promise<void> {
     for (let i = 0; i < windows; i++) {
       const open = await this.value(`!!window.__pg.dialog(${i})`);
       if (open !== true) continue;
+      await this.value(`(() => { const d = window.__pg.dialog(${i}); const b = d && d.querySelector('[data-action=confirm], [data-action=approve]'); if (b) window.__pg.center(b); return true; })()`);
       await new Promise((r) => setTimeout(r, 700));
       await this.press('the approving button', `(() => { const d = window.__pg.dialog(${i}); return d && d.querySelector('[data-action=confirm], [data-action=approve]'); })()`);
     }

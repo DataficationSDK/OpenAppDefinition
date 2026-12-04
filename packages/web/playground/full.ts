@@ -1,8 +1,12 @@
 /**
- * The full playground: a visitor chooses a sample, or starts from a
- * document of their own, sees the real app running in the real host beside
- * the one document that describes it, edits the document and sees the
- * check's findings and the app change as they type.
+ * The full playground. A visitor first sees an app running, large, with one
+ * sentence saying what this place is, a row of samples to try (and the full
+ * list behind "All N examples"), and beside the app one suggested change
+ * that the playground makes for them on request. "Show the file" (or the
+ * change) opens the working view: the app beside the one document that
+ * describes it, where the visitor edits the document and sees the check's
+ * findings and the app change as they type. On a narrow window the file
+ * opens as a sheet over the app.
  * Everything runs in the page: the check, the runtime with the sample's
  * data, the shell and the painter (in a frame of the page for each person,
  * the window a person would have), and the code worker. Nothing is sent
@@ -13,8 +17,8 @@
  * (`engine.ts`), fetched beside it, and the code worker only when an app
  * runs code.
  *
- * A document of the visitor's own (`?example=own`, the first entry of the
- * list) starts from an empty editor and an invitation to paste a document
+ * A document of the visitor's own (`?example=own`, "Paste your own", always
+ * one press away) starts from an empty editor and an invitation to paste a document
  * or choose a file; it is read in the page, checked as every change is
  * checked, and run with no sample data. The document is kept in this
  * page's memory only, while the page is open, and never put in the address.
@@ -29,16 +33,25 @@
  * first `oad-playground` element of the page without `show="app"`; every file is addressed from this
  * module's own address; the colour mode follows `data-theme` on the page's
  * `<html>` when it is set, the system's otherwise; `?example=<name>` chooses
- * the sample and is kept in step when the visitor chooses another.
- * `?people=2` opens a second person beside the first, for a sample about
- * more than one person.
+ * the sample and is kept in step when the visitor chooses another, and
+ * `?file=1` opens its file at once. `?people=2` opens a second person beside
+ * the first, for a sample about more than one person. The page may give the
+ * tiles of the full list their pictures (the attribute `pictures`) and the
+ * frame its look (custom properties `--oadpg-*`, see the README).
+ *
+ * Remembered in this browser (`localStorage`), for the next visit without an
+ * address that says otherwise: the last sample shown (`oad.playground.sample`)
+ * and whether its file was open (`oad.playground.file`). Never a document,
+ * never anything typed.
  */
 import { iconElement } from '../src/controls/icons.ts';
 import { Editor } from './editor.ts';
 import type { LineMark } from './editor.ts';
 import { lineStarts, outlineOf, placeOf, readJson, spanOf } from './json.ts';
 import type { Span } from './json.ts';
-import { DEFAULT_PEOPLE, OWN } from './samples.ts';
+import { DEFAULT_PEOPLE, FIRST_SAMPLE, OWN, RUNS_ON, RUNS_ON_OWN, SAMPLE_GROUPS, SAMPLE_ROW, offeredSamples } from './samples.ts';
+import { SUGGESTIONS, afterWords, applySuggestion, beforeWords } from './changes.ts';
+import type { Applied, Suggestion } from './changes.ts';
 import { SAMPLES, SAMPLE_NAME, applyRootMode, baseStyles, e, fullHost, heldWords, here, onPageMode, pageMode as modeOfPage, windowDocument, windowStyles } from './common.ts';
 import { MAX_FILE, MAX_TEXT, counted, findingsText, hasVisual, notADefinition } from './reading.ts';
 import { carriesWords, hasPictureData, pastedWords, pictureFindings, pictureKey, withoutDataText } from './pictures.ts';
@@ -49,12 +62,12 @@ import type { SampleEntry, SamplePerson } from './samples.ts';
 import STYLES from './ui.css';
 import type * as EngineModule from './engine.ts';
 import type { Checked, Memory, Running, Sample } from './engine.ts';
-import type { ResolvedSurface } from '@openappdefinition/view';
+import type { ResolvedSurface, ViewNode } from '@openappdefinition/view';
 import type { AgentManifest } from '@openappdefinition/inspect';
 
 type Width = 'wide' | 'tablet' | 'phone';
-type Layout = 'wide' | 'split' | 'narrow';
-type Face = 'app' | 'document' | 'text' | 'agent';
+type Layout = 'split' | 'narrow';
+type Face = 'document' | 'text' | 'agent';
 
 /** How long after the last keystroke the check runs. */
 const PAUSE_MS = 450;
@@ -74,8 +87,8 @@ const OWN_ICONS: Record<string, string> = {
   document: 'M8 4H7a2 2 0 0 0-2 2v4l-2 2 2 2v4a2 2 0 0 0 2 2h1M16 4h1a2 2 0 0 1 2 2v4l2 2-2 2v4a2 2 0 0 1-2 2h-1',
   text: 'M4 6h16M4 10h16M4 14h10M4 18h12',
   agent: 'M12 3v3M7 8h10a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-5a3 3 0 0 1 3-3zM9 13h.01M15 13h.01',
-  app: 'M4 4h16v16H4zM4 9h16',
-  sidebar: 'M4 4h16v16H4zM9.5 4v16M6 8h1.5M6 11h1.5',
+  grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  sparkle: 'M12 3l1.8 4.7L18.5 9.5 13.8 11.3 12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z',
 };
 
 function icon(name: string): SVGSVGElement {
@@ -110,8 +123,13 @@ const pageMode = (): Mode => modeOfPage(asked);
 /* State                                                               */
 /* ------------------------------------------------------------------ */
 
+/** The sample the playground opens on: the one the address names, else the one last shown in this browser, else the first. */
+const named = params().get('example');
+const recalled = named === null ? recall('oad.playground.sample') : null;
+const opening = named ?? (recalled !== null && SAMPLES.some((x) => x.name === recalled) ? recalled : FIRST_SAMPLE);
+
 const state = {
-  sample: (SAMPLES.find((x) => x.name === params().get('example')) ?? SAMPLES[0]) as SampleEntry | undefined,
+  sample: (SAMPLES.find((x) => x.name === opening) ?? SAMPLES.find((x) => x.name === FIRST_SAMPLE) ?? SAMPLES[0]) as SampleEntry | undefined,
   /** A sample named by the address that the list does not hold (this package's own fixtures). */
   unlisted: undefined as string | undefined,
   /** The entry for a document of the visitor's own is chosen. */
@@ -123,21 +141,21 @@ const state = {
   developer: params().get('developer') === '1',
   layout: 'split' as Layout,
   face: 'document' as Face,
-  drawer: false,
-  /** The docked list of samples is collapsed to a strip of icons; kept for the visit, across samples and restarts. */
-  strip: false,
+  /** The file is open: the working view. `?file=1` opens it, and so does a visit without an address after one that left it open. */
+  file: params().get('file') === '1' || (named === null && recall('oad.playground.file') === 'open'),
 };
 {
-  const name = params().get('example');
   if (state.own) state.sample = undefined;
-  else if (name !== null && state.sample?.name !== name && SAMPLE_NAME.test(name)) state.unlisted = name;
+  else if (named !== null && state.sample?.name !== named && SAMPLE_NAME.test(named)) state.unlisted = named;
 }
+/** The last sample shown, which "Back to" returns to from a document of the visitor's own. */
+let lastSample = state.sample?.name ?? FIRST_SAMPLE;
 
 /* ------------------------------------------------------------------ */
 /* The frame of the page                                               */
 /* ------------------------------------------------------------------ */
 
-const root = h('div', { class: 'oadpg', attrs: { 'data-state': 'loading' } });
+const root = h('div', { class: 'oadpg', attrs: { 'data-state': 'loading', 'data-show': 'first' } });
 shadow.append(root);
 
 function applyMode(): void {
@@ -145,11 +163,16 @@ function applyMode(): void {
 }
 applyMode();
 
-function sampleLink(x: SampleEntry, onPick: () => void): HTMLElement {
+/** The samples a visitor is offered: in the row, in the full list and in its count. */
+const OFFERED = offeredSamples(SAMPLES);
+
+/** A link to a sample: a press chooses it in place, and a press with a modifier opens it in a new tab, as a link does. */
+function sampleLink(x: SampleEntry, className: string, onPick: () => void, ...content: (Node | string | null)[]): HTMLElement {
   const url = new URL(location.href);
   url.searchParams.set('example', x.name);
+  url.searchParams.delete('file');
   const a = h('a', {
-    class: 'oadpg-sample',
+    class: className,
     attrs: { 'data-sample': x.name },
     on: {
       click: (ev) => {
@@ -160,100 +183,133 @@ function sampleLink(x: SampleEntry, onPick: () => void): HTMLElement {
         void choose(x.name, true);
       },
     },
-  },
-    h('span', { class: 'oadpg-sample-icon' }, icon(x.icon ?? 'app')),
-    h('span', { class: 'oadpg-sample-name' }, x.title),
-    h('span', { class: 'oadpg-sample-line' }, x.line),
-  );
-  // An address of this page's own, with only the sample changed; it is followed only with a modifier, as a new tab.
+  }, ...content);
+  // An address of this page's own, with only the sample changed.
   a.setAttribute('href', url.href);
   return a;
 }
 
-/** The entry of the list for a document of the visitor's own: first, as the way in for a person who arrives with a document. */
-const OWN_ENTRY: SampleEntry = { name: OWN, title: 'Your own document', icon: 'upload', line: 'Paste a definition, or choose a file: it is checked and run here, and sent nowhere.' };
-
-/** Collapses the docked list to a strip of icons, and opens it again; the button keeps the focus. */
-const stripButton = h('button', { class: ['oadpg-btn', 'oadpg-btn--quiet', 'oadpg-btn--icon', 'oadpg-strip-button'], attrs: { type: 'button', 'aria-expanded': 'true', 'aria-label': 'Collapse the list of samples', title: 'Collapse the list of samples' }, on: { click: () => setStrip(!state.strip) } }, icon('sidebar'));
-
-function setStrip(on: boolean): void {
-  state.strip = on;
-  root.setAttribute('data-rail', on ? 'strip' : 'list');
-  const words = on ? 'Show the list of samples' : 'Collapse the list of samples';
-  stripButton.setAttribute('aria-expanded', on ? 'false' : 'true');
-  stripButton.setAttribute('aria-label', words);
-  stripButton.title = words;
-  hideHint();
-}
-
-/* In the strip a sample is its icon alone: its name is its accessible name, and shows beside it while the pointer or the focus is on it. */
-const hint = h('div', { class: 'oadpg-hint', attrs: { 'aria-hidden': 'true', hidden: true } });
-function showHint(link: HTMLElement): void {
-  if (!state.strip || state.layout !== 'wide' || !rail.contains(link)) return;
-  const r = link.getBoundingClientRect();
-  const box = root.getBoundingClientRect();
-  hint.textContent = link.querySelector('.oadpg-sample-name')?.textContent ?? '';
-  hint.style.setProperty('--pg-hint-x', `${Math.round(r.right - box.left + 6)}px`);
-  hint.style.setProperty('--pg-hint-y', `${Math.round(r.top - box.top + r.height / 2)}px`);
-  hint.hidden = false;
-}
-function hideHint(): void {
-  hint.hidden = true;
-}
-
+/** Every link that names a sample, marked as current while it is shown. */
 const sampleLinks: HTMLElement[] = [];
-function sampleRail(inDrawer: boolean): HTMLElement {
-  const close = inDrawer ? h('button', { class: ['oadpg-btn', 'oadpg-btn--quiet', 'oadpg-btn--icon'], attrs: { type: 'button', 'aria-label': 'Close the list of samples' }, on: { click: () => setDrawer(false) } }, icon('close')) : null;
-  // An entry of another kind than the samples: above their list, apart from it.
-  const own = sampleLink(OWN_ENTRY, () => setDrawer(false));
-  own.classList.replace('oadpg-sample', 'oadpg-own');
-  sampleLinks.push(own);
-  const list = h('ul', { class: 'oadpg-samples' }, SAMPLES.map((x) => {
-    const link = sampleLink(x, () => setDrawer(false));
+
+/* The opening: what this place is, and what to run. */
+const rowLabel = h('span', { class: 'oadpg-try', attrs: { id: 'oadpg-try' } }, 'Try one');
+const row = h('div', { class: 'oadpg-row', attrs: { role: 'group', 'aria-labelledby': 'oadpg-try' } });
+for (const name of SAMPLE_ROW) {
+  const x = OFFERED.find((y) => y.name === name);
+  if (x === undefined) continue;
+  const link = sampleLink(x, 'oadpg-choice', () => undefined, x.title);
+  sampleLinks.push(link);
+  row.append(link);
+}
+const allButton = h('button', { class: 'oadpg-all', attrs: { type: 'button', 'aria-haspopup': 'dialog' }, on: { click: () => openLibrary() } }, icon('grid'), `All ${OFFERED.length} examples`);
+const ownButton = h('button', { class: ['oadpg-btn', 'oadpg-own-button'], attrs: { type: 'button', 'aria-pressed': 'false' }, on: { click: () => void (state.own ? choose(lastSample, true) : choose(OWN, true)) } }, icon('upload'), words('Paste your own'));
+const intro = h('header', { class: 'oadpg-intro' },
+  h('p', { class: 'oadpg-eyebrow' }, 'Playground'),
+  h('h1', { class: 'oadpg-title' }, 'A real app, running here from one file. ', h('span', null, 'Use it, change it, or bring your own.')),
+  h('div', { class: 'oadpg-picker' }, rowLabel, row, allButton, ownButton),
+);
+
+/* The full list: every sample offered, as tiles in groups, in a dialog. */
+const libraryBody = h('div', { class: 'oadpg-library-body' });
+const libraryClose = h('button', { class: 'oadpg-btn', attrs: { type: 'button' }, on: { click: () => closeLibrary(true) } }, 'Close');
+const library = h('dialog', { class: 'oadpg-library', attrs: { 'aria-labelledby': 'oadpg-library-title', 'aria-describedby': 'oadpg-library-text' } },
+  h('div', { class: 'oadpg-library-head' },
+    h('div', null, h('h2', { class: 'oadpg-library-title', attrs: { id: 'oadpg-library-title' } }, 'All examples'), h('p', { attrs: { id: 'oadpg-library-text' } }, 'Each is one file, run here with sample data. Pick one to open it.')),
+    libraryClose,
+  ),
+  libraryBody,
+) as HTMLDialogElement;
+/** The pictures the page gives for the tiles: the attribute `pictures`, an address with `{name}` and `{mode}` in it. */
+const picturesOf = (name: string): string | undefined => {
+  const pattern = host.getAttribute('pictures');
+  if (pattern === null || pattern.trim() === '') return undefined;
+  try {
+    return new URL(pattern.replaceAll('{name}', encodeURIComponent(name)).replaceAll('{mode}', pageMode()), doc.baseURI).href;
+  } catch {
+    return undefined;
+  }
+};
+const tilePictures: { img: HTMLImageElement; name: string }[] = [];
+function tilePicture(x: SampleEntry): HTMLElement {
+  const place = h('span', { class: 'oadpg-tile-picture', attrs: { 'aria-hidden': 'true' } });
+  const fallback = (): void => {
+    place.setAttribute('data-icon', '');
+    place.replaceChildren(icon(x.icon ?? 'app'));
+  };
+  const src = picturesOf(x.name);
+  if (src === undefined) {
+    fallback();
+    return place;
+  }
+  const img = h('img', { attrs: { alt: '', loading: 'lazy', decoding: 'async' } }) as HTMLImageElement;
+  // The page's own address for the picture, which its Content Security Policy governs.
+  img.setAttribute('src', src);
+  img.addEventListener('error', () => fallback(), { once: true });
+  tilePictures.push({ img, name: x.name });
+  place.append(img);
+  return place;
+}
+let libraryFrom: HTMLElement | null = null;
+for (const g of SAMPLE_GROUPS) {
+  const members = OFFERED.filter((x) => x.group === g.group);
+  if (members.length === 0) continue;
+  libraryBody.append(h('h3', { class: 'oadpg-library-group' }, g.heading), h('ul', { class: 'oadpg-tiles' }, members.map((x) => {
+    const link = sampleLink(x, 'oadpg-tile', () => closeLibrary(false),
+      tilePicture(x),
+      h('span', { class: 'oadpg-tile-words' }, h('strong', null, x.title), h('span', null, x.tile), x.asks === undefined ? null : h('em', null, x.asks)),
+    );
+    link.addEventListener('click', () => {
+      // The focus goes to the sample's own choice in the row, or to the button that opened the list.
+      const m = (link as HTMLElement).ownerDocument.defaultView;
+      m?.setTimeout(() => (row.querySelector<HTMLElement>(`[data-sample="${x.name}"]`) ?? allButton).focus(), 0);
+    });
     sampleLinks.push(link);
     return h('li', null, link);
-  }));
-  return h('nav', { class: 'oadpg-rail', attrs: { 'aria-label': 'Samples' } },
-    h('div', { class: 'oadpg-rail-head' }, h('h2', { class: 'oadpg-rail-title' }, 'Samples'), close ?? h('span', { class: 'oadpg-rail-count' }, `${SAMPLES.length} apps`), inDrawer ? null : stripButton),
-    h('div', { class: 'oadpg-own-place' }, own),
-    list,
-    h('p', { class: 'oadpg-rail-foot' }, 'Each sample is one definition, run here by the reference host with sample data.'),
-  );
+  })));
 }
-
-const rail = sampleRail(false);
-for (const link of rail.querySelectorAll<HTMLElement>('.oadpg-sample, .oadpg-own')) {
-  link.addEventListener('pointerenter', () => showHint(link));
-  link.addEventListener('pointerleave', () => hideHint());
-  link.addEventListener('focus', () => {
-    if (link.matches(':focus-visible')) showHint(link);
-  });
-  link.addEventListener('blur', () => hideHint());
-}
-rail.querySelector('.oadpg-samples')?.addEventListener('scroll', () => hideHint());
-const drawerRail = sampleRail(true);
-const drawer = h('div', { class: 'oadpg-drawer', attrs: { hidden: true }, on: { click: (ev) => { if (ev.target === drawer) setDrawer(false); } } }, drawerRail);
-drawer.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Escape') {
-    ev.stopPropagation();
-    setDrawer(false);
-  }
+library.addEventListener('click', (ev) => {
+  if (ev.target === library) closeLibrary(true);
 });
-
-const samplesButton = h('button', { class: ['oadpg-btn', 'oadpg-btn--quiet', 'oadpg-btn--icon'], attrs: { type: 'button', 'aria-label': 'Samples', 'aria-expanded': 'false', title: 'Samples' }, on: { click: () => setDrawer(!state.drawer) } }, icon('menu'));
-
-function setDrawer(open: boolean): void {
-  if (state.drawer === open) return;
-  state.drawer = open;
-  drawer.hidden = !open;
-  samplesButton.setAttribute('aria-expanded', open ? 'true' : 'false');
-  if (open) (drawerRail.querySelector('[aria-current="page"]') as HTMLElement | null ?? drawerRail.querySelector('a') as HTMLElement | null)?.focus();
-  else samplesButton.focus();
+/** Keeps Tab going round inside an open dialog or sheet, whatever the browser does at its ends. */
+function keepFocusIn(box: HTMLElement, ev: KeyboardEvent): void {
+  if (ev.key !== 'Tab') return;
+  const reachable = [...box.querySelectorAll<HTMLElement>('button, a[href], textarea, input, summary, [tabindex="0"]')].filter((el) => el.getClientRects().length > 0 && !(el as HTMLButtonElement).disabled && el.closest('[hidden]') === null && el.getAttribute('tabindex') !== '-1');
+  const first = reachable[0];
+  const last = reachable[reachable.length - 1];
+  if (first === undefined || last === undefined) return;
+  const at = shadow.activeElement;
+  if (ev.shiftKey && (at === first || !box.contains(at))) {
+    ev.preventDefault();
+    last.focus();
+  } else if (!ev.shiftKey && (at === last || !box.contains(at))) {
+    ev.preventDefault();
+    first.focus();
+  }
+}
+library.addEventListener('keydown', (ev) => keepFocusIn(library, ev));
+library.addEventListener('close', () => {
+  libraryFrom?.focus();
+  libraryFrom = null;
+});
+function openLibrary(): void {
+  if (library.open) return;
+  libraryFrom = allButton;
+  library.showModal();
+  (libraryBody.querySelector<HTMLElement>('[aria-current="page"]') ?? libraryBody.querySelector<HTMLElement>('a'))?.focus();
+}
+/** Closes the list; the focus goes back to the button that opened it, unless a pick sends it elsewhere. */
+function closeLibrary(back: boolean): void {
+  if (!back) libraryFrom = null;
+  if (library.open) library.close();
 }
 
-const currentIcon = h('span', { class: 'oadpg-sample-icon', attrs: { 'aria-hidden': 'true' } });
-const currentName = h('h1', { class: 'oadpg-current-name' });
-const currentLine = h('p', { class: 'oadpg-current-line' });
+/* The app: its window, what it runs on here, and the quiet controls under it. */
+const currentName = h('strong', { class: 'oadpg-current-name' });
+const currentFile = h('span', { class: 'oadpg-current-file' });
+const runningWord = h('span', { class: 'oadpg-running' }, 'Running');
+const strip = h('p', { class: 'oadpg-strip' }, h('span', { class: 'oadpg-dot', attrs: { 'aria-hidden': 'true' } }), runningWord, currentName, currentFile);
+const runsOn = h('p', { class: 'oadpg-runs-on' });
 
 function pressedGroup<T extends string>(label: string, options: { value: T; label: string; icon: string }[], onPick: (v: T) => void): { element: HTMLElement; set(v: T): void; enable(v: T, on: boolean, why?: string): void } {
   const buttons = options.map((o) => h('button', { attrs: { type: 'button', 'aria-pressed': 'false', 'data-value': o.value, title: o.label }, on: { click: () => onPick(o.value) } }, icon(o.icon), words(o.label)));
@@ -276,44 +332,18 @@ const widthGroup = pressedGroup<Width>('Window width', [
   { value: 'tablet', label: 'Tablet', icon: 'tablet' },
   { value: 'phone', label: 'Phone', icon: 'phone' },
 ], (v) => setWidth(v));
+const sizeChoice = h('div', { class: 'oadpg-size' }, h('span', { class: 'oadpg-app-tools-label', attrs: { 'aria-hidden': 'true' } }, 'Size'), widthGroup.element);
 const modeGroup = pressedGroup<Mode>('The app’s colours', [
   { value: 'light', label: 'Light', icon: 'light' },
   { value: 'dark', label: 'Dark', icon: 'dark' },
 ], (v) => setAppMode(v));
-const againButton = h('button', { class: 'oadpg-btn', attrs: { type: 'button', title: 'Start again with fresh sample data' }, on: { click: () => void startAgain() } }, icon('refresh'), words('Start again'));
-const togetherButton = h('button', { class: 'oadpg-btn', attrs: { type: 'button', 'aria-pressed': 'false' }, on: { click: () => setTogether(!state.together) } }, icon('users'), words('Two people'));
-
-const bar = h('header', { class: 'oadpg-bar' },
-  samplesButton,
-  h('div', { class: 'oadpg-current' }, currentIcon, h('div', { class: 'oadpg-current-text' }, currentName, currentLine)),
-  h('div', { class: 'oadpg-controls' }, widthGroup.element, modeGroup.element, togetherButton, againButton),
-);
-
-/* The tabs: Document, As text and For an agent beside the app; on a narrow window the app is a tab too. */
-const tabButtons = new Map<Face, HTMLElement>();
-const faceLabels: Record<Face, string> = { app: 'App', document: 'Document', text: 'As text', agent: 'For an agent' };
-const tabs = h('div', { class: 'oadpg-tabs', attrs: { role: 'tablist', 'aria-label': 'What is shown' } });
-for (const face of ['app', 'document', 'text', 'agent'] as Face[]) {
-  const b = h('button', { class: 'oadpg-tab', attrs: { type: 'button', role: 'tab', id: `oadpg-tab-${face}`, 'aria-selected': 'false', 'aria-controls': `oadpg-panel-${face}`, tabindex: '-1', 'data-tab': face }, on: { click: () => setFace(face, true) } }, icon(face === 'app' ? 'app' : face), faceLabels[face]);
-  tabButtons.set(face, b);
-  tabs.append(b);
-}
-tabs.addEventListener('keydown', (ev) => {
-  const shown = [...tabButtons.entries()].filter(([f]) => f !== 'app' || state.layout === 'narrow').map(([f]) => f);
-  const at = shown.indexOf(state.face === 'app' && state.layout !== 'narrow' ? 'document' : state.face);
-  let next = -1;
-  if (ev.key === 'ArrowRight') next = (at + 1) % shown.length;
-  else if (ev.key === 'ArrowLeft') next = (at - 1 + shown.length) % shown.length;
-  else if (ev.key === 'Home') next = 0;
-  else if (ev.key === 'End') next = shown.length - 1;
-  if (next < 0) return;
-  ev.preventDefault();
-  setFace(shown[next] as Face, true);
-});
+const againButton = h('button', { class: ['oadpg-btn', 'oadpg-btn--quiet'], attrs: { type: 'button', title: 'Start again with fresh sample data' }, on: { click: () => void startAgain() } }, icon('refresh'), words('Start again'));
+const togetherButton = h('button', { class: ['oadpg-btn', 'oadpg-btn--quiet'], attrs: { type: 'button', 'aria-pressed': 'false' }, on: { click: () => setTogether(!state.together) } }, icon('users'), words('Two people'));
+const stageNote = h('p', { attrs: { role: 'status' } });
+const tools = h('div', { class: 'oadpg-app-tools', attrs: { role: 'group', 'aria-label': 'How the app is shown' } }, sizeChoice, modeGroup.element, togetherButton, againButton, h('div', { class: 'oadpg-stage-note' }, stageNote));
 
 /* The stage: the app's windows. */
 const frames = h('div', { class: 'oadpg-frames', attrs: { 'data-width': 'wide', 'data-people': '1' } });
-const stageNote = h('p', { attrs: { role: 'status' } });
 /* In place of the app, for a document of the visitor's own that has not passed the check yet: how to bring one in, and what runs here. */
 const fileInput = h('input', { class: 'oadpg-file-input', attrs: { type: 'file', accept: '.json,application/json,text/plain' } }) as HTMLInputElement;
 fileInput.addEventListener('change', () => {
@@ -321,16 +351,30 @@ fileInput.addEventListener('change', () => {
   fileInput.value = '';
   if (file !== undefined) void readFile(file);
 });
-const toDocument = h('button', { class: ['oadpg-btn', 'oadpg-to-document'], attrs: { type: 'button' }, on: { click: () => { setFace('document', false); editor.textarea.focus(); } } }, icon('document'), words('Paste into the document'));
+const toDocument = h('button', { class: ['oadpg-btn', 'oadpg-to-document'], attrs: { type: 'button' }, on: { click: () => { setFile(true, { focus: false }); setFace('document', false); editor.textarea.focus(); } } }, icon('document'), words('Paste into the document'));
+const backName = h('span', { class: 'oadpg-word' });
+const backButton = h('button', { class: ['oadpg-btn', 'oadpg-back'], attrs: { type: 'button' }, on: { click: () => void choose(lastSample, true) } }, icon('undo'), backName);
 const inviteLine = h('p', { class: 'oadpg-invite-line' });
 const invite = h('div', { class: 'oadpg-invite', attrs: { hidden: true, role: 'group', 'aria-labelledby': 'oadpg-invite-title', 'aria-describedby': 'oadpg-invite-text' } },
-  h('h2', { class: 'oadpg-invite-title', attrs: { id: 'oadpg-invite-title' } }, 'Run a document of your own'),
-  h('p', { class: 'oadpg-invite-text', attrs: { id: 'oadpg-invite-text' } }, 'Paste an app definition into the document, or choose a file from this computer, or drop one on the document. It is read in this page and sent nowhere. It is checked as it arrives, and the app starts here once it passes.'),
-  h('div', { class: 'oadpg-invite-actions' }, h('label', { class: ['oadpg-btn', 'oadpg-btn--accent', 'oadpg-file'] }, icon('file'), words('Choose a file'), fileInput), toDocument),
+  h('p', { class: 'oadpg-eyebrow' }, 'Paste your own'),
+  h('h2', { class: 'oadpg-invite-title', attrs: { id: 'oadpg-invite-title' } }, 'Run a document your assistant wrote'),
+  h('p', { class: 'oadpg-invite-text', attrs: { id: 'oadpg-invite-text' } }, 'Paste a document into the editor: it is checked, and the app runs here when it passes.'),
+  h('div', { class: 'oadpg-invite-actions' }, h('label', { class: ['oadpg-btn', 'oadpg-btn--accent', 'oadpg-file'] }, icon('file'), words('Choose a file'), fileInput), toDocument, backButton),
   inviteLine,
-  h('p', { class: 'oadpg-invite-note' }, 'It runs here with no sample data: records and files start empty and last until the app starts again, notifications show inside the app, and timed rules run while it is open. Requests to the web are refused, and a catalog or design system the playground does not hold is reported as missing.'),
+  // Where the file is a sheet, closed until "Paste into the document", the privacy sentence is said here too.
+  h('p', { class: ['oadpg-private', 'oadpg-invite-private'] }, icon('lock'), 'This document stays in this tab and is sent nowhere.'),
+  h('details', { class: 'oadpg-invite-more' },
+    h('summary', null, 'What runs here, and what does not'),
+    h('p', null, 'Paste an app definition into the document, or choose a file from this computer, or drop one on the document. It is read in this page and sent nowhere. It is checked as it arrives, and the app starts here once it passes. If it does not pass, “Copy the findings” gives whoever wrote it what to fix.'),
+    h('p', { class: 'oadpg-invite-note' }, 'It runs here with no sample data: records and files start empty and last until the app starts again, notifications show inside the app, and timed rules run while it is open. Requests to the web are refused, and a catalog or design system the playground does not hold is reported as missing.'),
+  ),
 );
-const stage = h('section', { class: 'oadpg-stage', attrs: { id: 'oadpg-panel-app', role: 'region', 'aria-label': 'The app' } }, frames, invite, h('div', { class: 'oadpg-stage-note' }, stageNote));
+const stage = h('div', { class: 'oadpg-stage' }, frames, invite);
+const appWindow = h('div', { class: 'oadpg-window' }, strip, stage, runsOn);
+const stageColumn = h('section', { class: 'oadpg-stage-column', attrs: { id: 'oadpg-panel-app', 'aria-label': 'The app' } }, appWindow, tools);
+
+/* The card beside the app: one change to try, or what the sample is. */
+const card = h('section', { class: 'oadpg-card', attrs: { 'aria-labelledby': 'oadpg-card-title' } });
 
 /* The document. */
 const helpId = 'oadpg-editor-help';
@@ -341,13 +385,14 @@ const said = privateLine.querySelector('.oadpg-said') as HTMLElement;
 const carriesWhat = h('span', { class: 'oadpg-carries-what' });
 const pastedLine = h('span', { class: 'oadpg-pasted', attrs: { role: 'status' } });
 const carriesLine = h('p', { class: 'oadpg-carries', attrs: { hidden: true } }, icon('image'), carriesWhat, pastedLine);
-const help = h('span', { class: 'oadpg-label', attrs: { id: helpId } }, 'JSON. Tab and Shift+Tab indent. Press Escape and then Tab to leave the editor. The check runs after a pause in typing.');
+const help = h('p', { class: 'oadpg-help', attrs: { id: helpId } }, 'JSON. Tab and Shift+Tab indent. Press Escape and then Tab to leave the editor. The check runs after a pause in typing.');
 const editor = new Editor(e, { label: 'The definition', describedBy: `${helpId} oadpg-private`, onChange: () => edited(), onSave: () => save() });
 /** A paste is checked at once, so that the data of a picture in it leaves the text before the page is drawn again. */
 let pasting = false;
 editor.textarea.addEventListener('paste', () => {
   pasting = true;
 });
+const shows = h('p', { class: 'oadpg-shows' });
 const outline = h('nav', { class: 'oadpg-outline', attrs: { 'aria-label': 'Parts of the document' } });
 const status = h('p', { class: 'oadpg-status', attrs: { role: 'status', 'aria-live': 'polite', 'data-state': 'waiting' } }, 'Loading the sample…');
 const findings = h('div', { class: 'oadpg-findings', attrs: { hidden: true } });
@@ -358,10 +403,18 @@ const check = h('div', { class: 'oadpg-check' }, h('div', { class: 'oadpg-check-
 const undoButton = h('button', { class: ['oadpg-btn', 'oadpg-btn--quiet', 'oadpg-btn--icon'], attrs: { type: 'button', title: 'Undo to the sample: the document as it came', 'aria-label': 'Undo to the sample' }, on: { click: () => undoToSample() } }, icon('undo'));
 const copyButton = h('button', { class: ['oadpg-btn', 'oadpg-btn--quiet', 'oadpg-btn--icon'], attrs: { type: 'button', title: 'Copy the document', 'aria-label': 'Copy the document' }, on: { click: () => void copy() } }, icon('copy'));
 const saveButton = h('button', { class: ['oadpg-btn', 'oadpg-btn--quiet', 'oadpg-btn--icon'], attrs: { type: 'button', title: 'Save the document as a file', 'aria-label': 'Save the document as a file' }, on: { click: () => save() } }, icon('download'));
-const docActions = h('div', { class: 'oadpg-doc-actions' }, undoButton, copyButton, saveButton);
-const narrowActions = h('div', { class: 'oadpg-narrow-actions' });
+const hideButton = h('button', { class: ['oadpg-btn', 'oadpg-hide'], attrs: { type: 'button' }, on: { click: () => setFile(false, { focus: true, remember: true }) } }, icon('close'), words('Hide the file'));
+const docActions = h('div', { class: 'oadpg-doc-actions' }, undoButton, copyButton, saveButton, hideButton);
 
-const documentPanel = h('div', { class: 'oadpg-panel', attrs: { id: 'oadpg-panel-document', role: 'tabpanel', 'aria-labelledby': 'oadpg-tab-document' } }, h('div', { class: 'oadpg-docbar' }, outline, narrowActions), editor.element, check, carriesLine, privateLine, help);
+/* Over the document: the change to try, and once it is made, what happened. */
+const suggestTitle = h('span');
+const suggestButton = h('button', { class: ['oadpg-btn', 'oadpg-btn--accent'], attrs: { type: 'button' }, on: { click: () => void changeForMe() } }, icon('sparkle'), words('Change it for me'));
+const suggest = h('div', { class: 'oadpg-suggest', attrs: { hidden: true } }, h('span', null, h('strong', null, 'Try a change: '), suggestTitle), suggestButton);
+const happenedText = h('p', { attrs: { role: 'status' } });
+const undoChangeButton = h('button', { class: 'oadpg-btn', attrs: { type: 'button', title: 'Undo the change: the document as it came' }, on: { click: () => undoToSample() } }, icon('undo'), words('Undo the change'));
+const happened = h('div', { class: 'oadpg-happened', attrs: { hidden: true, tabindex: '-1' } }, happenedText, undoChangeButton);
+
+const documentPanel = h('div', { class: 'oadpg-panel', attrs: { id: 'oadpg-panel-document', role: 'tabpanel', 'aria-labelledby': 'oadpg-tab-document' } }, shows, h('div', { class: 'oadpg-docbar' }, outline), editor.element, check, carriesLine, privateLine, help);
 const textScreen = h('pre', { class: 'oadpg-screen', attrs: { 'aria-label': 'The screen as text' } });
 const textPanel = h('div', { class: 'oadpg-panel', attrs: { id: 'oadpg-panel-text', role: 'tabpanel', 'aria-labelledby': 'oadpg-tab-text', hidden: true } },
   h('div', { class: 'oadpg-face' },
@@ -371,13 +424,62 @@ const textPanel = h('div', { class: 'oadpg-panel', attrs: { id: 'oadpg-panel-tex
 );
 const agentBody = h('div', { class: 'oadpg-face' });
 const agentPanel = h('div', { class: 'oadpg-panel', attrs: { id: 'oadpg-panel-agent', role: 'tabpanel', 'aria-labelledby': 'oadpg-tab-agent', hidden: true } }, agentBody);
-const docHead = h('div', { class: 'oadpg-doc-head' }, tabs, docActions);
-const docSection = h('section', { class: 'oadpg-doc', attrs: { 'aria-label': 'The definition' } }, docHead, documentPanel, textPanel, agentPanel);
 
-const split = h('div', { class: 'oadpg-split', attrs: { role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Width of the document', tabindex: '0' } });
-const body = h('div', { class: 'oadpg-body' }, stage, split, docSection);
-const main = h('div', { class: 'oadpg-main' }, bar, body);
-root.append(rail, main, drawer, hint);
+/* The tabs: Document, As text and For an agent. */
+const tabButtons = new Map<Face, HTMLElement>();
+const faceLabels: Record<Face, string> = { document: 'Document', text: 'As text', agent: 'For an agent' };
+const tabs = h('div', { class: 'oadpg-tabs', attrs: { role: 'tablist', 'aria-label': 'What is shown' } });
+for (const face of ['document', 'text', 'agent'] as Face[]) {
+  const b = h('button', { class: 'oadpg-tab', attrs: { type: 'button', role: 'tab', id: `oadpg-tab-${face}`, 'aria-selected': 'false', 'aria-controls': `oadpg-panel-${face}`, tabindex: '-1', 'data-tab': face }, on: { click: () => setFace(face, true) } }, icon(face), faceLabels[face]);
+  tabButtons.set(face, b);
+  tabs.append(b);
+}
+tabs.addEventListener('keydown', (ev) => {
+  const shown = [...tabButtons.keys()];
+  const at = shown.indexOf(state.face);
+  let next = -1;
+  if (ev.key === 'ArrowRight') next = (at + 1) % shown.length;
+  else if (ev.key === 'ArrowLeft') next = (at - 1 + shown.length) % shown.length;
+  else if (ev.key === 'Home') next = 0;
+  else if (ev.key === 'End') next = shown.length - 1;
+  if (next < 0) return;
+  ev.preventDefault();
+  setFace(shown[next] as Face, true);
+});
+const docHead = h('div', { class: 'oadpg-doc-head' }, tabs, docActions);
+const docSection = h('section', { class: 'oadpg-doc', attrs: { 'aria-label': 'The file' } }, docHead, suggest, happened, documentPanel, textPanel, agentPanel);
+
+const split = h('div', { class: 'oadpg-split', attrs: { role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Width of the file', tabindex: '0', 'aria-valuemin': '320' } });
+const side = h('div', { class: 'oadpg-side' }, card, docSection);
+const desk = h('div', { class: 'oadpg-desk' }, stageColumn, split, side);
+const page = h('div', { class: 'oadpg-page' }, intro, desk);
+root.append(page, library);
+
+/* ------------------------------------------------------------------ */
+/* Remembered in this browser                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * What the playground remembers in this browser, for the next visit: the
+ * last sample shown and whether its file was open. Never a document, never
+ * anything typed. Where the browser keeps nothing, nothing is remembered.
+ */
+const REMEMBERED_SAMPLE = 'oad.playground.sample';
+const REMEMBERED_FILE = 'oad.playground.file';
+function recall(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function remember(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Not remembered.
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Layout                                                              */
@@ -385,34 +487,47 @@ root.append(rail, main, drawer, hint);
 
 let docWidth: number | undefined;
 
+/** Side by side from 1000 pixels on; below, the file opens as a sheet over the app. */
 function layoutFor(width: number): Layout {
-  if (width >= 1360) return 'wide';
-  if (width >= 1000) return 'split';
-  return 'narrow';
+  return width >= 1000 ? 'split' : 'narrow';
+}
+
+/** Whether the working view is shown: the file beside the app, or over it as a sheet. A document of the visitor's own always has its file beside the app where there is room. */
+function working(): boolean {
+  return state.file || (state.own && state.layout === 'split');
+}
+
+/** Whether the file is a sheet over the app, which keeps the focus while it is open. */
+function sheetOpen(): boolean {
+  return state.layout === 'narrow' && working();
+}
+
+function applyView(): void {
+  root.setAttribute('data-show', working() ? 'work' : 'first');
+  root.toggleAttribute('data-own', state.own);
+  const sheet = sheetOpen();
+  if (sheet) {
+    docSection.setAttribute('role', 'dialog');
+    docSection.setAttribute('aria-modal', 'true');
+  } else {
+    docSection.removeAttribute('role');
+    docSection.removeAttribute('aria-modal');
+    root.style.removeProperty('--pg-sheet');
+  }
+  // While the sheet is open, the rest of the playground cannot be reached.
+  for (const el of [intro, stageColumn, card, split]) el.inert = sheet;
+  hideButton.hidden = state.own && state.layout === 'split';
 }
 
 function applyLayout(): void {
-  const width = root.getBoundingClientRect().width || innerWidth;
+  const box = root.getBoundingClientRect();
+  const width = box.width || innerWidth;
+  root.style.setProperty('--pg-root-h', `${Math.round(box.height || innerHeight)}px`);
   const layout = layoutFor(width);
   if (layout !== state.layout || !root.hasAttribute('data-layout')) {
-    // A narrow window opens on the app; the document is the next tab.
-    if (layout === 'narrow' && !root.hasAttribute('data-layout')) state.face = 'app';
     state.layout = layout;
     root.setAttribute('data-layout', layout);
-    rail.hidden = layout !== 'wide';
-    hideHint();
-    samplesButton.hidden = layout === 'wide';
-    if (layout === 'wide') setDrawer(false);
-    // The tabs sit over the document beside the app, and over everything on a narrow window.
-    if (layout === 'narrow') {
-      main.insertBefore(tabs, body);
-      narrowActions.append(undoButton, copyButton, saveButton);
-    } else {
-      docHead.insertBefore(tabs, docActions);
-      docActions.append(undoButton, copyButton, saveButton);
-      if (state.face === 'app') setFace('document', false);
-    }
-    setFace(state.face, false);
+    applyView();
   }
   sizeWindows();
   if (docWidth !== undefined) root.style.setProperty('--pg-doc', `${Math.round(Math.min(docWidth, width * 0.6))}px`);
@@ -421,7 +536,7 @@ function applyLayout(): void {
 
 new ResizeObserver(() => applyLayout()).observe(root);
 
-/* The separator between the app and the document: drag it, or use the arrow keys. */
+/* The separator between the app and the file: drag it, or use the arrow keys. */
 split.addEventListener('pointerdown', (ev) => {
   const startX = ev.clientX;
   const startWidth = docSection.getBoundingClientRect().width;
@@ -447,6 +562,48 @@ split.addEventListener('keydown', (ev) => {
   applyLayout();
 });
 
+/** The control that opened the file, which takes the focus back when it closes. */
+let fileFrom: HTMLElement | null = null;
+
+/**
+ * Opens or closes the file: the working view, with the file beside the app
+ * (or over it as a sheet on a narrow window). The address says `file=1`
+ * while it is open; `remember` keeps the choice for the next visit.
+ */
+function setFile(open: boolean, o: { focus?: boolean; remember?: boolean } = {}): void {
+  const was = working();
+  if (open && !state.file) fileFrom = (shadow.activeElement as HTMLElement | null) ?? null;
+  state.file = open;
+  const url = new URL(location.href);
+  if (open && !state.own) url.searchParams.set('file', '1');
+  else url.searchParams.delete('file');
+  if (url.href !== location.href) history.replaceState(history.state, '', url.href);
+  if (o.remember === true && !state.own) remember(REMEMBERED_FILE, open ? 'open' : 'closed');
+  applyView();
+  drawCard();
+  applyLayout();
+  if (open && !was) {
+    if (state.face === 'text') drawText();
+    if (state.face === 'agent') drawAgent();
+  }
+  if (o.focus === true) {
+    if (open) tabButtons.get(state.face)?.focus();
+    else (fileFrom !== null && fileFrom.isConnected && !fileFrom.closest('[hidden]') ? fileFrom : (card.querySelector<HTMLElement>('[data-do="file"]') ?? allButton)).focus();
+  }
+  if (!open) fileFrom = null;
+}
+
+/* The sheet keeps the focus while it is open: Tab goes round inside it, and Escape (outside the editor) closes it. */
+docSection.addEventListener('keydown', (ev) => {
+  if (!sheetOpen()) return;
+  if (ev.key === 'Escape' && ev.target !== editor.textarea) {
+    ev.preventDefault();
+    setFile(false, { focus: true, remember: true });
+    return;
+  }
+  keepFocusIn(docSection, ev);
+});
+
 /**
  * The size of the app's windows at tablet and phone width: as wide as such a
  * device in CSS pixels, so the shell takes the form it takes there, as tall
@@ -455,10 +612,10 @@ split.addEventListener('keydown', (ev) => {
  * width cannot be chosen).
  */
 function sizeWindows(): void {
-  // Narrower than a tablet, the app already has a phone's width: there is no width to choose, and the bar keeps to one row without the choice.
+  // Narrower than a tablet, the app already has a phone's width: there is no width to choose.
   const rootWidth = root.getBoundingClientRect().width;
   const small = rootWidth > 0 && rootWidth < 560;
-  widthGroup.element.hidden = small;
+  sizeChoice.hidden = small;
   if (small && state.width !== 'wide') {
     setWidth('wide');
     return;
@@ -485,7 +642,6 @@ function sizeWindows(): void {
 }
 
 function setFace(face: Face, focus: boolean): void {
-  if (face === 'app' && state.layout !== 'narrow') face = 'document';
   state.face = face;
   root.setAttribute('data-tab', face);
   for (const [f, b] of tabButtons) {
@@ -496,16 +652,169 @@ function setFace(face: Face, focus: boolean): void {
   documentPanel.hidden = face !== 'document';
   textPanel.hidden = face !== 'text';
   agentPanel.hidden = face !== 'agent';
-  if (state.layout === 'narrow') {
-    stage.setAttribute('role', 'tabpanel');
-    stage.setAttribute('aria-labelledby', 'oadpg-tab-app');
-  } else {
-    stage.setAttribute('role', 'region');
-    stage.removeAttribute('aria-labelledby');
-  }
   if (face === 'text') drawText();
   if (face === 'agent') drawAgent();
   if (focus) tabButtons.get(face)?.focus();
+}
+
+/* ------------------------------------------------------------------ */
+/* The card and the suggested change                                   */
+/* ------------------------------------------------------------------ */
+
+/** How many lines a text has, as an editor numbers them. */
+function lineCount(text: string): number {
+  if (text === '') return 0;
+  return text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+}
+
+function showFileButton(): HTMLElement {
+  const count = lineCount(editor.text() === '' ? original : editor.text());
+  return h('button', { class: 'oadpg-btn', attrs: { type: 'button', 'data-do': 'file', 'aria-expanded': 'false' }, on: { click: () => setFile(true, { focus: true, remember: true }) } },
+    icon('document'), words('Show the file'), count > 0 ? h('span', { class: 'oadpg-meta' }, `${count.toLocaleString('en-US')} lines`) : null);
+}
+
+/** The suggested change of the sample shown, and what it does to the sample's own text, or undefined. */
+function suggested(): { s: Suggestion; applied: Applied } | undefined {
+  const s = state.own || state.sample === undefined ? undefined : SUGGESTIONS[state.sample.name];
+  if (s === undefined || original === '') return undefined;
+  try {
+    return { s, applied: applySuggestion(original, s) };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The text a change made for the visitor left in the editor, while it is there. */
+let changedText: string | undefined;
+
+/** Draws the card beside the app, and the line over the file that offers the change. */
+function drawCard(): void {
+  const x = state.sample;
+  const offer = suggested();
+  const asCame = editor.text() === original;
+  suggest.hidden = offer === undefined || !asCame;
+  if (offer !== undefined) suggestTitle.textContent = offer.s.title;
+  if (state.own || x === undefined) {
+    card.replaceChildren();
+    card.hidden = true;
+    return;
+  }
+  card.hidden = false;
+  if (offer === undefined) {
+    card.replaceChildren(...([
+      h('p', { class: 'oadpg-eyebrow' }, x.title),
+      h('h2', { class: 'oadpg-card-title', attrs: { id: 'oadpg-card-title' } }, x.tile),
+      x.asks === undefined ? null : h('p', { class: 'oadpg-flag' }, x.asks),
+      x.about === null ? null : h('p', { class: 'oadpg-card-text' }, x.about),
+      h('div', { class: 'oadpg-card-actions' }, showFileButton()),
+    ] as (HTMLElement | null)[]).filter((n): n is HTMLElement => n !== null));
+    return;
+  }
+  const { s, applied } = offer;
+  const lines = h('div', { class: 'oadpg-lines', attrs: { role: 'group', 'aria-label': beforeWords(applied) } },
+    h('span', { class: 'oadpg-lines-head', attrs: { 'aria-hidden': 'true' } }, beforeWords(applied)),
+    applied.before.map((l) => h('code', null, h('span', { class: 'oadpg-lines-number' }, String(l.line)), h('span', { class: 'oadpg-lines-text' }, l.text.trim()))),
+  );
+  const made = !asCame && changedText !== undefined && editor.text() === changedText;
+  card.replaceChildren(
+    h('p', { class: 'oadpg-eyebrow' }, 'Try a change'),
+    h('h2', { class: 'oadpg-card-title', attrs: { id: 'oadpg-card-title' } }, s.title),
+    h('p', { class: 'oadpg-card-text' }, s.why),
+    lines,
+    h('div', { class: 'oadpg-card-actions' },
+      asCame
+        ? h('button', { class: ['oadpg-btn', 'oadpg-btn--accent'], attrs: { type: 'button', 'data-do': 'change' }, on: { click: () => void changeForMe() } }, icon('sparkle'), words('Change it for me'))
+        : h('button', { class: 'oadpg-btn', attrs: { type: 'button', 'data-do': 'undo' }, on: { click: () => undoToSample() } }, icon('undo'), words(made ? 'Undo the change' : 'Undo to the sample')),
+      showFileButton(),
+    ),
+    h('p', { class: 'oadpg-card-note' }, asCame ? 'Nothing inside the app can do this: it changes what the app is, not what is in it.' : made ? 'The change is made: the file shows it, marked.' : 'The file has changes of your own.'),
+  );
+}
+
+/** Rings drawn round the parts of the app a change shows in, for a moment. */
+function ringChange(s: Suggestion): number {
+  const w = windows[0];
+  const app = (w?.iframe.contentDocument?.querySelector('.oad-host') as HTMLElement | null)?.shadowRoot;
+  // Every view shown (a list and the item opened beside it, say), as the host resolved them.
+  const roots = (surface?.views ?? []).map((v) => v.root).filter((r): r is ViewNode => r !== null);
+  if (w === undefined || app == null || roots.length === 0) return 0;
+  const keys: string[] = [];
+  const visit = (n: ViewNode): void => {
+    // A node of the app's own drawn from the place a change names, or the root of the part it names, as the host keyed it.
+    const hit = s.shows.some((at) => (at.part === undefined ? n.part.length === 0 && at.at === n.pointer : n.part.length === 1 && n.part[0] === at.part));
+    if (hit) {
+      keys.push(n.key);
+      return;
+    }
+    for (const c of n.children) visit(c);
+    for (const instances of Object.values(n.slots)) for (const i of instances) for (const c of i.nodes) visit(c);
+  };
+  for (const r of roots) visit(r);
+  const found = keys.map((k) => app.querySelector<HTMLElement>(`[data-oad-key="${CSS.escape(k)}"]`)).filter((el): el is HTMLElement => el !== null && el.getClientRects().length > 0).slice(0, 8);
+  if (found.length === 0) return 0;
+  // The first is brought into view inside the app's window only: the page around the playground does not move.
+  const first = found[0];
+  const view = first?.ownerDocument.defaultView;
+  if (first !== undefined && view != null) {
+    const r = first.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > view.innerHeight) view.scrollBy({ top: r.top - view.innerHeight / 3, behavior: 'instant' });
+  }
+  for (const old of w.device.querySelectorAll('.oadpg-ring')) old.remove();
+  for (const el of found) {
+    const r = el.getBoundingClientRect();
+    const ring = h('span', { class: 'oadpg-ring', attrs: { 'aria-hidden': 'true' } });
+    ring.style.setProperty('left', `${Math.round(r.left - 6)}px`);
+    ring.style.setProperty('top', `${Math.round(r.top - 6)}px`);
+    ring.style.setProperty('width', `${Math.round(r.width + 12)}px`);
+    ring.style.setProperty('height', `${Math.round(r.height + 12)}px`);
+    w.device.append(ring);
+    setTimeout(() => ring.remove(), 2600);
+  }
+  return found.length;
+}
+
+/**
+ * Makes the suggested change for the visitor: a real edit of the document,
+ * one they can undo. The working view opens at the lines, which are marked,
+ * the check runs, the app starts again, and a note says what happened.
+ */
+async function changeForMe(): Promise<void> {
+  const offer = suggested();
+  if (offer === undefined || editor.text() !== original) return;
+  const { s, applied } = offer;
+  if (state.layout === 'narrow') root.style.setProperty('--pg-sheet', '62%');
+  setFile(true, {});
+  setFace('document', false);
+  changedText = applied.text;
+  editor.replaceAll(applied.text);
+  if (pause !== undefined) clearTimeout(pause);
+  const marked = [...applied.changed, ...applied.fresh].sort((a, b) => a - b);
+  editor.setChanged(marked.map((l) => l - 1));
+  editor.goTo(lineStarts(applied.text)[(marked[0] ?? 1) - 1] ?? 0);
+  status.setAttribute('data-state', 'checking');
+  status.textContent = 'Checking…';
+  happened.hidden = true;
+  drawCard();
+  await checkNow();
+  await queue;
+  if (editor.text() !== applied.text) return;
+  const passed = status.getAttribute('data-state') === 'passes' || status.getAttribute('data-state') === 'warnings';
+  happenedText.textContent = `${afterWords(applied)}. ${passed ? `The check passed and the app started again: ${s.done}` : 'The check did not pass: what it found is listed under the file.'} The file is yours now: edit any line, pause, and the app follows.`;
+  happened.hidden = false;
+  // The note takes its place over the file, so the changed lines are put in view again in what is left of it.
+  editor.goTo(lineStarts(applied.text)[(marked[0] ?? 1) - 1] ?? 0);
+  happened.focus({ preventScroll: true });
+  const rings = ringChange(s);
+  root.setAttribute('data-rings', String(rings));
+  if (state.layout === 'narrow' && rings > 0) {
+    // The marked part of the app stays in view above the sheet: the playground's foot is brought to the foot of the window (the page around it scrolls, where it is taller than the window), then the playground's own page scrolls the part to the top of what shows of it.
+    host.scrollIntoView({ block: 'end', inline: 'nearest', behavior: 'instant' });
+    const ring = windows[0]?.device.querySelector('.oadpg-ring');
+    if (ring !== null && ring !== undefined) {
+      const shownFrom = Math.max(page.getBoundingClientRect().top, 0);
+      page.scrollBy({ top: ring.getBoundingClientRect().top - shownFrom - 12, behavior: 'instant' });
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -585,6 +894,11 @@ function setAppMode(mode: Mode): void {
 
 function pageModeChanged(): void {
   applyMode();
+  // The tiles' pictures follow the page's color mode.
+  for (const { img, name } of tilePictures) {
+    const src = picturesOf(name);
+    if (src !== undefined && img.getAttribute('src') !== src) img.setAttribute('src', src);
+  }
   // A change of the page's mode is followed by the app too.
   state.appMode = undefined;
   setAppMode(pageMode());
@@ -646,6 +960,7 @@ void engine.then((m) => {
 
 function setState(name: 'loading' | 'ready' | 'failed' | 'invite'): void {
   root.setAttribute('data-state', name);
+  runningWord.textContent = { loading: 'Opening', ready: 'Running', failed: 'Not running', invite: 'Waiting' }[name];
 }
 
 /** Runs one change of what is shown after the one before it has finished. */
@@ -655,14 +970,20 @@ function serial(task: () => Promise<void>): Promise<void> {
   return next;
 }
 
+/** Says what is shown: the app's name and file over its window, what it runs on here, the format line over the file, and which choice is current. */
 function showSample(x: SampleEntry | undefined, title: string): void {
-  currentIcon.replaceChildren(icon(x?.icon ?? 'app'));
+  const name = state.own ? undefined : (x?.name ?? state.unlisted);
   currentName.textContent = title;
-  currentLine.textContent = x?.line ?? '';
+  currentFile.textContent = name === undefined ? '' : `${name}.oad.json`;
+  runsOn.textContent = state.own ? RUNS_ON_OWN : (x?.runsOn ?? RUNS_ON);
+  shows.replaceChildren(...(x === undefined ? [] : [h('strong', null, 'What this example shows of the format: '), x.line]));
+  shows.hidden = x === undefined;
   for (const link of sampleLinks) {
-    if (link.getAttribute('data-sample') === x?.name) link.setAttribute('aria-current', 'page');
+    if (!state.own && link.getAttribute('data-sample') === x?.name) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  ownButton.setAttribute('aria-pressed', state.own ? 'true' : 'false');
+  backName.textContent = `Back to ${SAMPLES.find((y) => y.name === lastSample)?.title ?? lastSample}`;
   togetherButton.hidden = x?.together === undefined;
   togetherButton.title = x?.together ?? '';
   togetherButton.setAttribute('aria-pressed', state.together && x?.together !== undefined ? 'true' : 'false');
@@ -686,9 +1007,18 @@ async function choose(name: string, push: boolean): Promise<void> {
     const url = new URL(location.href);
     url.searchParams.set('example', name);
     if (!state.together) url.searchParams.delete('people');
+    if (state.file && !own) url.searchParams.set('file', '1');
+    else url.searchParams.delete('file');
     if (url.href !== location.href) history.pushState({ oadExample: name }, '', url.href);
   }
-  showSample(own ? OWN_ENTRY : listed, own ? OWN_ENTRY.title : (listed?.title ?? name));
+  if (listed !== undefined) {
+    lastSample = listed.name;
+    remember(REMEMBERED_SAMPLE, listed.name);
+  }
+  changedText = undefined;
+  happened.hidden = true;
+  applyView();
+  showSample(listed, own ? 'Your own document' : (listed?.title ?? name));
   if (own) return chooseOwn();
   ownStage(false);
   const mine = ++generation;
@@ -715,8 +1045,10 @@ async function choose(name: string, push: boolean): Promise<void> {
     const definition = taken.definition;
     held = taken.bytes;
     refused = new Map(taken.problems.map((p) => [pictureKey(p), p]));
-    original = `${JSON.stringify(definition, null, 2)}\n`;
+    // The sample's own text, as its file has it; only the data of its pictures leaves it.
+    original = (loaded.text === '' ? undefined : withoutDataText(loaded.text, loaded.definition)) ?? `${JSON.stringify(definition, null, 2)}\n`;
     editor.setText(original);
+    drawCard();
     setPasted('');
     const title = m.shownName(definition);
     if (listed === undefined && title !== undefined) showSample(undefined, title);
@@ -871,8 +1203,24 @@ function failed(err: unknown): void {
 
 let pause: ReturnType<typeof setTimeout> | undefined;
 
+/** Whether the card was last drawn for the document as it came, and for the change made for the visitor: drawn again only when one of them changes. */
+let drawnFor = '';
 function edited(): void {
   if (pause !== undefined) clearTimeout(pause);
+  const text = editor.text();
+  // The marks of a change made for the visitor last while its text does; the visitor's first edit takes them away.
+  if (changedText !== undefined && text !== changedText) {
+    editor.setChanged([]);
+    if (text === original) {
+      changedText = undefined;
+      happened.hidden = true;
+    }
+  }
+  const now = `${text === original}:${text === changedText}`;
+  if (now !== drawnFor) {
+    drawnFor = now;
+    drawCard();
+  }
   if (pasting) {
     pasting = false;
     pause = undefined;
@@ -1094,7 +1442,10 @@ function showOutline(parsed: unknown): void {
 
 function undoToSample(): void {
   if (original === '' || editor.text() === original) return;
+  changedText = undefined;
+  happened.hidden = true;
   editor.replaceAll(original);
+  editor.setChanged([]);
   if (pause !== undefined) clearTimeout(pause);
   void checkNow();
 }
@@ -1338,8 +1689,10 @@ function drawAgent(): void {
 /* ------------------------------------------------------------------ */
 
 addEventListener('popstate', () => {
-  const name = params().get('example') ?? SAMPLES[0]?.name;
-  if (name === undefined || name === (state.own ? OWN : (state.sample?.name ?? state.unlisted))) return;
+  const name = params().get('example') ?? lastSample;
+  const file = params().get('file') === '1';
+  if (file !== state.file && !state.own) setFile(file);
+  if (name === (state.own ? OWN : (state.sample?.name ?? state.unlisted))) return;
   void choose(name, false);
 });
 addEventListener('pagehide', () => {
@@ -1352,7 +1705,7 @@ addEventListener('pagehide', () => {
 /* ------------------------------------------------------------------ */
 
 setWidth('wide');
-setStrip(false);
+setFace('document', false);
 modeGroup.set(appMode());
 applyLayout();
 syncWindows();

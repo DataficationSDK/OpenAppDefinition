@@ -132,9 +132,9 @@ test('the sample chosen shows its photo at its natural size, asks nothing, and a
   b.problems.length = 0;
   await b.open(`${server?.origin}/site/?example=component-gallery`);
   await b.waitFor('the gallery', "window.__pg.state() === 'ready'", 30_000);
-  const list = (await b.value("[...window.__pg.ui().querySelectorAll('.oadpg > .oadpg-rail .oadpg-samples [data-sample]')].slice(0, 3).map((a) => a.dataset.sample)")) as string[];
-  assert.deepEqual(list, ['component-gallery', 'stackfall', 'table-for-two'], 'third in the list');
-  await b.press('Table for two', "window.__pg.ui().querySelector('.oadpg > .oadpg-rail [data-sample=table-for-two]')");
+  const row = (await b.value("[...window.__pg.ui().querySelectorAll('.oadpg-row [data-sample]')].map((a) => a.dataset.sample)")) as string[];
+  assert.equal(row[3], 'table-for-two', 'fourth in the row');
+  await b.press('Table for two', "window.__pg.ui().querySelector('.oadpg-row [data-sample=table-for-two]')");
   await runsWithoutAsking(b);
   assert.deepEqual(await photo(b), { width: 1280, height: 720, alt: 'A plate of spaghetti alla carbonara, glossy with egg and cheese, with pieces of crisp pork and black pepper.' });
   assert.match(String(await b.value('window.__pg.appText()')), /Trattoria Esempio/);
@@ -155,7 +155,7 @@ test('the sample chosen shows its photo at its natural size, asks nothing, and a
 
 test('Save gives a file equal to the sample’s own: the same digest, the photo back inside, assets last', { skip: SKIP }, async () => {
   const b = browser as Browser;
-  await b.open(`${server?.origin}/site/?example=table-for-two`);
+  await b.open(`${server?.origin}/site/?example=table-for-two&file=1`);
   await runsWithoutAsking(b);
   await b.value(`(() => { window.__saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { if (blob.type === 'application/json') window.__saved.push(blob); return make(blob); }; return true; })()`);
   await b.press('Save', "window.__pg.uiButton('Save the document as a file')");
@@ -198,10 +198,11 @@ test('a file with pictures, chosen and dropped, opens with its photo kept beside
   await editorHoldsNoData(b);
   assert.deepEqual((await photo(b)).width, 1280);
   // The document is kept with its pictures while the visitor looks at a sample and comes back.
-  await b.press('Rosette', "window.__pg.ui().querySelector('.oadpg > .oadpg-rail [data-sample=rosette]')");
+  await b.press('All examples', "window.__pg.ui().querySelector('.oadpg-all')");
+  await b.press('Rosette', "window.__pg.ui().querySelector('.oadpg-library [data-sample=rosette]')");
   await b.waitFor('the rosette', "window.__pg.state() === 'ready' && /Rosette/.test(window.__pg.ui().querySelector('.oadpg-current-name').textContent)", 30_000);
   assert.equal(await b.value(CARRIES), '', 'a sample without pictures carries none');
-  await b.press('Your own document', "window.__pg.ui().querySelector('.oadpg > .oadpg-rail [data-sample=own]')");
+  await b.press('Paste your own', "window.__pg.ui().querySelector('.oadpg-own-button')");
   await runsWithoutAsking(b);
   assert.deepEqual((await photo(b)).height, 720);
   assert.equal(await b.value(CARRIES), 'Carries 1 picture, 134 KB');

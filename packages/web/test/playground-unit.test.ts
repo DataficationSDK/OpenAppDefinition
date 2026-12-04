@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { lineStarts, lineTokens, outlineOf, placeOf, readJson, spanOf } from '../playground/json.ts';
-import { SAMPLE_ORDER, SAMPLE_WORDS } from '../playground/samples.ts';
+import { FIRST_SAMPLE, SAMPLE_GROUPS, SAMPLE_ORDER, SAMPLE_ROW, SAMPLE_WORDS, offeredSamples } from '../playground/samples.ts';
 import { contrastRatio, resolveTokens } from '../src/theme.ts';
 import { DEFAULT_DESIGN } from '../src/default-design.ts';
 import { repo } from './helpers.ts';
@@ -50,8 +50,12 @@ test('where a text stops being JSON, and why, in plain words', () => {
 
 test('the reader agrees with JSON.parse on every example and on every text one character shorter', () => {
   let tried = 0;
-  for (const name of examples) {
-    const text = JSON.stringify(JSON.parse(readFileSync(join(repo, 'examples', name, `${name}.oad.json`), 'utf8')), null, 2);
+  // Each example as its file has it, which the playground shows, and written anew with two spaces, as a file of one's own may be.
+  const texts = examples.flatMap((name) => {
+    const own = readFileSync(join(repo, 'examples', name, `${name}.oad.json`), 'utf8');
+    return [[name, own], [`${name} written anew`, `${JSON.stringify(JSON.parse(own), null, 2)}\n`]] as const;
+  });
+  for (const [name, text] of texts) {
     assert.equal(readJson(text).error, undefined, name);
     // Deleting one character at many places: the reader says the text is JSON exactly when JSON.parse does.
     for (let at = 0; at < text.length; at += 199) {
@@ -111,13 +115,25 @@ test('the editor’s colours meet the contrast of normal text on its ground, in 
   assert.match(css, /--pg-c-name: var\(--oad-color-info\); --pg-c-string: var\(--oad-color-success\); --pg-c-number: var\(--oad-color-warning\); --pg-c-literal: var\(--oad-color-category5\);/);
 });
 
-test('every example of the repository with a visual surface is a sample, with a line of its own', () => {
+test('every example of the repository with a visual surface is a sample, with words of its own', () => {
   const visual = examples.filter((name) => (JSON.parse(readFileSync(join(repo, 'examples', name, `${name}.oad.json`), 'utf8')) as { surfaces?: { visual?: unknown } }).surfaces?.visual !== undefined).sort();
   assert.deepEqual([...SAMPLE_ORDER].sort(), visual);
-  assert.equal(SAMPLE_ORDER[0], 'component-gallery', 'the sample that shows what the format can draw comes first');
+  assert.equal(FIRST_SAMPLE, 'trip-savings', 'the playground opens on the app the home page walks through');
+  assert.deepEqual(SAMPLE_ROW, ['trip-savings', 'book-club', 'support-dashboard', 'table-for-two']);
+  assert.deepEqual(SAMPLE_ORDER.slice(0, SAMPLE_ROW.length), SAMPLE_ROW, 'the full list starts with the row');
+  const plain = (s: string): boolean => s.endsWith('.') && !/[\u2013\u2014]/.test(s);
   for (const name of SAMPLE_ORDER) {
     const words = SAMPLE_WORDS[name];
-    assert.ok(words !== undefined && words.line.endsWith('.') && !/[\u2013\u2014]/.test(words.line), `${name} has one plain line`);
+    assert.ok(words !== undefined && plain(words.line), `${name} has one plain line`);
+    assert.ok(plain(words.tile), `${name} has one plain line for its tile`);
+    assert.ok(words.runsOn === undefined || plain(words.runsOn), `${name} says plainly what it runs on`);
+    assert.ok(SAMPLE_GROUPS.some((g) => g.group === words.group), `${name} is in a group of the full list`);
     if (words.people !== undefined) assert.ok(words.together !== undefined, `${name} says what two people show`);
   }
+  // The component gallery has a page of its own on the website: an address still opens it, and nothing offers or counts it.
+  assert.equal(SAMPLE_WORDS['component-gallery']?.offered, false);
+  const offered = offeredSamples(SAMPLE_ORDER.map((name) => ({ name, ...SAMPLE_WORDS[name] })));
+  assert.equal(offered.length, SAMPLE_ORDER.length - 1);
+  assert.ok(!offered.some((x) => x.name === 'component-gallery'));
+  for (const name of SAMPLE_ROW) assert.ok(offered.some((x) => x.name === name), `${name} of the row is offered`);
 });
