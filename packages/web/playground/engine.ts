@@ -65,6 +65,9 @@ export interface Checked {
 }
 
 const here = (path: string): URL => new URL(path, import.meta.url);
+/** The worker bundle and the engine binary, each at the address the build gives it: with a stamp of the file's content, so a page never pairs this chunk with an older copy of either. */
+const WORKER_FILE = typeof __OAD_WORKER_FILE__ === 'string' ? __OAD_WORKER_FILE__ : 'code-worker.js';
+const ENGINE_FILE = typeof __OAD_ENGINE_FILE__ === 'string' ? __OAD_ENGINE_FILE__ : 'quickjs.wasm';
 const documents = new Map<string, Promise<unknown>>();
 
 async function json(url: URL): Promise<unknown> {
@@ -240,7 +243,7 @@ let runner: WorkerCodeRunner | undefined;
 
 /** The page's one code runner. Its worker and the engine binary are fetched only when an app first runs code. */
 function codeRunner(onRun: () => void): CodeRunner {
-  runner ??= createWorkerCodeRunner({ workerUrl: here('code-worker.js').href, wasmUrl: 'quickjs.wasm' });
+  runner ??= createWorkerCodeRunner({ workerUrl: here(WORKER_FILE).href, wasmUrl: ENGINE_FILE });
   const inner = runner;
   return {
     validate: (m) => inner.validate(m),

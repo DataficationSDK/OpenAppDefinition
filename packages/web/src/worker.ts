@@ -18,6 +18,11 @@ interface WorkerScope {
 
 const CODES = new Set(['code.limit', 'code.failed', 'code.unsupported']);
 
+/** Given by the package's build: the engine binary's address with a stamp of the file's content, `quickjs.wasm?v=<stamp>`. */
+declare const __OAD_ENGINE_FILE__: string | undefined;
+/** The engine binary beside the worker, when the page names none. */
+const ENGINE_FILE = typeof __OAD_ENGINE_FILE__ === 'string' ? __OAD_ENGINE_FILE__ : './quickjs.wasm';
+
 function errorOf(e: unknown): { code: string; message: string; detail?: string } {
   if (e instanceof CodeError && CODES.has(e.code)) {
     return { code: e.code, message: e.message, ...(e.detail === undefined ? {} : { detail: e.detail }) };
@@ -55,7 +60,7 @@ export function serve(scope: WorkerScope, load: (init: WorkerInit) => Promise<Co
 
 async function defaultLoad(init: WorkerInit): Promise<CodeRunner> {
   const base = (globalThis as { location?: { href: string } }).location?.href;
-  const url = new URL(init.wasmUrl ?? './quickjs.wasm', base);
+  const url = new URL(init.wasmUrl ?? ENGINE_FILE, base);
   if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'blob:' && url.protocol !== 'file:') throw new Error('the engine address is not usable');
   const response = await fetch(url);
   if (!response.ok) throw new Error(`the engine binary could not be loaded (${response.status})`);

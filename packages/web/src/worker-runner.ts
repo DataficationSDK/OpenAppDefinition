@@ -17,6 +17,11 @@
 import type { CodeRunner } from '@openappdefinition/runtime';
 import type { WorkerAnswer, WorkerInit, WorkerRequest } from './worker-protocol.ts';
 
+/** Given by the package's build: the worker bundle's address with a stamp of the file's content, `code-worker.js?v=<stamp>`. */
+declare const __OAD_WORKER_FILE__: string | undefined;
+/** The worker bundle beside the page, when the page names none. */
+const WORKER_FILE = typeof __OAD_WORKER_FILE__ === 'string' ? __OAD_WORKER_FILE__ : 'code-worker.js';
+
 /** The parts of a worker the runner uses. A browser `Worker` has all of them. */
 export interface WorkerPort {
   postMessage(message: unknown): void;
@@ -29,9 +34,9 @@ export interface WorkerPort {
 export interface WorkerCodeRunnerOptions {
   /** Creates a worker. Default: a module worker for `workerUrl`. */
   createWorker?: () => WorkerPort;
-  /** Address of the worker bundle. Default `code-worker.js` beside the page. */
+  /** Address of the worker bundle. Default `code-worker.js` beside the page (in the built `host.js`, `code-worker.js?v=<stamp>`). */
   workerUrl?: string | URL;
-  /** Address of the engine binary, relative to the worker. Default `quickjs.wasm`. */
+  /** Address of the engine binary, relative to the worker. Default `quickjs.wasm` (in the built `code-worker.js`, `quickjs.wasm?v=<stamp>`). */
   wasmUrl?: string;
   /** Extra time allowed beyond a run's time limit before the worker is replaced. Default 1000 ms. */
   graceMs?: number;
@@ -94,7 +99,7 @@ export function createWorkerCodeRunner(options: WorkerCodeRunnerOptions = {}): W
       const W = (globalThis as { Worker?: new (url: string | URL, init?: { type: 'module'; name?: string }) => WorkerPort }).Worker;
       if (W === undefined) throw new Error('this environment has no Web Workers');
       const base = (globalThis as { location?: { href: string } }).location?.href;
-      return new W(new URL(options.workerUrl ?? 'code-worker.js', base), { type: 'module', name: 'oad-code' });
+      return new W(new URL(options.workerUrl ?? WORKER_FILE, base), { type: 'module', name: 'oad-code' });
     });
 
   const queue: Job[] = [];

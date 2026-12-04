@@ -147,7 +147,10 @@ doc.documentElement.setAttribute('data-mode', mode);
 
 let runner: WorkerCodeRunner | undefined;
 function codeRunner(): WorkerCodeRunner {
-  runner ??= createWorkerCodeRunner({ workerUrl: new URL('code-worker.js', location.href), wasmUrl: 'quickjs.wasm' });
+  // The addresses the build gives, each with a stamp of the file's content (playground/env.d.ts declares them).
+  const worker = typeof __OAD_WORKER_FILE__ === 'string' ? __OAD_WORKER_FILE__ : 'code-worker.js';
+  const engine = typeof __OAD_ENGINE_FILE__ === 'string' ? __OAD_ENGINE_FILE__ : 'quickjs.wasm';
+  runner ??= createWorkerCodeRunner({ workerUrl: new URL(worker, location.href), wasmUrl: engine });
   return runner;
 }
 

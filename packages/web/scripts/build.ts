@@ -1,10 +1,10 @@
 /**
  * Builds the browser bundles into dist/:
  *
+ * - quickjs.wasm, the engine binary, and code-worker.js: the code worker,
+ *   with the sandbox, which loads the binary;
  * - host.js: an ES module of everything src/index.ts exports, with the
  *   workspace packages it needs;
- * - code-worker.js: the code worker, with the sandbox, and quickjs.wasm,
- *   the engine binary it loads;
  * - gallery.html, gallery.css and gallery.js: the gallery page, which
  *   imports host.js;
  * - playground.html, playground.css, playground-page.css, playground.js and
@@ -22,6 +22,19 @@
  * - fonts/: the typefaces of the default design and their licences, which
  *   a host serves from its own origin (the painter's `assets` option).
  *
+ * The three files that keep a fixed name (host.js, code-worker.js and
+ * quickjs.wasm) are asked for at an address that carries a stamp of their
+ * content: `?v=` and the first ten hexadecimal characters of the SHA-256 of
+ * the built file. Each is written and stamped before what loads it is
+ * built, with the stamp in its text: quickjs.wasm, then code-worker.js
+ * (which fetches it), then host.js (whose code runner starts the worker by
+ * default), then the pages. So a playground chunk's hashed name changes
+ * whenever a file it loads changed, and every script names one address for
+ * each of the three, so a page loads the host module once. Behind a cache,
+ * the chunks and the stamped addresses may be kept for as long as one
+ * likes; the pages, their first scripts and everything else with a fixed
+ * name are asked for again each time (README.md, Build).
+ *
  * Sourcemaps are written for every bundle, unless `--no-sourcemaps` is
  * given. The build fails if a Node built-in module would end up in a
  * browser bundle, and if the playground would compile code from strings.
@@ -30,6 +43,7 @@
  */
 import { build } from 'esbuild';
 import type { Metafile, Plugin } from 'esbuild';
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { builtinModules, createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -77,16 +91,33 @@ const workspaceSideEffectFree: Plugin = {
   },
 };
 
-/** The gallery, the playground and the look page import the package from the built host.js, so the pages exercise the real bundle. */
-const pagesUseHostBundle: Plugin = {
-  name: 'pages-use-host-bundle',
-  setup(b) {
-    b.onResolve({ filter: /\/src\/index\.ts$/ }, (args) => {
-      if (['gallery', 'playground', 'look'].some((page) => args.importer.includes(join(pkg, page)))) return { path: './host.js', external: true };
-      return undefined;
-    });
-  },
-};
+/**
+ * The gallery, the playground and the look page import the package from the
+ * built host.js, so the pages exercise the real bundle. Every import names
+ * the one address given (host.js with its stamp), so a page loads the module
+ * once.
+ */
+function pagesUseHostBundle(address: string): Plugin {
+  return {
+    name: 'pages-use-host-bundle',
+    setup(b) {
+      b.onResolve({ filter: /\/src\/index\.ts$/ }, (args) => {
+        if (['gallery', 'playground', 'look'].some((page) => args.importer.includes(join(pkg, page)))) return { path: address, external: true };
+        return undefined;
+      });
+    },
+  };
+}
+
+/** The first ten hexadecimal characters of the SHA-256 of a file in dist/: the stamp of its content. */
+function stampOf(file: string): string {
+  return createHash('sha256').update(readFileSync(join(dist, file))).digest('hex').slice(0, 10);
+}
+
+/** The address a script asks for a file of dist/ by: its name with the stamp of its content. */
+function stamped(file: string): string {
+  return `${file}?v=${stampOf(file)}`;
+}
 
 /** Loads the given modules, by real path, from the text given instead of from their files. */
 function replacedModules(modules: ReadonlyMap<string, string>): Plugin {
@@ -278,28 +309,39 @@ async function main(): Promise<void> {
   rmSync(dist, { recursive: true, force: true });
   mkdirSync(dist, { recursive: true });
 
-  const host = await build({
-    ...common,
-    entryPoints: { host: join(pkg, 'src/index.ts') },
-    outdir: dist,
-    plugins: [noNodeBuiltins, workspaceSideEffectFree],
-  });
-  checkInputs('host.js', host.metafile as Metafile);
+  // Each file a page loads by a fixed name is written, then stamped, before what loads it is built: the engine binary, the worker that fetches it, the host bundle that starts the worker, then the pages.
+  const require = createRequire(join(pkg, '../sandbox/package.json'));
+  const wasm = require.resolve('@jitl/quickjs-wasmfile-release-sync/wasm');
+  copyFileSync(wasm, join(dist, 'quickjs.wasm'));
+  const engineFile = stamped('quickjs.wasm');
 
   const worker = await build({
     ...common,
     entryPoints: { 'code-worker': join(pkg, 'src/worker.ts') },
     outdir: dist,
+    define: { __OAD_ENGINE_FILE__: JSON.stringify(engineFile) },
     plugins: [noNodeBuiltins, workspaceSideEffectFree],
   });
   checkInputs('code-worker.js', worker.metafile as Metafile);
+  const workerFile = stamped('code-worker.js');
+
+  const host = await build({
+    ...common,
+    entryPoints: { host: join(pkg, 'src/index.ts') },
+    outdir: dist,
+    define: { __OAD_WORKER_FILE__: JSON.stringify(workerFile) },
+    plugins: [noNodeBuiltins, workspaceSideEffectFree],
+  });
+  checkInputs('host.js', host.metafile as Metafile);
+  const hostFile = `./${stamped('host.js')}`;
+  const files = { __OAD_WORKER_FILE__: JSON.stringify(workerFile), __OAD_ENGINE_FILE__: JSON.stringify(engineFile) };
 
   // The look page and the typefaces come first: they need nothing from the runtime.
   const look = await build({
     ...common,
     entryPoints: { look: join(pkg, 'look/look.ts') },
     outdir: dist,
-    plugins: [pagesUseHostBundle, noNodeBuiltins, workspaceSideEffectFree],
+    plugins: [pagesUseHostBundle(hostFile), noNodeBuiltins, workspaceSideEffectFree],
     loader: { '.json': 'json' },
   });
   checkInputs('look.js', look.metafile as Metafile);
@@ -308,15 +350,12 @@ async function main(): Promise<void> {
   mkdirSync(join(dist, 'fonts'), { recursive: true });
   for (const f of readdirSync(join(pkg, 'assets/fonts'))) if (/\.(woff2|txt)$/.test(f)) copyFileSync(join(pkg, 'assets/fonts', f), join(dist, 'fonts', f));
 
-  const require = createRequire(join(pkg, '../sandbox/package.json'));
-  const wasm = require.resolve('@jitl/quickjs-wasmfile-release-sync/wasm');
-  copyFileSync(wasm, join(dist, 'quickjs.wasm'));
-
   const gallery = await build({
     ...common,
     entryPoints: { gallery: join(pkg, 'gallery/gallery.ts') },
     outdir: dist,
-    plugins: [pagesUseHostBundle, noNodeBuiltins, workspaceSideEffectFree],
+    define: files,
+    plugins: [pagesUseHostBundle(hostFile), noNodeBuiltins, workspaceSideEffectFree],
     loader: { '.json': 'json' },
   });
   checkInputs('gallery.js', gallery.metafile as Metafile);
@@ -330,8 +369,8 @@ async function main(): Promise<void> {
     splitting: true,
     chunkNames: 'playground-[name]-[hash]',
     loader: { '.css': 'text' },
-    define: { __OAD_SAMPLES__: JSON.stringify(sampleList(examples)), __OAD_DOCUMENTS__: JSON.stringify(readdirSync(join(dist, 'examples/documents')).filter((f) => f.endsWith('.json')).sort()) },
-    plugins: [pagesUseHostBundle, replacedModules(await validatorsCompiledAhead()), noNodeBuiltins, workspaceSideEffectFree],
+    define: { ...files, __OAD_SAMPLES__: JSON.stringify(sampleList(examples)), __OAD_DOCUMENTS__: JSON.stringify(readdirSync(join(dist, 'examples/documents')).filter((f) => f.endsWith('.json')).sort()) },
+    plugins: [pagesUseHostBundle(hostFile), replacedModules(await validatorsCompiledAhead()), noNodeBuiltins, workspaceSideEffectFree],
   });
   checkInputs('playground.js', playground.metafile as Metafile);
   const playgroundFiles = Object.keys((playground.metafile as Metafile).outputs).filter((f) => f.endsWith('.js')).map((f) => relative(dist, resolve(pkg, f)));
