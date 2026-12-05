@@ -2,6 +2,15 @@
 
 Open App Definition is a standard for **app definitions**: small, portable, inspectable files that describe a working app. A person or an AI agent describes what it needs, an AI writes the definition by composing trusted parts, and any compliant host can run it, for people on a screen or for agents as callable tools.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/trip-savings-dark.webp">
+  <img src=".github/assets/trip-savings-light.webp" width="825" alt="The example app Trip savings running in a browser: $175 saved so far, $4,825 still to save, $168.88 to put aside each week, a goal card with a progress bar and the buttons Change goal and Add cash, and a table of deposits.">
+</picture>
+
+The app in the picture is one file, [`examples/trip-savings/trip-savings.oad.json`](examples/trip-savings/trip-savings.oad.json), drawn by the reference host in this repository.
+
+The project's site is **[openappdefinition.org](https://openappdefinition.org)**. Its [playground](https://openappdefinition.org/playground/) runs and edits apps in your browser with nothing to install, and it has the [example apps](https://openappdefinition.org/examples/), the [guide](https://openappdefinition.org/guide/), the [built-in components](https://openappdefinition.org/components/) and the [specification](https://openappdefinition.org/spec/).
+
 The format is at version 0.2, a draft that may change before 1.0. The packages here are its reference implementation and are not published to a package registry yet.
 
 ## See an app running
