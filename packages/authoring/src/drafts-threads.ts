@@ -203,8 +203,11 @@ export class ThreadPool {
     if (job.signal?.aborted === true) return job.ended('closed');
     const now = (): number => this.clock.now?.() ?? performance.now();
     const asked = now();
-    const thread = await this.acquire(job.entry, Math.min(job.waitMs ?? MAX_THREAD_WAIT_MS, job.budget?.left ?? Infinity), job.signal);
-    job.budget?.spend(now() - asked);
+    const allowed = Math.min(job.waitMs ?? MAX_THREAD_WAIT_MS, job.budget?.left ?? Infinity);
+    const thread = await this.acquire(job.entry, allowed, job.signal);
+    // A job answered as busy waited out all it was allowed, whatever the clock measured: a timer may fire a moment before
+    // the measured time is up, and the moment left over would let the next job of the operation join the queue after all.
+    job.budget?.spend(thread === 'busy' ? Math.max(now() - asked, allowed) : now() - asked);
     if (typeof thread === 'string') return job.ended(thread);
     return this.runOn(thread, job);
   }
