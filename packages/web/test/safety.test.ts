@@ -730,7 +730,8 @@ test('a required permission turned off in App info: the app says what is off, an
   assert.equal(second.app, undefined, 'a press before the delay does nothing');
   clock += 500;
   turnOn.click();
-  for (let i = 0; i < 60 && second.app === undefined; i++) await settle(1);
+  // Waits for the app itself, however many turns that takes; the limit only stops a hang.
+  for (const end = performance.now() + 15_000; second.app === undefined && performance.now() < end; ) await settle(1);
   assert.ok(second.app !== undefined, 'it opens');
   assert.equal(second.app!.grants().find((g) => g.key === 'readTickets')?.status, 'held');
   assert.equal(second.loaded.ok, true);

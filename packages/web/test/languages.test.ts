@@ -19,7 +19,7 @@ import type { ApprovalContext, ApprovalRequest, Approver } from '@openappdefinit
 import type { ResolvedSurface, ViewNode } from '@openappdefinition/view';
 import { createShell, createShellRouter, mountLocalApp, pageLanguages, requestKey, webControls } from '../src/index.ts';
 import type { LocalApp } from '../src/index.ts';
-import { settle } from './paint-helpers.ts';
+import { settle, settleUntil } from './paint-helpers.ts';
 import { alice, registry } from './helpers.ts';
 import { FIGURE, LANGUAGES_STRINGS, languagesApp } from './languages-fixture.ts';
 
@@ -122,7 +122,7 @@ test('the person’s choice turns the app in place, is kept on the device under 
   assert.equal(text(local, 'nights'), '3泊');
   const before = (local.app!.snapshot().state as Record<string, unknown>)['nights'];
   local.shell.setLanguage('ar');
-  for (let i = 0; i < 50 && local.shell.root.app.getAttribute('dir') !== 'rtl'; i++) await settle(1);
+  await settleUntil(() => local.shell.root.app.getAttribute('dir') === 'rtl');
   assert.deepEqual([local.shell.root.app.getAttribute('lang'), local.shell.root.app.getAttribute('dir')], ['ar', 'rtl'], 'the direction turns');
   assert.equal(local.shell.identity.name, AR.appName, 'the name follows');
   assert.match(text(local, 'welcome'), /^مرحبًا/);
@@ -137,7 +137,7 @@ test('the person’s choice turns the app in place, is kept on the device under 
   assert.equal(again.local.shell.root.app.getAttribute('lang'), 'ar');
   assert.equal(again.local.shell.identity.name, AR.appName);
   again.local.shell.setLanguage(null);
-  for (let i = 0; i < 50 && again.local.shell.root.app.getAttribute('lang') !== 'ja'; i++) await settle(1);
+  await settleUntil(() => again.local.shell.root.app.getAttribute('lang') === 'ja');
   assert.equal(again.local.shell.root.app.getAttribute('lang'), 'ja');
   assert.equal(again.local.shell.identity.name, JA.appName);
   assert.equal(store.getItem('oad.language:com.example.languages'), null);
@@ -157,7 +157,7 @@ test('the sheet marks the app’s name and its reason each with the language it 
   windows.push(w);
   opened = open(definition, ['ar-EG'], w, (router) => router.approver);
   const shadowOf = (): ShadowRoot | null => (w.document.querySelector('body > div > *')?.shadowRoot ?? null) as ShadowRoot | null;
-  for (let i = 0; i < 200 && shadowOf()?.querySelector('.oad-sheet-title') == null; i++) await settle(1);
+  await settleUntil(() => shadowOf()?.querySelector('.oad-sheet-title') != null);
   const shadow = shadowOf()!;
   const name = shadow.querySelector('.oad-sheet-title bdi')!;
   assert.deepEqual([name.textContent, name.getAttribute('lang'), name.getAttribute('dir')], [AR.appName, 'ar', 'rtl']);

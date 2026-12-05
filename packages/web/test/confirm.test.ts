@@ -8,7 +8,7 @@ import type { ResolvedSurface } from '@openappdefinition/view';
 import { NOT_CONFIRMED_WORDS, createApprover, createConfirm, createHostRoot, createShell, elements, exactText, mount, valuesBox, webControls } from '../src/index.ts';
 import type { HostRoot, Shell } from '../src/index.ts';
 import { alice, dom, example, helper, key, linked, loadFor, registry, askedProviders, sampleProviders, ticks } from './helpers.ts';
-import { ScriptedSession, node, question, settle, view } from './paint-helpers.ts';
+import { ScriptedSession, node, question, settle, settleUntil, view } from './paint-helpers.ts';
 
 const d = dom();
 after(() => d.close());
@@ -334,7 +334,7 @@ async function clearing(opts: { dialog?: boolean; onError?: boolean; timeoutMs?:
     clear: () => Array.from(root.element.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === 'Clear layer') as HTMLButtonElement,
     cleared: () => (app.snapshot().state as Record<string, unknown>)["cleared"],
     until: async (what) => {
-      for (let i = 0; i < 100 && !what(); i++) await settle(1);
+      await settleUntil(() => Boolean(what()));
       assert.ok(what(), 'the page got there');
     },
     said: () => `${root.element.textContent ?? ''} ${root.layer.textContent ?? ''}`,

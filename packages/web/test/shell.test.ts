@@ -18,7 +18,7 @@ import type { NodeError, Question, ResolvedSurface, Section, ShownView, ViewNode
 import { createInteractionHost, createShell, createShellRouter, fileAccessFor, leadingFigures, mountLocalApp, sectionsOf, summaryLayout, webControls } from '../src/index.ts';
 import { BASE_CSS } from '../src/styles.ts';
 import type { AppInfoSource, HostRoot, Shell } from '../src/index.ts';
-import { ScriptedSession, node, question, settle, view } from './paint-helpers.ts';
+import { ScriptedSession, node, question, settle, settleUntil, view } from './paint-helpers.ts';
 import { alice, readJson, registry, repo } from './helpers.ts';
 
 const windows: Window[] = [];
@@ -686,7 +686,7 @@ test('a runtime in the page: sections from the app\'s data are drawn as rows und
   const group = shadow.querySelector('[role="group"]') as HTMLElement;
   assert.equal(shadow.querySelector(`#${group.getAttribute('aria-labelledby')}`)?.textContent, 'Channels');
   rows()[2]!.click();
-  for (let i = 0; i < 50 && rows()[2]?.getAttribute('aria-current') !== 'page'; i++) await settle(1);
+  await settleUntil(() => rows()[2]?.getAttribute('aria-current') === 'page');
   assert.deepEqual(rows().map((x) => x.getAttribute('aria-current')), [null, null, 'page', null], 'the chosen channel is marked');
   assert.equal(mounted.session?.current().views[0]?.title, 'Random', 'its view opened with its input');
   mounted.shell.dispose();

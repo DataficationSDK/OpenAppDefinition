@@ -21,7 +21,7 @@ import type { ApprovalRequest, Approver } from '@openappdefinition/runtime';
 import type { ResolvedSurface } from '@openappdefinition/view';
 import { createShell, createShellRouter, mountLocalApp, requestKey, webControls } from '../src/index.ts';
 import type { LocalApp, Shell, ShellOptions } from '../src/index.ts';
-import { ScriptedSession, node, paint, settle, view } from './paint-helpers.ts';
+import { ScriptedSession, node, paint, settle, settleUntil, view } from './paint-helpers.ts';
 import { alice, registry, select } from './helpers.ts';
 import { LANGUAGES_STRINGS, languagesApp } from './languages-fixture.ts';
 
@@ -267,7 +267,7 @@ test('a page that runs the app itself: the Language button chooses Arabic and th
   const list = listOf(shadow);
   assert.deepEqual(optionsOf(list).map((o) => o[1]), ['Match my device', 'English', 'العربية', '日本語']);
   select(w, list, 'ar');
-  for (let i = 0; i < 50 && opened.shell.root.app.getAttribute('dir') !== 'rtl'; i++) await settle(1);
+  await settleUntil(() => opened.shell.root.app.getAttribute('dir') === 'rtl');
   assert.deepEqual([opened.shell.root.app.getAttribute('lang'), opened.shell.root.app.getAttribute('dir')], ['ar', 'rtl']);
   assert.equal(opened.shell.identity.name, LANGUAGES_STRINGS.ar.appName);
   assert.equal(listOf(shadow).value, 'ar');

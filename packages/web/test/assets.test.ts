@@ -15,7 +15,7 @@ import { Host, ManualClock, MemoryStorage, SeededRandom } from '@openappdefiniti
 import { createShellRouter, fileAccessFor, mountLocalApp, webControls } from '../src/index.ts';
 import { takeApartAssets } from '../src/assets.ts';
 import { alice, registry } from './helpers.ts';
-import { node, paint, settle, view } from './paint-helpers.ts';
+import { node, paint, settle, settleUntil, view } from './paint-helpers.ts';
 import { gif, png, pngHeaderOnly, pngOfLength } from '../../core/test/pictures.ts';
 
 const windows: Window[] = [];
@@ -170,7 +170,7 @@ test('mountLocalApp loads the definition without picture data and shows each par
   assert.equal(Object.hasOwn(mounted.app.linked.parts['kid']!.definition.assets!['logo']!, 'data'), false);
   await mounted.session?.settled();
   // The page made an address for each picture; a page without a picture decoder (this one) then shows the alternative.
-  for (let i = 0; i < 50 && made.length < 2; i++) await settle(2);
+  await settleUntil(() => made.length >= 2);
   assert.equal(made.length, 2);
   const types = await Promise.all(made.map(async (s) => (await (await fetch(s)).blob()).type));
   assert.deepEqual(types.sort(), ['image/gif', 'image/png']);
@@ -232,7 +232,7 @@ test('mountLocalApp opens a file that carries its part alone, and shows the carr
   assert.equal(mounted.app.linked.parts['kid']!.carried, true);
   assert.equal(Object.hasOwn(mounted.app.linked.parts['kid']!.definition.assets!['logo']!, 'data'), false);
   await mounted.session?.settled();
-  for (let i = 0; i < 50 && made.length < 2; i++) await settle(2);
+  await settleUntil(() => made.length >= 2);
   const types = await Promise.all(made.map(async (s) => (await (await fetch(s)).blob()).type));
   assert.deepEqual(types.sort(), ['image/gif', 'image/png']);
   await mounted.dispose();

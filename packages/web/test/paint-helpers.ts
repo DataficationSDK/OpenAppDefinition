@@ -203,6 +203,16 @@ export async function settle(n = 8): Promise<void> {
   for (let i = 0; i < n; i++) await new Promise<void>((r) => setImmediate(r));
 }
 
+/**
+ * Lets queued work run until `ready` says yes. It waits for the thing itself, never for a count of turns: how many
+ * turns a change takes depends on how fast the machine is. The limit only stops a hang; when it passes, the caller's
+ * own assertion says what was not reached.
+ */
+export async function settleUntil(ready: () => boolean, limitMs = 15_000): Promise<void> {
+  const end = performance.now() + limitMs;
+  while (!ready() && performance.now() < end) await settle(1);
+}
+
 export async function wait(ms: number): Promise<void> {
   await new Promise<void>((r) => setTimeout(r, ms));
 }
