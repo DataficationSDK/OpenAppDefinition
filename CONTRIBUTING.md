@@ -20,7 +20,7 @@ npm run typecheck
 npm test
 ```
 
-There is no build step. Both checks pass on a fresh clone; `npm test` takes several minutes (see [Running the tests](#running-the-tests)).
+There is no build step. Both checks pass on a fresh clone; `npm test` takes about fifteen minutes on a recent machine (see [Running the tests](#running-the-tests)).
 
 ## Code conventions
 
