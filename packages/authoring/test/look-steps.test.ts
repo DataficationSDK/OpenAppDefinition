@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_ACTS, MAX_PAINT_CELLS, MAX_PAINT_GRID, MAX_SELECT_ROW, look, lookText } from '../src/look.ts';
+import { DEFAULT_MAX_ACTS, MAX_PAINT_CELLS, MAX_PAINT_GRID, MAX_SELECT_ROW, look, lookText } from '../src/look.ts';
 import type { LookAct } from '../src/look.ts';
 import { lookOptionsOf } from '../src/server-input.ts';
 import { CORE, NOW, exampleSource, writeApp } from './look-fixtures.ts';
@@ -175,9 +175,9 @@ test('the bounds of the two steps are checked before anything runs', async (t) =
   const r = await look({ definition: path }, { now: NOW, acts: [{ paint: 'Sketch', grid: MAX_PAINT_GRID, cells: [[MAX_PAINT_GRID - 1, 0]] }] });
   assert.deepEqual(r.screens.map((s) => s.problems), [[], []]);
   // The limit on the number of acts holds for these steps as for the others.
-  const many = Array.from({ length: MAX_ACTS + 1 }, () => ({ select: 'Fruits', row: 1 }));
+  const many = Array.from({ length: DEFAULT_MAX_ACTS + 1 }, () => ({ select: 'Fruits', row: 1 }));
   assert.equal(lookOptionsOf({ acts: many }).ok, false);
-  const beyond = await look({ definition: path }, { now: NOW, acts: many as LookAct[] });
-  assert.equal(beyond.screens.length, MAX_ACTS + 1);
-  assert.ok(beyond.notes.some((n) => n.startsWith(`a look does at most ${MAX_ACTS} acts`)), JSON.stringify(beyond.notes));
+  const beyond = await look({ definition: path }, { now: NOW, acts: many as LookAct[], maxChars: 1_000_000, timeoutMs: 60_000 });
+  assert.equal(beyond.screens.length, DEFAULT_MAX_ACTS + 1);
+  assert.ok(beyond.notes.some((n) => n.startsWith(`a look does at most ${DEFAULT_MAX_ACTS} acts`)), JSON.stringify(beyond.notes));
 });

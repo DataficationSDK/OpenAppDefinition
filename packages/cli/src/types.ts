@@ -225,10 +225,10 @@ export interface LookResult {
 }
 
 export interface AuthoringModule {
-  look(source: { definition: string; sample?: string | false; registry?: string[]; maxIncluded?: number }, options?: { people?: { id: string; name?: string; roles?: string[] }[]; as?: string; decline?: string[]; acts?: LookAct[]; now?: string; show?: 'all' | 'last'; languages?: string[] }): Promise<LookResult>;
+  look(source: { definition: string; sample?: string | false; registry?: string[]; maxIncluded?: number }, options?: { people?: { id: string; name?: string; roles?: string[] }[]; as?: string; decline?: string[]; acts?: LookAct[]; maxActs?: number; now?: string; show?: 'all' | 'last'; languages?: string[] }): Promise<LookResult>;
   lookText(result: LookResult): string;
   guideTopics(): { id: string; title: string; summary: string }[];
   readGuide(id: string): string;
   guideExamples(): { name: string; title: string; summary: string; definition: string; sample?: string }[];
-  serveAuthoringStdio(options: { drafts: string; stdin?: NodeJS.ReadableStream; stdout?: NodeJS.WritableStream; log?: (line: string) => void; screen?: boolean; maxDefinitionBytes?: number; maxIncluded?: number; fetch?: boolean; shrink?: boolean; fetchHosts?: 'any' | readonly string[]; fetchUserAgent?: string }): Promise<{ close(): Promise<void>; closed: Promise<void> }>;
+  serveAuthoringStdio(options: { drafts: string; stdin?: NodeJS.ReadableStream; stdout?: NodeJS.WritableStream; log?: (line: string) => void; screen?: boolean; maxDefinitionBytes?: number; maxIncluded?: number; maxActs?: number; fetch?: boolean; shrink?: boolean; fetchHosts?: 'any' | readonly string[]; fetchUserAgent?: string }): Promise<{ close(): Promise<void>; closed: Promise<void> }>;
 }

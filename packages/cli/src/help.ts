@@ -776,6 +776,9 @@ Options:
                           parts of its parts once each, whether they are
                           drafts or copies its file carries, from 0 to 1024
                           (default 16)
+  --max-acts <n>          the most acts one look_at_app does, from 1 to 1000
+                          (default 100); each look starts from the app's
+                          first state and keeps its own time limit
   --print-config          print the entry for an MCP client's configuration
                           and where the Claude desktop app keeps that file,
                           instead of serving
@@ -827,6 +830,8 @@ Options:
   --no-sample             use no sample document
 ${SOURCE_OPTIONS}
 ${MAX_INCLUDED_OPTION}
+  --max-acts <n>          the most acts the look does, from 1 to 1000 (default
+                          100); acts beyond it are not tried, with a note
   --as <id>               whose screen to look at (default: the owner)
   --person <id>[:<name>[:<role,role>]]
                           someone who shares the app, the owner first

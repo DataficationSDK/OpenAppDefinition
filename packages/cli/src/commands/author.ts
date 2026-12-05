@@ -11,7 +11,7 @@ import { Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 import { UsageError, all, expectPositionals, languagesOf, one, parseArgs } from '../args.ts';
-import type { OptionSpecs } from '../args.ts';
+import type { OptionSpecs, Parsed } from '../args.ts';
 import { EXIT_OK, EXIT_PROBLEM, EXIT_USAGE } from '../context.ts';
 import type { Context } from '../context.ts';
 import { maxIncludedOf } from '../carried.ts';
@@ -45,6 +45,7 @@ export const AUTHOR_OPTIONS: OptionSpecs = {
   drafts: { value: true },
   'max-definition-bytes': { value: true },
   'max-included': { value: true },
+  'max-acts': { value: true },
   'print-config': {},
   'no-screen': {},
   'no-fetch': {},
@@ -68,6 +69,21 @@ function fetchHostsOf(value: string): 'any' | string[] {
   return hosts;
 }
 
+/**
+ * The largest `--max-acts` takes: the ceiling of the authoring package's
+ * setting `maxActs` (`MAX_ACTS_CEILING`), which a test holds equal. The
+ * package is imported only when a command needs it, so the number is kept here.
+ */
+export const MAX_ACTS_CEILING = 1000;
+
+/** `--max-acts <n>`: the most acts one look does. Undefined when the flag is not given, so the setting's default applies. */
+function maxActsOf(parsed: Parsed): number | undefined {
+  const value = one(parsed, 'max-acts');
+  if (value === undefined) return undefined;
+  if (!/^[0-9]{1,4}$/.test(value) || Number(value) < 1 || Number(value) > MAX_ACTS_CEILING) throw new UsageError(`--max-acts must be a whole number from 1 to ${MAX_ACTS_CEILING}`);
+  return Number(value);
+}
+
 /** The range `--max-definition-bytes` takes, in bytes: 1 KB to 1024 MB. */
 const MIN_DEFINITION_BYTES = 1024;
 const MAX_DEFINITION_BYTES = 1024 * 1024 * 1024;
@@ -78,6 +94,7 @@ export const LOOK_OPTIONS: OptionSpecs = {
   'no-sample': {},
   registry: { value: true, repeat: true },
   'max-included': { value: true },
+  'max-acts': { value: true },
   as: { value: true },
   person: { value: true, repeat: true },
   decline: { value: true, repeat: true },
@@ -168,6 +185,7 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
     throw new UsageError(`--max-definition-bytes must be a whole number of bytes from ${MIN_DEFINITION_BYTES} to ${MAX_DEFINITION_BYTES}`);
   }
   const most = maxIncludedOf(parsed);
+  const acts = maxActsOf(parsed);
   const noFetch = parsed.flags.has('no-fetch');
   const noShrink = parsed.flags.has('no-shrink');
   const hostsGiven = one(parsed, 'fetch-hosts');
@@ -181,6 +199,7 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
       ...(given === undefined ? [] : ['--drafts', drafts]),
       ...(limit === undefined ? [] : ['--max-definition-bytes', limit]),
       ...(most === undefined ? [] : ['--max-included', String(most)]),
+      ...(acts === undefined ? [] : ['--max-acts', String(acts)]),
       ...(noScreen ? ['--no-screen'] : []),
       ...(noFetch ? ['--no-fetch'] : []),
       ...(noShrink ? ['--no-shrink'] : []),
@@ -204,6 +223,7 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
       ...(noScreen ? { screen: false } : {}),
       ...(limit === undefined ? {} : { maxDefinitionBytes: Number(limit) }),
       ...(most === undefined ? {} : { maxIncluded: most }),
+      ...(acts === undefined ? {} : { maxActs: acts }),
       ...(noFetch ? { fetch: false } : {}),
       ...(noShrink ? { shrink: false } : {}),
       ...(hosts === undefined ? {} : { fetchHosts: hosts }),
@@ -298,6 +318,8 @@ export async function lookCommand(argv: readonly string[], ctx: Context): Promis
   if (most !== undefined) source.maxIncluded = most;
 
   const options: NonNullable<Parameters<AuthoringModule['look']>[1]> = {};
+  const maxActs = maxActsOf(parsed);
+  if (maxActs !== undefined) options.maxActs = maxActs;
   const as = one(parsed, 'as');
   if (as !== undefined) options.as = as;
   const people = all(parsed, 'person');

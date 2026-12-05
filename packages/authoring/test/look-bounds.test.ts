@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { look, lookText, MAX_ACTS } from '../src/look.ts';
+import { DEFAULT_MAX_ACTS, MAX_ACTS_CEILING, look, lookText } from '../src/look.ts';
 import { NOW, exampleDefinition, leftovers, longApp, resources, stuckApp, writeApp } from './look-fixtures.ts';
 
 const total = (r: { screens: { text: string }[] }): number => r.screens.reduce((n, s) => n + s.text.length, 0);
@@ -41,15 +41,42 @@ test('a view of ten thousand rows is bounded by the presenter and by maxChars', 
   assert.deepEqual(await leftovers(before), []);
 });
 
-test('at most forty acts are done, with a note', async () => {
-  const acts = Array.from({ length: MAX_ACTS + 5 }, () => ({ answer: 'yes' as const }));
-  const r = await look({ definition: exampleDefinition('trip-savings') }, { now: NOW, acts, maxChars: 1_000_000 });
+test('at most the default number of acts are done, with a note that names the setting', async () => {
+  const acts = Array.from({ length: DEFAULT_MAX_ACTS + 5 }, () => ({ answer: 'yes' as const }));
+  const r = await look({ definition: exampleDefinition('trip-savings') }, { now: NOW, acts, maxChars: 1_000_000, timeoutMs: 60_000 });
   assert.equal(r.ok, true);
-  assert.equal(r.screens.length, 1 + MAX_ACTS);
-  assert.ok(r.notes.includes(`a look does at most ${MAX_ACTS} acts, so the last 5 of the ${MAX_ACTS + 5} acts given were not tried`), r.notes.join('\n'));
+  assert.equal(r.screens.length, 1 + DEFAULT_MAX_ACTS);
+  assert.ok(r.notes.includes(`a look does at most ${DEFAULT_MAX_ACTS} acts (the setting maxActs is ${DEFAULT_MAX_ACTS}, and --max-acts raises it), so the last 5 acts of the ${DEFAULT_MAX_ACTS + 5} given were not tried`), r.notes.join('\n'));
   // No question is waiting: each answer's problem says so, and the next act runs.
   assert.ok(r.screens.slice(1).every((s) => s.after === 'answer yes' && s.problems.length === 1 && s.problems[0] === 'no question is waiting for an answer'));
   assert.equal(r.actsNotTried, undefined);
+});
+
+test('the setting maxActs sets the most acts a look does, below and above the default', async () => {
+  const yes = (n: number) => Array.from({ length: n }, () => ({ answer: 'yes' as const }));
+  const three = await look({ definition: exampleDefinition('trip-savings') }, { now: NOW, acts: yes(4), maxActs: 3 });
+  assert.equal(three.ok, true);
+  assert.equal(three.screens.length, 1 + 3);
+  assert.ok(three.notes.includes('a look does at most 3 acts (the setting maxActs is 3, and --max-acts raises it), so the last act of the 4 given was not tried'), three.notes.join('\n'));
+  const exact = await look({ definition: exampleDefinition('trip-savings') }, { now: NOW, acts: yes(3), maxActs: 3 });
+  assert.equal(exact.screens.length, 1 + 3);
+  assert.ok(!exact.notes.some((n) => n.startsWith('a look does at most')), exact.notes.join('\n'));
+  const more = await look({ definition: exampleDefinition('trip-savings') }, { now: NOW, acts: yes(150), maxActs: 150, maxChars: 1_000_000, timeoutMs: 60_000 });
+  assert.equal(more.ok, true);
+  assert.equal(more.screens.length, 1 + 150);
+  assert.ok(!more.notes.some((n) => n.startsWith('a look does at most')), more.notes.join('\n'));
+});
+
+test('a setting maxActs outside 1 to the ceiling, or not a whole number, is refused before anything starts', async () => {
+  for (const bad of [0, -1, MAX_ACTS_CEILING + 1, 1.5, Number.NaN, '5' as unknown as number]) {
+    const r = await look({ definition: exampleDefinition('trip-savings') }, { now: NOW, maxActs: bad });
+    assert.equal(r.ok, false, String(bad));
+    assert.equal(r.failure, `The look could not start: maxActs must be a whole number from 1 to ${MAX_ACTS_CEILING}.`, String(bad));
+  }
+  for (const good of [1, MAX_ACTS_CEILING]) {
+    const r = await look({ definition: exampleDefinition('trip-savings') }, { now: NOW, maxActs: good, acts: [{ answer: 'yes' }] });
+    assert.equal(r.ok, true, String(good));
+  }
 });
 
 test('a time limit out of range is brought within 3000 to 60000 ms, with a note', async () => {

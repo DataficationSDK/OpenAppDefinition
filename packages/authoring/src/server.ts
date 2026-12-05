@@ -38,9 +38,9 @@ import type { PictureFetch } from './add-asset.ts';
 import type { FetchBytesOptions } from './fetch-bytes.ts';
 import type { BytesRefusalCode } from './bytes-result.ts';
 import { guideExamples, guideTopics, readGuide } from './guide.ts';
-import { lookText } from './look.ts';
+import { DEFAULT_MAX_ACTS, lookText, maxActsProblem } from './look.ts';
 import type { LookResult } from './look.ts';
-import { INPUT_SCHEMAS, addAssetSchema, createSchema, fieldsOf, languagesField, lookOptionsOf, textField } from './server-input.ts';
+import { INPUT_SCHEMAS, addAssetSchema, createSchema, fieldsOf, languagesField, lookOptionsOf, lookSchema, textField } from './server-input.ts';
 import { leftOutLines, withLanguages } from './languages.ts';
 import type { ToolName } from './server-input.ts';
 import { createAppRoad } from './app-road.ts';
@@ -122,6 +122,12 @@ export interface AuthoringServerOptions {
    * says the number in force and that `oad author --max-included` raises it.
    */
   maxIncluded?: number;
+  /**
+   * The most acts one look_at_app does: a whole number from 1 to `MAX_ACTS_CEILING` (1000). Default `DEFAULT_MAX_ACTS` (100).
+   * The tool's description and its input say the number in force, and a refusal of more acts says that `oad author --max-acts`
+   * raises it. Each look still starts from the app's first state and keeps its own time limit and limit on returned text.
+   */
+  maxActs?: number;
   /** Drafts that run at once, at most. Default 3. */
   maxRunning?: number;
   /** The time limit of each look, in milliseconds. Default: the look's own. */
@@ -273,6 +279,11 @@ function indented(screen: string): string[] {
 export async function createAuthoringServer(options: AuthoringServerOptions): Promise<AuthoringServer> {
   if (options.fetch !== undefined && typeof options.fetch !== 'boolean') throw new Error('fetch must be true or false.');
   if (options.shrink !== undefined && typeof options.shrink !== 'boolean') throw new Error('shrink must be true or false.');
+  if (options.maxActs !== undefined) {
+    const problem = maxActsProblem(options.maxActs);
+    if (problem !== undefined) throw new Error(problem);
+  }
+  const maxActs = options.maxActs ?? DEFAULT_MAX_ACTS;
   const fitting: FitSettings = { enabled: options.shrink !== false, ...(options.testOnlyFit === undefined ? {} : { testOnly: options.testOnlyFit }) };
   if (options.fetchHosts !== undefined) {
     const problem = fetchHostsProblem(options.fetchHosts);
@@ -372,9 +383,9 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   };
 
   // The sizes the descriptions name are those this server enforces.
-  const described = toolDescriptions(drafts.sizes);
+  const described = toolDescriptions(drafts.sizes, maxActs);
   const shownDescribed = shownDescriptions(drafts.sizes);
-  const tools: Tool[] = (Object.keys(INPUT_SCHEMAS) as ToolName[]).map((name) => titled({ name, description: described[name], inputSchema: (name === 'add_asset' ? addAssetSchema(fetching) : name === 'create_app' ? createSchema(drafts.sizes) : INPUT_SCHEMAS[name]) as unknown as Tool['inputSchema'] }));
+  const tools: Tool[] = (Object.keys(INPUT_SCHEMAS) as ToolName[]).map((name) => titled({ name, description: described[name], inputSchema: (name === 'add_asset' ? addAssetSchema(fetching) : name === 'create_app' ? createSchema(drafts.sizes) : name === 'look_at_app' ? lookSchema(maxActs) : INPUT_SCHEMAS[name]) as unknown as Tool['inputSchema'] }));
   // A client that is shown apps in the chat reads of the chat where the others read of an address.
   const shownTools: Tool[] = tools.map((t) => ({ ...t, description: shownDescribed[t.name as ToolName] ?? t.description }));
   server.setRequestHandler(ListToolsRequestSchema, async () => (screen?.draws() === true ? { tools: await screen.tools(shownTools, pageToolList().map(titled)) } : { tools }));
@@ -712,9 +723,9 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const lookAtApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {
     const named = nameOf('look_at_app', args);
     if (!named.ok) return named.result;
-    const options = lookOptionsOf(args);
+    const options = lookOptionsOf(args, maxActs);
     if (!options.ok) return refuse('bad-input', options.message);
-    const result: LookResult | DraftRefusal = await drafts.lookDraft(named.name, options.value);
+    const result: LookResult | DraftRefusal = await drafts.lookDraft(named.name, { ...options.value, maxActs });
     if ('message' in result) return fromRefusal(result);
     // A copy the file carries that stands in front of another draft with its id is said once, after the look.
     const shadow = await drafts.exclusive(named.name, () => drafts.shadowOf(named.name));
@@ -884,7 +895,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const boundOf = (tool: ToolName, args: Record<string, unknown>): number => {
     if (tool === 'read_app') return MAX_READ_CHARS;
     if (tool === 'look_at_app') {
-      const options = lookOptionsOf(args);
+      const options = lookOptionsOf(args, maxActs);
       const limits = options.ok ? lookLimits(options.value) : undefined;
       return limits?.ok === true ? limits.maxChars : MAX_RESULT_CHARS;
     }

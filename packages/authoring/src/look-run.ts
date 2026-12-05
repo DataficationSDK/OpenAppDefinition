@@ -26,9 +26,10 @@ import { MAX_ASKED, MAX_SENT, declaredRoles, lookHost, unreachableInLook, wordin
 import { CostTally, costWarnings, fastRules } from './look-costs.ts';
 import type { LinkedTree, TimedRule } from './look-costs.ts';
 import type { AskedRequest, LookClock, LookHost } from './look-host.ts';
-import { DEFAULT_MAX_CHARS, DEFAULT_TIMEOUT_MS, MAX_ACTS, MAX_MAX_CHARS, MAX_TIMEOUT_MS, moveProblem, paintPlan, selectProblem } from './look.ts';
+import { DEFAULT_MAX_ACTS, DEFAULT_MAX_CHARS, MAX_ACTS_CEILING, DEFAULT_TIMEOUT_MS, MAX_MAX_CHARS, MAX_TIMEOUT_MS, maxActsProblem, moveProblem, paintPlan, selectProblem } from './look.ts';
 import type { LookOptions, LookResult, LookScreen, LookSource, PaintPlan } from './look.ts';
-import { MOVE_WORDS, hasIcon, hitTest, listMoveOffer } from '@openappdefinition/web';
+import { MOVE_WORDS, hasIcon, hitTest, listMoveOffer, shapesOf } from '@openappdefinition/web';
+import { CoveredTexts } from './look-canvas.ts';
 
 /** For tests only: stand-ins a test uses to watch what a look does. */
 export interface LookHooks {
@@ -182,6 +183,8 @@ interface Read {
   show: 'all' | 'last';
   /** The largest definition the look takes, in bytes as compact JSON. */
   maxDefinitionBytes: number;
+  /** The most acts the look does. */
+  maxActs: number;
 }
 
 /** The most language tags a person of the look is given, and the longest tag. */
@@ -280,7 +283,9 @@ function readOptions(options: unknown, notes: Notes): Read {
   const maxDefinitionBytes = o.maxDefinitionBytes ?? DEFAULT_DEFINITION_BYTES;
   const limitProblem = definitionLimitProblem(maxDefinitionBytes);
   if (limitProblem !== undefined) throw new OptionsError(`maxDefinitionBytes: ${limitProblem}`);
-  return { people, languages, peopleGiven: o.people !== undefined, as, decline: new Set(o.decline ?? []), acts: o.acts, now, maxChars, timeoutMs, allowOptional, show, maxDefinitionBytes };
+  const maxActs = o.maxActs ?? DEFAULT_MAX_ACTS;
+  if (maxActsProblem(maxActs) !== undefined) throw new OptionsError(`maxActs must be a whole number from 1 to ${MAX_ACTS_CEILING}`);
+  return { people, languages, peopleGiven: o.people !== undefined, as, decline: new Set(o.decline ?? []), acts: o.acts, now, maxChars, timeoutMs, allowOptional, show, maxDefinitionBytes, maxActs };
 }
 
 /**
@@ -1986,8 +1991,8 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
     await framesAfter(screens, src.linked as unknown as LinkedTree, result);
     return;
   }
-  if (o.acts.length > MAX_ACTS) notes.add(beyondActsWords(o.acts.length));
-  const acts = o.acts.slice(0, MAX_ACTS);
+  if (o.acts.length > o.maxActs) notes.add(beyondActsWords(o.acts.length, o.maxActs));
+  const acts = o.acts.slice(0, o.maxActs);
   try {
     for (const [i, act] of acts.entries()) {
       if (screens.stopped) break;
@@ -2033,9 +2038,10 @@ function notTriedWords(n: number): string {
   return `the ${n === 1 ? '1 act' : `${n} acts`} after this one ${n === 1 ? 'was' : 'were'} not tried; correct this act and run again`;
 }
 
-/** The note for acts beyond the most a look does. */
-export function beyondActsWords(given: number): string {
-  return `a look does at most ${MAX_ACTS} acts, so the last ${given - MAX_ACTS} of the ${given} acts given were not tried`;
+/** The note for acts beyond the most a look does, at the setting `maxActs` in force. */
+export function beyondActsWords(given: number, most: number): string {
+  const left = given - most;
+  return `a look does at most ${most} acts (the setting maxActs is ${most}, and --max-acts raises it), so the last ${left === 1 ? 'act' : `${left} acts`} of the ${given} given ${left === 1 ? 'was' : 'were'} not tried`;
 }
 
 /**
@@ -2283,7 +2289,7 @@ class Screens {
       this.stopped = true;
       this.notes.add(`the screen text reached maxChars (${this.maxChars} characters in all) and was cut at screen ${this.result.screens.length + 1}; the look stopped there`);
     }
-    const all = [...problems, ...screenProblems(surface)];
+    const all = [...problems, ...screenProblems(surface), ...this.covered.lines(drawn(surface), surface.design, shapesOf)];
     const shown = all.slice(0, MAX_PROBLEMS);
     if (all.length > MAX_PROBLEMS) shown.push(`and ${all.length - MAX_PROBLEMS} more problems`);
     // Problem lines count against the same budget; the whole result is fitted to it at the end.
@@ -2773,6 +2779,8 @@ class Screens {
   private declined = false;
   /** What the app said the last act did (`said: "..."`), for the first line of the screen it led to. */
   private said: string | undefined;
+  /** The lines about texts of a canvas under later shapes, each given once while it holds. */
+  private readonly covered = new CoveredTexts();
 
   /** The wakes the app has set that are still pending, in one line: the next `MAX_WAKES_LISTED` by their moment, and how many more. */
   private pendingWakes(): string {

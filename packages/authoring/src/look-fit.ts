@@ -89,8 +89,8 @@ export const MAX_NOTE = 600;
 export const MAX_PROBLEM = 500;
 /** Stored entries listed under keeps, at most. */
 export const MAX_KEEPS = 30;
-/** The largest count of acts not tried a result gives: a look does at most 40 acts. */
-const MAX_ACTS_NOT_TRIED = 40;
+/** The largest the setting `maxActs` may be, and so the most acts a look does; `look.ts` gives it out. */
+export const MAX_ACTS_CEILING = 1000;
 /** The smallest budget a look takes, in characters. */
 export const MIN_MAX_CHARS = 2000;
 
@@ -740,7 +740,7 @@ function normalized(r: LookResult, maxChars: number): { r: LookResult; own: stri
     const beyond = (typeof r.keepsBeyond === 'number' && Number.isSafeInteger(r.keepsBeyond) && r.keepsBeyond > 0 ? r.keepsBeyond : 0) + Math.max(0, r.keeps.length - MAX_KEEPS);
     if (beyond > 0) out.keepsBeyond = beyond;
   }
-  if (typeof r.actsNotTried === 'number' && Number.isSafeInteger(r.actsNotTried) && r.actsNotTried > 0) out.actsNotTried = Math.min(r.actsNotTried, MAX_ACTS_NOT_TRIED);
+  if (typeof r.actsNotTried === 'number' && Number.isSafeInteger(r.actsNotTried) && r.actsNotTried > 0) out.actsNotTried = Math.min(r.actsNotTried, MAX_ACTS_CEILING);
   let previous = 0;
   out.screens = (Array.isArray(r.screens) ? r.screens : []).map((s) => {
     const n = numberOf(s, previous);

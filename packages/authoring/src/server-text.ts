@@ -11,7 +11,7 @@ import { indentedExtra } from './drafts-files.ts';
 import type { ToldChange, UnfinishedSummary } from './drafts.ts';
 import { MAX_UNFINISHED } from './drafts-unfinished.ts';
 import type { UnfinishedRecord } from './drafts-unfinished.ts';
-import { MAX_PAINT_CELLS, MAX_PAINT_GRID } from './look.ts';
+import { DEFAULT_MAX_ACTS, MAX_PAINT_CELLS, MAX_PAINT_GRID } from './look.ts';
 import type { LookResult } from './look.ts';
 import { framesLine } from './look-fit.ts';
 import { slowWords } from './server-runs.ts';
@@ -51,7 +51,7 @@ function importSizes(z: Readonly<SizeBounds>): string {
 }
 
 /** Each tool's description, with the sizes of a server whose largest definition is `sizes.definitionBytes`. */
-export function toolDescriptions(sizes: Readonly<SizeBounds> = DEFAULT_SIZES) {
+export function toolDescriptions(sizes: Readonly<SizeBounds> = DEFAULT_SIZES, maxActs: number = DEFAULT_MAX_ACTS) {
   return {
   guide: [
     'Read the guide for writing an app. Call it with no input before writing anything: it gives the first topic (what an app is, the smallest complete app, how to work), then the list of topics and the list of example apps.',
@@ -99,7 +99,7 @@ export function toolDescriptions(sizes: Readonly<SizeBounds> = DEFAULT_SIZES) {
   ].join(' '),
   look_at_app: [
     'See an app as a person would see it, as text, and use it: this is how you check that what you wrote works.',
-    'With no acts, each main section is shown once (of the sections one repeated section offers, the first). With acts, they run in order (at most 40), and the screen is shown after each. The walk ends at the first act a person could not do (a control that is hidden, disabled or behind an open dialog, anything while a question waits, a name not found, a value the input does not take, a form that refuses to submit): that screen gives a problem line that says why, and another that says how many acts were not tried. What the app itself refuses by a rule of its own was done: the refusal is printed as the app\'s words, in quotes, and the walk goes on.',
+    `With no acts, each main section is shown once (of the sections one repeated section offers, the first). With acts, they run in order (at most ${maxActs}, a setting of the person who runs these tools), and the screen is shown after each. The walk ends at the first act a person could not do (a control that is hidden, disabled or behind an open dialog, anything while a question waits, a name not found, a value the input does not take, a form that refuses to submit): that screen gives a problem line that says why, and another that says how many acts were not tried. What the app itself refuses by a rule of its own was done: the refusal is printed as the app\'s words, in quotes, and the walk goes on.`,
     '{ "section": "Plants" } goes to a main section, by its id or its label.',
     '{ "press": "Add" } presses a button, a link, a tab or a form\'s submit, by its label; a table row is pressed by its whole text as the look prints it, or by the text of one of its cells (or a part of it, at least 3 characters) when only one row shows it, and an item of a list that takes a selection in the same way. When the control is in a list or a table, name the row, item, card or group it is in with "in": by the whole of one text that place shows, or by a part of it (at least 3 characters) that only one place shows, and the screen\'s line then gives the whole text: { "press": "Remove", "in": "Buy milk" }. "nth" picks among controls of the same name, from 1 in the order the look prints them: { "press": "Remove", "nth": 2 }. When the name is the text of a cell, "nth" counts rows: { "press": "open", "nth": 2 } presses the second row that shows it.',
     '{ "set": "Amount", "value": 25 } writes a value to the input with that label; a choice takes an option\'s value or its label. "in" and "nth" work as for press: { "set": "Done", "value": true, "in": "Buy milk" }.',

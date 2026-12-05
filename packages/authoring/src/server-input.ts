@@ -6,7 +6,7 @@
  */
 import { MAX_DRAFT_NAME, MAX_INTENT, MAX_PATCH_OPERATIONS, MAX_POINTER } from './drafts.ts';
 import { MAX_IMPORT_PATH } from './drafts-import.ts';
-import { MAX_PAINT_CELLS, MAX_PAINT_GRID, MAX_SELECT_ROW, moveProblem, paintPlan, selectProblem } from './look.ts';
+import { DEFAULT_MAX_ACTS, MAX_PAINT_CELLS, MAX_PAINT_GRID, MAX_SELECT_ROW, moveProblem, paintPlan, selectProblem } from './look.ts';
 import type { LookAct, LookOptions } from './look.ts';
 import { terminalText } from '@openappdefinition/host';
 import { FLOOR_ASSET_DATA_CHARS } from '@openappdefinition/core';
@@ -22,7 +22,8 @@ export const MAX_LANGUAGE_TAG = 64;
 
 /** Bounds of a look's options, as the look itself holds them. */
 export const LOOK_BOUNDS = {
-  acts: 40,
+  /** At the default setting `maxActs`; `lookSchema` and `lookOptionsOf` take the server's own. */
+  acts: DEFAULT_MAX_ACTS,
   actText: 500,
   waitText: 64,
   nth: 10_000,
@@ -178,7 +179,7 @@ export const INPUT_SCHEMAS = {
     type: 'object',
     properties: {
       name: NAME_SCHEMA,
-      acts: { type: 'array', maxItems: LOOK_BOUNDS.acts, items: ACT_SCHEMA, description: 'What to do after the app opens, in order, at most 40. Leave out to see every main section once.' },
+      acts: { type: 'array', maxItems: LOOK_BOUNDS.acts, items: ACT_SCHEMA, description: actsDescription(LOOK_BOUNDS.acts) },
       as: TEXT(LOOK_BOUNDS.personText, 'Whose screen to open on, by the id of one of people. Default: the owner.'),
       people: {
         type: 'array',
@@ -241,6 +242,17 @@ export const INPUT_SCHEMAS = {
 export type ToolName = keyof typeof INPUT_SCHEMAS;
 
 /** The schema of create_app for a server's sizes: its definition and sample name the largest each may be. */
+/** What the input `acts` of look_at_app says, at the setting `maxActs` in force. */
+function actsDescription(maxActs: number): string {
+  return `What to do after the app opens, in order, at most ${maxActs}. Leave out to see every main section once.`;
+}
+
+/** The input of look_at_app at the setting `maxActs` in force. */
+export function lookSchema(maxActs: number): Record<string, unknown> {
+  const schema = INPUT_SCHEMAS.look_at_app;
+  return { ...schema, properties: { ...schema.properties, acts: { ...schema.properties.acts, maxItems: maxActs, description: actsDescription(maxActs) } } };
+}
+
 export function createSchema(sizes: Readonly<SizeBounds>): Record<string, unknown> {
   const schema = INPUT_SCHEMAS.create_app;
   return {
@@ -372,12 +384,14 @@ function checkAct(act: unknown, n: number): Checked<LookAct> {
 }
 
 /** The look's options from the tool's input, every bound held before the look is called. */
-export function lookOptionsOf(args: Record<string, unknown>): Checked<LookOptions> {
+export function lookOptionsOf(args: Record<string, unknown>, maxActs: number = LOOK_BOUNDS.acts): Checked<LookOptions> {
   const out: LookOptions = {};
   if (args['acts'] !== undefined) {
     const acts = args['acts'];
     if (!Array.isArray(acts)) return { ok: false, message: 'look_at_app: acts must be a list of acts.' };
-    if (acts.length > LOOK_BOUNDS.acts) return { ok: false, message: `look_at_app: acts lists ${acts.length} acts; a look does at most ${LOOK_BOUNDS.acts}. Look in several steps.` };
+    if (acts.length > maxActs) {
+      return { ok: false, message: `look_at_app: acts lists ${acts.length} acts; a look does at most ${maxActs} (the setting maxActs is ${maxActs}, and the person who runs these tools can raise it with oad author --max-acts), and each look starts from the app's first state. Give at most ${maxActs} acts, or ask the person to raise the setting.` };
+    }
     const checked: LookAct[] = [];
     for (let i = 0; i < acts.length; i++) {
       const c = checkAct(acts[i], i + 1);

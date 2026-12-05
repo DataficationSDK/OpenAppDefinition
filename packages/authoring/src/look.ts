@@ -17,7 +17,9 @@ import { realpath, stat } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { DEFAULT_MAX_INCLUDED, FLOOR_ASSET_BYTES, FLOOR_ASSET_COUNT, MAX_INCLUDED_CEILING } from '@openappdefinition/core';
 import { clean, fileName } from './look-clean.ts';
-import { fitResult, lookLines } from './look-fit.ts';
+import { MAX_ACTS_CEILING, fitResult, lookLines } from './look-fit.ts';
+
+export { MAX_ACTS_CEILING } from './look-fit.ts';
 import { DEFAULT_SIZES, limitWords, sizeBounds, sizeWords } from './sizes.ts';
 import { beyondActsWords, lookLimits } from './look-run.ts';
 
@@ -158,6 +160,12 @@ export interface LookOptions {
    * ended at an act that could not be done, the screen it ended on is the last.
    */
   show?: 'all' | 'last';
+  /**
+   * The most acts the look does (the setting `maxActs`): a whole number from 1 to `MAX_ACTS_CEILING`. Default `DEFAULT_MAX_ACTS`.
+   * Acts given beyond it are not tried, and a note says how many, the number in force and that `--max-acts` (of `oad author` and `oad look`) raises it.
+   * It is the setting of whoever runs the look, such as the tool server, and not an input of the agent.
+   */
+  maxActs?: number;
 }
 
 export interface LookScreen {
@@ -263,8 +271,16 @@ export interface LookResult {
   frames?: { rule: string; every: string; ran: number; failed: number; ms: number; first?: string };
 }
 
-/** Acts done in one look, at most. */
-export const MAX_ACTS = 40;
+/** Acts done in one look, at most, when the setting `maxActs` is not given. */
+export const DEFAULT_MAX_ACTS = 100;
+
+/** Why `value` cannot be the setting `maxActs`, or undefined when it can. */
+export function maxActsProblem(value: unknown): string | undefined {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > MAX_ACTS_CEILING) {
+    return `The most acts one look does (maxActs) must be a whole number from 1 to ${MAX_ACTS_CEILING}.`;
+  }
+  return undefined;
+}
 /** The largest row number a `select` act gives, and the largest `nth` of an act. */
 export const MAX_SELECT_ROW = 10_000;
 export const MAX_NTH = 10_000;
@@ -578,13 +594,15 @@ function sendable(act: LookAct): LookAct {
 function optionsToSend(options: LookOptions | undefined, notes: string[]): LookOptions | string {
   const o = options ?? {};
   const out: LookOptions = {};
-  for (const key of ['as', 'decline', 'now', 'maxChars', 'timeoutMs', 'allowOptional', 'show', 'maxDefinitionBytes', 'languages'] as const) {
+  for (const key of ['as', 'decline', 'now', 'maxChars', 'timeoutMs', 'allowOptional', 'show', 'maxDefinitionBytes', 'languages', 'maxActs'] as const) {
     if (o[key] !== undefined) (out as Record<string, unknown>)[key] = o[key];
   }
   if (Array.isArray(o.people)) out.people = o.people.map((p) => ({ id: p.id, ...(p.name === undefined ? {} : { name: p.name }), ...(p.roles === undefined ? {} : { roles: p.roles }), ...(p.languages === undefined ? {} : { languages: p.languages }) }));
   if (Array.isArray(o.acts)) {
-    if (o.acts.length > MAX_ACTS) notes.push(beyondActsWords(o.acts.length));
-    const acts = o.acts.slice(0, MAX_ACTS);
+    // The setting was checked by `lookLimits` before this runs.
+    const most = o.maxActs ?? DEFAULT_MAX_ACTS;
+    if (o.acts.length > most) notes.push(beyondActsWords(o.acts.length, most));
+    const acts = o.acts.slice(0, most);
     for (let i = 0; i < acts.length; i++) {
       const why = actBounds(acts[i], i + 1);
       if (why !== undefined) return `The look could not start: ${why}; nothing of the look was started.`;

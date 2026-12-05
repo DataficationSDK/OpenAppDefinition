@@ -86,7 +86,7 @@ test('every input is bounded and every unknown field refused before anything is 
     ['change_app', { name: 'a', patch: Array.from({ length: 201 }, () => ({ op: 'test', path: '/oad', value: '0.2' })), intent: 'x' }, /has 201 operations/],
     ['change_app', { name: 'a', patch: [{ op: 'add', path: '/x', value: 1, approvedBy: 'me' }], intent: 'x' }, /has a member approvedBy it does not take/],
     ['change_app', { name: 'a', patch: [], intent: 'x', consent: true }, /does not take the field "consent"/],
-    ['look_at_app', { name: 'a', acts: Array.from({ length: 41 }, () => ({ back: true })) }, /acts lists 41 acts; a look does at most 40/],
+    ['look_at_app', { name: 'a', acts: Array.from({ length: 101 }, () => ({ back: true })) }, /acts lists 101 acts; a look does at most 100 \(the setting maxActs is 100/],
     ['look_at_app', { name: 'a', acts: [{ press: 'x'.repeat(501) }] }, /act 1: press is 501 characters long; it is at most 500/],
     ['look_at_app', { name: 'a', acts: [{ wait: 'P'.repeat(65) }] }, /act 1: wait is 65 characters long; it is at most 64/],
     ['look_at_app', { name: 'a', acts: [{ press: 'Add', nth: 0 }] }, /nth must be a whole number from 1 to 10000/],

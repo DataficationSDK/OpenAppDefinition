@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { look, lookText } from '../src/look.ts';
+import { MAX_ACTS_CEILING, look, lookText } from '../src/look.ts';
 import type { LookResult } from '../src/look.ts';
 import { fitResult } from '../src/look-fit.ts';
 import { CORE, NOW, writeApp } from './look-fixtures.ts';
@@ -57,7 +57,7 @@ function assertBounded(r: LookResult, maxChars: number): void {
   for (const a of r.asked) assert.ok(a.text.length <= 600);
   assert.ok(r.asked.reduce((n, a) => n + a.text.length + a.key.length, 0) <= maxChars / 3);
   // Only a screen's text and a request's words keep line ends; nothing anywhere keeps another control character.
-  for (const s of strings(r)) assert.doesNotMatch(s, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/);
+  for (const s of strings(r)) assert.doesNotMatch(s, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
 }
 
 test('a definition that fails its checks many times over gives at most 50 diagnostics, each cut, inside maxChars', async (t) => {
@@ -293,7 +293,7 @@ test('every head line at its largest together fits the smallest budget', () => {
   assert.equal(heads.length, 5, text);
   assert.equal(heads[1], `checks: passed, ${Number.MAX_SAFE_INTEGER} warnings`);
   assert.ok(heads.reduce((n, l) => n + l.length + 1, 0) <= 2000 - 'asked: nothing\n'.length, text);
-  assert.ok(fitted.clock!.length <= 64 && fitted.actsNotTried! <= 40, JSON.stringify(fitted));
+  assert.ok(fitted.clock!.length <= 64 && fitted.actsNotTried! <= MAX_ACTS_CEILING, JSON.stringify(fitted));
   // A count that is not one is left out.
   assert.deepEqual(fitResult({ ...r, checks: { warnings: -1 }, actsNotTried: 1.5 }, 2000).checks, { warnings: 0 });
   assert.equal(fitResult({ ...r, actsNotTried: 1.5 }, 2000).actsNotTried, undefined);

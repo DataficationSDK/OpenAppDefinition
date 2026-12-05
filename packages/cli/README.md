@@ -1000,7 +1000,11 @@ is read but the core catalog. Standard output carries only the protocol;
 everything the command says goes to standard error. It stops when its input
 ends or on an interruption, and closes every app it runs. `--max-included <n>`
 sets the most apps one app may include in all, counting the parts of its
-parts once each (0 to 1024, default 16).
+parts once each (0 to 1024, default 16). `--max-acts <n>` sets the most acts
+one `look_at_app` does (1 to 1000, default 100): the tool's description and
+its input say the number in force, and more acts are refused with words that
+name the option. Each look still starts from the app's first state and keeps
+its own time limit.
 
 What an app may reach outside itself is allowed by you, in the app's page,
 and by nobody else: no tool answers a permission or approves one in advance.
@@ -1093,7 +1097,9 @@ default, or only the last, each one before it as a line), `--language
 read and refused as `run` reads them: an app that carries its texts in
 several languages is shown in the one chosen from them; by default in its
 language for the look's locale, `en-US`, else in its default), `--max-included
-<n>` (the most apps the app may include in all, as `run` takes it) and `--json`. The
+<n>` (the most apps the app may include in all, as `run` takes it), `--max-acts
+<n>` (the most acts the look does, 1 to 1000, default 100; acts beyond it are
+not tried, and a note says so) and `--json`. The
 status is 0 when the app opened and no screen had a problem line, and 1
 otherwise.
 
