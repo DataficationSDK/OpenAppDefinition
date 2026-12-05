@@ -29,16 +29,18 @@ const KB = 1024;
 /** The first topic, as a reader gets it, in characters. */
 const START_LIMIT = 18058;
 /** Every topic's source together, in characters: what is written by hand, without the generated parts. */
-const GUIDE_LIMIT = 170435;
+const GUIDE_LIMIT = 177036;
 const TOPIC_LIMIT = 16 * KB;
 /** The controls and capabilities topics hold references generated from the catalog, and may be longer; controls also says how an app carries its pictures. */
 const CONTROLS_LIMIT = 24 * KB + 3510;
 const CAPABILITIES_LIMIT = 20 * KB;
 /** The mistakes topic holds an entry for each thing that is often written wrongly, and grows with what the catalog offers. */
-const MISTAKES_LIMIT = 21 * KB + 180;
+const MISTAKES_LIMIT = 21 * KB + 520;
 const EXAMPLE_LIMIT = 11 * KB;
 /** The topic on texts in several languages quotes a whole table in three languages, two of them in scripts that take more bytes. */
 const LANGUAGES_LIMIT = 13 * KB + 400;
+/** The topic on code modules is read beside many others by a writer who may need none: it stays short. */
+const CODE_LIMIT = 7 * KB;
 
 const examples = new Map(guideExamples().map((e) => [e.name, e]));
 
@@ -111,6 +113,25 @@ test('the topics come in reading order, start first, each with a title, a summar
   }
 });
 
+test('the topic on code modules comes after flows, quotes the postage example, and the topics a writer reads first point to it', () => {
+  const ids = topics.map((t) => t.id);
+  assert.equal(ids.indexOf('code'), ids.indexOf('flows') + 1);
+  assert.equal(ids.indexOf('people'), ids.indexOf('code') + 1);
+  const quoted = parsed.get('code')!.fences.map((f) => f.attrs['example']).filter((e): e is string => e !== undefined);
+  assert.deepEqual(quoted, ['postage#/code/fewestStamps', 'postage#/grants', 'postage#/actions/stampLetter/steps/0']);
+  // The example calls its one module from two actions: reuse is what a module is for.
+  const doc = exampleDoc('postage') as { actions: Record<string, { steps: { code?: string }[] }> };
+  const callers = Object.entries(doc.actions).filter(([, a]) => a.steps.some((s) => s.code === 'fewestStamps')).map(([name]) => name);
+  assert.deepEqual(callers, ['stampLetter', 'stampParcel']);
+  const source = (id: string): string => readFileSync(guideTopicPath(id), 'utf8');
+  assert.match(source('actions'), /^\| `code` \| `\{ "code": .*\(see `code`\)\. \|$/m, 'the steps of actions list the code step');
+  assert.match(source('expressions'), /\*\*No functions of your own\.\*\*.*\(see `code`\)/);
+  const quiet = source('mistakes').slice(0, source('mistakes').indexOf('\n## The document'));
+  assert.match(quiet, /\*\*The same long formula written in several places\.\*\*.*a code module when it does \(see `code`\)/);
+  assert.match(quiet, /\*\*"1 pieces"\.\*\* A count beside a noun needs `plural`/);
+  assert.match(source('expressions'), /\$\{plural\(state\.toRead, \{one: 'book', other: 'books'\}\)\}/, 'expressions shows plural among its functions');
+});
+
 test('an unknown topic is refused with the list of topics', () => {
   assert.throws(() => readGuide('nonsense'), (e: Error) => topics.every((t) => e.message.includes(t.id)));
 });
@@ -144,7 +165,7 @@ test('every topic keeps to its size', () => {
       assert.ok(size <= START_LIMIT, `start is ${size} characters, over its limit of ${START_LIMIT}`);
       continue;
     }
-    const limit = t.id === 'controls' ? CONTROLS_LIMIT : t.id === 'capabilities' ? CAPABILITIES_LIMIT : t.id === 'mistakes' ? MISTAKES_LIMIT : t.id === 'languages' ? LANGUAGES_LIMIT : TOPIC_LIMIT;
+    const limit = t.id === 'controls' ? CONTROLS_LIMIT : t.id === 'capabilities' ? CAPABILITIES_LIMIT : t.id === 'mistakes' ? MISTAKES_LIMIT : t.id === 'languages' ? LANGUAGES_LIMIT : t.id === 'code' ? CODE_LIMIT : TOPIC_LIMIT;
     assert.ok(t.bytes <= limit, `${t.id} is ${t.bytes} bytes, over its limit of ${limit}`);
   }
 });

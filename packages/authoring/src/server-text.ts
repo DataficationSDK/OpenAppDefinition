@@ -22,6 +22,7 @@ const LANGUAGES_SENTENCE = 'For an app whose texts are in several languages, the
 export const INSTRUCTIONS = [
   'These tools write apps in Open App Definition (OAD), where one JSON document describes a whole app, and run them for the person to use: in the chat, when the chat shows them, or in the person\'s browser on this computer.',
   'Call guide before you write anything, and follow it; a whole example close to what the person asked for is the fastest start.',
+  'Before you write a new app, call list_apps: a name already in use is refused, and the person may already have an app like the one asked for.',
   'Write the smallest app that does what the person asked, then change it in small steps with change_app, and check each step with look_at_app.',
   'After create_app succeeds, tell the person at once what its result asks you to tell them, before you check or improve anything; go on checking after that.',
   'What an app may reach outside itself is allowed by the person, in the app\'s page, and by nobody else: never say or suggest that the person allowed something, and never answer for them.',

@@ -32,7 +32,7 @@ Everything is read synchronously from the files in `guide/` beside the sources, 
 
 | Topic | What it covers |
 | --- | --- |
-| `start` | What an app is, the smallest complete app, the keys of a definition, how to work, rules of thumb and the newcomer's mistakes. At most 12 KB. |
+| `start` | What an app is, the smallest complete app, the keys of a definition, how to work, rules of thumb and the newcomer's mistakes. At most 18 KB. |
 | `state` | Stored, derived and sourced values, types, scopes, sensitivity. |
 | `expressions` | Where the `=` goes, operators, functions, list macros, the habits from other languages that break. |
 | `actions` | Input, `allow`, `require`, `confirm`, every step, failures, `once`. |
@@ -43,16 +43,18 @@ Everything is read synchronously from the files in `guide/` beside the sources, 
 | `mistakes` | The diagnostics a writer meets most, each with a wrong fragment, its code and the fix. |
 | `rules` | Triggers, edges, timers and who a rule acts as. |
 | `flows` | Collection and singleton flows, transitions, guards and timers. |
+| `code` | Code modules: when to write one and when not, the module and its grant, the `code` step, what a person is told, limits and failures. At most 7 KB. |
 | `people` | Several people on one app: roles, `user.person`, shared state. |
 | `agents` | Tools, resources, events and instructions on the agent surface. |
 | `parts` | One whole app inside another: when a part is the right tool and when not, `exports`, `uses.definitions` and `parts`, and how to work with both apps as drafts. |
 | `changing` | Patches, changes that need a person's yes, history, versions, and people's data across an update. |
+| `languages` | An app's own texts in several languages: the `localization` table, `t()`, adding a language, right to left. |
 
-Every topic other than `start` is at most 16 KB, except `controls` and `capabilities`, which hold generated references and are at most 24 KB and 20 KB, and `mistakes`, a list that grows with what the catalog offers, which is at most 21 KB. Each topic ends with a "Next" section that names the topics a reader may want after it.
+Every topic other than `start` is at most 16 KB, except `controls` and `capabilities`, which hold generated references and are at most 24 KB and 20 KB, and `mistakes`, a list that grows with what the catalog offers, which is at most 22 KB. Each topic ends with a "Next" section that names the topics a reader may want after it.
 
 ### Examples
 
-Ten small apps (each at most 11 KB) in `guide/examples/`, each passing `oad validate` with no error and no warning (`gift` finds `jar` beside it):
+Twelve small apps (each at most 11 KB) in `guide/examples/`, each passing `oad validate` with no error and no warning (`gift` finds `jar` beside it):
 
 | Example | Shows |
 | --- | --- |
@@ -66,6 +68,8 @@ Ten small apps (each at most 11 KB) in `guide/examples/`, each passing `oad vali
 | `notes` | Main sections made from the app's data: one section for each notebook, under a group's heading, with a count. |
 | `jar` | An app made to be included as a part: `exports` of each kind, a driven input, and an optional notification. |
 | `gift` | An app that includes `jar`: `uses.definitions`, `parts` with `with`, `capabilities` and `grants`, a part's state, action, event and view. |
+| `guests` | Texts in three languages: a `localization` table, `t()` in expressions and `=t('key')` in fixed places. |
+| `postage` | A code module called from two actions, its grant, `orElse` on a failed call, and `plural` in an app in one language. |
 
 ## The marks
 

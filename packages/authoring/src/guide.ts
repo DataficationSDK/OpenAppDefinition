@@ -51,6 +51,7 @@ const TOPICS: readonly { id: string; title: string; summary: string }[] = [
   { id: 'mistakes', title: 'Mistakes and their fixes', summary: 'The mistakes nothing reports, then the diagnostics a writer meets most, each with its cause and its fix.' },
   { id: 'rules', title: 'Rules', summary: 'Reacting to changes, events, time and the app opening: triggers, edges and timers.' },
   { id: 'flows', title: 'Flows', summary: 'State machines for processes with named stages: singleton and collection flows, transitions, guards and timers.' },
+  { id: 'code', title: 'Code modules', summary: 'Logic that expressions cannot say, or would have to say in several places, written once as a small sandboxed function: when to write one and when not, how an action calls it, and its limits and failures.' },
   { id: 'people', title: 'People and roles', summary: 'Several people on one app: shared state, ids and names, roles, only the owner may, who uses the app, and who may act.' },
   { id: 'agents', title: 'Agents', summary: 'What an app gives an agent: tools, resources, events and instructions, and how to keep what is private off the agent surface.' },
   { id: 'parts', title: 'Parts: apps inside apps', summary: 'Including a whole app inside another, for a piece several apps share or one that is useful alone and inside a larger app (most apps need none): exports, uses.definitions, parts, and how to work with both apps as drafts.' },
@@ -59,7 +60,7 @@ const TOPICS: readonly { id: string; title: string; summary: string }[] = [
 ];
 
 /** The example apps, in the order the guide introduces them. */
-const EXAMPLES: readonly string[] = ['water', 'reading', 'timeoff', 'weather', 'plants', 'groceries', 'booking', 'notes', 'jar', 'gift', 'guests'];
+const EXAMPLES: readonly string[] = ['water', 'reading', 'timeoff', 'weather', 'plants', 'groceries', 'booking', 'notes', 'jar', 'gift', 'guests', 'postage'];
 
 const GENERATED = /^<!-- generated: ([a-z-]+) -->$/;
 const CHECK_COMMENT = /^<!-- (expr|names)\b[^>]*-->$/;

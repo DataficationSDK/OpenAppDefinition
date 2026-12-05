@@ -90,6 +90,7 @@ A step is an object with one kind key, written first.
 | `each` | `{ "each": expression, "as": "b", "do": [steps] }` | Runs steps for each element of a list. |
 | `call` | `{ "call": "notify.send", "with": value, "as": "sent" }` | Uses an operation of a capability (see `capabilities`). |
 | `run` | `{ "run": "addBook", "with": value, "as": "id" }` | Runs another action of this app. |
+| `code` | `{ "code": "fewestStamps", "with": value, "as": "picked" }` | Runs a code module of this app (see `code`). |
 | `refresh` | `{ "refresh": "state.forecast" }` | Reads a sourced entry again now. |
 | `send` | `{ "send": "approve", "to": "approval", "key": value }` | Sends an event to a flow (see `flows`). |
 | `emit` | `{ "emit": "allRead", "with": value }` | Raises an app event that rules and agents can follow. |

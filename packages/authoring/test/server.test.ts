@@ -10,7 +10,22 @@ import { join } from 'node:path';
 import { pageDataAt } from '../../host/test/helpers.ts';
 import { DESCRIPTIONS, INSTRUCTIONS, MAX_CALLS } from '../src/server.ts';
 import { counter, readHistoryFile } from './drafts-fixtures.ts';
-import { addressIn, connected, named, statusAt } from './server-helpers.ts';
+import { DRAWS_SCREENS, addressIn, connected, connectedWith, named, statusAt } from './server-helpers.ts';
+
+/** The sentence that tells a model to list the apps first, as the instructions say it. */
+const LIST_FIRST = 'Before you write a new app, call list_apps: a name already in use is refused, and the person may already have an app like the one asked for.';
+
+test('the instructions say to list the apps before writing a new one, right after the sentence about guide, whatever the client draws', async (t) => {
+  assert.ok(INSTRUCTIONS.includes(`a whole example close to what the person asked for is the fastest start. ${LIST_FIRST} Write the smallest app`), INSTRUCTIONS);
+  // A client that draws no screens, one that does, and a server with screens turned off all read the same instructions.
+  for (const c of [await connected(t), await connectedWith(t, DRAWS_SCREENS), await connected(t, { screen: false })]) assert.equal(c.client.getInstructions(), INSTRUCTIONS);
+  // What the sentence promises: list_apps names the apps, and a name in use is refused.
+  const c = await connected(t);
+  assert.equal((await c.call('create_app', { name: 'counter', definition: counter(), intent: 'Count presses' })).isError, false);
+  assert.match((await c.call('list_apps')).text, /counter/);
+  const again = await c.call('create_app', { name: 'counter', definition: counter(), intent: 'Count presses' });
+  assert.equal(again.isError, true);
+});
 
 test('the whole walk: guide, create, the page, change, the same page with the new version, look, read, list, undo', async (t) => {
   const c = await connected(t);

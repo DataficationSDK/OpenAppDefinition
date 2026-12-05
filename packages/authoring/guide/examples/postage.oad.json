@@ -1,0 +1,98 @@
+{
+  "oad": "0.2",
+  "id": "com.example.postage",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Postage",
+    "description": "Works out the fewest of your stamps that pay the postage of a letter or a parcel."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "types": {
+    "Plan": {
+      "type": "object",
+      "properties": {
+        "item": { "type": "string" },
+        "postage": { "type": "integer" },
+        "stamps": { "type": ["array", "null"], "items": { "type": "integer" } }
+      },
+      "required": ["item", "postage", "stamps"],
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "stamps": { "type": "integer[]", "initial": [20, 30, 50], "description": "The values of the stamps you keep, in cents." },
+    "letterPostage": { "type": "integer", "initial": 60, "description": "The postage of a letter, in cents." },
+    "last": { "type": "Plan?", "initial": null, "description": "The stamps worked out last, and what for." },
+    "said": {
+      "type": "string",
+      "derive": "state.last == null ? 'Press a button to see which stamps to use.' : state.last.stamps == null ? `${state.last.item}: the stamps could not be worked out here.` : size(state.last.stamps) == 0 ? `${state.last.item}: no mix of your stamps makes ${state.last.postage} cents.` : `${state.last.item}: ${state.last.postage} cents in ${size(state.last.stamps)} ${plural(size(state.last.stamps), {one: 'stamp', other: 'stamps'})}, ${join(state.last.stamps.map(s, string(s)), ' + ')}.`",
+      "description": "What the screen says of the stamps worked out last."
+    }
+  },
+  "code": {
+    "fewestStamps": {
+      "description": "Finds the fewest stamps whose values add up to the postage exactly, largest first, trying every mix of the values given. It fails when no mix makes the postage.",
+      "runtime": "js",
+      "input": {
+        "postage": { "type": "integer", "description": "The postage to pay, in cents." },
+        "values": { "type": "integer[]", "description": "The values of the stamps to choose from, in cents." }
+      },
+      "output": "integer[]",
+      "source": "export default function ({ postage, values }) { const best = [[]]; for (let a = 1; a <= postage; a++) { for (const v of values) { const rest = best[a - v]; if (v > 0 && v <= a && rest !== undefined && (best[a] === undefined || rest.length + 1 < best[a].length)) best[a] = [...rest, v]; } } if (best[postage] === undefined) throw new Error(`no mix of these stamps makes ${postage}`); return best[postage].sort((x, y) => y - x); }",
+      "limits": { "timeMs": 50, "memoryMb": 16 }
+    }
+  },
+  "grants": {
+    "stampMath": { "code": "fewestStamps", "reason": "Works out which of your stamps to use. It runs inside the app and reaches nothing else." }
+  },
+  "actions": {
+    "stampLetter": {
+      "description": "Work out the stamps for a letter.",
+      "steps": [
+        { "code": "fewestStamps", "with": { "postage": "=state.letterPostage", "values": "=state.stamps" }, "as": "picked", "orElse": "=error.code == 'code.failed' ? [] : null" },
+        { "set": "state.last", "to": { "item": "A letter", "postage": "=state.letterPostage", "stamps": "=picked" } }
+      ]
+    },
+    "stampParcel": {
+      "description": "Work out the stamps for a parcel of the given weight.",
+      "input": {
+        "grams": { "type": "integer", "description": "The parcel's weight in grams." }
+      },
+      "require": [
+        { "that": "input.grams >= 1 && input.grams <= 20000", "message": "A parcel weighs from 1 to 20000 grams." }
+      ],
+      "steps": [
+        { "let": "postage", "to": "=150 + 40 * ceil(input.grams / 500)" },
+        { "code": "fewestStamps", "with": { "postage": "=postage", "values": "=state.stamps" }, "as": "picked", "orElse": "=error.code == 'code.failed' ? [] : null" },
+        { "set": "state.last", "to": { "item": "=`A parcel of ${input.grams} g`", "postage": "=postage", "stamps": "=picked" } }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Postage",
+          "state": {
+            "grams": { "type": "integer", "initial": 1200, "description": "The weight of the parcel being stamped." }
+          },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "core:text", "props": { "value": "=`Your stamps: ${join(state.stamps.map(s, string(s)), ', ')} cents`" } },
+              { "control": "core:button", "props": { "label": "Stamp a letter", "emphasis": "high" }, "on": { "press": { "run": "stampLetter" } } },
+              { "control": "core:numberInput", "props": { "label": "Parcel weight in grams", "min": 1, "max": 20000 }, "bind": { "value": "view.grams" } },
+              { "control": "core:button", "props": { "label": "Stamp a parcel" }, "on": { "press": { "run": "stampParcel", "with": { "grams": "=view.grams" } } } },
+              { "control": "core:text", "props": { "value": "=state.said" } }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

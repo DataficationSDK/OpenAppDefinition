@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { MAX_MESSAGE_BYTES } from '../src/serve.ts';
+import { INSTRUCTIONS } from '../src/server-text.ts';
 import { LineBound, idInHead } from '../src/server-lines.ts';
 import type { LongLine } from '../src/server-lines.ts';
 import { counter, here, tempRoot } from './drafts-fixtures.ts';
@@ -87,6 +88,10 @@ function textOf(m: Record<string, unknown>): string {
 
 test('served over standard input and output, the server answers, runs an app, and when its input ends closes it and lets the process exit', async (t) => {
   const c = await served(t);
+  // The instructions over standard input and output are those of every other client, the sentence to list the apps first among them.
+  const instructions = ((await c.response(1))['result'] as { instructions: string }).instructions;
+  assert.equal(instructions, INSTRUCTIONS);
+  assert.match(instructions, /Before you write a new app, call list_apps: a name already in use is refused/);
   c.send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'create_app', arguments: { name: 'counter', definition: counter(), intent: 'Count presses' } } });
   const url = addressIn(textOf(await c.response(2)));
   assert.equal(await statusAt(url), 200);

@@ -94,6 +94,10 @@ flatten(state.ink.map(s, range(size(s.points) - 1).map(i, {kind: 'line', x: s.po
 ["putIn", "setGoal"]
 ```
 
+**The same long formula written in several places.** A change made to one copy and not the others goes unseen. Fix: a derived state entry when it takes no input, a code module when it does (see `code`).
+
+**"1 pieces".** A count beside a noun needs `plural`: `plural(size(state.books), {one: 'book', other: 'books'})`, in an app in one language too.
+
 ## The document
 
 **`schema.invalid`**: a key the format does not have, a required key left out, or a value of the wrong shape. The commonest: an action without `description`.

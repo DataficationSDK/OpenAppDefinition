@@ -198,6 +198,8 @@ Write `size(state.books) > 0`, `state.city != null`, `state.city != ''`.
 
 **No methods of other languages.** A list has no members: `state.books.length` is an error (`expression.typeMismatch`). Use `size(state.books)`.
 
+**No functions of your own.** For logic written once and read in several places, use a derived state entry when it takes no input, and a code module when it does (see `code`).
+
 **A missing member fails.** Reading a member that is not there, or a member of `null`, fails with `missing`. An action's optional input field that the caller left out is missing, not `null`. Read such a value with `default(input.author, '')` or test it with `has(input.author)`, or give the field a plain `default` in the action's input. A failure in a `derive` gives `null`; in a guard, `false`; in a step, it fails the action.
 
 **`uuid()` and `random()` only in steps.** A value worked out again must come out the same, so these are allowed only in a step, such as a `let` step whose result you store:
