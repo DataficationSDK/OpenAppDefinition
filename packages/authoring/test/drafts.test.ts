@@ -38,13 +38,17 @@ test('a draft is created with its history, in a folder only its owner can enter'
   assert.match(again.message, /exists already/);
 });
 
-test('a definition that fails its checks leaves nothing behind and says what to fix', async (t) => {
+test('a definition that fails its checks makes no app, says what to fix, and is kept unfinished apart from the apps', async (t) => {
   const { folder, drafts } = await tempDrafts(t);
   const r = refused(await drafts.createDraft({ name: 'counter', definition: broken(), intent: 'Count presses', by: AGENT }));
-  assert.match(r.message, /does not pass its checks/);
+  assert.equal(r.code, 'checks');
+  assert.match(r.message, /^The definition did not pass its checks, so the app is not made yet\. It is kept, unfinished, as "counter":$/);
   assert.ok(r.diagnostics !== undefined && r.diagnostics.length > 0);
   assert.match(r.diagnostics[0]!, /^schema\.invalid at \/actions\/add\/confirm: /);
-  assert.deepEqual(listing(folder), []);
+  assert.equal(r.kept, true);
+  assert.deepEqual(listing(folder), ['.unfinished']);
+  assert.deepEqual(listing(join(folder, '.unfinished')), ['counter.json']);
+  assert.deepEqual(await drafts.listDrafts(), []);
 });
 
 test('every hostile name is refused by every operation, and nothing is made', async (t) => {

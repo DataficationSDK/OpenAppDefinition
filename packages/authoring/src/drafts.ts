@@ -37,6 +37,8 @@ import type { AssetEntry, AssetSource, History, HistoryAuthor, HistoryEntry, Pat
 import { terminalText } from '@openappdefinition/host';
 import { catalogsUsed } from '@openappdefinition/web';
 import { lockPath, takeLock } from './drafts-lock.ts';
+import { droppedWords, hasUnfinished, listUnfinished, moveUnfinished, readUnfinished, removeUnfinished, trimUnfinished, unfinishedWords, writeUnfinished } from './drafts-unfinished.ts';
+import type { UnfinishedRecord } from './drafts-unfinished.ts';
 import { checkInThread, explainInThread, threads, timeKey, undoInThread } from './drafts-explain.ts';
 import type { Explained, ThreadOptions, Timed, ToldChange } from './drafts-explain.ts';
 import { MAX_THREAD_WAIT_MS, WaitBudget } from './drafts-threads.ts';
@@ -215,6 +217,7 @@ export type RefusalCode =
   | 'too-large'
   | 'too-slow'
   | 'undo-failed'
+  | 'unfinished'
   | 'unknown-app'
   | 'unreadable'
   | 'unwritable';
@@ -227,6 +230,31 @@ export interface DraftRefusal {
   diagnostics?: string[];
   /** The look's result, when the look ran and the app did not open. */
   look?: LookResult;
+  /** The lines that follow the diagnostics. */
+  after?: string[];
+  /** The definition was kept unfinished, as create_app gave it or as the patch left it: the app is not made. */
+  kept?: true;
+}
+
+/** What `changeOrMend` gives when a patch mended a definition kept unfinished and the app was made: the result of `createDraft`. */
+export interface MendResult {
+  ok: true;
+  made: CreateResult;
+}
+
+/** One definition kept unfinished, as `unfinishedDrafts` lists it. */
+export interface UnfinishedSummary {
+  name: string;
+  /** The app's name and version as the kept definition gives them, cleaned. */
+  app?: { name: string; version: string };
+  /** How many diagnostics its last check found; undefined when the last check did not get as far as the diagnostics. */
+  diagnostics?: number;
+  /** Why the app was not made after the last change, when that was not its diagnostics. */
+  problem?: string;
+  /** Why it cannot be read, when it cannot. */
+  unreadable?: string;
+  /** An app of the same name is in the drafts folder too. */
+  appToo: boolean;
 }
 
 /** The file Download writes for a draft, as `Drafts.documentFile` gives it. */
@@ -629,7 +657,7 @@ function withOwnNames<T>(value: T, copies: readonly CopyOf[]): T {
 interface LookFor {
   name: string;
   what: string;
-  work: 'start' | 'create' | 'change' | 'undo';
+  work: 'start' | 'create' | 'mend' | 'change' | 'undo';
 }
 
 /**
@@ -638,7 +666,7 @@ interface LookFor {
  * the definition. The look's words must already name the draft's own files.
  */
 function lookRefusal(result: LookResult, tried: LookFor, parts: Parts = NO_PARTS): DraftRefusal {
-  const outcome = tried.work === 'start' ? 'the app was not started' : 'nothing was written';
+  const outcome = tried.work === 'start' ? 'the app was not started' : tried.work === 'mend' ? 'the app was not made' : 'nothing was written';
   if (result.diagnostics !== undefined && result.diagnostics.length > 0) {
     // An included draft that does not pass its checks is named, with what to fix first.
     const invalid = invalidPartWords(result.diagnostics, parts, outcome);
@@ -653,6 +681,7 @@ function lookRefusal(result: LookResult, tried: LookFor, parts: Parts = NO_PARTS
     const words: Record<LookFor['work'], string> = {
       start: `The sample document of "${tried.name}" as it is now could not be used, so ${outcome}: ${failure} ${replace}.`,
       create: `The sample document could not be used, so ${outcome}: ${failure}`,
+      mend: `The sample document of "${tried.name}" could not be used with this definition, so ${outcome}: ${failure} ${replace}.`,
       change: `The sample document of "${tried.name}" could not be used with the changed definition, so ${outcome}: ${failure} Call change_app again with a new sample to replace it, or with null as sample to remove it.`,
       undo: `The sample document of "${tried.name}" could not be used with the app as it was before the last change, so ${outcome}: ${failure} ${replace}; then call undo_change again.`,
     };
@@ -1335,7 +1364,7 @@ export class Drafts {
     if (problem !== undefined) return refusal('bad-name', problem);
     const files = this.files(name as string);
     const kind = await entryKind(files.folder);
-    if (kind === 'missing') return refusal('unknown-app', `There is no app named "${name as string}". list_apps lists the apps there are; create_app makes a new one.`);
+    if (kind === 'missing') return (await hasUnfinished(this.folder, name as string)) ? refusal('unfinished', unfinishedWords(name as string)) : refusal('unknown-app', `There is no app named "${name as string}". list_apps lists the apps there are; create_app makes a new one.`);
     if (kind === 'link') return refusal('link', `The folder of "${name as string}" is a symbolic link, and the tools do not follow links. The person can replace it with the folder itself.`);
     if (kind !== 'folder') return refusal('not-an-app', `"${name as string}" in the drafts folder is not a folder, so it is not an app.`);
     for (const [label, path] of [[DEFINITION_FILE, files.definition], [SAMPLE_FILE, files.sample], [HISTORY_FILE, files.history], [BASE_FILE, files.base], [DATA_FOLDER, files.data]] as const) {
@@ -1354,7 +1383,7 @@ export class Drafts {
     }
     if (read === undefined) {
       // An empty folder is not an app, and create_app takes its name.
-      if (await emptyFolder(files.folder)) return refusal('unknown-app', `There is no app named "${name}": its folder in the drafts folder is empty. create_app makes an app under this name.`);
+      if (await emptyFolder(files.folder)) return (await hasUnfinished(this.folder, name)) ? refusal('unfinished', unfinishedWords(name)) : refusal('unknown-app', `There is no app named "${name}": its folder in the drafts folder is empty. create_app makes an app under this name.`);
       return refusal('not-an-app', `The app "${name}" has no ${DEFINITION_FILE}. The person may have removed it; create the app again under another name.`);
     }
     if (!isObj(read.value)) return refusal('unreadable', `${DEFINITION_FILE} of "${name}" does not hold a JSON object. The person can fix the file by hand.`);
@@ -1495,7 +1524,15 @@ export class Drafts {
     return refusal('changed-meanwhile', `"${name}" changed while this change was made, by another process on the same drafts folder or in its files, so nothing was written. Read it with read_app and try again.`);
   }
 
-  private async create(name: string, input: CreateInput): Promise<CreateResult | DraftRefusal> {
+  /**
+   * Makes the app: for create_app and import_app (`how` 'create'), and for a
+   * patch that mends a definition kept unfinished (`how` 'mend'), by the
+   * same steps. A definition an agent gave create_app that does not pass its
+   * checks is kept unfinished in place of any kept under its name before; a
+   * definition from a file never is. Once the app is made, a definition kept
+   * unfinished under its name is gone.
+   */
+  private async create(name: string, input: CreateInput, how: 'create' | 'mend' = 'create'): Promise<CreateResult | DraftRefusal> {
     // A draft made from a file is recorded as the tools' own doing: the file's author is not known to them.
     const by = input.fromFile === undefined ? checkAuthor(input.by) : TOOLS_AUTHOR;
     if ('ok' in by) return by;
@@ -1546,6 +1583,8 @@ export class Drafts {
       if ((await entryKind(files.definition)) === 'missing') return refusal('exists', `A folder named "${name}" in the drafts folder holds no app the tools can read. Choose another name.`);
       return refusal('exists', `An app named "${name}" exists already. Change it with change_app, or choose another name.`);
     }
+    // A file someone else wrote never takes the name of a definition kept unfinished.
+    if (input.fromFile !== undefined && (await hasUnfinished(this.folder, name))) return refusal('exists', `"${name}" is the name of a definition kept unfinished, so nothing was made. Choose another name.`);
     // An empty folder is not an app, so it is not counted; one of this name is replaced by the app.
     let count = 0;
     for (const other of await this.names()) if (other !== name && !(await emptyFolder(join(this.folder, other)))) count++;
@@ -1567,7 +1606,11 @@ export class Drafts {
       if (!(await written(() => writeAtomic(join(staging, DEFINITION_FILE), file.text)))) return unwritable(this.folder, true);
       if (sampleText !== undefined && !(await written(() => writeAtomic(join(staging, SAMPLE_FILE), sampleText)))) return unwritable(this.folder, true);
       const result = await this.lookAt(join(staging, DEFINITION_FILE), sampleText === undefined ? false : join(staging, SAMPLE_FILE), undefined, undefined, parts);
-      if (!result.ok) return lookRefusal(result, { name, what: 'The definition', work: 'create' }, parts);
+      if (!result.ok) {
+        const refused = lookRefusal(result, { name, what: 'The definition', work: how }, parts);
+        if (how === 'create' && input.fromFile === undefined && refused.code === 'checks') return await this.keepUnfinished(name, { definition, sample: input.sample, intent: input.intent, by }, refused);
+        return refused;
+      }
       const history = createHistory(String(definition['id']));
       history.entries.push(await wholeEntry(definition, by, input.fromFile === undefined ? input.intent : fileIntent(input.fromFile.digest, input.intent), nowUtc(), 'add'));
       const historyFile = historyText(history, this.sizes.historyBytes);
@@ -1587,6 +1630,8 @@ export class Drafts {
         const code = (e as NodeJS.ErrnoException).code;
         return code === 'ENOTEMPTY' || code === 'EEXIST' ? appeared : unwritable(this.folder, true);
       }
+      // The app is made: a definition kept unfinished under its name is gone in the same step, under the same lock.
+      await removeUnfinished(this.folder, name);
       this.looked.set(name, appDigest(await digest(definition), parts));
       return {
         ok: true,
@@ -1799,6 +1844,210 @@ export class Drafts {
     const problem = draftNameProblem(input?.name);
     if (problem !== undefined) return refusal('bad-name', problem);
     return this.exclusive(input.name, () => this.withLock(input.name, () => this.change(input)));
+  }
+
+  /**
+   * Keeps a definition given to create_app that did not pass its checks, in
+   * place of any kept under its name, and answers with the refusal of its
+   * checks in the words of a definition kept. When it cannot be written, the
+   * refusal is the one of its checks as it was, since nothing was kept.
+   */
+  private async keepUnfinished(name: string, kept: { definition: Record<string, unknown>; sample?: unknown; intent: string; by: HistoryAuthor }, refused: DraftRefusal): Promise<DraftRefusal> {
+    const now = nowUtc();
+    const record: UnfinishedRecord = {
+      intent: kept.intent,
+      by: kept.by,
+      kept: now,
+      changed: now,
+      changes: 0,
+      diagnostics: refused.diagnostics ?? [],
+      diagnosticCount: refused.look?.diagnostics?.length ?? refused.diagnostics?.length ?? 0,
+      definition: kept.definition,
+      ...(isObj(kept.sample) ? { sample: kept.sample } : {}),
+    };
+    if (!(await writeUnfinished(this.folder, name, record, this.sizes))) return refused;
+    const dropped = droppedWords(await trimUnfinished(this.folder, name));
+    return {
+      ...refused,
+      message: `The definition did not pass its checks, so the app is not made yet. It is kept, unfinished, as "${name}":`,
+      after: [
+        `Mend these with change_app on "${name}": a patch of the places named is enough, and the whole definition need not be sent again. When a change passes the checks, the app is made, and the result is the one create_app gives when it succeeds. The guide topic "mistakes" explains the common diagnostics.`,
+        ...(dropped === undefined ? [] : [dropped]),
+      ],
+      kept: true,
+    };
+  }
+
+  /**
+   * change_app: changes the app named, as `changeDraft` does; or, for the
+   * name of a definition kept unfinished, mends it with the patch (`mend`).
+   * When an app of that name is in the drafts folder too, put there by
+   * other means, nothing is changed: the unfinished one is kept under a name
+   * of its own (`setAside`), so that a patch meant for one never changes the
+   * other.
+   */
+  async changeOrMend(input: { name: string; patch: unknown; intent: string; by: HistoryAuthor; sample?: unknown }): Promise<ChangeResult | MendResult | DraftRefusal> {
+    const problem = draftNameProblem(input?.name);
+    if (problem !== undefined) return refusal('bad-name', problem);
+    const name = input.name;
+    return this.exclusive(name, () =>
+      this.withLock(name, async () => {
+        if (!(await hasUnfinished(this.folder, name))) return this.change(input);
+        const files = this.files(name);
+        if ((await entryKind(files.folder)) !== 'missing' && !(await emptyFolder(files.folder))) return this.setAside(name);
+        // Making the app counts the apps of the folder, as create_app does, one maker at a time.
+        return this.exclusive('\0create', () => this.mend(input));
+      }),
+    );
+  }
+
+  /**
+   * Applies a patch to a definition kept unfinished, by the rules and bounds
+   * of any patch: one that cannot be applied changes nothing. One that
+   * applies is kept whether or not the definition then passes its checks,
+   * and the checks run as create_app runs them, by the same steps: when they
+   * pass, the app is made as create_app would make it, its history starting
+   * with the intent and the author given to create_app, and the unfinished
+   * copy is gone. A patch that changes nothing, with no sample, checks the
+   * definition again as it is. Its id may change, since nothing is kept
+   * under the id of a definition that is not an app.
+   */
+  private async mend(input: { name: string; patch: unknown; intent: string; by: HistoryAuthor; sample?: unknown }): Promise<MendResult | DraftRefusal> {
+    const name = input.name;
+    // The caller is checked as the author of any change is; the app records the author given to create_app.
+    const caller = checkAuthor(input.by);
+    if ('ok' in caller) return caller;
+    const intentProblem = checkIntent(input.intent);
+    if (intentProblem !== undefined) return intentProblem;
+    const patchProblem = checkPatch(input.patch, this.sizes);
+    if (patchProblem !== undefined) return patchProblem;
+    if (input.sample !== undefined && input.sample !== null) {
+      const s = checkObject(input.sample, 'sample', this.sizes.sampleBytes);
+      if (!s.ok) return s;
+    }
+    const read = await readUnfinished(this.folder, name, this.sizes);
+    if (!read.ok) {
+      if (read.why === 'missing') return refusal('unknown-app', `There is no app named "${name}". list_apps lists the apps there are; create_app makes a new one.`);
+      return refusal('unreadable', `The unfinished definition "${name}" could not be read (${terminalText(read.message, 300)}), so nothing was changed. create_app under this name replaces it.`);
+    }
+    const record = read.record;
+    const before = record.definition;
+    const included = `The patch gives the definition included, copies of other apps that come only in a file someone hands over, so nothing was written and the unfinished definition "${name}" is as it was. To include an app in an app, make it a draft of its own and name it under uses.definitions.`;
+    if (addressesIncluded(input.patch as PatchOperation[])) return refusal('patch', included);
+    const applied = applyBounded(before, input.patch as PatchOperation[], this.sizes);
+    if (!applied.ok) return applied;
+    const after = applied.document;
+    if (!isObj(after)) return refusal('patch', 'The patch leaves something other than a JSON object, which is not a definition. Nothing was written.');
+    if (hasIncluded(after)) return refusal('patch', included);
+    const size = measureJson(after, this.sizes.definitionBytes, MAX_JSON_DEPTH);
+    if (size.fit === 'large') return refusal('too-large', `The patch makes the definition ${jsonSizeWords(after, 2 * this.sizes.patchBytes)} as JSON, more than the ${limitWords(this.sizes.definitionBytes)} a draft holds. Nothing was written.`);
+    if (size.fit !== 'ok') return refusal('too-large', `The patch makes the definition nested more than ${MAX_JSON_DEPTH} levels deep, or holds a value that is not JSON data, more than a draft holds. Nothing was written.`);
+    // A picture's bytes come in only through add_asset, on an app; an entry written by hand names a picture the tools hold.
+    const carried = carriedDataProblem(after, 'nothing was written');
+    if (carried !== undefined) return refusal('asset', carried);
+    const unheld = await unheldProblem(after, before, this.heldIn(new Map()), 'nothing was written');
+    if (unheld !== undefined) return refusal('asset', unheld);
+    const pictures = await this.picturesOf(after);
+    const beyond = pictureBoundsProblem(after, (d) => pictures.get(d)?.length, 'nothing was written');
+    if (beyond !== undefined) return refusal('asset', beyond);
+    const sample = input.sample === undefined ? record.sample : input.sample === null ? undefined : (input.sample as Record<string, unknown>);
+    const changed = !deepEqualJson(before, after) || (input.sample !== undefined && !deepEqualJson(record.sample ?? null, sample ?? null));
+
+    const made = await this.create(name, { name, definition: after, ...(sample === undefined ? {} : { sample }), intent: record.intent, by: record.by }, 'mend');
+    if (made.ok) return { ok: true, made };
+
+    const checks = made.code === 'checks';
+    const next: UnfinishedRecord = {
+      intent: record.intent,
+      by: record.by,
+      kept: record.kept,
+      changed: nowUtc(),
+      changes: record.changes + (changed ? 1 : 0),
+      diagnostics: checks ? (made.diagnostics ?? []) : [],
+      ...(checks ? { diagnosticCount: made.look?.diagnostics?.length ?? made.diagnostics?.length ?? 0 } : { problem: terminalText(made.message, 1500) }),
+      definition: after,
+      ...(sample === undefined ? {} : { sample }),
+    };
+    if (!(await writeUnfinished(this.folder, name, next, this.sizes))) {
+      return refusal('unwritable', `The app is not made, and the patch could not be kept in the drafts folder (${terminalText(this.folder, 300)}), so the unfinished definition "${name}" is as it was. The person can check that the folder can be written to.`);
+    }
+    if (checks) {
+      const head = changed ? `The app is not made yet: the patch was kept, but the definition of "${name}" still does not pass its checks, so it stays unfinished:` : `The app is not made yet: the definition of "${name}", checked again as it is, still does not pass its checks, so it stays unfinished:`;
+      return refusal('checks', head, {
+        diagnostics: made.diagnostics ?? [],
+        ...(made.look === undefined ? {} : { look: made.look }),
+        after: [`Mend these with change_app on "${name}"; one mend often brings the next diagnostic to light. When a change passes the checks, the app is made, and the result is the one create_app gives when it succeeds.`],
+        kept: true,
+      });
+    }
+    const head = changed ? `The app is not made yet: the patch was kept, and "${name}" stays unfinished. ${made.message}` : `The app is not made yet, and "${name}" stays unfinished. ${made.message}`;
+    return refusal(made.code, head, { ...(made.look === undefined ? {} : { look: made.look }), after: [`Once that is mended, change_app on "${name}" with the patch [] checks the definition again.`], kept: true });
+  }
+
+  /**
+   * For the name of both an app and a definition kept unfinished: moves the
+   * unfinished one to a name of its own, free among the apps and the
+   * definitions kept unfinished, and changes nothing else. Its record and
+   * its time of last change go with it.
+   */
+  private async setAside(name: string): Promise<DraftRefusal> {
+    const taken = new Set<string>([...(await this.names()), ...(await listUnfinished(this.folder)).map((e) => e.name), ...RESERVED]);
+    for (let i = 2; i < 100; i++) {
+      const suffix = `-${i}`;
+      const other = `${name.slice(0, MAX_DRAFT_NAME - suffix.length).replace(/-+$/, '')}${suffix}`;
+      if (taken.has(other) || draftNameProblem(other) !== undefined) continue;
+      const lock = await takeLock(lockPath(this.folder, other), { waitMs: 0, ...(this.lockStaleMs === undefined ? {} : { staleMs: this.lockStaleMs }) });
+      if (!lock.ok) continue;
+      try {
+        if ((await entryKind(this.files(other).folder)) !== 'missing') continue;
+        if (await moveUnfinished(this.folder, name, other)) {
+          return refusal('exists', `Nothing was changed: an app named "${name}" is in the drafts folder now, put there by other means while a definition of the same name was kept unfinished. So that a patch meant for one never changes the other, the unfinished definition is kept now as "${other}": mend it with change_app on "${other}". "${name}" is the app: read_app shows it, and change_app changes it.`);
+        }
+      } finally {
+        await lock.release();
+      }
+    }
+    return refusal('exists', `Nothing was changed: an app named "${name}" is in the drafts folder now beside a definition of the same name kept unfinished, and the unfinished one could not be kept under a name of its own. So that a patch meant for one never changes the other, change_app on "${name}" changes neither until the person removes the file ${terminalText(join(this.folder, '.unfinished', `${name}.json`), 400)} or the app.`);
+  }
+
+  /** The definition kept unfinished under `name`, as it is now. */
+  async unfinishedDraft(name: string): Promise<{ ok: true; record: UnfinishedRecord } | DraftRefusal> {
+    const problem = draftNameProblem(name);
+    if (problem !== undefined) return refusal('bad-name', problem);
+    return this.exclusive(name, async () => {
+      const read = await readUnfinished(this.folder, name, this.sizes);
+      if (read.ok) return read;
+      if (read.why === 'missing') return refusal('unknown-app', `There is no app named "${name}". list_apps lists the apps there are; create_app makes a new one.`);
+      return refusal('unreadable', `The unfinished definition "${name}" could not be read (${terminalText(read.message, 300)}). create_app under this name replaces it.`);
+    });
+  }
+
+  /** Whether a definition is kept unfinished under `name`. */
+  async isUnfinished(name: string): Promise<boolean> {
+    return draftNameProblem(name) === undefined && (await hasUnfinished(this.folder, name));
+  }
+
+  /** One summary for each definition kept unfinished, by name: at most `MAX_UNFINISHED` unless others put more there. */
+  async unfinishedDrafts(): Promise<UnfinishedSummary[]> {
+    const apps = new Set(await this.names());
+    const out: UnfinishedSummary[] = [];
+    for (const { name } of await listUnfinished(this.folder)) {
+      const read = await readUnfinished(this.folder, name, this.sizes);
+      const appToo = apps.has(name) && !(await emptyFolder(join(this.folder, name)));
+      if (!read.ok) {
+        if (read.why === 'unreadable') out.push({ name, unreadable: terminalText(read.message, 300), appToo });
+        continue;
+      }
+      const d = read.record.definition;
+      out.push({
+        name,
+        app: { name: terminalText(listedName(d), 120), version: terminalText(typeof d['version'] === 'string' ? d['version'] : '', 40) },
+        ...(read.record.diagnosticCount === undefined ? {} : { diagnostics: read.record.diagnosticCount }),
+        ...(read.record.problem === undefined ? {} : { problem: read.record.problem }),
+        appToo,
+      });
+    }
+    return out;
   }
 
   private async change(input: { name: string; patch: unknown; intent: string; by: HistoryAuthor; sample?: unknown }): Promise<ChangeResult | DraftRefusal> {
@@ -2533,7 +2782,7 @@ export class Drafts {
     if (!cur.ok) return cur;
     const value = cur.current.value;
     if (!hasIncluded(value)) return refusal('no-change', `"${name}" carries no copies of other apps in its file, so there is nothing to take apart, and nothing was changed.`);
-    // Every other draft as it is now: what a copy may be reused for, refused by, or stand in front of.
+    // Every other draft as it is now: what a copy may be reused for, refused by, or stand in front of. The names of definitions kept unfinished are not given to a copy.
     const read = draftReader(this.index);
     const others: IncludedDraft[] = [];
     let count = 0;
@@ -2558,7 +2807,7 @@ export class Drafts {
         return own.has(d);
       },
     };
-    const planned = await planUnpack(name, value, others, choices, { maxIncluded: this.maxIncluded, maxDrafts: MAX_DRAFTS, maxName: MAX_DRAFT_NAME, reserved: RESERVED, count: count + 1 }, held);
+    const planned = await planUnpack(name, value, others, choices, { maxIncluded: this.maxIncluded, maxDrafts: MAX_DRAFTS, maxName: MAX_DRAFT_NAME, reserved: new Set([...RESERVED, ...(await listUnfinished(this.folder)).map((e) => e.name)]), count: count + 1 }, held);
     if (!planned.ok) return refusal(planned.code, planned.message);
     const plan = planned.plan;
     // Each new draft is put together beside the folder's drafts and checked as a draft of its own, as one that is made or

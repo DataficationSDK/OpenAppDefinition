@@ -251,7 +251,7 @@ Names of things (state entries, actions, views, fields) start with a lowercase l
 
 ## How to work
 
-Write the whole definition in one file, from the closest example. Check it and look at it with the tools you were given or, at a terminal, `oad validate`, `oad look` and `oad run`, and fix every error and warning (see `mistakes`). Look after every change; when several people use the app, look as each kind of person; when it does something by a time, move the look's clock. Change one thing at a time; `changing` shows how to edit an app in use.
+Write the whole definition in one file, from the closest example. Check it and look at it with the tools you were given or, at a terminal, `oad validate`, `oad look` and `oad run`, and fix every error and warning (see `mistakes`); a new app the tools refused for its checks is kept unfinished, to mend with small patches. Look after every change; when several people use the app, look as each kind of person; when it does something by a time, move the look's clock. Change one thing at a time; `changing` shows how to edit an app in use.
 
 ## Rules of thumb
 

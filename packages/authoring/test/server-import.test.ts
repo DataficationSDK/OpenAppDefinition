@@ -67,17 +67,20 @@ test('each file that cannot be opened is refused with words that say which, and 
   assert.equal((await c.call('list_apps')).text, 'There are no apps yet. create_app makes one.');
 });
 
-test('a definition with problems is refused with the diagnostics create_app gives, and nothing is made', async (t) => {
+test('a definition with problems is refused with the diagnostics create_app gives, and nothing is made or kept', async (t) => {
   const c = await connected(t);
   const broken = { ...counter(), surfaces: { visual: { views: { home: { body: { control: 'core:nothing-of-the-kind' } } } } } };
   const path = join(c.root, 'broken.oad.json');
   writeFileSync(path, JSON.stringify(broken));
   const imported = await c.call('import_app', { path, name: 'from-file', intent: 'Open it' });
-  const created = await c.call('create_app', { name: 'from-file', definition: broken, intent: 'Open it' });
   assert.equal(imported.isError, true);
-  assert.equal(imported.text, created.text);
-  assert.match(imported.text, /Diagnostics:/);
+  assert.match(imported.text, /^The definition does not pass its checks, so nothing was written\. Fix each diagnostic below and try again;[^\n]*\nDiagnostics:\n/);
+  // A file someone else wrote is theirs to mend: nothing of it is kept, as create_app keeps a definition of its own.
   assert.equal((await c.call('list_apps')).text, 'There are no apps yet. create_app makes one.');
+  const created = await c.call('create_app', { name: 'from-file', definition: broken, intent: 'Open it' });
+  const lines = (text: string): string[] => text.split('\n').filter((l) => l.startsWith('- '));
+  assert.deepEqual(lines(imported.text), lines(created.text));
+  assert.ok(lines(imported.text).length > 0);
 });
 
 test('a good file becomes a new draft that list_apps and look_at_app know, recorded by the tools with the file\'s digest; a taken name is refused and the draft is not replaced', async (t) => {

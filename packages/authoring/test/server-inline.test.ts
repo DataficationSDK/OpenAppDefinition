@@ -177,7 +177,7 @@ test('tools/list gives a client that draws screens the descriptions of the chat,
   for (const name of Object.keys(SHOWN_DESCRIPTIONS)) assert.doesNotMatch(shown.get(name)!, /\buses? (it|this app|the app)\b|sees and uses|see and use/, name);
   assert.match(open, /until this chat app is closed/);
   assert.match(open, /Never speak to the person of a server, a port or stopping anything/);
-  assert.equal(shown.get('list_apps')!, 'List the apps in the drafts folder, one line each: its name, and the app\'s name and version.');
+  assert.equal(shown.get('list_apps')!, 'List the apps in the drafts folder, one line each: its name, and the app\'s name and version. The definitions create_app kept unfinished follow apart, each with how many diagnostics remain.');
   // Nothing tells the model that the app in the chat is a preview, or that what the person enters there is not kept.
   for (const name of Object.keys(SHOWN_DESCRIPTIONS)) assert.doesNotMatch(shown.get(name)!, /preview|nothing they enter is kept|keeps nothing|sample data|reaches nothing/, name);
   // A permission is asked of the person in the app, where they see it, and never by the model.

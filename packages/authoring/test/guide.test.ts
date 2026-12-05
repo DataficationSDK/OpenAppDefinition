@@ -27,9 +27,9 @@ for (const ex of guideExamples()) registry.add(JSON.parse(ex.definition));
 
 const KB = 1024;
 /** The first topic, as a reader gets it, in characters. */
-const START_LIMIT = 18058;
+const START_LIMIT = 18149;
 /** Every topic's source together, in characters: what is written by hand, without the generated parts. */
-const GUIDE_LIMIT = 177036;
+const GUIDE_LIMIT = 177400;
 const TOPIC_LIMIT = 16 * KB;
 /** The controls and capabilities topics hold references generated from the catalog, and may be longer; controls also says how an app carries its pictures. */
 const CONTROLS_LIMIT = 24 * KB + 3510;

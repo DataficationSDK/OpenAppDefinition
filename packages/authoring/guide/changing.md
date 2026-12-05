@@ -24,6 +24,8 @@ oad patch water.oad.json --patch edit.json --in-place
 
 `--dry-run` checks and describes without writing; without `--in-place` or `--out` the patched definition is printed. `oad diff` describes the difference between two files, and with `--patch` prints it as a patch.
 
+With the chat tools, a new app that fails its checks is kept unfinished under its name. Mend it with change_app, a small patch of the places the diagnostics name, never the whole definition again: each patch that applies is kept, and the app is made once the checks pass.
+
 ## Changes that widen what the app may do
 
 Some changes need a person's yes before they are made: a new or wider permission, a new capability call or web address, a removed or loosened guard (`allow`, `require`, `confirm`), more given to agents, a value that is no longer sensitive. This patch makes the water app send a notification, so it needs one:

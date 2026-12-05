@@ -30,7 +30,8 @@ import type { RunOptions } from '@openappdefinition/host';
 import { MAX_DRAFT_NAME, MAX_INTENT, OUTSIDE_INTENT, TOOLS_AUTHOR, draftNameProblem, majorAbove, openDrafts, raiseMajor, raiseVersion } from './drafts.ts';
 import { nameFromFile, readImportFile } from './drafts-import.ts';
 import type { ImportRefusalCode } from './drafts-import.ts';
-import type { ChangeResult, DraftRefusal, Drafts, RefusalCode } from './drafts.ts';
+import type { ChangeResult, CreateResult, DraftRefusal, Drafts, RefusalCode } from './drafts.ts';
+import type { UnfinishedRecord } from './drafts-unfinished.ts';
 import { DEFAULT_FETCH_HOSTS, askedPicture, fetchHostsProblem, fetchUserAgentProblem } from './add-asset.ts';
 import type { FitSettings } from './fit-picture.ts';
 import type { PictureFetch } from './add-asset.ts';
@@ -51,6 +52,7 @@ import { createPageTools, isPageTool, pageCallRecord, pageToolList } from './ser
 import type { PageCall } from './server-page-tools.ts';
 import { DraftRuns, MAX_START_CHECK_MS, slowWords, stoppedWords } from './server-runs.ts';
 import type { Replaced } from './server-runs.ts';
+import { unfinishedBesideLine, unfinishedListHead, unfinishedListLine, unfinishedReadLines } from './server-text.ts';
 import { INSTRUCTIONS, MAX_RESULT_CHARS, SERVER_DESCRIPTION, SERVER_TITLE, SERVER_WEBSITE, shownDescriptions, toolDescriptions, titled, askedLines, costLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
 import { CHANGED_SENTENCE, CREATED_OPEN_SENTENCE, ELSEWHERE_SENTENCE, IMPORTED_SENTENCE, OPENED_SENTENCE, SCREEN_SENTENCE, closedWords, designNotFoundLines, designNotFoundSentence, notShownSentence } from './server-text.ts';
 import { SCREEN_SERVER_CAPABILITIES } from './screen-server.ts';
@@ -213,10 +215,17 @@ function refuse(code: RefusalCode | ToolRefusalCode | ImportRefusalCode, message
   return result;
 }
 
+/** The results that kept a definition unfinished, or made the app from one, for the record of calls. */
+const unfinishedOutcomes = new WeakMap<CallToolResult, 'kept' | 'made'>();
+
 function fromRefusal(r: DraftRefusal): CallToolResult {
-  const extra = r.diagnostics === undefined ? [] : ['Diagnostics:', ...r.diagnostics.map((d) => `- ${d}`)];
+  // A message that ends with a colon leads into the diagnostics itself.
+  const extra = r.diagnostics === undefined ? [] : [...(r.message.endsWith(':') ? [] : ['Diagnostics:']), ...r.diagnostics.map((d) => `- ${d}`)];
   if (r.look !== undefined && r.diagnostics === undefined) extra.push(...noteLines(r.look));
-  return refuse(r.code, r.message, extra, r.code === 'checks' ? r.look?.diagnostics : undefined);
+  if (r.after !== undefined) extra.push(...r.after);
+  const result = refuse(r.code, r.message, extra, r.code === 'checks' ? r.look?.diagnostics : undefined);
+  if (r.kept === true) unfinishedOutcomes.set(result, 'kept');
+  return result;
 }
 
 /** `to` with the screen's data or marker and the handle `from` carries. */
@@ -461,41 +470,49 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
         if (fromFile !== undefined && created.code === 'exists') return refuse('exists', `Something named "${name}" is in the drafts folder already, and import_app never replaces it. Call import_app again with another name.`);
         return fromRefusal(created);
       }
-      const look = created.look;
-      const design = await designLines(name, look);
-      const head = fromFile === undefined ? `Created "${name}": ${created.app.name}, version ${created.app.version}.` : `Created "${name}" from the file: ${created.app.name}, version ${created.app.version}. ${IMPORTED_SENTENCE}`;
-      const rest = (shown: boolean): string[] => {
-        const lines = [...(created.carried ?? []), ...(created.languages ?? []), ...withoutPictureLine(created.withoutPicture, 'imported'), ...locatedLines(fromFile?.located), '', ...askedLines(look, shown), ''];
-        const first = look.screens[0];
-        if (first !== undefined) lines.push('First screen:', ...indented(first.text));
-        const tail = [...warningLines(look), ...costLines(look), ...design, ...problemLines(look), ...noteLines(look)];
-        if (tail.length > 0) lines.push('', ...tail);
-        return lines;
-      };
-      const lines = [head];
-      if (showsApps()) {
-        // The chat is where the app is: nothing is started here. Its checks are timed first, as for a start, so that a page is never given a version that would not start.
-        const ready = await runs.timeForStart(name);
-        let shown: CallToolResult;
-        if (ready.ok && (await drawable(name, { state: 'not-running' }))) {
-          shown = await withScreen(text([head, ...rest(true)]), name, undefined, SCREEN_SENTENCE);
-          if (carries(shown)) return shown;
-        } else shown = await notStarted(text([]), name, undefined);
-        const why = omittedOf(shown);
-        // A result that carries a marker in the app's place says why; the page under this call opens the app itself when it can.
-        if (why !== undefined) return carried(shown, text([head, notShownSentence('app', why), ...(why === 'not-started' ? whyNotStarted(name, ready) : []), ...rest(true)]));
-        // The notice is served in the page's place, so the chat shows nothing: the app is opened in the person's browser.
-        lines.push(notShownSentence('app'));
-      }
-      const opened = await runs.open(name);
-      if (opened.ok) started(name, opened.url);
-      if (opened.ok) {
-        lines.push(`Address for the person: ${opened.url}`, showsApps() ? CREATED_OPEN_SENTENCE : `Give the person this address now, before you check or improve anything: they open it in their browser, and the page updates by itself after each change. ${opened.elsewhere === true ? ELSEWHERE_SENTENCE : 'It works while this server runs.'}`);
-        if (opened.stopped.length > 0) lines.push(stoppedLine(opened.stopped));
-      } else lines.push(`The app could not be started: ${opened.message}`, opened.measured === true ? 'Its files are kept.' : 'Its files are kept; open_app tries again.');
-      lines.push(...rest(false));
-      return text(lines);
+      return createdAnswer(name, created, fromFile);
     });
+  };
+
+  /**
+   * The result of an app that was made: by create_app or import_app, or by a change_app that mended a definition
+   * kept unfinished, which answers exactly as create_app does. Runs inside the draft's `exclusive`.
+   */
+  const createdAnswer = async (name: string, created: CreateResult, fromFile?: { digest: string; located: readonly string[] }): Promise<CallToolResult> => {
+    const look = created.look;
+    const design = await designLines(name, look);
+    const head = fromFile === undefined ? `Created "${name}": ${created.app.name}, version ${created.app.version}.` : `Created "${name}" from the file: ${created.app.name}, version ${created.app.version}. ${IMPORTED_SENTENCE}`;
+    const rest = (shown: boolean): string[] => {
+      const lines = [...(created.carried ?? []), ...(created.languages ?? []), ...withoutPictureLine(created.withoutPicture, 'imported'), ...locatedLines(fromFile?.located), '', ...askedLines(look, shown), ''];
+      const first = look.screens[0];
+      if (first !== undefined) lines.push('First screen:', ...indented(first.text));
+      const tail = [...warningLines(look), ...costLines(look), ...design, ...problemLines(look), ...noteLines(look)];
+      if (tail.length > 0) lines.push('', ...tail);
+      return lines;
+    };
+    const lines = [head];
+    if (showsApps()) {
+      // The chat is where the app is: nothing is started here. Its checks are timed first, as for a start, so that a page is never given a version that would not start.
+      const ready = await runs.timeForStart(name);
+      let shown: CallToolResult;
+      if (ready.ok && (await drawable(name, { state: 'not-running' }))) {
+        shown = await withScreen(text([head, ...rest(true)]), name, undefined, SCREEN_SENTENCE);
+        if (carries(shown)) return shown;
+      } else shown = await notStarted(text([]), name, undefined);
+      const why = omittedOf(shown);
+      // A result that carries a marker in the app's place says why; the page under this call opens the app itself when it can.
+      if (why !== undefined) return carried(shown, text([head, notShownSentence('app', why), ...(why === 'not-started' ? whyNotStarted(name, ready) : []), ...rest(true)]));
+      // The notice is served in the page's place, so the chat shows nothing: the app is opened in the person's browser.
+      lines.push(notShownSentence('app'));
+    }
+    const opened = await runs.open(name);
+    if (opened.ok) started(name, opened.url);
+    if (opened.ok) {
+      lines.push(`Address for the person: ${opened.url}`, showsApps() ? CREATED_OPEN_SENTENCE : `Give the person this address now, before you check or improve anything: they open it in their browser, and the page updates by itself after each change. ${opened.elsewhere === true ? ELSEWHERE_SENTENCE : 'It works while this server runs.'}`);
+      if (opened.stopped.length > 0) lines.push(stoppedLine(opened.stopped));
+    } else lines.push(`The app could not be started: ${opened.message}`, opened.measured === true ? 'Its files are kept.' : 'Its files are kept; open_app tries again.');
+    lines.push(...rest(false));
+    return text(lines);
   };
 
   /** The line of a result that names the assets that came without their picture, when there are any. */
@@ -574,8 +591,14 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (!named.ok) return named.result;
     const name = named.name;
     return drafts.exclusive(name, async () => {
-      const changed = await drafts.changeDraft({ name, patch: args['patch'], intent: args['intent'] as string, by: author(), ...(args['sample'] === undefined ? {} : { sample: args['sample'] }) });
+      const changed = await drafts.changeOrMend({ name, patch: args['patch'], intent: args['intent'] as string, by: author(), ...(args['sample'] === undefined ? {} : { sample: args['sample'] }) });
       if (!changed.ok) return fromRefusal(changed);
+      // A patch that mended a definition kept unfinished made the app: the result is the one create_app gives.
+      if ('made' in changed) {
+        const out = await createdAnswer(name, changed.made);
+        unfinishedOutcomes.set(out, 'made');
+        return out;
+      }
       return changeAnswer(name, changed, []);
     });
   };
@@ -711,12 +734,19 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (!pointer.ok) return refuse('bad-input', pointer.message);
     const languages = languagesField(args['languages']);
     if (!languages.ok) return refuse('bad-input', languages.message);
-    const read = await drafts.readDraft(named.name);
-    if (!read.ok) return fromRefusal(read);
+    const found = await drafts.readDraft(named.name);
+    // A definition kept unfinished is read as an app is, after what is still wrong with it.
+    let kept: UnfinishedRecord | undefined;
+    if (!found.ok && found.code === 'unfinished') {
+      const k = await drafts.unfinishedDraft(named.name);
+      if (!k.ok) return fromRefusal(k);
+      kept = k.record;
+    } else if (!found.ok) return fromRefusal(found);
+    const read = found.ok ? found : { definition: kept!.definition, version: typeof kept!.definition['version'] === 'string' ? kept!.definition['version'] : '' };
     // The copies the file carries are not printed, as the data of pictures is not: a line after the JSON says what they are.
     let value: unknown = withoutIncluded(read.definition);
     const at = pointer.value;
-    const readParts = hasIncluded(read.definition) ? await drafts.partsOf(read.definition, named.name) : undefined;
+    const readParts = kept === undefined && hasIncluded(read.definition) ? await drafts.partsOf(read.definition, named.name) : undefined;
     const carriedSaid = readParts === undefined ? [] : await drafts.carriedLines(named.name, read.definition, readParts.ok ? readParts.parts : NO_PARTS);
     if (at !== undefined && at !== '') {
       let tokens: string[] | undefined;
@@ -734,12 +764,24 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       }
     }
     const whole = at === undefined || at === '';
-    const head = whole ? `"${named.name}", version ${terminalText(read.version, 40)}:` : `"${named.name}", version ${terminalText(read.version, 40)}, at ${terminalText(at, 200)}:`;
+    const unfinished = kept === undefined ? '' : ', unfinished';
+    const head = whole ? `"${named.name}", version ${terminalText(read.version, 40)}${unfinished}:` : `"${named.name}", version ${terminalText(read.version, 40)}${unfinished}, at ${terminalText(at, 200)}:`;
     // A whole read of an app in several languages shows the default language's texts; the other tables are said after the JSON, and do not count toward its bound.
-    const shown = whole ? withLanguages(value, languages.value) : undefined;
-    const after = [...(shown === undefined ? [] : leftOutLines(shown, appLanguages(read.definition as never))), ...carriedSaid];
+    let shown: ReturnType<typeof withLanguages> | undefined;
+    let languageLines: string[] = [];
+    try {
+      shown = whole ? withLanguages(value, languages.value) : undefined;
+      languageLines = shown === undefined ? [] : leftOutLines(shown, appLanguages(read.definition as never));
+    } catch {
+      // Only a definition kept unfinished gets here: its tables of texts are not what a definition that passes holds.
+      shown = undefined;
+      languageLines = ['Its texts in other languages are shown by language once the definition passes its checks; this is the whole definition as it is kept.'];
+    }
+    const after = [...languageLines, ...carriedSaid];
+    if (kept === undefined && (await drafts.isUnfinished(named.name))) after.push(unfinishedBesideLine(named.name));
     const json = cut(safeJson(shown === undefined ? value : shown.value, MAX_READ_CHARS), MAX_READ_CHARS, 'read a part of it with pointer, such as "/surfaces/visual/views"');
-    return { content: [{ type: 'text', text: `${head}\n${json}${after.length === 0 ? '' : `\n\n${after.join('\n')}`}` }] };
+    const before = kept === undefined ? '' : `${unfinishedReadLines(named.name, kept).join('\n')}\n`;
+    return { content: [{ type: 'text', text: `${before}${head}\n${json}${after.length === 0 ? '' : `\n\n${after.join('\n')}`}` }] };
   };
 
   const openApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {
@@ -771,7 +813,9 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
 
   const listApps = async (): Promise<CallToolResult> => {
     const all = await drafts.listDrafts();
-    if (all.length === 0) return text(['There are no apps yet. create_app makes one.']);
+    const unfinished = await drafts.unfinishedDrafts();
+    const kept = unfinished.length === 0 ? [] : ['', unfinishedListHead(), ...unfinished.map(unfinishedListLine)];
+    if (all.length === 0) return text(['There are no apps yet. create_app makes one.', ...kept]);
     const shows = showsApps();
     const lines: string[] = [];
     for (const d of all.slice(0, 200)) {
@@ -787,6 +831,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       lines.push(d.app !== undefined ? `${d.name}: "${d.app.name}", version ${d.app.version}, ${state}` : `${d.name}: cannot be read (${d.problem ?? 'unknown'}), ${state}`);
     }
     if (all.length > 200) lines.push(`and ${all.length - 200} more`);
+    lines.push(...kept);
     return text(lines);
   };
 
@@ -905,7 +950,8 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (journal !== undefined) {
       const ended = clock();
       const { name, arguments: args } = request.params;
-      journal.add(() => callRecord({ tool: name, args, arrived, ended, result, refusal: refusals.get(result), tools: toolNames, topics: () => guideTopics().map((t) => t.id), examples: () => guideExamples().map((e) => e.name) }));
+      const unfinished = unfinishedOutcomes.get(result);
+      journal.add(() => callRecord({ tool: name, args, arrived, ended, result, refusal: refusals.get(result), ...(unfinished === undefined ? {} : { unfinished }), tools: toolNames, topics: () => guideTopics().map((t) => t.id), examples: () => guideExamples().map((e) => e.name) }));
     }
     return result;
   });

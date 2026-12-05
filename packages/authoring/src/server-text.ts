@@ -8,7 +8,9 @@ import { MAX_PATCH_OPERATIONS } from './drafts.ts';
 import { DEFAULT_SIZES, limitWords } from './sizes.ts';
 import type { SizeBounds } from './sizes.ts';
 import { indentedExtra } from './drafts-files.ts';
-import type { ToldChange } from './drafts.ts';
+import type { ToldChange, UnfinishedSummary } from './drafts.ts';
+import { MAX_UNFINISHED } from './drafts-unfinished.ts';
+import type { UnfinishedRecord } from './drafts-unfinished.ts';
 import { MAX_PAINT_CELLS, MAX_PAINT_GRID } from './look.ts';
 import type { LookResult } from './look.ts';
 import { framesLine } from './look-fit.ts';
@@ -59,12 +61,12 @@ export function toolDescriptions(sizes: Readonly<SizeBounds> = DEFAULT_SIZES) {
   ].join(' '),
   create_app: [
     'Create a new app from a whole definition and start it for the person.',
-    'The definition is checked by opening it as a person would see it. When the checks fail, nothing is made and the result lists each diagnostic with its code, its JSON pointer and its message: fix them and call again.',
+    'The definition is checked by opening it as a person would see it. When the checks fail, the app is not made: the definition is kept unfinished under the name, and the result lists each diagnostic with its code, its JSON pointer and its message. Mend them with change_app on that name; the whole definition need not be sent again.',
     'On success the result gives the address to give the person (it works while this server runs), what the person will be asked to allow in the app\'s page, the first screen, and the problems the look found, which you fix next with change_app: among them each expression that used more than 80 percent of the cost budget of one expression or ran out of it, and, for an app with a rule on a timer of under a second, how many of the frames after the first screen had a part that could not be drawn.',
     'Give sample only when the app uses a service: the sample document answers for it, so the app runs without the real one.',
     'An app that includes another app as a part (guide topic "parts") finds it among the apps here by its id and version range, so create the included app first.',
     createSizes(sizes),
-    'The name must be new; list_apps lists the names in use.',
+    'The name must not be an app\'s; a definition kept unfinished under it is replaced. list_apps lists the names in use.',
     'At most three apps run at once: starting a fourth stops the one used least recently, and the result names it; open_app starts it again.',
   ].join(' '),
   import_app: [
@@ -79,7 +81,7 @@ export function toolDescriptions(sizes: Readonly<SizeBounds> = DEFAULT_SIZES) {
     'Change an app with a JSON Patch (RFC 6902), applied in order to its definition as it is now; read_app shows it, so read first and keep the patch small.',
     'The patch is all or nothing: one that does not apply says which operation failed and why, and changes nothing.',
     'When the patch leaves version as it was, it is raised by itself: its last number, above every version the app\'s history holds; or its major number when the change removes or renames an action, an input of an action, an export or a value agents can read, since the standard asks for a new major version then. When you set version yourself, raise its major number for such a change.',
-    'The changed definition is checked by looking at it, as create_app does; when the checks fail, nothing changes.',
+    'The changed definition is checked by looking at it, as create_app does; when the checks fail, nothing changes. A definition create_app kept unfinished keeps each patch that applies, even when the checks still fail, and once they pass the app is made and the result is that of create_app.',
     'On success the result gives the new version, the change in plain words, the changes you must tell the person about (anything that widens what the app may do; a permission is asked of the person in the app\'s page, never by you), whether the open page is updating to the new version, and the problems the look found, the expressions near or past their cost budget and the frames of an animation that could not be drawn among them.',
     LANGUAGES_SENTENCE,
     'sample replaces the sample document and null removes it; a change of the sample alone takes the patch [].',
@@ -116,7 +118,7 @@ export function toolDescriptions(sizes: Readonly<SizeBounds> = DEFAULT_SIZES) {
     'For an app whose texts are in several languages, languages gives the languages of the person looked as, as a browser gives them: { "languages": ["ar-EG"] } shows the app as a reader of Arabic in Egypt sees it, in its Arabic texts, right to left, with numbers and dates written for ar-EG; a person of people may carry their own languages too. The line language: says which of the app\'s languages is shown, which way it reads, the locale of its numbers and dates, and the languages the app carries. Without languages the look reads as a person of en-US.',
   ].join('\n'),
   read_app: [
-    'Read an app\'s definition as it is now, as JSON, with its version: the whole definition, or the value at a JSON pointer such as "/surfaces/visual/views/home".',
+    'Read an app\'s definition as it is now, as JSON, with its version: the whole definition, or the value at a JSON pointer such as "/surfaces/visual/views/home". A definition create_app kept unfinished reads the same way, after what is still wrong with it.',
     'Read before writing a patch, so its paths fit the definition as it is: the person may have edited the file by hand.',
     'A long definition is cut at 200000 characters; then read it in parts with pointer.',
     'For an app whose texts are in several languages, a whole read shows the default language\'s table in /localization/strings and names the other tables after the JSON, with their number of keys; they are still in the app and do not count toward the 200000 characters. languages: ["ar"] includes those tables, and "all" every one; a read with pointer, such as "/localization/strings/ar", gives what is there.',
@@ -126,7 +128,7 @@ export function toolDescriptions(sizes: Readonly<SizeBounds> = DEFAULT_SIZES) {
     'An address works while the copy of these tools that runs the app keeps running; when that ends, open_app starts it again and gives the new one.',
     'At most three apps run at once: opening a fourth stops the one used least recently, and the result names it.',
   ].join(' '),
-  list_apps: 'List the apps in the drafts folder, one line each: its name, the app\'s name and version, and whether it is running in this server, running in another copy of these tools on the same folder, or not running. open_app gives the address of an app another copy runs, and starts one that runs nowhere.',
+  list_apps: 'List the apps in the drafts folder, one line each: its name, the app\'s name and version, and whether it is running in this server, running in another copy of these tools on the same folder, or not running. open_app gives the address of an app another copy runs, and starts one that runs nowhere. The definitions create_app kept unfinished follow apart, each with how many diagnostics remain.',
   undo_change: [
     'Take back the last change of an app\'s definition, and start the version before it in place of the running one; the open page follows by itself.',
     'It never takes back the creation of the app. When the file differs from the end of its history (it was changed outside these tools, or a change was not finished), that difference counts as the last change.',
@@ -245,18 +247,18 @@ export function shownDescriptions(sizes: Readonly<SizeBounds> = DEFAULT_SIZES): 
   return {
   create_app: [
     'Create a new app from a whole definition. The person sees this app in the chat, under this call; nothing is opened anywhere else.',
-    'The definition is checked by opening it as a person would see it. When the checks fail, nothing is made and the result lists each diagnostic with its code, its JSON pointer and its message: fix them and call again.',
+    'The definition is checked by opening it as a person would see it. When the checks fail, the app is not made: the definition is kept unfinished under the name, and the result lists each diagnostic with its code, its JSON pointer and its message. Mend them with change_app on that name; the whole definition need not be sent again.',
     'On success the result gives what the person will be asked to allow (they are asked in the app, where they see it, in the chat or in their browser, and never by you), the first screen, and the problems the look found, which you fix next with change_app: among them each expression that used more than 80 percent of the cost budget of one expression or ran out of it, and, for an app with a rule on a timer of under a second, how many of the frames after the first screen had a part that could not be drawn.',
     'Give sample only when the app uses a service: the sample document answers for it, so the app runs without the real one.',
     'An app that includes another app as a part (guide topic "parts") finds it among the apps here by its id and version range, so create the included app first.',
     createSizes(sizes),
-    'The name must be new; list_apps lists the names in use.',
+    'The name must not be an app\'s; a definition kept unfinished under it is replaced. list_apps lists the names in use.',
   ].join(' '),
   change_app: [
     'Change an app with a JSON Patch (RFC 6902), applied in order to its definition as it is now; read_app shows it, so read first and keep the patch small.',
     'The patch is all or nothing: one that does not apply says which operation failed and why, and changes nothing.',
     'When the patch leaves version as it was, it is raised by itself: its last number, above every version the app\'s history holds; or its major number when the change removes or renames an action, an input of an action, an export or a value agents can read, since the standard asks for a new major version then. When you set version yourself, raise its major number for such a change.',
-    'The changed definition is checked by looking at it, as create_app does; when the checks fail, nothing changes.',
+    'The changed definition is checked by looking at it, as create_app does; when the checks fail, nothing changes. A definition create_app kept unfinished keeps each patch that applies, even when the checks still fail, and once they pass the app is made and the result is that of create_app.',
     'On success the result gives the new version, the change in plain words, the changes you must tell the person about (anything that widens what the app may do; a permission is asked of the person in the app, where they see it, in the chat or in their browser, and never by you), and the problems the look found, the expressions near or past their cost budget and the frames of an animation that could not be drawn among them.',
     LANGUAGES_SENTENCE,
     'The person sees the changed app in the chat, under this call; the app shown above it in the conversation folds to one line, and the page in their browser follows by itself when the app is open there.',
@@ -277,7 +279,7 @@ export function shownDescriptions(sizes: Readonly<SizeBounds> = DEFAULT_SIZES): 
     'The app stays open in the browser until this chat app is closed; after that, call open_app again for a new address. Never speak to the person of a server, a port or stopping anything: nothing needs stopping.',
     'At most three apps are open at once: opening a fourth closes the one used least recently, and the result names it.',
   ].join(' '),
-  list_apps: 'List the apps in the drafts folder, one line each: its name, and the app\'s name and version.',
+  list_apps: 'List the apps in the drafts folder, one line each: its name, and the app\'s name and version. The definitions create_app kept unfinished follow apart, each with how many diagnostics remain.',
   undo_change: [
     'Take back the last change of an app\'s definition. The person sees the version before it in the chat, under this call; the app shown above it in the conversation folds to one line, and the page in their browser follows by itself when the app is open there.',
     'It never takes back the creation of the app. When the file differs from the end of its history (it was changed outside these tools, or a change was not finished), that difference counts as the last change.',
@@ -513,4 +515,38 @@ export function notShownSentence(what: 'app' | 'version', why?: 'too-large' | 'n
 export function closedWords(closed: readonly string[], max: number): string {
   const names = closed.map((n) => `"${n}"`).join(', ');
   return closed.length === 1 ? `${names} was closed to make room, since at most ${max} apps are open at once; open_app opens it again.` : `${names} were closed to make room, since at most ${max} apps are open at once; open_app opens each again.`;
+}
+
+/** How many diagnostics, in words. */
+function diagnosticsWords(n: number): string {
+  return n === 1 ? '1 diagnostic' : `${n} diagnostics`;
+}
+
+/** The lines read_app begins with for a definition kept unfinished: that it is not an app, and what is still wrong with it. */
+export function unfinishedReadLines(name: string, kept: UnfinishedRecord): string[] {
+  const changes = kept.changes === 0 ? 'no change since' : kept.changes === 1 ? '1 change since' : `${kept.changes} changes since`;
+  const lines = [`"${name}" is not an app yet: it is a definition create_app kept unfinished, since it did not pass its checks, and nothing of it runs. Kept ${terminalText(kept.kept, 40)}, ${changes}.`];
+  if (kept.problem !== undefined) lines.push(`After the last change the app was not made: ${terminalText(kept.problem, 1500)}`);
+  else lines.push(`What its last check found (${diagnosticsWords(kept.diagnosticCount ?? kept.diagnostics.length)}):`, ...kept.diagnostics.map((d) => `- ${terminalText(d, 1200)}`));
+  lines.push(`Mend it with change_app on "${name}": when a change passes the checks, the app is made.${kept.sample === undefined ? '' : ' A sample document is kept with it.'}`, '');
+  return lines;
+}
+
+/** The line read_app ends with for an app whose name a definition kept unfinished has too. */
+export function unfinishedBesideLine(name: string): string {
+  return `A definition kept unfinished has the name "${name}" too: the next change_app on "${name}" changes nothing and keeps that definition under a name of its own.`;
+}
+
+/** The line list_apps puts before the definitions kept unfinished. */
+export function unfinishedListHead(): string {
+  return `Unfinished definitions, not apps yet (create_app keeps at most ${MAX_UNFINISHED} that did not pass its checks): change_app mends one, and read_app shows it with what is still wrong.`;
+}
+
+/** The line list_apps gives one definition kept unfinished. */
+export function unfinishedListLine(u: UnfinishedSummary): string {
+  const both = u.appToo ? `; an app of the same name is here too, and change_app on "${u.name}" first keeps this one under a name of its own` : '';
+  if (u.unreadable !== undefined) return `${u.name}: unfinished, cannot be read (${u.unreadable})${both}`;
+  const what = u.app === undefined ? 'unfinished' : `"${u.app.name}", version ${u.app.version}, unfinished`;
+  const still = u.diagnostics !== undefined ? `${diagnosticsWords(u.diagnostics)} ${u.diagnostics === 1 ? 'remains' : 'remain'}` : `not made after the last change: ${terminalText(u.problem ?? 'unknown', 200)}`;
+  return `${u.name}: ${what}, ${still}${both}`;
 }

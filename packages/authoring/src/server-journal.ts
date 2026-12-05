@@ -4,7 +4,8 @@
  * call ends, and one when the server starts. A line says which tool was
  * called, when, for how long, how large its input and its answer were, and
  * whether it was refused, and why: the refusal's code and, for a draft that
- * failed its checks, how many diagnostics of each code it had. It holds
+ * failed its checks, how many diagnostics of each code it had; and whether
+ * it kept a definition unfinished or made the app from one. It holds
  * nothing a caller wrote unless it was checked first: an app's name only
  * when it fits the pattern of a name, a guide topic or example only when the
  * guide has it, a tool only when it is one of the server's own, a code only
@@ -77,6 +78,13 @@ export interface CallRecord {
   diagnostics?: Record<string, number>;
   /** Diagnostics not counted in `diagnostics`: of a code past the ones named, or of no plain code. */
   otherDiagnostics?: number;
+  /**
+   * For a definition kept unfinished: `kept` when the call kept it (a
+   * create_app refused by its checks, or a change_app whose patch was kept
+   * while the app was not made), `made` when a change_app mended it and made
+   * the app.
+   */
+  unfinished?: 'kept' | 'made';
 }
 
 /** The line written when a call of a tool of the app's page ends. */
@@ -142,6 +150,8 @@ export function callRecord(call: {
   result: { content?: unknown; isError?: unknown };
   /** Why the call was refused, when it was. */
   refusal?: Refusal;
+  /** What the call did with a definition kept unfinished, when it did something. */
+  unfinished?: 'kept' | 'made';
   tools: readonly string[];
   topics: () => readonly string[];
   examples: () => readonly string[];
@@ -177,6 +187,8 @@ export function callRecord(call: {
     line.refused = refusal.code;
     if (Array.isArray(refusal.diagnostics) && refusal.diagnostics.length > 0) Object.assign(line, diagnosticCounts(refusal.diagnostics));
   }
+  // A word of a fixed pair, never anything of the app.
+  if (call.unfinished === 'kept' || call.unfinished === 'made') line.unfinished = call.unfinished;
   return line as CallRecord;
 }
 
