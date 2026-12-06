@@ -3,8 +3,10 @@
  * does when that thread misbehaves. What it does is named by the source's
  * definition: `memory` allocates until its heap is full, `throw` throws,
  * `exit` exits, `wait` waits for ever, `spin` never yields, `screen`
- * posts one screen and then waits for ever, and `screens` posts two, the
- * second with the short form of the first, and then waits for ever.
+ * posts one screen and then waits for ever, `screens` posts two, the
+ * second with the short form of the first, and then waits for ever, and
+ * `acts` posts the screen the app opened on and those after the first two
+ * of ten acts given, and then waits for ever.
  */
 import { parentPort, workerData } from 'node:worker_threads';
 
@@ -36,5 +38,12 @@ if (what === 'memory') {
   const base = { sections: [], asked: [], notes: [] };
   port.postMessage({ kind: 'progress', progress: { ...base, screen: { after: 'opened', text: `view home "Home"\n${'x'.repeat(100_000)}`, problems: [] } } });
   port.postMessage({ kind: 'progress', progress: { ...base, previous: { after: 'opened', text: '(not printed)', problems: [] }, screen: { after: 'press "Go"', text: 'view home "Home"', problems: [] } } });
+  setInterval(() => {}, 60_000);
+} else if (what === 'acts') {
+  const base = { sections: [], asked: [], notes: [] };
+  const walk = (done: number) => ({ given: 10, todo: 10, started: done, done });
+  port.postMessage({ kind: 'progress', progress: { ...base, walk: walk(0), screen: { after: 'opened', text: 'view home "Home"', problems: [] } } });
+  port.postMessage({ kind: 'progress', progress: { ...base, walk: walk(1), screen: { after: 'press "Go"', text: 'view home "Home"', problems: [] } } });
+  port.postMessage({ kind: 'progress', progress: { ...base, walk: walk(2), screen: { after: 'press "Go"', text: 'view home "Home"', problems: [] } } });
   setInterval(() => {}, 60_000);
 }

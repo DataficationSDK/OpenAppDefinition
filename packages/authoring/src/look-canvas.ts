@@ -22,6 +22,13 @@
  *
  * The work is bounded by `MAX_COVER_PAIRS` (texts times the covers drawn
  * after them); past it a canvas is not checked.
+ *
+ * Texts that reach past the edge of the canvas are found from the same box:
+ * the canvas is drawn on a bitmap of its own size, so what lies past its edge
+ * is cut there. A text counts when at least `EDGE_SHARE` of its box and not
+ * all of it lies outside; turned texts and texts in turned groups are not
+ * checked, and this check, linear in the texts, is bounded by
+ * `MAX_EDGE_TEXTS`.
  */
 import type { CanvasShape } from '@openappdefinition/web';
 import { designInMode } from '@openappdefinition/view';
@@ -72,9 +79,18 @@ export const COVER_SHARE = 0.05;
 export const MIN_COVER_OPACITY = 0.9;
 /** The most pairs of a text and a cover drawn after it checked on one canvas; a canvas with more is not checked. */
 export const MAX_COVER_PAIRS = 500_000;
+/**
+ * The share of a text's box that must lie outside the canvas for the text to count as reaching past its edge. A text
+ * wholly outside is taken as meant (something that comes in later) and is not counted.
+ */
+export const EDGE_SHARE = 0.1;
+/** The most texts checked against the edges of one canvas; a canvas with more is not checked. The check is linear in the texts. */
+export const MAX_EDGE_TEXTS = 20_000;
 /** Texts named in a line, at most, and the longest a named text is quoted. */
 const MAX_NAMED = 3;
 const NAMED_TEXT = 16;
+/** The longest a text is quoted in the line about texts past the edge: such texts are often titles and labels of a few words. */
+const EDGE_NAMED_TEXT = 30;
 /** The longest line, as the look keeps a problem line. */
 const MAX_LINE = 500;
 /** Slices the area under a circle or an ellipse is summed in. */
@@ -343,6 +359,52 @@ export function coveredTexts(shapes: readonly CanvasShape[], aspect: number, des
   return found.length === 0 ? undefined : { texts, found };
 }
 
+/** A text that reaches past an edge of the canvas: which edge, and how much of its box lies past it. */
+interface Past {
+  text: Text;
+  edge: 'left' | 'right' | 'top' | 'bottom';
+  share: number;
+}
+
+/**
+ * The texts of one canvas that reach past its edge, from the same estimated
+ * box as `coveredTexts`, or undefined when none does or the canvas has more
+ * than `MAX_EDGE_TEXTS` texts. Turned texts and texts in turned groups are
+ * not checked; a text drawn again at the same place is counted once.
+ */
+export function edgeTexts(shapes: readonly CanvasShape[], aspect: number): { texts: number; found: Past[] } | undefined {
+  const list = painted(shapes, aspect, () => false);
+  let texts = 0;
+  for (const p of list) if ('text' in p) texts++;
+  if (texts > MAX_EDGE_TEXTS) return undefined;
+  const canvas: Box = { x0: 0, y0: 0, x1: 1, y1: 1 / aspect };
+  const seen = new Set<string>();
+  const found: Past[] = [];
+  for (const p of list) {
+    if (!('text' in p) || seen.has(p.text.key)) continue;
+    seen.add(p.text.key);
+    const b = p.text.box;
+    const w = b.x1 - b.x0;
+    const h = b.y1 - b.y0;
+    if (!(w > 0 && h > 0)) continue;
+    const inside = overlap(b.x0, b.x1, canvas.x0, canvas.x1) * overlap(b.y0, b.y1, canvas.y0, canvas.y1);
+    // Wholly outside is taken as meant; wholly inside is fine.
+    if (!(inside > 0)) continue;
+    const outside = 1 - inside / (w * h);
+    if (outside < EDGE_SHARE) continue;
+    const past: [Past['edge'], number][] = [
+      ['left', (canvas.x0 - b.x0) / w],
+      ['right', (b.x1 - canvas.x1) / w],
+      ['top', (canvas.y0 - b.y0) / h],
+      ['bottom', (b.y1 - canvas.y1) / h],
+    ];
+    let most = past[0]!;
+    for (const e of past) if (e[1] > most[1]) most = e;
+    found.push({ text: p.text, edge: most[0], share: Math.min(Math.max(most[1], 0), 0.99) });
+  }
+  return found.length === 0 ? undefined : { texts, found };
+}
+
 const place = (n: number): string => String(Number(n.toFixed(3)));
 const percent = (n: number): string => (n < 0.01 ? 'under 1%' : `${Math.round(n * 100)}%`);
 
@@ -410,37 +472,90 @@ export function coveredLine(label: string | null, aspect: number, report: { text
 }
 
 /**
+ * The line a look gives for a canvas whose texts reach past its edge, at
+ * most `MAX_LINE` long: fewer texts are named when the line would be longer.
+ * `label` is the canvas's accessible name, when it has one.
+ */
+export function edgeLine(label: string | null, report: { texts: number; found: Past[] }): string {
+  const one = report.found.length === 1;
+  const make = (named: number, labelMax: number): string => {
+    const head = `the canvas${label === null || label === '' ? '' : ` ${said(label, labelMax)}`}: `;
+    const items = report.found.slice(0, named).map((f, i) => `${said(f.text.text, EDGE_NAMED_TEXT)} at ${place(f.text.x)},${place(f.text.y)} ${i === 0 ? 'is ' : ''}${shareWords(f.share)} past the ${f.edge} edge`);
+    const more = report.found.length - items.length;
+    const them = one ? ['it', 'its'] : ['them', 'their'];
+    return `${head}${report.found.length} of its ${report.texts} texts ${one ? 'reaches' : 'reach'} past its edge, so ${one ? 'it' : 'they'} may be cut: ${items.join(', ')}${more > 0 ? `, and ${more} more` : ''}; move ${them[0]} in, shorten ${them[0]}, or draw ${them[0]} from ${them[1]} start or to ${them[1]} end (align). Text sizes are estimated.`;
+  };
+  for (const labelMax of [60, 20]) {
+    for (let named = MAX_NAMED; named >= 1; named--) {
+      const line = make(named, labelMax);
+      if (line.length <= MAX_LINE) return line;
+    }
+  }
+  const line = make(1, 20);
+  return line.length <= MAX_LINE ? line : line.slice(0, MAX_LINE);
+}
+
+/**
  * The lines of a screen's canvases, at most two for a canvas in one look, so
  * that a scene that changes on every act does not fill the look: the first
  * line found for a canvas is given, and after it one more only on the first
  * later screen whose line says that texts are drawn before shapes that reach
  * over them when no line given for that canvas said so. Nothing else is
  * given for it, whatever changes, and a canvas that can get no more line is
- * not checked again.
+ * not checked again. Beside it, one line about texts that reach past the
+ * canvas's edge is given once for a canvas in a look.
  */
 export class CoveredTexts {
   /** For each canvas by its node key: how many lines were given, and whether one of them told of texts partly under a shape. */
   private readonly given = new Map<string, { lines: number; partly: boolean }>();
+  /** The canvases, by their node keys, given the line about texts that reach past the edge: once for a canvas in a look. */
+  private readonly edged = new Set<string>();
 
   lines(canvases: readonly ViewNode[], design: ResolvedDesign | undefined, shapesOf: (node: ViewNode) => CanvasShape[]): string[] {
     const out: string[] = [];
     for (const node of canvases) {
       if (node.control !== CANVAS) continue;
       const before = this.given.get(node.key);
-      if (before !== undefined && (before.lines >= 2 || before.partly)) continue;
+      const covers = !(before !== undefined && (before.lines >= 2 || before.partly));
+      const edges = !this.edged.has(node.key);
+      if (!covers && !edges) continue;
+      const given = node.props['aspect'];
+      const aspect = typeof given === 'number' && given >= 0.1 && given <= 10 ? given : 1;
+      let shapes: CanvasShape[];
       try {
-        const given = node.props['aspect'];
-        const aspect = typeof given === 'number' && given >= 0.1 && given <= 10 ? given : 1;
-        const report = coveredTexts(shapesOf(node), aspect, design);
-        if (report === undefined) continue;
-        const partly = report.found.some((f) => !f.whole);
-        if (before !== undefined && !partly) continue;
-        out.push(coveredLine(node.accessibility.label, aspect, report));
-        this.given.set(node.key, { lines: (before?.lines ?? 0) + 1, partly });
+        shapes = shapesOf(node);
       } catch {
         // A scene this check cannot read gets no line: nothing is said that is not known.
+        continue;
+      }
+      if (covers) out.push(...this.covered(node, shapes, aspect, design, before));
+      if (edges) {
+        try {
+          const report = edgeTexts(shapes, aspect);
+          if (report !== undefined) {
+            out.push(edgeLine(node.accessibility.label, report));
+            this.edged.add(node.key);
+          }
+        } catch {
+          // As above.
+        }
       }
     }
     return out;
+  }
+
+  /** The line about texts under later shapes of one canvas, when one is to be given now. */
+  private covered(node: ViewNode, shapes: CanvasShape[], aspect: number, design: ResolvedDesign | undefined, before: { lines: number; partly: boolean } | undefined): string[] {
+    try {
+      const report = coveredTexts(shapes, aspect, design);
+      if (report === undefined) return [];
+      const partly = report.found.some((f) => !f.whole);
+      if (before !== undefined && !partly) return [];
+      this.given.set(node.key, { lines: (before?.lines ?? 0) + 1, partly });
+      return [coveredLine(node.accessibility.label, aspect, report)];
+    } catch {
+      // A scene this check cannot read gets no line: nothing is said that is not known.
+      return [];
+    }
   }
 }

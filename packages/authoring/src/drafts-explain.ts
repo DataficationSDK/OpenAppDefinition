@@ -31,6 +31,8 @@ export interface ToldChange {
   permission: boolean;
   widens: boolean;
   outside: boolean;
+  /** Nobody is asked for it: a request the explanation says so of (a code module, a request given by use), or a code module itself. */
+  unasked?: boolean;
 }
 
 /** What a change does, as the tools tell it. */
@@ -198,6 +200,9 @@ function detailLines(details: readonly Line[]): string[] {
   return out;
 }
 
+/** How the explanation begins its line about a request no host asks anyone for (a code module, a request given by use). */
+const NOBODY_ASKED = /^Nobody is asked for it\b/;
+
 function toldOf(change: ChangeExplanation): ToldChange[] {
   return [...change.permissions, ...change.changes]
     .filter((c: Change) => c.widens || c.outside)
@@ -208,6 +213,8 @@ function toldOf(change: ChangeExplanation): ToldChange[] {
       permission: c.permission,
       widens: c.widens,
       outside: c.outside,
+      // A change to a code module itself is under the same request: nobody is asked for code that runs in the sandbox.
+      ...(c.section === 'code' || c.details.some((d) => d.topic === 'answeredBy' && NOBODY_ASKED.test(renderText(d.text))) ? { unasked: true } : {}),
     }));
 }
 
@@ -277,7 +284,7 @@ function fromThread(m: unknown): Explained | undefined {
     if (c === null || typeof c !== 'object') return undefined;
     const t = c as Record<string, unknown>;
     if (typeof t['text'] !== 'string' || !Array.isArray(t['details'])) return undefined;
-    out.told.push({ text: modelText(t['text'], 600), details: (t['details'] as unknown[]).slice(0, 16).map((d) => cleanIndented(String(d), 400)), permission: t['permission'] === true, widens: t['widens'] === true, outside: t['outside'] === true });
+    out.told.push({ text: modelText(t['text'], 600), details: (t['details'] as unknown[]).slice(0, 16).map((d) => cleanIndented(String(d), 400)), permission: t['permission'] === true, widens: t['widens'] === true, outside: t['outside'] === true, ...(t['unasked'] === true ? { unasked: true } : {}) });
   }
   if (typeof r['explanation'] === 'string') out.explanation = cleanLines(r['explanation'], 121, 8100);
   if (typeof r['toldUnknown'] === 'string') out.toldUnknown = modelText(r['toldUnknown'], 400);

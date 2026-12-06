@@ -9,7 +9,7 @@
  */
 import { Worker } from 'node:worker_threads';
 import { clean } from './look-clean.ts';
-import { startWords } from './look-run.ts';
+import { startWords, timeUpWords } from './look-run.ts';
 import type { LookProgress } from './look-run.ts';
 import type { LookResult, LookScreen } from './look.ts';
 
@@ -39,6 +39,8 @@ export interface ThreadLook {
   startedAt: number;
   /** Notes the caller has already written. */
   notes: string[];
+  /** Which screens the result prints whole, for the words of a note: `all` when not given. */
+  show?: 'all' | 'last';
 }
 
 let running = 0;
@@ -71,7 +73,10 @@ function timedOut(look: ThreadLook, last: LookProgress | undefined, screens: Loo
   if (screens.length > 0) {
     r.ok = true;
     r.screens = screens;
-    r.notes.push(`the look reached its time limit of ${look.timeoutMs} ms and was stopped; it shows the ${screens.length} screens it read by then`);
+    // The thread posts a screen as soon as it is read, and goes on to the next act at once: an act after the last screen was under way.
+    const w = last?.walk;
+    const walk = w === undefined ? undefined : { ...w, started: w.done < w.todo ? w.done + 1 : w.done };
+    r.notes.push(timeUpWords({ timeoutMs: look.timeoutMs, ended: 'was stopped', screens: screens.length, show: look.show ?? 'all', ...(walk === undefined ? {} : { walk }) }));
   } else {
     const start = waited ? '' : startWords(started);
     r.failure = `The app did not open within the time limit of ${look.timeoutMs} ms${start}.`;

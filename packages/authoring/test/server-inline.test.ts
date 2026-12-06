@@ -60,9 +60,10 @@ test('for a client that draws screens, create_app opens no listener, carries the
   assert.ok(words.endsWith(`\n\n${SCREEN_SENTENCE}`), words);
   assert.doesNotMatch(words.slice(0, -SCREEN_SENTENCE.length), ELSEWHERE);
   assert.match(words, /^Created "weather": /);
-  // What the person will be asked to allow is asked in the app, wherever they use it.
-  assert.match(words, /\nWhat the person will be asked to allow, in the app where they use it \(only they can allow it\):\n- required, asked as the app first opens: /);
-  assert.doesNotMatch(words, /stopped|make room|preview|is kept|sample data/);
+  // On its sample data the app's one request is answered by the sample, so nobody is asked for it, and the line says why.
+  assert.match(words, /\nThe app asks the person for nothing here: what it requests, this host gives it without asking:\n- required, given without asking \(sample data, not a real service\): readForecast: /);
+  // Beyond the host's own reason for a request it gives without asking, nothing speaks of sample data.
+  assert.doesNotMatch(words.replace(/\n- required, given without asking \(sample data, not a real service\): [^\n]*/, ''), /stopped|make room|preview|is kept|sample data/);
   assert.equal((await raw(c.client, 'list_apps', {})).content[0]!.text, 'weather: "Weather", version 1.0.0');
 
   // The listener count above is a measure that sees a start: open_app opens one.

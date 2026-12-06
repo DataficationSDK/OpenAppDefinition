@@ -335,14 +335,24 @@ export function safeJson(value: unknown, within: number): string {
 }
 
 /**
- * The lines that say what the person will be asked to allow, from a look.
+ * The lines that say what the person will be asked to allow, from a look,
+ * each request with when it is asked, or that a host gives it without asking
+ * (a code module, a request whose every scope its provider keeps inside the
+ * app, a request given by use), with the host's reason in its words.
  * `shown`: the client is shown apps in the chat, so the person is asked in
  * the app wherever they use it, in the chat or in their browser.
  */
 export function askedLines(result: LookResult, shown = false): string[] {
   if (result.asked.length === 0) return ['The app asks for no permissions.'];
-  const lines = [shown ? 'What the person will be asked to allow, in the app where they use it (only they can allow it):' : 'What the person will be asked to allow, in the app\'s page (only they can allow it):'];
-  for (const a of result.asked.slice(0, 30)) lines.push(`- ${a.required ? 'required, asked as the app first opens' : 'optional, asked when something first needs it'}: ${terminalText(a.key, 200)}: ${terminalText(a.text, 600)}`);
+  const asked = result.asked.some((a) => a.given === undefined);
+  const given = result.asked.some((a) => a.given !== undefined);
+  const where = shown ? 'in the app where they use it' : 'in the app\'s page';
+  const head = !asked
+    ? 'The app asks the person for nothing here: what it requests, this host gives it without asking:'
+    : `What the person will be asked to allow, ${where} (only they can allow it)${given ? ', and what this host gives the app without asking' : ''}:`;
+  const lines = [head];
+  const when = (a: LookResult['asked'][number]): string => (a.given !== undefined ? `given without asking (${terminalText(a.given, 200)})` : a.required ? 'asked as the app first opens' : 'asked when something first needs it');
+  for (const a of result.asked.slice(0, 30)) lines.push(`- ${a.required ? 'required' : 'optional'}, ${when(a)}: ${terminalText(a.key, 200)}: ${terminalText(a.text, 600)}`);
   if (result.asked.length > 30) lines.push(`- and ${result.asked.length - 30} more`);
   return lines;
 }
@@ -416,7 +426,8 @@ export function toldLines(told: readonly ToldChange[], unknown: string | undefin
     const label = c.widens ? 'WIDER' : 'OUTSIDE';
     lines.push(`- ${label}: ${c.text}`);
     for (const d of c.details) lines.push(`    ${/^ */.exec(d)![0]}- ${d.trimStart()}`);
-    if (c.permission && c.widens) lines.push(shown ? '    - The app asks the person about this, where they use it, when it needs it; only the person can allow it.' : '    - The app\'s page asks the person about this when it needs it; only the person can allow it.');
+    // A request nobody is asked for (a code module, a request given by use) says so in its own details: the app asks no one.
+    if (c.permission && c.widens && c.unasked !== true) lines.push(shown ? '    - The app asks the person about this, where they use it, when it needs it; only the person can allow it.' : '    - The app\'s page asks the person about this when it needs it; only the person can allow it.');
   }
   lines.push('Tell the person each of these in plain words. The tools recorded who made the change and why, and not that anyone agreed to it.');
   return lines;

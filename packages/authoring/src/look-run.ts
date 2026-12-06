@@ -30,6 +30,7 @@ import { DEFAULT_MAX_ACTS, DEFAULT_MAX_CHARS, MAX_ACTS_CEILING, DEFAULT_TIMEOUT_
 import type { LookOptions, LookResult, LookScreen, LookSource, PaintPlan } from './look.ts';
 import { MOVE_WORDS, hasIcon, hitTest, listMoveOffer, shapesOf } from '@openappdefinition/web';
 import { CoveredTexts } from './look-canvas.ts';
+import { MissingTokens } from './look-colors.ts';
 
 /** For tests only: stand-ins a test uses to watch what a look does. */
 export interface LookHooks {
@@ -82,6 +83,8 @@ export interface LookProgress {
   clock?: string;
   language?: LookResult['language'];
   actsNotTried?: number;
+  /** How far the walk of the acts given had come when this screen was read. */
+  walk?: Walk;
   sections: LookResult['sections'];
   asked: LookResult['asked'];
   notes: string[];
@@ -1268,6 +1271,8 @@ function rowAct(act: Record<string, unknown>, hit: Target, all: Target[], places
 /** What a look holds while it runs, so that it can always be taken down. */
 interface Held {
   host?: LookHost;
+  /** How far the walk of the acts given had come, once it started. */
+  walk?: Walk;
   apps: App[];
   presenters: LocalSession[];
   /** The definition being looked at, once it was read. */
@@ -1303,6 +1308,50 @@ function loadSession(held: Held, host: LookHost, definition: unknown, options: P
   return loading;
 }
 
+/**
+ * How far a look's walk of the acts given had come: the acts given, those it
+ * does (at most the setting maxActs), the act it last began (counted from 1;
+ * 0 before the first) and how many were done with the screen after them read.
+ */
+export interface Walk {
+  given: number;
+  todo: number;
+  started: number;
+  done: number;
+}
+
+const actsWords = (n: number): string => (n === 1 ? '1 act' : `${n} acts`);
+const screensWords = (n: number): string => (n === 1 ? '1 screen' : `${n} screens`);
+
+/**
+ * The note of a look that reached its time limit after the app had opened:
+ * how many of the acts given were done, which one was under way and how many
+ * were not tried, the screens it shows, and what to do to have every act
+ * done. `ended` is how it ended: `stopped` by the look itself, `was stopped`
+ * by its caller.
+ */
+export function timeUpWords(o: { timeoutMs: number; ended: 'stopped' | 'was stopped'; screens: number; show: 'all' | 'last'; walk?: Walk }): string {
+  let words = `the look reached its time limit of ${o.timeoutMs} ms and ${o.ended}`;
+  const w = o.walk;
+  let short = false;
+  if (w !== undefined && w.todo > 0) {
+    const of = w.todo < w.given ? `the ${actsWords(w.todo)} it does of the ${w.given} given` : `the ${actsWords(w.todo)} given`;
+    const left = w.todo - w.started;
+    if (w.started === 0) words += ` before the first of ${of}, so none was tried`;
+    else if (w.done >= w.todo) words += ` once ${w.todo === 1 ? 'the act given was' : `all ${of} were`} done`;
+    else {
+      words += ` after ${w.done} of ${of}${w.started > w.done ? `, during act ${w.started}` : ''}`;
+      if (left > 0) words += `, so the last ${left === 1 ? 'act was' : `${left} acts were`} not tried`;
+    }
+    short = w.done < w.todo;
+  }
+  if (o.screens === 0) words += '; it read no screen by then';
+  else if (o.show === 'last') words += `; it read ${screensWords(o.screens)} by then, and with show "last" it prints only the last of them whole`;
+  else words += `; it shows the ${screensWords(o.screens)} it read by then`;
+  if (short) words += o.timeoutMs < MAX_TIMEOUT_MS ? `; to have every act done, give fewer acts in one look, or a higher timeoutMs (at most ${MAX_TIMEOUT_MS})` : `; to have every act done, give fewer acts in one look (timeoutMs is at its most, ${MAX_TIMEOUT_MS})`;
+  return words;
+}
+
 /** How much of the time limit starting the look took, as words to end a sentence with; empty when that is not known. */
 export function startWords(started: unknown): string {
   return typeof started === 'number' && Number.isSafeInteger(started) && started >= 0 && started <= 10 * MAX_TIMEOUT_MS ? `; starting the look took ${started} ms of it` : '';
@@ -1333,7 +1382,7 @@ export async function runLook(source: LookSource, options: LookOptions | undefin
   } catch (e) {
     if (e instanceof TimeUp) {
       const start = startWords(hooks.started);
-      notes.add(`the look reached its time limit of ${o.timeoutMs} ms and stopped${result.ok ? `; it shows the ${result.screens.length} screens it read by then` : ` before the app had opened${start}`}`);
+      notes.add(result.ok ? timeUpWords({ timeoutMs: o.timeoutMs, ended: 'stopped', screens: result.screens.length, show: o.show, ...(held.walk === undefined ? {} : { walk: held.walk }) }) : `the look reached its time limit of ${o.timeoutMs} ms and stopped before the app had opened${start}`);
       if (!result.ok) result.failure = `The app did not open within the time limit of ${o.timeoutMs} ms${start}.`;
     } else if (result.ok) notes.add(`the look stopped because something went wrong: ${messageOf(e)}`);
     else result.failure = `The look could not open the app: ${fitted(names.words(messageOf(e)), 600)}`;
@@ -1438,6 +1487,7 @@ function askedOf(held: Held): { list: AskedRequest[]; beyond: number; unasked: s
           required: v.required === true,
           text: [v.request === undefined ? '' : wording(v.request), v.byUse ? 'Given when it is used: choosing or using it is the consent, so nobody is asked.' : v.contained === true ? `Not asked: ${clean(v.notAsked ?? 'it stays inside the app', 200)}.` : ''].filter((x) => x !== '').join('\n'),
           answer: v.contained === true && v.status === 'held' ? 'given without asking' : 'not asked',
+          ...(v.byUse ? { given: 'choosing or using it is the consent' } : v.contained === true ? { given: clean(v.notAsked ?? 'it stays inside the app', 200).replace(/[.\s]+$/u, '') } : {}),
         },
       );
     }
@@ -1957,6 +2007,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
       ...(result.keepsBeyond === undefined ? {} : { keepsBeyond: result.keepsBeyond }),
       ...(result.warnings === undefined ? {} : { warnings: [...result.warnings] }),
       ...(result.actsNotTried === undefined ? {} : { actsNotTried: result.actsNotTried }),
+      ...(held.walk === undefined ? {} : { walk: { ...held.walk } }),
       ...(result.checks === undefined ? {} : { checks: { ...result.checks } }),
       ...(result.clock === undefined ? {} : { clock: result.clock }),
       ...(result.language === undefined ? {} : { language: { ...result.language } }),
@@ -1993,11 +2044,15 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
   }
   if (o.acts.length > o.maxActs) notes.add(beyondActsWords(o.acts.length, o.maxActs));
   const acts = o.acts.slice(0, o.maxActs);
+  const walk: Walk = { given: o.acts.length, todo: acts.length, started: 0, done: 0 };
+  held.walk = walk;
   try {
     for (const [i, act] of acts.entries()) {
       if (screens.stopped) break;
+      walk.started = i + 1;
       hooks.step?.(`act ${i + 1}`);
       const { after, problems, failed } = await screens.act(act);
+      walk.done = i + 1;
       // An act that could not be done ends the walk: every later act would land on a screen other than the one it was written for.
       const left = failed === true ? acts.length - i - 1 : 0;
       if (left > 0) {
@@ -2289,7 +2344,8 @@ class Screens {
       this.stopped = true;
       this.notes.add(`the screen text reached maxChars (${this.maxChars} characters in all) and was cut at screen ${this.result.screens.length + 1}; the look stopped there`);
     }
-    const all = [...problems, ...screenProblems(surface), ...this.covered.lines(drawn(surface), surface.design, shapesOf)];
+    const onScreen = drawn(surface);
+    const all = [...problems, ...screenProblems(surface), ...this.missing.lines(onScreen, this.presenter.hostDiagnostics(), surface.design), ...this.covered.lines(onScreen, surface.design, shapesOf)];
     const shown = all.slice(0, MAX_PROBLEMS);
     if (all.length > MAX_PROBLEMS) shown.push(`and ${all.length - MAX_PROBLEMS} more problems`);
     // Problem lines count against the same budget; the whole result is fitted to it at the end.
@@ -2781,6 +2837,8 @@ class Screens {
   private said: string | undefined;
   /** The lines about texts of a canvas under later shapes, each given once while it holds. */
   private readonly covered = new CoveredTexts();
+  /** The lines about names of the design's tokens that controls give and the design lacks, each once for a control and its names. */
+  private readonly missing = new MissingTokens();
 
   /** The wakes the app has set that are still pending, in one line: the next `MAX_WAKES_LISTED` by their moment, and how many more. */
   private pendingWakes(): string {

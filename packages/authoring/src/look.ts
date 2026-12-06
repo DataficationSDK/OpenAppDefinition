@@ -229,7 +229,7 @@ export interface LookResult {
     rolesBeyond?: number;
   };
   /** Every request the definition declares, each in the words the permission sheet uses, and how this look answered it: `not asked` when nothing the look did needed it. */
-  asked: { key: string; required: boolean; text: string; answer: 'allowed' | 'declined' | 'not asked' | 'given without asking' }[];
+  asked: { key: string; required: boolean; text: string; answer: 'allowed' | 'declined' | 'not asked' | 'given without asking'; given?: string }[];
   /**
    * The main sections offered as the app opened, in order: each by its id and label, the heading of the group it is in when it is in
    * one (each at most 200 characters), and how many things wait in it then, when that is above zero. Which one is chosen is said
@@ -636,7 +636,7 @@ export async function look(source: LookSource, options?: LookOptions): Promise<L
     const sized = await Promise.race([checkSizes(checked, { definition: sizes.definitionFileBytes, sample: sizes.fileBytes }), late]).finally(() => clearTimeout(timer));
     if (sized === 'late') return refused(`The app did not open within the time limit of ${limits.timeoutMs} ms.`, [...limits.notes, `the look reached its time limit of ${limits.timeoutMs} ms before its files could be measured`]);
     if (sized !== undefined) return refused(sized, limits.notes);
-    return fitResult(await lookInThread({ data: { source: checked, options: sent, endsAt, startedAt }, timeoutMs: limits.timeoutMs, startedAt, notes }), limits.maxChars, limits.show);
+    return fitResult(await lookInThread({ data: { source: checked, options: sent, endsAt, startedAt }, timeoutMs: limits.timeoutMs, startedAt, notes, show: limits.show }), limits.maxChars, limits.show);
   } catch {
     return refused('The look could not run; nothing of the app was opened.');
   }

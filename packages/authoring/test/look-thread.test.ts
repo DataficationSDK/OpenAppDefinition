@@ -48,7 +48,7 @@ test('a thread that never yields is ended at the time limit, and the screens it 
   assert.equal(read.person?.id, 'local-user', 'who was looking is kept');
   assert.deepEqual(read.keeps, [{ name: 'items', scope: 'shared', list: true }]);
   assert.equal(read.warnings?.[0]?.code, 'flow.unreachable');
-  assert.deepEqual(read.notes, ['a note of the caller', 'a note of the look', 'the look reached its time limit of 1000 ms and was stopped; it shows the 1 screens it read by then']);
+  assert.deepEqual(read.notes, ['a note of the caller', 'a note of the look', 'the look reached its time limit of 1000 ms and was stopped; it shows the 1 screen it read by then']);
   assert.deepEqual(await leftovers(before), []);
 });
 

@@ -80,6 +80,11 @@ export interface AskedRequest {
   required: boolean;
   text: string;
   answer: 'allowed' | 'declined' | 'not asked' | 'given without asking';
+  /**
+   * Set when a host gives the request without asking anyone: why, in the host's words that complete "Not asked: ...", such as
+   * that a code module runs in a sandbox, that a provider keeps what is done inside the app, or that using it is the consent.
+   */
+  given?: string;
 }
 
 /** Answers of the approver a look keeps, at most. */

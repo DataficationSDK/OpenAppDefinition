@@ -711,7 +711,7 @@ function normalized(r: LookResult, maxChars: number): { r: LookResult; own: stri
   let used = 0;
   let left = 0;
   for (const a of Array.isArray(r.asked) ? r.asked : []) {
-    const item = { key: cutLine(a.key, 200), required: a.required === true, text: wholeLines(text(a.text), MAX_ASKED_TEXT), answer: a.answer };
+    const item = { key: cutLine(a.key, 200), required: a.required === true, text: wholeLines(text(a.text), MAX_ASKED_TEXT), answer: a.answer, ...(typeof a.given === 'string' ? { given: cutLine(a.given, 200) } : {}) };
     let n = size(askedLines(item));
     // The first request is always listed, without its words when they do not fit, so that `asked: nothing` is never said of an app that asks.
     if (out.asked.length === 0 && n > askedShare) {
